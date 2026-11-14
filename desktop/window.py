@@ -53,8 +53,8 @@ class Window(QWebEngineView):
         super().__init__()
         u = QUrl(url)
         self.setPage(Page(profile, self, "%s://%s:%d/" % (u.scheme(), u.host(), u.port(80))))
-        # the app's own navy behind every page change, never a white flash
-        self.page().setBackgroundColor(QColor("#03203D"))
+        # the app's own ground colour behind every page change, never a white flash
+        self.page().setBackgroundColor(QColor("#03203D" if LIGHT else "#090401"))
         self.setWindowTitle("hi.ai")
         self.url = url
         self.quitting = False
@@ -114,18 +114,23 @@ class Window(QWebEngineView):
         self.activateWindow()
 
 
+# the mode hi.ai was in when it opened this window: the second argument, "light" or "dark"
+LIGHT = sys.argv[2:3] == ["light"]
+
+
 def colours(app):
-    """The app colours for hi.ai's own windows: KDE draws the title bar and its buttons from hi-ai.colors next to
-    this file (the desktop's scheme stays as it is), and the quit question uses the same navy, blue and text."""
-    scheme = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hi-ai.colors")
+    """The app colours for hi.ai's own windows: KDE draws the title bar and its buttons from the scheme next to this
+    file, hi-ai.colors in dark mode and hi-ai-light.colors in light mode (the desktop's scheme stays as it is), and the
+    quit question uses the same ground, blue and text."""
+    scheme = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hi-ai-light.colors" if LIGHT else "hi-ai.colors")
     if os.path.exists(scheme):
         app.setProperty("KDE_COLOR_SCHEME_PATH", scheme)
-    navy, panel, blue, text = QColor("#03203D"), QColor("#0B2A48"), QColor("#639CC5"), QColor("#E9F1F7")
+    ground, panel, blue, text = [QColor(c) for c in (("#03203D", "#0B2A48", "#639CC5", "#E9F1F7") if LIGHT else ("#090401", "#171514", "#BEDEF3", "#F6FAFD"))]
     pal = QPalette()
     R = QPalette.ColorRole
-    for role, col in [(R.Window, navy), (R.WindowText, text), (R.Base, panel), (R.AlternateBase, navy),
+    for role, col in [(R.Window, ground), (R.WindowText, text), (R.Base, panel), (R.AlternateBase, ground),
                       (R.Text, text), (R.Button, panel), (R.ButtonText, text), (R.Highlight, blue),
-                      (R.HighlightedText, navy), (R.ToolTipBase, panel), (R.ToolTipText, text),
+                      (R.HighlightedText, ground), (R.ToolTipBase, panel), (R.ToolTipText, text),
                       (R.PlaceholderText, blue), (R.Link, blue)]:
         pal.setColor(role, col)
     app.setPalette(pal)

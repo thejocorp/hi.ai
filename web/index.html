@@ -6,10 +6,6 @@
 <title>hi.ai</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
-:root {
-  --bg: #03203D; --panel: #0A2D4E; --line: #1B4468; --text: #F2F6FA; --dim: #9DB4C9;
-  --accent: #639CC5; --live: #EB2F33;
-}
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -105,7 +101,7 @@ a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
 <script>
 const $ = s => document.querySelector(s);
 const NS = 'http://www.w3.org/2000/svg';
-const COLORS = ['#639CC5'];  // the look: Stone Blue nodes, Scarlet Red only while running
+const COLORS = ['var(--blue)'];  // the look: blue nodes, red only while running
 const VERB = { llm: 'thinking', gate: 'checking the score', out: 'collecting the answer' };
 const W = 85, H = 38;  // half the size of a node box
 let G, byId = {}, seen = '';
@@ -144,7 +140,7 @@ function fit(svg) {
 function draw() {
   const svg = $('#graph');
   const m = el('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto' }, el('defs', {}, svg));
-  el('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#639CC5', 'fill-opacity': .6 }, m);
+  el('path', { d: 'M0,0 L10,5 L0,10 z', style: 'fill:var(--blue)', 'fill-opacity': .6 }, m);
   G.nodes.forEach((n, i) => { n.color = COLORS[i % COLORS.length]; byId[n.id] = n; });
   for (const a of G.nodes) for (const [to, kind] of edgesOf(a)) {
     const b = byId[to];

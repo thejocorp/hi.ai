@@ -5,7 +5,7 @@ use axum::{
     http::{header, HeaderMap, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    routing::{any, get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,7 @@ mod idea;
 mod keys;
 mod ledger;
 mod local;
+mod look;
 mod phone;
 mod projects;
 mod promptcheck;
@@ -42,8 +43,10 @@ mod rules;
 mod seat;
 mod session;
 mod setup;
+mod skills;
 mod stream;
 mod term;
+mod toolshed;
 mod viking;
 mod voice;
 mod work;
@@ -102,6 +105,7 @@ usage:
 Pages: open the address in a browser. The README has every feature.
 ";
 const LOGO: &str = include_str!("../web/logo.svg");
+const LOGO_LIGHT: &str = include_str!("../web/logo-light.svg");
 const UI_CSS: &str = include_str!("../web/ui.css");
 const UI_JS: &str = include_str!("../web/ui.js");
 const DRAWER_JS: &str = include_str!("../web/drawer.js");
@@ -586,6 +590,19 @@ async fn brain_find(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Q
     }
 }
 
+/// one note's L0, L1 and L2 text for the Brain page, loaded on demand and not counted in the agent reads log
+async fn brain_note(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if let Err(e) = board::guard_read(&app, &headers) {
+        return e.into_response();
+    }
+    let path = q.get("path").cloned().unwrap_or_default();
+    match tokio::task::spawn_blocking(move || brain::note_at(&path)).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "The note could not be read."}))).into_response(),
+    }
+}
+
 async fn brain_answer(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AnswerReq>) -> Response {
     if let Err(r) = board::guard(&app, &headers) {
         return r.into_response();
@@ -903,6 +920,7 @@ fn routes(app: Arc<App>) -> Router {
         )
         .route("/brain/answer", post(brain_answer))
         .route("/brain/find", get(brain_find))
+        .route("/brain/note", get(brain_note))
         .route("/reports", get(|| async { page(REPORTS_PAGE, "/reports") }))
         .route("/reports.json", get(report_list))
         .route("/reports/check", post(report_check))
@@ -936,11 +954,13 @@ fn routes(app: Arc<App>) -> Router {
         .route("/setup/connection", post(setup::connection_change))
         .route("/setup/local.json", get(setup::local))
         .route("/setup/model-server", post(setup::add_server))
+        .route("/setup/key-to-keyring", post(setup::key_to_keyring_route))
         .route("/setup/searxng", post(setup::set_searx))
         .route("/setup/system", post(setup::set_system))
         .route("/setup/starter", post(setup::write_starter_route))
         .route("/setup/install/{id}", post(setup::install))
         .route("/setup/signin/{id}", post(setup::signin))
+        .route("/setup/signin.json", get(setup::signin_state))
         .route("/setup/small-model", post(local::begin))
         .route("/setup/small-model.json", get(local::state))
         .route("/setup/local-picks.json", get(local::picks_route))
@@ -949,6 +969,7 @@ fn routes(app: Arc<App>) -> Router {
         .route("/board", get(|| async { page(BOARD_PAGE, "/board") }))
         .route("/board.json", get(board::state))
         .route("/board/new", post(board::new_card))
+        .route("/relay/{tok}/{name}/{*rest}", any(board::relay))
         .route("/phone.json", get(phone::state))
         .route("/phone/on", post(phone::on))
         .route("/phone/off", post(phone::off))
@@ -988,6 +1009,8 @@ fn routes(app: Arc<App>) -> Router {
         .route("/vendor/xterm.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], XTERM_CSS) }))
         .route("/budget", get(|| async { page(BUDGET_PAGE, "/budget") }))
         .route("/logo.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], LOGO) }))
+        .route("/logo-light.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], LOGO_LIGHT) }))
+        .route("/look", post(look::set))
         .route("/ui.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], UI_CSS) }))
         .route("/guide.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], GUIDE_JS) }))
         .route("/drawer.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], DRAWER_JS) }))
@@ -1000,6 +1023,12 @@ fn routes(app: Arc<App>) -> Router {
         .route("/budget.json", get(|| async { Json(tokio::task::spawn_blocking(budget::scan_default).await.ok()) }))
         .route("/canvas", get(|| async { page(CANVAS_PAGE, "/canvas") }))
         .route("/rules.json", get(rules::list))
+        .route("/skills.json", get(skills::list))
+        .route("/skills/link", post(skills::link_route))
+        .route("/skills/unlink", post(skills::unlink_route))
+        .route("/toolshed.json", get(toolshed::list))
+        .route("/toolshed/add", post(toolshed::add))
+        .route("/toolshed/install", post(toolshed::install))
         .route("/rules/preview", post(rules::preview))
         .route("/rules/write", post(rules::write))
         .route("/canvas-parts.json", get(|| async { Json(tokio::task::spawn_blocking(|| canvas::parts(&budget::scan_default())).await.ok()) }))
@@ -1068,8 +1097,9 @@ async fn write_gate(State(h): State<Arc<Hosts>>, req: Request, next: Next) -> Re
     let has = phone::cookie(req.headers(), &name).is_some_and(|c| phone::same(&c, session_key()));
     let reads = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) && !req.headers().contains_key(header::UPGRADE);
     let path = req.uri().path();
-    // an agent's hook posts from its own process; the secret in its address stands in for both
-    let hook = path.starts_with("/board/") && path.ends_with("/hook");
+    // an agent's hook posts from its own process, and a pane on a model server talks through the relay; the secret in
+    // the address stands in for both
+    let hook = (path.starts_with("/board/") && path.ends_with("/hook")) || path.starts_with("/relay/");
     if !reads && !hook && !(has && term::origin_ok(req.headers(), &h.addr)) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "This request did not come from a hi.ai page on this computer, so it was refused. Reload the page and try again."}))).into_response();
     }
@@ -1102,7 +1132,7 @@ fn page(html: &str, path: &str) -> Html<String> {
         let links: String = t.iter().map(|(p, l)| format!("<a href=\"{p}\"{}>{l}</a>", if *p == path { " aria-current=\"page\"" } else { "" })).collect();
         format!("\n<nav class=\"tabs\" aria-label=\"{}\">{links}</nav>", name.replace('&', "&amp;"))
     });
-    Html(html.replacen("<!--menu-->", &menu, 1).replacen("<main>", &format!("<main>{strip}"), 1))
+    Html(look::dress(html.replacen("<!--menu-->", &menu, 1).replacen("<main>", &format!("<main>{strip}"), 1), look::light()))
 }
 
 /// the names this server answers to
@@ -1165,11 +1195,12 @@ async fn shutdown(app: Arc<App>) {
 }
 
 /// The start screen: the name, what thinks, the measured start load of the last session, where to look.
-fn banner(addr: &str, brain: &str, start: Option<u64>, color: bool) -> String {
+fn banner(addr: &str, brain: &str, start: Option<u64>, color: bool, light: bool) -> String {
     // the logo colours as 24 bit terminal colours; plain text when the output is not a terminal
     let c = |rgb: &str, t: &str| if color { format!("\x1b[{rgb}m{t}\x1b[0m") } else { t.to_string() };
-    // the logo line uses only the logo's colours: Stone Blue code, Scarlet Red name
-    let (code, red, dim, ok) = ("38;2;99;156;197", "1;38;2;235;47;51", "38;2;157;180;201", "38;2;63;191;143");
+    // the logo line uses only the logo's colours of the picked mode: blue code, red name
+    let (code, red, dim, ok) =
+        if light { ("38;2;99;156;197", "1;38;2;235;47;51", "38;2;157;180;201", "38;2;63;191;143") } else { ("38;2;190;222;243", "1;38;2;207;47;47", "38;2;118;135;146", "38;2;190;222;243") };
     let load = match start {
         Some(n) => format!("your last agent session loaded {} tokens before you typed", budget::thousands(n)),
         None => "no agent session log yet: start one, then open the start load page".into(),
@@ -1308,7 +1339,7 @@ async fn main() {
     tokio::spawn(board::watch_waits(app.board.clone()));
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let load = budget::scan_default().latest.map(|s| s.start);
-    print!("{}", banner(&addr, app.brain.name(), load, color));
+    print!("{}", banner(&addr, app.brain.name(), load, color, look::light()));
     if std::io::stdin().is_terminal() {
         idea_prompt(app.clone(), addr.clone(), color);
     }
@@ -1380,6 +1411,8 @@ mod tests {
             // marks in the markup; a page's script or style may name the attribute (the setup steps do)
             assert!(html.matches("aria-current=\"").count() <= 2, "{path}");
             assert!(html.contains("<link rel=\"stylesheet\" href=\"/ui.css\">"), "{path}");
+            let light = look::dress(html.clone(), true);
+            assert!(light.contains("<html lang=\"en\" data-theme=\"light\">") && light.contains("src=\"/logo-light.svg\""), "{path} cannot show light mode");
             assert_eq!(html.matches("<header class=\"top\">").count(), 1, "{path}");
             assert!(html.contains("<p class=\"sig\"><code>") && html.contains("<script src=\"/ui.js\" defer></script>"), "{path} lacks its code line or the status bar");
         }
@@ -1423,11 +1456,12 @@ mod tests {
     fn the_start_screen_shows_real_numbers() {
         use budget::thousands;
         assert_eq!((thousands(0), thousands(999), thousands(1000), thousands(75_170)), ("0".into(), "999".into(), "1,000".into(), "75,170".into()));
-        let plain = banner("127.0.0.1:8650", "dry run", Some(75_170), false);
+        let plain = banner("127.0.0.1:8650", "dry run", Some(75_170), false, false);
         assert!(plain.contains("hi.ai") && plain.contains("75,170 tokens") && plain.contains("http://127.0.0.1:8650/budget"));
         assert!(!plain.contains('\x1b'));
         assert!(plain.contains("fn main() {println!(\"hi ai\");}"));
-        assert!(banner("a", "b", None, true).contains("\x1b[1;38;2;235;47;51mhi ai"));
+        assert!(banner("a", "b", None, true, false).contains("\x1b[1;38;2;207;47;47mhi ai"));
+        assert!(banner("a", "b", None, true, true).contains("\x1b[1;38;2;235;47;51mhi ai"), "light mode keeps the first look's red");
     }
 
     #[test]

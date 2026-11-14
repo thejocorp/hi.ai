@@ -19,8 +19,17 @@
     'rag': ['RAG', 'Retrieval augmented generation. Before the model answers, the system searches your own material, puts the best matching passages into the context, and the model answers from them. Answers can name their source and stay current without retraining the model. The brain and the research engine both work this way.'],
     'embedding': ['Embedding', 'A list of numbers that stands for the meaning of a text. Texts with a similar meaning get similar numbers, so a search finds the right note even when it uses other words. hi.ai computes them with a small model on this computer.'],
     'vault': ['Vault', 'The folder of Markdown notes that is the brain\'s source of truth. It is a git repository, so every approved change is kept and can be undone.'],
-    'tiers': ['L0, L1, L2', 'Three sizes of the same note: L0 is one line, L1 an overview, L2 the full text. An agent scans the one liners, opens overviews, and reads the full text only of the notes it needs. That saves most of the tokens.'],
+    'tiers': ['L0, L1, L2', 'Three sizes of the same note: L0 is one line (abstract), L1 an overview, L2 the full text. The prompt carries L0 and L1 of the matching notes, and the agent reads L2 on demand with hi-ai brain read. That saves most of the tokens.'],
     'openviking': ['OpenViking', 'An open source context database (AGPL licence) that serves the vault with the three sizes and search by meaning. It runs on this computer, and hi.ai starts it when it starts. The vault stays the truth: hi.ai copies the notes there.'],
+    // Licences and repo addresses checked on 14 Nov 2026 via gh api repos/OWNER/REPO (all Apache-2.0, not archived).
+    'memory-layers': [
+      'Other memory layers',
+      'Other open source memory systems for agents. hi.ai does not need them: its memory is the vault with its three sizes.\n' +
+        'Zep / Graphiti: builds real-time knowledge graphs for AI agents (Apache-2.0, https://github.com/getzep/graphiti).\n' +
+        'Mem0: memory layer that stores and recalls persistent context for AI agents (Apache-2.0, https://github.com/mem0ai/mem0).\n' +
+        'Letta: stateful agent server with memory blocks that agents update over time (Apache-2.0, https://github.com/letta-ai/letta).\n' +
+        'Cognee: builds graph and vector memory for agents from documents and conversations (Apache-2.0, https://github.com/topoteretes/cognee).',
+    ],
     'proposal': ['Proposal', 'A change to a note that an agent suggests. It waits for your yes; only then is it written to the vault and committed. Agents never write the brain directly.'],
     'worktree': ['Worktree', 'A second working copy of a git repository on its own branch. Each task runs in its own worktree, so agents never overwrite each other or your files, and you review the changes before they are merged.'],
     'code-graph': ['Code graph', 'A map of a codebase: its functions and classes and which one calls which. An agent asks the map where something lives instead of reading every file, which saves time and tokens on large projects.'],
@@ -90,7 +99,7 @@
       why: 'Agents forget everything between sessions. The brain gives them your decisions, maps and rules, and the three sizes keep the cost low: the saving figure below shows how much.',
       how: ['An agent scans the one line summaries, opens an overview, and reads the full text only when it needs it.', 'OpenViking finds notes by meaning, so other words for the same thing still match.', 'An agent can only propose a change. Your yes writes it and commits it to git.'],
       try: 'Type a topic into Ask the brain below, in other words than your notes use. The matches are what an agent would read first.',
-      terms: ['rag', 'tiers', 'openviking', 'embedding', 'vault', 'proposal'],
+      terms: ['rag', 'tiers', 'openviking', 'memory-layers', 'embedding', 'vault', 'proposal'],
     },
     '/code': {
       what: 'A map of your code: its functions and which one calls which, so an agent can find its way without reading every file.',

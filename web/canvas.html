@@ -6,7 +6,6 @@
 <title>hi.ai canvas</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
-:root{--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:1500px;margin:0 auto;padding:24px 24px 48px}
@@ -81,6 +80,10 @@ svg{display:block;width:100%;height:auto}
 .hy li{padding:9px 0;border-top:1px solid var(--line)}
 .hy .n{font:500 13px var(--mono)}.hy .o{font:12px var(--mono);color:var(--dim);margin-left:8px}
 .hy .p{font-size:13px;line-height:1.45;margin-top:3px}.hy .f{font:11px var(--mono);color:var(--dim);overflow-wrap:anywhere;margin-top:2px}
+.sk .at{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px;font:12px/24px var(--mono)}
+.sk .c{display:inline-flex;gap:6px;align-items:center}.sk .a{color:var(--dim)}
+.sk button,.ts button{font:12px var(--mono);padding:2px 8px}
+.ts .cost{font:500 13px var(--mono);margin-top:4px}.ts .ask{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:13px}
 .hyc{display:flex;gap:18px;flex-wrap:wrap;font-variant-numeric:tabular-nums}.hyc b{font-size:22px;display:block}
 #rulesfor{overflow-wrap:anywhere}
 </style>
@@ -144,6 +147,23 @@ svg{display:block;width:100%;height:auto}
     <input class="find" id="hyfind" type="search" placeholder="Find a skill, plugin or problem" aria-label="Find in the check">
     <ul class="hy" id="hylist"></ul>
     <p class="more" id="hymore"></p>
+  </section>
+
+  <section class="card" id="skills" aria-live="polite">
+    <h2>Skills of every agent</h2>
+    <p class="sub">Every skill your agents can load and which agent has it. A link gives an agent a skill without a copy, so each skill keeps one folder to change. Hermes loads a project's skills only after <code>hermes skills trust</code>.</p>
+    <div class="sub" id="skcount"></div>
+    <input class="find" id="skfind" type="search" placeholder="Find a skill" aria-label="Find a skill">
+    <ul class="hy sk" id="sklist"></ul>
+    <p class="more" id="skmore"></p>
+    <p class="sub" id="skmsg" role="status"></p>
+  </section>
+
+  <section class="card" id="toolshed" aria-live="polite">
+    <h2>Eigenwise Toolshed</h2>
+    <p class="sub">An optional set of Claude Code plugins from Eigenwise (MIT licence). For each one: what it adds, what it costs in every session, and where it meets something hi.ai already has. hi.ai installs one only after you say yes, and holds none of its code.</p>
+    <div id="tsbody"><p class="more">Asking Claude Code …</p></div>
+    <p class="sub" id="tsmsg" role="status"></p>
   </section>
 </main>
 <script>
@@ -360,6 +380,97 @@ function lineDiff(a, b) {
   return out;
 }
 const rpost = (u, b) => fetch(u, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(b)}).then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'That did not work.'); return d; });
+// S63: every skill the agents can load, where each one has it, and a link (never a copy) to give it to another
+const AG = {shared: 'shared folder', claude: 'Claude Code', hermes: 'Hermes'};
+let sk = null;
+async function loadSkills() {
+  try { const r = await fetch('/skills.json'); sk = await r.json(); if (!r.ok) throw 0; } catch (x) { $('skcount').textContent = 'The list could not be read.'; return; }
+  const copies = sk.skills.filter(s => s.copies).length;
+  $('skcount').textContent = num(sk.skills.length) + ' skills' + (copies ? ' · ' + copies + ' share a name with another folder (copies)' : '');
+  fillSkills();
+}
+function skBtn(text, url, s, p) {
+  const b = h('button', '', text); b.type = 'button';
+  b.onclick = async () => {
+    b.disabled = true;
+    try { const d = await rpost(url, {real: s.real, place: p.key}); $('skmsg').textContent = (url.endsWith('/link') ? 'Linked: ' : 'Link taken out: ') + d.at; await loadSkills(); }
+    catch (x) { $('skmsg').textContent = x.message; b.disabled = false; }
+  };
+  return b;
+}
+function fillSkills() {
+  const q = $('skfind').value.trim().toLowerCase(), list = sk.skills.filter(s => !q || (s.name + ' ' + s.description).toLowerCase().includes(q));
+  $('sklist').replaceChildren(...list.slice(0, 120).map(s => {
+    const li = h('li'), top = h('div'), row = h('div', 'at');
+    top.append(h('span', 'n', s.name), h('span', 'o', s.description.length > 120 ? s.description.slice(0, 120) + '…' : s.description));
+    // a skill that lives in the project links within the project; any other within your own folders
+    const scope = Object.entries(s.at).some(([k, v]) => v === 'here' && k.endsWith('/project')) ? 'project' : 'you';
+    for (const p of sk.places.filter(p => p.scope === scope)) {
+      const how = s.at[p.key], cell = h('span', 'c');
+      cell.append(h('span', 'a', AG[p.agent] + (scope === 'project' ? ' (project)' : '')));
+      if (how) cell.append(h('span', '', how));
+      // another folder of this name already sits there: a link could only fail
+      const copy = !how && sk.skills.some(o => o !== s && o.name === s.name && o.at[p.key]);
+      if (how === 'link') cell.append(skBtn('Remove link', '/skills/unlink', s, p));
+      else if (copy) cell.append(h('span', 'a', 'a copy there'));
+      else if (!how && p.agent !== 'shared') cell.append(skBtn('Link', '/skills/link', s, p));
+      else if (!how) cell.append(h('span', 'a', 'not there'));
+      row.append(cell);
+    }
+    li.append(top, row);
+    if (s.copies) li.append(h('div', 'p', 'Another folder holds a skill of this name: a copy. Keep one folder and link it, so a change reaches every agent.'));
+    return li;
+  }));
+  $('skmore').textContent = list.length > 120 ? 'Showing 120 of ' + num(list.length) + '. Type to find the rest.' : list.length ? '' : 'No skill found.';
+}
+$('skfind').oninput = () => sk && fillSkills();
+loadSkills();
+
+// S63: the Toolshed's plugins, cost first; an install only after a yes
+async function loadToolshed() {
+  let d;
+  try { const r = await fetch('/toolshed.json'); d = await r.json(); if (!r.ok) throw 0; } catch (x) { $('tsbody').replaceChildren(h('p', 'more', 'The Toolshed could not be read.')); return; }
+  if (!d.claude) { $('tsbody').replaceChildren(h('p', 'more', 'Claude Code is not installed here, and the Toolshed is made for it.')); return; }
+  if (!d.market) {
+    const b = h('button', '', 'Get the Toolshed list'); b.type = 'button';
+    b.onclick = async () => {
+      b.disabled = true; $('tsmsg').textContent = 'Claude Code is fetching the list …';
+      try { $('tsmsg').textContent = (await rpost('/toolshed/add', {})).note; loadToolshed(); } catch (x) { $('tsmsg').textContent = x.message; b.disabled = false; }
+    };
+    $('tsbody').replaceChildren(h('p', 'sub', 'Claude Code fetches the list from github.com/' + d.source + '. Nothing is installed yet.'), b);
+    return;
+  }
+  const part = (x, one, many) => x && x.count ? x.count + ' ' + (x.count === 1 ? one : many) + (x.count < 6 ? ': ' + x.names.join(', ') : '') : '';
+  const cost = p => p.always_on == null ? 'Cost not known' : '~' + num(p.always_on) + ' tokens in every session';
+  const ul = h('ul', 'hy ts');
+  for (const p of d.plugins) {
+    const li = h('li'), top = h('div');
+    top.append(h('span', 'n', p.name), h('span', 'o', p.installed ? (p.on ? 'on' : 'installed, switched off') + (p.version ? ' · ' + p.version : '') : 'not installed'));
+    li.append(top, h('div', 'cost', cost(p)));
+    const facts = [part(p.skills, 'skill', 'skills'), part(p.agents, 'agent', 'agents'), part(p.hooks, 'hook', 'hooks'), part(p.tool_servers, 'tool server', 'tool servers')].filter(Boolean);
+    if (facts.length) li.append(h('div', 'f', facts.join(' · ')));
+    li.append(h('div', 'p', p.description.length > 220 ? p.description.slice(0, 220) + '…' : p.description));
+    if (p.overlap) li.append(h('div', 'p', p.overlap));
+    if (!p.installed) {
+      const ask = h('div', 'ask'), b = h('button', '', 'Install'); b.type = 'button';
+      b.onclick = () => {
+        const yes = h('button', '', 'Yes, install'), no = h('button', '', 'No'); yes.type = no.type = 'button';
+        ask.replaceChildren(h('span', '', 'Install ' + p.name + '? ' + cost(p) + (p.hooks && p.hooks.count ? ', and ' + p.hooks.count + (p.hooks.count === 1 ? ' hook runs' : ' hooks run') + ' in every session' : '') + '.'), yes, no);
+        no.onclick = () => ask.replaceChildren(b);
+        yes.onclick = async () => {
+          yes.disabled = no.disabled = true; $('tsmsg').textContent = 'Claude Code is installing ' + p.name + ' …';
+          try { $('tsmsg').textContent = (await rpost('/toolshed/install', {plugin: p.name})).note; loadToolshed(); } catch (x) { $('tsmsg').textContent = x.message; ask.replaceChildren(b); }
+        };
+        yes.focus();
+      };
+      ask.append(b); li.append(ask);
+    }
+    ul.append(li);
+  }
+  $('tsbody').replaceChildren(ul, h('p', 'more', 'Hooks are not in the count, but a hook can put text into the session: codebase-mapper and live-rules put their maps and rules there that way. To leave an installed one out of the terminals hi.ai starts, switch it off under Parts at the top of this page.'));
+}
+loadToolshed();
+
 async function loadRules() {
   const d = await fetch('/rules.json').then(r => r.json()).catch(() => ({rules: []}));
   layer('hooks', d.folder ? d.rules.filter(r => r.on).length + ' of ' + d.rules.length + ' on here' : 'no project picked');

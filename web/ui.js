@@ -5,6 +5,16 @@
   bar.innerHTML = '<span class="run"><i></i><b>idle</b></span><span class="brain"></span><span class="ver">hi.ai v__VERSION__</span>';
   document.body.append(bar);
   const run = bar.querySelector('.run'), brain = bar.querySelector('.brain');
+  // the two looks (S74): the server keeps the pick, so every page and the window agree; a reload shows it everywhere
+  const light = document.documentElement.dataset.theme === 'light';
+  // no words: a sun in light mode, a moon in dark mode; the icon shows the mode you are in, a click takes the other
+  const SUN = '<circle cx="8" cy="8" r="3"/><path d="M8 1.4v1.7M8 12.9v1.7M1.4 8h1.7M12.9 8h1.7M3.3 3.3l1.2 1.2M11.5 11.5l1.2 1.2M3.3 12.7l1.2-1.2M11.5 4.5l1.2-1.2"/>';
+  const MOON = '<path d="M13.6 9.3A5.8 5.8 0 1 1 6.7 2.4a4.6 4.6 0 0 0 6.9 6.9z"/>';
+  const mode = Object.assign(document.createElement('button'), { type: 'button', className: 'mode', title: (light ? 'Light' : 'Dark') + ' mode. Click for ' + (light ? 'dark' : 'light') + ' mode.' });
+  mode.setAttribute('aria-label', mode.title);
+  mode.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (light ? SUN : MOON) + '</svg>';
+  mode.onclick = () => fetch('/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: light ? 'dark' : 'light' }) }).then(r => { if (r.ok) location.reload(); });
+  bar.insertBefore(mode, bar.querySelector('.ver'));
   fetch('/graph').then(r => r.json()).then(r => { brain.textContent = 'brain: ' + r.brain; }).catch(() => {});
   const tick = () => fetch('/board.json').then(r => r.json()).then(b => {
     menuTerms(b.cards || []);

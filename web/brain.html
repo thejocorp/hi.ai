@@ -6,7 +6,7 @@
 <title>hi.ai brain</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
-:root{color-scheme:dark;--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+:root{color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
@@ -23,8 +23,8 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
 td.n,th.n{text-align:right}
-.use{color:var(--dim);font-size:14px}
-.mark{color:var(--warn);font-size:13px}
+.use{color:var(--dim);font-size:14px;white-space:nowrap}
+.mark{color:var(--warn);font-size:13px;white-space:nowrap}
 code{font:13px ui-monospace,monospace;color:var(--dim);word-break:break-all}
 .big{font-size:22px;font-variant-numeric:tabular-nums}
 @media (max-width:640px){
@@ -42,6 +42,13 @@ button{font:inherit;color:var(--text);background:transparent;border:1px solid va
 button.yes{border-color:var(--live)}
 button:hover,button:focus-visible{border-color:var(--accent)}button.yes:hover,button.yes:focus-visible{border-color:var(--live);outline:2px solid var(--live);outline-offset:2px}
 button:disabled{opacity:.5;cursor:default}
+button.lvl{font:13px/1.2 var(--mono);padding:4px 8px;min-height:0;border-radius:6px;white-space:nowrap}
+button.lvl[aria-expanded=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
+[hidden]{display:none!important}
+tr.levels td{padding:10px 12px;background:var(--bg)}
+.tier b{display:block;font:500 12px/1.4 var(--mono);color:var(--dim);letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px}
+.tier pre{margin:0;font:13px/1.45 var(--mono);color:var(--text);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;max-height:260px;overflow:auto}
+.tier:not([hidden])~.tier:not([hidden]){border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 .logo{display:block;width:371px;max-width:100%;height:auto}
 form.find{display:flex;gap:10px;margin-top:4px}
 form.find input{flex:1;min-width:0;font:15px/1.4 inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-height:40px}
@@ -99,7 +106,7 @@ ol.hits span{color:var(--dim);font-size:14px;line-height:1.5}
       <thead><tr><th>Note</th><th>One line</th><th class="n">L0</th><th class="n">L1</th><th class="n">L2</th><th>Tiers</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
-    <p class="note">Tokens per tier: L0 the one line, L1 the overview, L2 the full text. Derived means the one line or the overview was cut from the text, so the note still needs a written one.</p>
+    <p class="note">Tokens per tier: L0 abstract (one line), L1 overview, L2 full text. Click L0, L1 or L2 on a note to open that level. Derived means the one line or the overview was cut from the text, so the note still needs a written one.</p>
   </section>
   <section class="card">
     <h2>Recent reads</h2>
@@ -183,11 +190,52 @@ function proposals(list) {
       $('saving').hidden = false;
     }
     for (const n of d.notes) {
-      const tr = document.createElement('tr');
+      const tr = document.createElement('tr'), det = document.createElement('tr'), box = document.createElement('td');
+      det.className = 'levels'; det.hidden = true; box.colSpan = 6; det.append(box);
       cell(tr, n.path); cell(tr, n.line);
-      cell(tr, num(n.t0), 'L0', 'n'); cell(tr, num(n.t1), 'L1', 'n'); cell(tr, num(n.t2), 'L2', 'n');
+      let full = null, loading = null;
+      const panes = {};
+      const load = async () => {
+        if (full) return;
+        if (loading) return loading;
+        panes.overview.textContent = panes.body.textContent = 'Loading.';
+        loading = (async () => {
+          try {
+            const r = await fetch('/brain/note?path=' + encodeURIComponent(n.path));
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.error || 'The note could not be read.');
+            full = j;
+            panes.overview.textContent = j.overview || '(empty)';
+            panes.body.textContent = j.body || '(empty)';
+          } catch (x) {
+            panes.overview.textContent = panes.body.textContent = x.message || 'hi.ai is not reachable.';
+          }
+          loading = null;
+        })();
+        return loading;
+      };
+      const levels = [
+        ['L0', 'L0 abstract', n.t0, 'line'],
+        ['L1', 'L1 overview', n.t1, 'overview'],
+        ['L2', 'L2 full text', n.t2, 'body'],
+      ];
+      for (const [k, label, tok, field] of levels) {
+        const td = document.createElement('td'), b = el('button', k + ' · ' + num(tok), 'lvl');
+        td.className = 'n'; b.type = 'button'; b.setAttribute('aria-expanded', 'false');
+        b.title = 'Open ' + label + ' (' + num(tok) + ' tokens)';
+        const pane = el('div', null, 'tier'), pre = el('pre', field === 'line' ? (n.line || '(empty)') : '');
+        panes[field] = pre;
+        pane.hidden = true; pane.append(el('b', label + ' · ' + num(tok) + ' tokens'), pre); box.append(pane);
+        b.onclick = () => {
+          pane.hidden = !pane.hidden;
+          b.setAttribute('aria-expanded', String(!pane.hidden));
+          det.hidden = [...box.children].every(c => c.hidden);
+          if (!pane.hidden && field !== 'line') load();
+        };
+        td.append(b); tr.append(td);
+      }
       const m = document.createElement('td'); m.dataset.k = 'Tiers'; m.className = n.derived ? 'mark' : 'use'; m.textContent = n.derived ? 'derived' : 'written'; tr.append(m);
-      $('rows').append(tr);
+      $('rows').append(tr, det);
     }
     for (const r of d.reads) {
       const tr = document.createElement('tr');

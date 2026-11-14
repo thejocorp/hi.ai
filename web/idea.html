@@ -7,7 +7,6 @@
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <link rel="stylesheet" href="/vendor/xterm.css">
 <style>
-:root{--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:1640px;margin:0 auto;padding:24px 24px 48px}
@@ -41,6 +40,8 @@ textarea{width:100%;min-height:92px;resize:vertical;color:var(--text);background
 .open{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:12px 0 0}
 .open .lbl{font:12px/1 var(--mono);color:var(--dim);margin-right:4px}
 .open button{font:13px/1 var(--mono);padding:7px 11px}
+.open select{font:13px/1.2 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px;max-width:100%}
+.open select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .where{font:12px/1.4 var(--mono);color:var(--dim);margin-top:10px;overflow-wrap:anywhere}
 .panes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px;margin-top:12px}
 .panes[hidden]{display:none}
@@ -75,7 +76,7 @@ textarea{width:100%;min-height:92px;resize:vertical;color:var(--text);background
 #lout{max-height:240px;overflow:auto;font:12px var(--mono);white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;margin-top:10px}
 .pane.waits{border-color:var(--live)}.pane.waits .pinfo{color:var(--text)}
 #fileview{width:min(1100px,96vw);height:min(82vh,900px);padding:0;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text)}
-#fileview::backdrop{background:rgba(1,12,24,.7)}
+#fileview::backdrop{background:var(--veil)}
 .fvhead{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font:13px var(--mono)}.fvhead b{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:500}
 #fvbody{overflow:auto;height:calc(100% - 46px);font:13px/1.45 var(--mono);padding:6px 0}#fvbody>.sub{padding:12px}
 .ln{display:block;white-space:pre;padding-right:12px}.ln::before{content:attr(data-n);display:inline-block;width:6ch;margin-right:2ch;text-align:right;color:var(--dim)}.ln.hit{background:var(--line)}
@@ -235,7 +236,7 @@ const mark = () => { const m = Number(store.get('hi.ai.ws.mark')); return m >= 1
 function showMark() { $('mark').value = mark(); document.documentElement.style.setProperty('--mark', mark() + '%'); }
 const store = {get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }};
 
-let project = null, agents = [], cards = [], active = store.get('hi.ai.ws.tab'), data = null;
+let project = null, agents = [], models = [], cards = [], active = store.get('hi.ai.ws.tab'), data = null;
 showMark();
 $('mark').onchange = () => { const m = Math.round(Number($('mark').value)); if (m >= 10 && m <= 95) store.set('hi.ai.ws.mark', m); showMark(); panes.forEach(paneContext); };
 
@@ -248,7 +249,7 @@ async function refresh() {
   try {
     const b = await (await fetch('/board.json')).json();
     if (b.error) throw new Error(b.error);
-    agents = b.agents || []; cards = b.cards || [];
+    agents = b.agents || []; models = b.models || []; cards = b.cards || [];
     if (!b.terminals) $('termmsg').textContent = 'Terminals only run when hi.ai listens on this computer alone.';
   } catch (x) { $('termmsg').className = 'sub err'; $('termmsg').textContent = 'hi.ai is not reachable: ' + x.message; return; }
   drawOpen(); drawTabs(); drawAsks(); drawReview(); sendLabel();
@@ -272,6 +273,15 @@ function drawOpen() {
     seen.add(a.exe); box.append(b);
   }
   if (!usable.length) box.append(h('span', 'sub', 'No agent has a terminal command yet. Add one on the Setup page.'));
+  // S64: a new terminal can run on one of Setup's model servers instead of the agent's own sign-in
+  if (models.length && usable.length) {
+    const was = $('panemodel') ? $('panemodel').value : store.get('hi.ai.ws.model') || '';
+    const sel = h('select'); sel.id = 'panemodel'; sel.setAttribute('aria-label', 'Model for a new terminal');
+    sel.append(Object.assign(h('option', '', 'own sign-in'), {value: ''}), ...models.map(m => Object.assign(h('option', '', m), {value: m})));
+    sel.value = models.includes(was) ? was : '';
+    sel.onchange = () => store.set('hi.ai.ws.model', sel.value);
+    box.append(h('span', 'lbl', 'model'), sel);
+  }
   $('where').textContent = project ? 'opens in ' + project.folder + ' (project ' + project.name + ')' : 'Pick a project in the title bar, so terminals open in its folder.';
 }
 
@@ -305,7 +315,8 @@ function drawAsks() {
 
 async function openTerm(key, task, folder) {
   $('termmsg').className = 'sub'; $('termmsg').textContent = 'Opening ' + exeOf(key) + '.';
-  const r = await post('/board/new', {agent: key, folder: folder || (project ? project.folder : ''), session: true, task: task || ''});
+  const model = $('panemodel') && !key.startsWith('shell') ? $('panemodel').value : '';
+  const r = await post('/board/new', {agent: key, folder: folder || (project ? project.folder : ''), session: true, task: task || '', model});
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { $('termmsg').className = 'sub err'; $('termmsg').textContent = d.error || 'It did not open.'; return null; }
   $('termmsg').textContent = '';
@@ -417,7 +428,7 @@ function drawPaneHead(p) {
   p.info.replaceChildren();
   if (!c) { p.info.textContent = 'empty pane'; p.ctx.hidden = p.pct.hidden = true; return; }
   const where = c.worktree ? 'worktree ' + (c.branch || c.worktree.split('/').pop()) : c.branch ? 'branch ' + c.branch : '';
-  p.info.append(h('b', '', exeOf(c.agent)), document.createTextNode([c.folder ? c.folder.split('/').filter(Boolean).pop() : '', where, c.live ? (c.idle ? 'waits for you (' + (c.wait_by === 'hook' ? 'hook' : 'quiet 3 s') + ')' : '') : 'ended'].filter(Boolean).map(x => ' · ' + x).join('')));
+  p.info.append(h('b', '', exeOf(c.agent)), document.createTextNode([c.model ? 'on ' + c.model : '', c.folder ? c.folder.split('/').filter(Boolean).pop() : '', where, c.live ? (c.idle ? 'waits for you (' + (c.wait_by === 'hook' ? 'hook' : 'quiet 3 s') + ')' : '') : 'ended'].filter(Boolean).map(x => ' · ' + x).join('')));
   p.info.title = [c.agent, c.folder, c.worktree].filter(Boolean).join('\n');
   p.el.classList.toggle('waits', !!(c.live && c.idle));
 }
@@ -468,7 +479,7 @@ function paneShow(p, id) {
   $('empty').hidden = panes.some(x => x.id); $('panes').hidden = !$('empty').hidden;
   if (!c) { p.box.replaceChildren(h('p', 'sub', 'Pick a tab or open an agent; it shows in this pane.')); return; }
   p.box.replaceChildren();
-  const t = new Terminal({fontSize: 13, lineHeight: 1.15, fontFamily: '"Noto Sans Mono","DejaVu Sans Mono",ui-monospace,monospace', cursorBlink: true, scrollback: 8000, allowProposedApi: true, theme: {background: '#03203D', foreground: '#E9F1F7', cursor: '#EB2F33', cursorAccent: '#03203D', selectionBackground: '#295273'}});
+  const t = new Terminal({fontSize: 13, lineHeight: 1.15, fontFamily: '"Noto Sans Mono","DejaVu Sans Mono",ui-monospace,monospace', cursorBlink: true, scrollback: 8000, allowProposedApi: true, theme: hiaiTermTheme()});
   p.fit = new FitAddon.FitAddon(); t.loadAddon(p.fit);
   p.search = new SearchAddon.SearchAddon(); t.loadAddon(p.search);
   t.open(p.box); fileLinks(p, t);
@@ -602,7 +613,10 @@ function contextBlock() {
   const t = target(), exe = t ? exeOf(t.agent) : ((agents.find(a => a.ok) || {}).exe || '');
   if (project) L.push('Project folder: ' + project.folder);
   const notes = on('note');
-  if (notes.length) { L.push('', 'Brain notes (shared memory). `hi-ai brain overview <path>` is the short read, `hi-ai brain read <path>` the full note, `hi-ai brain find <words>` searches. Start with:'); notes.forEach(n => L.push('- ' + n.name + ': ' + n.desc.split('. ')[0].slice(0, 220))); }
+  if (notes.length) {
+    L.push('', "Brain notes (L0 abstract and L1 overview). `hi-ai brain read <path>` prints a note's full text, `hi-ai brain find <words>` searches the brain:");
+    notes.forEach(n => L.push(...(n.why && n.why.length ? n.why : ['- ' + n.name + ': ' + n.desc])));
+  }
   // graph prompting: the topology of the code the idea touches, as typed edges, before any file is read
   on('graph').forEach(n => L.push('', '[Dependency subgraph from the code graph]', ...n.why, '`hi-ai code graph <words> --repo ' + n.path + '` gives the subgraph for other words.'));
   on('code').forEach(n => L.push('', 'Code graph: this repo is indexed. Run `hi-ai code where <name> --repo ' + n.path + '` to see where a function or type is defined and used, before you search or read whole files.'));

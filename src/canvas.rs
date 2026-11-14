@@ -6,9 +6,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
 
-const ON: &str = "#639CC5";
-const OFF: &str = "#1B4468";
-const START: &str = "#EB2F33";
+const ON: &str = "#BEDEF3";
+const OFF: &str = "#313436";
+const START: &str = "#CF2F2F";
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Item {

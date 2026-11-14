@@ -61,7 +61,10 @@ async fn server(tag: &str, scripts: &[(&str, &str)]) -> Server {
     let child = Command::new(env!("CARGO_BIN_EXE_hi-ai"))
         .arg("--dry")
         .env("HOME", dir.join("home"))
+        .env("XDG_CONFIG_HOME", dir.join("home/.config"))
         .env("XDG_STATE_HOME", dir.join("state"))
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
         .env("HI_AI_ADDR", format!("127.0.0.1:{port}"))
         .env("HI_AI_HOSTS", format!("hi.test:{port}"))
         .env("HIAI_BIN", env!("CARGO_BIN_EXE_hi-ai"))
@@ -174,6 +177,7 @@ async fn a_conflict_aborts_and_a_dirty_checkout_refuses() {
 }
 
 // writes its hook address, asks a permission question through the hook command, then reads one typed key
+#[cfg(unix)]
 const ASKER: &str = r#"echo "$HI_AI_HOOK" > url.txt
 echo '{"hook_event_name":"PermissionRequest","tool_name":"Write","tool_input":{"file_path":"/x/hello.txt","content":"hi"}}' | "$HIAI_BIN" hook
 stty raw -echo
@@ -181,6 +185,7 @@ dd bs=1 count=1 of=key.txt 2>/dev/null
 sleep 3
 "#;
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_hook_makes_a_question_and_the_answer_types_the_key() {
     let s = server("hook", &[("fake", ASKER)]).await;
@@ -275,6 +280,7 @@ async fn two_starts_at_once_give_one_terminal() {
     assert_eq!(fs::read_to_string(s.dir.join("runs.txt")).unwrap().lines().count(), 1);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn ctrl_c_style_shutdown_stops_the_agent_before_the_server_exits() {
     let mut s = server("down", &[("fake", "echo $$ > ../agent.pid\nsleep 300 &\nwait\n")]).await;

@@ -313,8 +313,20 @@ fn note_rows(text: &str) -> Vec<(String, String)> {
 
 pub const MAX_NOTES: usize = 4;
 
+/// One brain note as a context node: carries L0 and L1 only; L2 stays in the vault for `hi-ai brain read <path>`.
+pub fn note_node(path: &str, line: &str, overview: &str) -> Node {
+    let line = one_line(line, 200);
+    let overview = one_line(overview, 600);
+    let mut why = vec![format!("- {path} (L0): {line}")];
+    if !overview.is_empty() {
+        why.push(format!("  L1: {overview}"));
+    }
+    let desc = if overview.is_empty() { line } else { format!("{line} {overview}") };
+    Node { kind: "note", name: path.to_string(), desc: one_line(&desc, 600), tokens: estimate(&why.join("\n")), why, path: path.to_string() }
+}
+
 /// The brain's notes for an idea (the retrieval in this prompt): OpenViking's meaning search when it is set up, else
-/// the vault's word search. Each note costs its path and one line in the prompt; the agent reads deeper tiers itself.
+/// the vault's word search. Each note carries L0 and L1 in the prompt; the agent reads L2 on demand with `hi-ai brain read`.
 pub async fn notes_for(idea: &str) -> Vec<Node> {
     let log = crate::brain::log_path();
     let args = vec!["find".to_string(), one_line(idea, 300)];
@@ -331,9 +343,7 @@ pub async fn notes_for(idea: &str) -> Vec<Node> {
                 Some(n) => (n.line.clone(), n.overview.clone()),
                 None => (line, String::new()),
             };
-            let tokens = estimate(&format!("- {path}: {line}"));
-            let desc = if overview.is_empty() { line } else { format!("{line} {overview}") };
-            out.push(Node { kind: "note", name: path.clone(), desc: one_line(&desc, 600), tokens, why: vec![], path });
+            out.push(note_node(&path, &line, &overview));
         }
         out
     });
@@ -509,5 +519,19 @@ mod tests {
     fn the_command_is_split_like_a_shell_line() {
         assert_eq!(split_line(r#"sh -c 'cd /x && run "$0"' --flag "a b" c\ d"#), ["sh", "-c", r#"cd /x && run "$0""#, "--flag", "a b", "c d"]);
         assert!(split_line("   ").is_empty());
+    }
+
+    #[test]
+    fn the_context_block_carries_l0_and_l1_and_the_read_command_without_l2_text() {
+        let raw = "---\nline: SQLite runs in WAL mode\noverview: |\n  One file on disk with concurrent reads and a busy timeout.\n---\n# Storage\n\nThis L2 paragraph stays in the vault until the agent reads the note.\n";
+        let parsed = crate::brain::parse("arch/storage.md", raw, (std::time::UNIX_EPOCH, 1));
+        let node = note_node(&parsed.path, &parsed.line, &parsed.overview);
+        let block = node.why.join("\n");
+        assert!(block.contains("SQLite runs in WAL mode"), "{block}");
+        assert!(block.contains("One file on disk with concurrent reads and a busy timeout."), "{block}");
+        assert!(!block.contains("This L2 paragraph stays in the vault"), "{block}");
+        assert!(!node.desc.contains("This L2 paragraph stays in the vault"));
+        assert_eq!(node.tokens, estimate(&block));
+        assert!(include_str!("../web/idea.html").contains("`hi-ai brain read <path>` prints a note's full text"));
     }
 }

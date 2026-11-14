@@ -1,12 +1,16 @@
 """Draws the hi.ai logo as outlines, so it looks the same without the font: fn main() {println!("hi ai");}
-The code in #639CC5, the name in #EB2F33, no frame, made for the #03203D ground. Font: Noto Sans Mono (OFL).
-usage: python3 -I tools/logo.py > web/logo.svg"""
+Dark mode: the code in #BEDEF3, the name in #CF2F2F, for the #090401 ground. Light mode: #639CC5 and #EB2F33, for the
+#03203D ground. No frame. Font: Noto Sans Mono (OFL).
+usage: python3 -I tools/logo.py > web/logo.svg ; python3 -I tools/logo.py light > web/logo-light.svg"""
+import sys
+
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 
 FONTS = "/usr/share/fonts/truetype/noto/NotoSansMono-"
-CODE, NAME, SIZE = "#639CC5", "#EB2F33", 100
+CODE, NAME = ("#639CC5", "#EB2F33") if sys.argv[1:] == ["light"] else ("#BEDEF3", "#CF2F2F")
+SIZE = 100
 PARTS = [('fn main() {println!("', CODE, "Regular"), ("hi ai", NAME, "Bold"), ('");}', CODE, "Regular")]
 
 x, paths = 0.0, []

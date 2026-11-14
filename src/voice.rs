@@ -582,7 +582,7 @@ mod tests {
         assert_eq!((old.choice.as_deref(), old.models.get("parakeet").map(|p| p.display().to_string())), (Some("parakeet"), Some("/v/parakeet".into())));
         assert!(read_cfg("").choice.is_none() && !serde_json::to_string(&old).unwrap().contains("\"model\""));
         // a cgroup limit on the way up counts; "max" is no limit
-        let files = |p: &Path| match p.to_str()? {
+        let files = |p: &Path| match p.to_str()?.replace('\\', "/").as_str() {
             "/sys/fs/cgroup/user.slice/user-1001.slice/memory.max" => Some("3221225472\n".to_string()),
             "/sys/fs/cgroup/user.slice/memory.max" => Some("max\n".to_string()),
             _ => None,
@@ -599,7 +599,8 @@ mod tests {
         assert_eq!(pcm16(&stereo), None);
         // Whisper gets the picked language, Parakeet finds it by itself
         let wb = engine_args(&LOCALS[1], Path::new("/m"), Some("de"));
-        assert!(wb.contains(&"--whisper-language=de".to_string()) && wb.iter().any(|a| a == "--tokens=/m/base-tokens.txt"));
+        let tokens = format!("--tokens={}", Path::new("/m").join("base-tokens.txt").display());
+        assert!(wb.contains(&"--whisper-language=de".to_string()) && wb.contains(&tokens));
         assert!(!engine_args(&LOCALS[0], Path::new("/m"), Some("de")).iter().any(|a| a.contains("language")));
     }
 
@@ -616,6 +617,7 @@ mod tests {
         assert!(reply(Some(1), "").unwrap_err().contains("exit 1"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_fake_dictation_app_round_trip() {
         let dir = std::env::temp_dir().join(format!("hi-ai-voice-{}", std::process::id()));

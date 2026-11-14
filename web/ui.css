@@ -3,30 +3,41 @@
    on the right, a status line at the bottom. Narrow windows: the title on top, the pages in one row under it.
    The frame never moves; only the page content fades in. */
 
-/* Jo's three colours; every other shade is mixed from them */
+/* Two looks; every other shade is mixed from the three colours of its mode. --ground, --blue and --red are roles:
+   the ground of every screen, the blue that carries text and accents, the one red.
+   Dark mode, the default: Raven Black, Powder Blue, Poppy Red. */
 :root{
-  --navy:#03203D;--blue:#639CC5;--red:#EB2F33;
-  --bg:var(--navy);--accent:var(--blue);--live:var(--red);
-  --panel:color-mix(in srgb,var(--blue) 8%,var(--navy));
-  --line:color-mix(in srgb,var(--blue) 26%,var(--navy));
+  --ground:#090401;--blue:#BEDEF3;--red:#CF2F2F;
+  --bg:var(--ground);--accent:var(--blue);--live:var(--red);
+  --panel:color-mix(in srgb,var(--blue) 8%,var(--ground));
+  --line:color-mix(in srgb,var(--blue) 22%,var(--ground));
   --text:color-mix(in srgb,var(--blue) 14%,#fff);
   --dim:var(--blue);
   --ok:var(--blue);--warn:var(--red);--pass:var(--blue);--retry:var(--red);
-  --punct:color-mix(in srgb,var(--blue) 68%,var(--navy));
+  --punct:color-mix(in srgb,var(--blue) 45%,var(--ground));
+  /* a terminal and a dialog veil take plain colours: this mode's text and selection, worked out from the mixes */
+  --term-fg:#F6FAFD;--term-sel:#515B62;--veil:rgba(9,4,1,.7);
   --mono:"Noto Sans Mono","DejaVu Sans Mono",ui-monospace,monospace;
   --rail:216px;--bar:66px;--status:26px;
 }
-html{background:var(--navy)}
+/* Light mode: the first look exactly as it was. Egyptian Blue, Stone Blue, Scarlet Red. */
+:root[data-theme=light]{
+  --ground:#03203D;--blue:#639CC5;--red:#EB2F33;
+  --line:color-mix(in srgb,var(--blue) 26%,var(--ground));
+  --punct:color-mix(in srgb,var(--blue) 68%,var(--ground));
+  --term-fg:#E9F1F7;--term-sel:#295273;--veil:rgba(1,12,24,.7);
+}
+html{background:var(--ground)}
 body{font-variant-numeric:tabular-nums;padding-bottom:var(--status)}
 /* scrollbars in the app colours: thin, a blue thumb on a clear track */
-html{scrollbar-color:color-mix(in srgb,var(--blue) 38%,var(--navy)) transparent}
+html{scrollbar-color:color-mix(in srgb,var(--blue) 38%,var(--ground)) transparent}
 *{scrollbar-width:thin}
-::selection{background:color-mix(in srgb,var(--red) 40%,var(--navy));color:var(--text)}
+::selection{background:color-mix(in srgb,var(--red) 40%,var(--ground));color:var(--text)}
 
 header.top{display:block;padding:14px 20px 0;border-bottom:1px solid var(--line);background:var(--bg)}
 header.top .title{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;min-height:32px}
 header.top h1{margin:0;line-height:0}
-header.top h1 a{display:block;border-radius:6px}
+header.top h1 a{display:block;border-radius:6px;color:var(--accent)}
 header.top .logo{display:block;width:420px;max-width:62vw;height:auto}
 header.top nav{position:relative;display:flex;align-items:stretch;gap:2px;margin:8px -10px 0;overflow-x:auto;scrollbar-width:none}
 header.top nav::-webkit-scrollbar{display:none}
@@ -55,8 +66,8 @@ header.top .termbtn:hover,header.top .termbtn[aria-expanded=true]{color:var(--te
 header.top .termbtn .tl,header.top .termbtn kbd{display:none}
 header.top .termbtn kbd{margin-left:auto;font:11px/1 var(--mono);color:var(--punct)}
 /* a badge: counts in blue, the rare thing to act on in red */
-header.top nav .badge{margin-left:auto;padding:1px 7px;border-radius:9px;font:500 11px/16px var(--mono);color:var(--text);background:color-mix(in srgb,var(--blue) 30%,var(--navy))}
-header.top nav .badge.act{background:color-mix(in srgb,var(--red) 55%,var(--navy))}
+header.top nav .badge{margin-left:auto;padding:1px 7px;border-radius:9px;font:500 11px/16px var(--mono);color:var(--text);background:color-mix(in srgb,var(--blue) 30%,var(--ground))}
+header.top nav .badge.act{background:color-mix(in srgb,var(--red) 55%,var(--ground))}
 header.top nav .badge i{display:inline-block;width:6px;height:6px;margin-left:6px;border-radius:50%;background:var(--red);vertical-align:1px}
 header.top nav a[aria-current=true]{color:var(--text)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -122,6 +133,11 @@ footer.status .run i{width:7px;height:7px;border-radius:50%;background:var(--pun
 footer.status .run.on{color:var(--text)}
 footer.status .run.on i{background:var(--live);box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 22%,transparent)}
 footer.status .ver{margin-left:auto}
+/* the mode switch: an icon in the status text's colour, whatever a page does to its own buttons */
+footer.status .mode{all:unset;margin-left:auto;display:flex;align-items:center;cursor:pointer}
+footer.status .mode+.ver{margin-left:0}
+footer.status .mode:hover{color:var(--text)}
+footer.status .mode:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 
 body>main{animation:hi-in .2s ease-out both}
 @keyframes hi-in{from{opacity:0;transform:translateY(4px)}}
@@ -134,11 +150,11 @@ header.top .guide-switch:hover{color:var(--text)}
 header.top .guide-switch:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .guide-switch .track{position:relative;width:28px;height:16px;border-radius:8px;background:var(--line);transition:background-color .15s ease}
 .guide-switch .track::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--dim);transition:transform .15s ease,background-color .15s ease}
-.guide-switch[aria-checked=true] .track{background:color-mix(in srgb,var(--blue) 45%,var(--navy))}
+.guide-switch[aria-checked=true] .track{background:color-mix(in srgb,var(--blue) 45%,var(--ground))}
 .guide-switch[aria-checked=true] .track::after{transform:translateX(12px);background:var(--text)}
 .guide-switch[aria-checked=true] .label{color:var(--text)}
 
-main .guide{margin:0 0 22px;padding:18px 22px 16px;background:color-mix(in srgb,var(--blue) 5%,var(--navy));border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:12px;font-size:15px;line-height:1.55;color:var(--text)}
+main .guide{margin:0 0 22px;padding:18px 22px 16px;background:color-mix(in srgb,var(--blue) 5%,var(--ground));border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:12px;font-size:15px;line-height:1.55;color:var(--text)}
 .guide .g-head{display:flex;align-items:center;justify-content:space-between;margin:-4px 0 10px}
 .guide .g-label{font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
 .guide button{font:13px/1.2 var(--mono);color:var(--dim);background:none;border:1px solid var(--line);border-radius:999px;padding:5px 11px;cursor:pointer;transition:color .15s ease,border-color .15s ease,background-color .15s ease}
@@ -159,13 +175,14 @@ main .guide.short{padding-top:12px;padding-bottom:12px}
 .guide ol{margin:0;padding-left:20px;color:var(--dim)}
 .guide li{margin:2px 0;padding-left:4px}
 .guide li::marker{font:500 13px var(--mono);color:var(--accent)}
-.guide .g-try{margin-top:14px;padding:10px 14px;background:color-mix(in srgb,var(--blue) 9%,var(--navy));border-radius:8px;color:var(--text)}
+.guide .g-try{margin-top:14px;padding:10px 14px;background:color-mix(in srgb,var(--blue) 9%,var(--ground));border-radius:8px;color:var(--text)}
 .guide .g-try b{margin-right:10px;font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--live)}
 .guide .g-terms{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:14px}
 .guide .g-tl{margin-right:4px;font:12px/1 var(--mono);color:var(--dim)}
 .guide .term[aria-expanded=true]{color:var(--text);border-color:var(--accent);background:color-mix(in srgb,var(--blue) 16%,transparent)}
 .guide .g-def{margin-top:10px;padding:10px 14px;border-left:2px solid var(--line)}
 .guide .g-def b{display:block;font:500 13px/1.4 var(--mono);color:var(--text)}
+.guide .g-def p,.guide dd{white-space:pre-line}
 .guide .g-all{margin-top:12px}
 .guide summary{display:inline-block;font:12px/1.4 var(--mono);color:var(--dim);cursor:pointer}
 .guide summary:hover{color:var(--text)}

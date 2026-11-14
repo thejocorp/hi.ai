@@ -14,6 +14,7 @@ const MARK: &str = "X-hi-ai=1";
 /// the Qt app window (needs python3 with PyQt6 WebEngine); without it the window is a Chromium app window
 const WINDOW_PY: &str = include_str!("../desktop/window.py");
 const COLORS: &str = include_str!("../desktop/hi-ai.colors");
+const COLORS_LIGHT: &str = include_str!("../desktop/hi-ai-light.colors");
 /// The tray's Quit asks the server to stop the same way Ctrl-C does.
 pub static QUIT: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
@@ -208,7 +209,8 @@ fn qt_window(url: &str) -> Option<Command> {
     let ok = py.is_file() && Command::new("python3").args(["-c", "import PyQt6.QtWebEngineWidgets"]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     ok.then(|| {
         let mut c = Command::new("python3");
-        c.arg(py).arg(url);
+        // the window draws its title bar in the mode picked when it opens
+        c.arg(py).arg(url).arg(if crate::look::light() { "light" } else { "dark" });
         c
     })
 }
@@ -355,7 +357,7 @@ fn is_ours(p: &Path) -> bool {
     std::fs::read_to_string(p).is_ok_and(|t| t.contains(MARK))
 }
 
-/// `{ai}` without its tile, for the title bar and other 16 and 22 px places: on the navy bar the tile vanished and the signs were tiny
+/// `{ai}` without its tile, for the title bar and other 16 and 22 px places: on the dark bar the tile vanished and the signs were tiny
 const ICON_AI_SMALL: &str = include_str!("../web/icon-ai-small.svg");
 
 /// The Qt window listens on its own socket in the temp folder (QLocalServer, "hi-ai-window-<uid>"): when hi.ai
@@ -391,6 +393,7 @@ fn files(data: &Path, exe: &Path, desktop_dir: Option<&Path>) -> Vec<(PathBuf, S
         (apps.join("hi-ai-window.desktop"), window_entry_text()),
         (data.join("hi.ai/window.py"), WINDOW_PY.to_string()),
         (data.join("hi.ai/hi-ai.colors"), COLORS.to_string()),
+        (data.join("hi.ai/hi-ai-light.colors"), COLORS_LIGHT.to_string()),
     ];
     if let Some(d) = desktop_dir {
         v.push((d.join("hi-ai.desktop"), entry_text(exe)));
@@ -524,6 +527,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("hiai-desktop-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -549,7 +553,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (d, desk, exe) = (tmp("inst"), tmp("desk"), Path::new("/x/hi-ai"));
         let list = install(&d, exe, Some(&desk)).unwrap();
-        assert_eq!(list.len(), 9);
+        assert_eq!(list.len(), 10);
         assert!(std::fs::read_to_string(d.join("icons/hicolor/16x16/apps/hi-ai.svg")).unwrap().contains("no tile"));
         for p in &list {
             assert!(is_ours(p), "{}", p.display());
@@ -566,7 +570,7 @@ mod tests {
         assert!(e.contains("hi-ai-window.desktop"));
         assert!(std::fs::read_to_string(d.join("applications/hi-ai.desktop")).unwrap().contains("/x/hi-ai"));
         let gone = remove(&d, Some(&desk));
-        assert_eq!(gone.len(), 8);
+        assert_eq!(gone.len(), 9);
         assert!(foreign.exists() && !desk.join("hi-ai.desktop").exists());
         assert_eq!(std::fs::read_to_string(&foreign).unwrap(), "[Desktop Entry]\nName=mine\n");
     }
@@ -614,6 +618,8 @@ mod tests {
         assert!(r.unwrap_err().contains("did not answer"));
     }
 
+    // zombie state ("Z") is read from /proc/<pid>/stat, which only Linux has
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_helper_started_from_the_server_leaves_no_zombie() {
         let state = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| s.rsplit(')').next()?.split_whitespace().next().map(String::from));
@@ -640,8 +646,12 @@ mod tests {
     fn the_window_title_bar_takes_the_app_colours_without_touching_the_desktop_scheme() {
         assert!(WINDOW_PY.contains("app.setProperty(\"KDE_COLOR_SCHEME_PATH\", scheme)"));
         assert!(COLORS.contains(MARK), "the scheme carries our mark, so install and remove know it");
-        for must in ["activeBackground=3,32,61", "BackgroundNormal=3,32,61", "DecorationFocus=99,156,197", "ForegroundNegative=235,47,51"] {
+        for must in ["activeBackground=9,4,1", "BackgroundNormal=9,4,1", "DecorationFocus=190,222,243", "ForegroundNegative=207,47,47"] {
             assert!(COLORS.contains(must), "hi-ai.colors lost {must}");
+        }
+        assert!(COLORS_LIGHT.contains(MARK) && WINDOW_PY.contains("\"hi-ai-light.colors\" if LIGHT else \"hi-ai.colors\""));
+        for must in ["activeBackground=3,32,61", "BackgroundNormal=3,32,61", "DecorationFocus=99,156,197", "ForegroundNegative=235,47,51"] {
+            assert!(COLORS_LIGHT.contains(must), "hi-ai-light.colors lost {must}");
         }
     }
 

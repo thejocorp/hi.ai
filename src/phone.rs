@@ -179,7 +179,7 @@ pub async fn qr(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     let Some(link) = status(&app)["link"].as_str().map(String::from) else { return fail(StatusCode::NOT_FOUND, "There is no pairing link. Switch the phone link on.") };
     match qrcode::QrCode::new(link.as_bytes()) {
         Ok(code) => {
-            let svg = code.render::<qrcode::render::svg::Color>().min_dimensions(240, 240).dark_color(qrcode::render::svg::Color("#03203D")).light_color(qrcode::render::svg::Color("#ffffff")).build();
+            let svg = code.render::<qrcode::render::svg::Color>().min_dimensions(240, 240).dark_color(qrcode::render::svg::Color("#090401")).light_color(qrcode::render::svg::Color("#ffffff")).build();
             ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], svg).into_response()
         }
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -211,7 +211,7 @@ fn pair(app: &App, token: &str) -> Response {
     l.last = Some(Instant::now());
     // Lax, not Strict: a link from a chat app or the home screen still carries it; changes need the page's Origin anyway
     let set = format!("{COOKIE}={secret}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000");
-    let page = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\"><meta http-equiv=refresh content=\"1;url=/board\"><title>hi.ai</title><body style=\"background:#03203D;color:#fff;font:16px sans-serif;padding:24px\"><p>This phone is paired. <a style=\"color:#639CC5\" href=/board>Open the board</a>.</p>";
+    let page = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\"><meta http-equiv=refresh content=\"1;url=/board\"><title>hi.ai</title><body style=\"background:#090401;color:#fff;font:16px sans-serif;padding:24px\"><p>This phone is paired. <a style=\"color:#BEDEF3\" href=/board>Open the board</a>.</p>";
     ([(header::SET_COOKIE, set), (header::CACHE_CONTROL, "no-store".into())], Html(page)).into_response()
 }
 

@@ -62,9 +62,8 @@ fn current(root: &Path, path: &str) -> Option<Vec<u8>> {
 
 /// 4 random bytes from the system, as 8 hex characters
 fn random8() -> String {
-    use std::io::Read;
     let mut b = [0u8; 4];
-    let _ = fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b));
+    let _ = crate::board::random(&mut b);
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 

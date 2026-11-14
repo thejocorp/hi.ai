@@ -7,11 +7,12 @@ use crate::{
     work, App,
 };
 use axum::{
+    body::Body,
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Path, Query, State,
+        Path, Query, RawQuery, State,
     },
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -92,6 +93,9 @@ pub struct Card {
     /// the agent's own transcript, from its hooks; the session view reads its tokens from it
     #[serde(default)]
     pub transcript: Option<String>,
+    /// S64: one of Setup's model servers ("server/model") this pane runs on instead of the agent's own sign-in
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -315,6 +319,7 @@ impl Board {
                 hooked: false,
                 session,
                 transcript: None,
+                model: None,
             };
             cards.push(c.clone());
             c
@@ -462,6 +467,151 @@ fn read_inside(root: &std::path::Path, rel: &str) -> Result<String, String> {
     String::from_utf8(fs::read(&p).map_err(|e| e.to_string())?).map_err(|_| format!("{rel} is not text."))
 }
 
+/// S64: the variables that put a pane on one of Setup's model servers. Claude Code gets its own (the Messages API at
+/// the server's root, the key as a bearer token, the model for its main and its small jobs) and loses the person's
+/// Anthropic key and cloud switches; any other agent gets the OpenAI ones. The key comes from the keyring or its
+/// file, never from the page.
+// shortcut: only Claude Code's variables are checked against a real agent; others read OPENAI_* in their own ways
+pub(crate) fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &str) -> Result<Vec<(&'static str, String)>, String> {
+    let spec = cfg.resolve(key)?;
+    let arg = |f: &str| spec.command.iter().position(|a| a == f).and_then(|i| spec.command.get(i + 1)).cloned();
+    let base = arg("--endpoint").filter(|_| spec.command.get(1).is_some_and(|a| a == "ask")).ok_or_else(|| format!("{key} is not one of Setup's model servers."))?;
+    let id = arg("--model").unwrap_or_default();
+    let token = match arg("--key-in").or_else(|| arg("--key-file")) {
+        Some(at) => crate::keys::read(&at)?,
+        None => "local".to_string(),
+    };
+    Ok(if claude {
+        // through hi.ai's relay, which makes Claude Code's requests fit local models' chat templates
+        let server = key.split('/').next().unwrap_or_default();
+        // Claude Code does not know a local model's window and assumes a large one, so it would compact too late
+        let window = server_window(base.trim_end_matches('/').trim_end_matches("/v1")).map(|n| ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", n.to_string()));
+        window
+            .into_iter()
+            .chain([
+                ("ANTHROPIC_BASE_URL", format!("{relay}/{server}")),
+                ("ANTHROPIC_AUTH_TOKEN", token),
+                ("ANTHROPIC_MODEL", id.clone()),
+                ("ANTHROPIC_DEFAULT_HAIKU_MODEL", id),
+                ("ANTHROPIC_API_KEY", String::new()),
+                ("CLAUDE_CODE_USE_BEDROCK", String::new()),
+                ("CLAUDE_CODE_USE_VERTEX", String::new()),
+            ])
+            .collect()
+    } else {
+        vec![("OPENAI_BASE_URL", base), ("OPENAI_API_KEY", token)]
+    })
+}
+
+/// the context window a llama.cpp server runs with (its /props), asked for one second; None for any other server
+// shortcut: plain http and llama.cpp only; Ollama and LM Studio report it elsewhere, add them when someone uses them
+fn server_window(root: &str) -> Option<u64> {
+    use std::{
+        io::{Read, Write},
+        net::{TcpStream, ToSocketAddrs},
+    };
+    let rest = root.strip_prefix("http://")?;
+    let (host, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
+    let at = if host.contains(':') { host.to_string() } else { format!("{host}:80") };
+    let wait = std::time::Duration::from_secs(1);
+    let mut s = TcpStream::connect_timeout(&at.to_socket_addrs().ok()?.next()?, wait).ok()?;
+    s.set_read_timeout(Some(wait)).ok()?;
+    s.write_all(format!("GET /{}props HTTP/1.0\r\nHost: {host}\r\n\r\n", if path.is_empty() { String::new() } else { format!("{path}/") }).as_bytes()).ok()?;
+    let mut out = String::new();
+    s.read_to_string(&mut out).ok()?;
+    let body = out.split_once("\r\n\r\n")?.1;
+    serde_json::from_str::<Value>(body).ok()?["default_generation_settings"]["n_ctx"].as_u64().filter(|n| *n > 0)
+}
+
+/// the root a model server's API paths hang from: its address without the trailing /v1
+fn server_root(cfg: &agent::Config, name: &str) -> Option<String> {
+    let a = cfg.agents.iter().find(|a| a.name == name && a.command.get(1).is_some_and(|c| c == "ask"))?;
+    let base = a.command.iter().position(|c| c == "--endpoint").and_then(|i| a.command.get(i + 1))?;
+    Some(base.trim_end_matches('/').trim_end_matches("/v1").to_string())
+}
+
+/// Claude Code puts its environment in a system message after the first turn. Many local models' chat templates
+/// (Qwen's among them) refuse every system message but the first, and Claude Code then retries for ever. This moves
+/// them, in order, to the end of the leading system prompt; true when it moved any.
+fn fold_system(v: &mut Value) -> bool {
+    let Some(msgs) = v.get_mut("messages").and_then(Value::as_array_mut) else { return false };
+    let mut moved = vec![];
+    msgs.retain(|m| {
+        let sys = m["role"] == "system";
+        if sys {
+            moved.push(m["content"].clone());
+        }
+        !sys
+    });
+    if moved.is_empty() {
+        return false;
+    }
+    let mut sys = match v.get("system") {
+        Some(Value::String(s)) => vec![json!({"type": "text", "text": s})],
+        Some(Value::Array(a)) => a.clone(),
+        _ => vec![],
+    };
+    for c in moved {
+        match c {
+            Value::String(s) => sys.push(json!({"type": "text", "text": s})),
+            Value::Array(a) => sys.extend(a.into_iter().filter(|b| b["type"] == "text")),
+            _ => {}
+        }
+    }
+    v["system"] = Value::Array(sys);
+    true
+}
+
+/// S64: a claude pane on one of Setup's model servers talks to it through here. The request goes on unchanged but
+/// for fold_system; the answer streams back as it comes. Only for agents in hi.ai's terminals: the address holds the
+/// pane's own secret, like its hooks' address.
+pub async fn relay(State(app): State<Arc<App>>, Path((tok, name, rest)): Path<(String, String, String)>, RawQuery(q): RawQuery, method: Method, headers: HeaderMap, body: Body) -> Response {
+    if !app.board.tokens.lock().unwrap().values().any(|t| crate::phone::same(t, &tok)) {
+        return fail(StatusCode::FORBIDDEN, "Only an agent in a hi.ai terminal uses this.").into_response();
+    }
+    let Some(root) = agent::Config::load(&app.files.config).ok().and_then(|c| server_root(&c, &name)) else {
+        return fail(StatusCode::NOT_FOUND, format!("Setup has no model server '{name}'.")).into_response();
+    };
+    let Ok(mut bytes) = axum::body::to_bytes(body, 64 << 20).await else {
+        return fail(StatusCode::PAYLOAD_TOO_LARGE, "The request is larger than 64 MB.").into_response();
+    };
+    if let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) {
+        if fold_system(&mut v) {
+            bytes = serde_json::to_vec(&v).unwrap_or_default().into();
+        }
+    }
+    let url = format!("{root}/{rest}{}", q.map(|q| format!("?{q}")).unwrap_or_default());
+    let mut req = relay_client().request(method, url).body(bytes);
+    let hop = [header::HOST, header::CONTENT_LENGTH, header::CONNECTION, header::TRANSFER_ENCODING];
+    for (k, v) in headers.iter().filter(|(k, _)| !hop.contains(k)) {
+        req = req.header(k, v);
+    }
+    let r = match req.send().await {
+        Ok(r) => r,
+        Err(e) => return fail(StatusCode::BAD_GATEWAY, format!("The model server {name} at {root} does not answer: {e}")).into_response(),
+    };
+    let mut out = Response::builder().status(r.status().as_u16());
+    for (k, v) in r.headers().iter().filter(|(k, _)| !hop.contains(k)) {
+        out = out.header(k, v);
+    }
+    // the answer streams through as it comes; a broken stream ends with the error, so the agent sees it
+    let chunks = futures_util::stream::unfold(Some(r), |r| async move {
+        let mut r = r?;
+        match r.chunk().await {
+            Ok(Some(c)) => Some((Ok(c), Some(r))),
+            Ok(None) => None,
+            Err(e) => Some((Err(e), None)),
+        }
+    });
+    out.body(Body::from_stream(chunks)).unwrap_or_else(|e| fail(StatusCode::BAD_GATEWAY, e.to_string()).into_response())
+}
+
+fn relay_client() -> &'static reqwest::Client {
+    static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    // no overall timeout: an answer may stream for minutes; a server that is not there fails at connect
+    C.get_or_init(|| reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10)).build().unwrap_or_default())
+}
+
 /// the program's own name, which the person knows: "claude", "agy", "hermes"
 fn exe_of(cmd: &[String]) -> String {
     cmd.first().map(|c| c.rsplit('/').next().unwrap_or(c).to_string()).unwrap_or_default()
@@ -507,7 +657,14 @@ pub async fn state(State(app): State<Arc<App>>) -> Response {
             v
         })
         .collect();
-    Json(json!({"cards": cards, "agents": agents, "config": app.files.config.display().to_string(),
+    // S64: Setup's model servers, for a pane's model picker
+    let models: Vec<String> = cfg
+        .agents
+        .iter()
+        .filter(|a| a.command.get(1).is_some_and(|c| c == "ask") && a.command.iter().any(|c| c == "--endpoint"))
+        .flat_map(|a| a.models.iter().map(move |m| format!("{}/{}", a.name, m.name)))
+        .collect();
+    Json(json!({"cards": cards, "agents": agents, "models": models, "config": app.files.config.display().to_string(),
         "terminals": term::is_loopback(&app.board.addr), "notice": app.board.notice}))
     .into_response()
 }
@@ -521,6 +678,9 @@ pub struct NewReq {
     /// open a terminal to work in, with no task
     #[serde(default)]
     session: bool,
+    /// S64: run on one of Setup's model servers, "server/model"
+    #[serde(default)]
+    model: Option<String>,
 }
 
 pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<NewReq>) -> Response {
@@ -545,7 +705,17 @@ pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req)
             return fail(StatusCode::BAD_REQUEST, format!("The folder '{f}' does not exist.")).into_response();
         }
     }
-    let card = app.board.add(task, &req.agent, folder, req.session);
+    let model = req.model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+    if let Some(m) = &model {
+        if let Err(e) = model_env(&cfg, m, false, "") {
+            return fail(StatusCode::BAD_REQUEST, e).into_response();
+        }
+    }
+    let mut card = app.board.add(task, &req.agent, folder, req.session);
+    if model.is_some() {
+        app.board.edit(|cards| cards.iter_mut().filter(|c| c.id == card.id).for_each(|c| c.model.clone_from(&model)));
+        card.model = model;
+    }
     // a session opens at once: that is what the person clicked for
     if req.session {
         if let Err((code, e)) = start(&app, &card.id) {
@@ -1000,10 +1170,15 @@ pub async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Q
 }
 
 pub(crate) fn token() -> Result<String, String> {
-    use std::io::Read;
     let mut b = [0u8; 16];
-    fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| format!("No random token: {e}"))?;
+    random(&mut b)?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// random bytes from the system, through the same call on Linux, macOS and Windows
+pub(crate) fn random(b: &mut [u8]) -> Result<(), String> {
+    use ring::rand::SecureRandom;
+    ring::rand::SystemRandom::new().fill(b).map_err(|_| "The system gave no random bytes.".to_string())
 }
 
 /// the --settings value that makes a Claude Code session report its questions to `hi-ai hook`
@@ -1063,6 +1238,12 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
     let id = card.id.as_str();
     let cfg = agent::Config::load(&app.files.config).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let spec = cfg.resolve_interactive(&card.agent).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
+    let tok = token().map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let relay = format!("http://{}/relay/{tok}", app.board.addr);
+    let model_vars = match &card.model {
+        Some(m) => model_env(&cfg, m, spec.hooks.as_deref() == Some("claude"), &relay).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?,
+        None => vec![],
+    };
     let folder = card.folder.clone().or(spec.cwd.clone());
     // Run again goes back into the same worktree; a first start makes one when the folder is a git repo
     let (mut fresh, mut cwd, mut tree) = (false, folder.clone(), None);
@@ -1077,7 +1258,6 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
         }
     }
     let wt = tree.as_ref().map(|t| t.path.clone()).or(card.worktree.clone());
-    let tok = token().map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let hook = format!("http://{}/board/{}/hook?t={tok}", app.board.addr, card.id);
     let mut command = spec.command.clone();
     if spec.hooks.as_deref() == Some("claude") {
@@ -1118,7 +1298,8 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
         }
     });
     app.board.tokens.lock().unwrap().insert(id.into(), tok);
-    let t = Term::spawn_env(&command, cwd.as_deref(), &[("HI_AI_HOOK", hook)], term::RING_CAP, move |code| {
+    let env: Vec<(&str, String)> = [("HI_AI_HOOK", hook)].into_iter().chain(model_vars).collect();
+    let t = Term::spawn_env(&command, cwd.as_deref(), &env, term::RING_CAP, move |code| {
         // the agent's work becomes a commit on its branch, so Review has something to diff
         let (head, note) = match &exit_wt {
             Some(p) => match work::commit_all(p, &task) {
@@ -1314,6 +1495,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pane_on_a_model_server_gets_the_agents_own_variables() {
+        let d = crate::agent::tests::tmp("model-env");
+        let cfg_path = d.join("agents.json");
+        let key = d.join("key");
+        fs::write(&key, "sk-or-test\n").unwrap();
+        crate::setup::add_model_server(&cfg_path, "local", "http://127.0.0.1:8093/v1", "qwen-3.5-4b", "qwen-3.5-4b", None).unwrap();
+        crate::setup::add_model_server(&cfg_path, "paid", "https://openrouter.ai/api/v1", "a/b", "b", Some(&key.display().to_string())).unwrap();
+        let cfg = agent::Config::load(&cfg_path).unwrap();
+        let env = |k: &str, claude: bool| model_env(&cfg, k, claude, "http://127.0.0.1:8664/relay/t0").unwrap().into_iter().collect::<std::collections::HashMap<_, _>>();
+        let c = env("local/qwen-3.5-4b", true);
+        assert_eq!((c["ANTHROPIC_BASE_URL"].as_str(), c["ANTHROPIC_AUTH_TOKEN"].as_str(), c["ANTHROPIC_MODEL"].as_str()), ("http://127.0.0.1:8664/relay/t0/local", "local", "qwen-3.5-4b"));
+        assert_eq!((server_root(&cfg, "local").unwrap(), server_root(&cfg, "paid").unwrap()), ("http://127.0.0.1:8093".to_string(), "https://openrouter.ai/api".to_string()));
+        assert!(server_root(&cfg, "shell").is_none());
+        assert_eq!(c["ANTHROPIC_API_KEY"], "", "the person's own key is taken out");
+        let o = env("paid/b", false);
+        assert_eq!((o["OPENAI_BASE_URL"].as_str(), o["OPENAI_API_KEY"].as_str()), ("https://openrouter.ai/api/v1", "sk-or-test"));
+        assert!(model_env(&cfg, "shell/default", true, "x").is_err() && model_env(&cfg, "nope/x", true, "x").is_err());
+        // Claude Code's shape: a system message after the first turn moves to the end of the leading system prompt
+        let mut req = json!({"system": [{"type": "text", "text": "a"}], "messages": [{"role": "user", "content": "hi"}, {"role": "system", "content": [{"type": "text", "text": "env"}]}, {"role": "assistant", "content": "ok"}, {"role": "system", "content": "more"}]});
+        assert!(fold_system(&mut req));
+        assert_eq!(req["system"], json!([{"type": "text", "text": "a"}, {"type": "text", "text": "env"}, {"type": "text", "text": "more"}]));
+        assert_eq!(req["messages"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "assistant"]);
+        // a llama.cpp server says its window, and the claude pane gets it
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut head = [0u8; 512];
+            let n = std::io::Read::read(&mut c, &mut head).unwrap();
+            assert!(String::from_utf8_lossy(&head[..n]).starts_with("GET /props "));
+            let _ = std::io::Write::write_all(&mut c, b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"default_generation_settings\":{\"n_ctx\":32768}}");
+        });
+        crate::setup::add_model_server(&cfg_path, "llama", &format!("http://127.0.0.1:{port}/v1"), "q", "q", None).unwrap();
+        let cfg = agent::Config::load(&cfg_path).unwrap();
+        let w = model_env(&cfg, "llama/q", true, "r").unwrap();
+        assert!(w.contains(&("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "32768".to_string())), "{w:?}");
+        assert!(!c.contains_key("CLAUDE_CODE_MAX_CONTEXT_TOKENS"), "a server that does not say: nothing");
+        let mut plain = json!({"system": "a", "messages": [{"role": "user", "content": "hi"}]});
+        assert!(!fold_system(&mut plain) && plain["system"] == "a");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn cards_survive_a_restart_and_a_dead_terminal_means_review() {
         let dir = agent::tests::tmp("board");
         let path = dir.join("state/board.json");
@@ -1463,6 +1687,7 @@ mod tests {
         assert_eq!(plain(b"\x1b]0;title\x07\x1b[1m\x1b[38;2;1;2;3mYes, I\x1b[0m trust this folder\x1b(B\x1b]2;t\x1b\\"), "Yes, I trust this folder");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_folder_trust_prompt_becomes_a_question_card() {
         let dir = agent::tests::tmp("trust");

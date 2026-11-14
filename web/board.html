@@ -7,7 +7,6 @@
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <link rel="stylesheet" href="/vendor/xterm.css">
 <style>
-:root{--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:1280px;margin:0 auto;padding:24px 16px 48px}
@@ -55,7 +54,7 @@ button.main{border-color:var(--live)}
 .diff .files{margin:6px 0 0;padding-left:0;list-style:none;font-size:13px;overflow-wrap:anywhere}
 .diff .files button{font-size:12px;padding:0 8px;min-height:22px;margin-left:6px}
 #sbs{width:min(1400px,96vw);height:min(86vh,1000px);padding:0;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text)}
-#sbs::backdrop{background:rgba(1,12,24,.7)}
+#sbs::backdrop{background:var(--veil)}
 .sbshead{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font:13px ui-monospace,monospace}.sbshead b{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:500}
 #sbsbody{height:calc(100% - 46px)}#sbsbody>.why{padding:12px}
 .add{color:var(--ok)}.del{color:var(--warn)}
@@ -283,7 +282,7 @@ function showTerm(c) {
   hideTerm();
   open = c.id; const mine = ++seq;
   $('termbox').hidden = false; $('termtitle').textContent = 'Terminal: ' + (c.task || c.agent + ' session').slice(0, 60);
-  term = new Terminal({fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: {background: '#03203D', foreground: '#E9F1F7', cursor: '#EB2F33', cursorAccent: '#03203D', selectionBackground: '#295273'}});
+  term = new Terminal({fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme()});
   fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); fit.fit();
   term.onData(d => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); });
   term.onResize(({cols, rows}) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({resize: [cols, rows]})); });

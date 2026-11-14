@@ -295,7 +295,12 @@ async fn stop_seen(stop: Option<&Path>) {
 pub async fn run_stoppable(spec: &Spec, prompt: &str, who: &str, timeout: Duration, log: &Path, stop: Option<&Path>) -> Result<String, String> {
     let mut c = tokio::process::Command::new(&spec.command[0]);
     // its own process group, so a timeout can end the agent's children too
-    c.args(&spec.command[1..]).arg(prompt).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true).process_group(0);
+    c.args(&spec.command[1..]).arg(prompt).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+    #[cfg(unix)]
+    c.process_group(0);
+    // CREATE_NEW_PROCESS_GROUP: own group so stopping the run can end the child tree too
+    #[cfg(windows)]
+    c.creation_flags(0x0000_0200);
     if let Some(d) = &spec.cwd {
         c.current_dir(d);
     }
@@ -512,6 +517,7 @@ pub mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_timeout_ends_the_agent_and_its_children() {
         let dir = tmp("orphan");
@@ -520,6 +526,7 @@ pub mod tests {
         let c = config(&fake(&dir, "fake.sh", &body));
         let e = run(&c.resolve("other/x").unwrap(), "p", "idea", Duration::from_millis(700), &dir.join("l.jsonl")).await.unwrap_err();
         assert!(e.contains("did not answer"), "{e}");
+        // kill -0 asks whether a process exists on every Unix; the children get a moment to end
         let alive = |p: &str| std::process::Command::new("kill").args(["-0", p]).stderr(std::process::Stdio::null()).status().unwrap().success();
         let text = fs::read_to_string(&pids).unwrap();
         for p in text.split_whitespace() {
@@ -544,6 +551,7 @@ pub mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_running_agent_is_listed_so_a_server_stop_can_end_its_group() {
         let dir = tmp("live");

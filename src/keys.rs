@@ -4,8 +4,8 @@
 
 use std::{fs, path::PathBuf};
 
-#[cfg(not(test))]
-const SERVICE: &str = "hi.ai";
+/// unit tests that reach a real keyring (HIAI_KEYRING_TEST=1) use their own service, never the person's entries
+const SERVICE: &str = if cfg!(test) { "hi.ai-test" } else { "hi.ai" };
 
 const NO_KEYRING: &str = if cfg!(target_os = "linux") {
     "This computer has no system keyring hi.ai can reach (on Linux that is a Secret Service: GNOME Keyring, or KWallet with its Secret Service switched on)."
@@ -60,9 +60,14 @@ pub fn read(at: &str) -> Result<String, String> {
     Some(key.trim().to_string()).filter(|k| !k.is_empty()).ok_or_else(|| format!("the key at {at} is empty"))
 }
 
+/// hi.ai's own key file for a name; the only key file hi.ai ever removes
+pub fn own_file(name: &str) -> PathBuf {
+    crate::budget::home_dir().join(".config/api-keys").join(format!("hi-ai-{name}"))
+}
+
 fn keep_file(name: &str, key: &str) -> Result<PathBuf, String> {
-    let dir = crate::budget::home_dir().join(".config/api-keys");
-    let file = dir.join(format!("hi-ai-{name}"));
+    let file = own_file(name);
+    let dir = file.parent().unwrap_or(&file).to_path_buf();
     fs::create_dir_all(&dir)
         .and_then(|_| crate::owner_only_file(&file))
         .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{key}\n").as_bytes()))
@@ -70,15 +75,22 @@ fn keep_file(name: &str, key: &str) -> Result<PathBuf, String> {
     Ok(file)
 }
 
+/// unit tests never reach the person's real keyring (it could ask to be unlocked on their screen); only the keyring
+/// test does, with HIAI_KEYRING_TEST=1 (CI on macOS and Windows)
+fn no_ring_in_tests() -> bool {
+    cfg!(test) && std::env::var_os("HIAI_KEYRING_TEST").is_none()
+}
+
 /// the keyring's Secret Service store blocks on its own async runtime, which panics inside tokio's (hi.ai's handlers
 /// and its start): every keyring call runs on a thread of its own
-#[cfg(not(test))]
 fn off_runtime<T: Send>(f: impl FnOnce() -> Result<T, String> + Send) -> Result<T, String> {
     std::thread::scope(|s| s.spawn(f).join().unwrap_or_else(|_| Err("The system keyring failed.".into())))
 }
 
-#[cfg(not(test))]
 fn ring_set(name: &str, key: &str) -> Result<(), String> {
+    if no_ring_in_tests() {
+        return Err(NO_KEYRING.into());
+    }
     off_runtime(|| {
         // the library's own words ("No default store has been set") mean nothing to the person
         let e = keyring::Entry::new(SERVICE, name).map_err(|_| NO_KEYRING.to_string())?;
@@ -91,20 +103,11 @@ fn ring_set(name: &str, key: &str) -> Result<(), String> {
     })
 }
 
-#[cfg(not(test))]
 fn ring_get(name: &str) -> Result<String, String> {
+    if no_ring_in_tests() {
+        return Err(format!("cannot read the key {name} from the system keyring: none in tests"));
+    }
     off_runtime(|| keyring::Entry::new(SERVICE, name).and_then(|e| e.get_password()).map_err(|e| format!("cannot read the key {name} from the system keyring: {e}")))
-}
-
-// unit tests never reach the person's real keyring (it could ask to be unlocked on their screen): none here
-#[cfg(test)]
-fn ring_set(_: &str, _: &str) -> Result<(), String> {
-    Err(NO_KEYRING.into())
-}
-
-#[cfg(test)]
-fn ring_get(name: &str) -> Result<String, String> {
-    Err(format!("cannot read the key {name} from the system keyring: none in tests"))
 }
 
 #[cfg(test)]
@@ -125,5 +128,18 @@ mod tests {
         assert!(read(&f.display().to_string()).unwrap_err().contains("empty"));
         assert_eq!(Kept::Keyring("openrouter".into()).at(), "keyring:openrouter");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// the real keyring of this computer, under the service "hi.ai-test": CI runs it on macOS and Windows with
+    /// HIAI_KEYRING_TEST=1 cargo test real_keyring -- --ignored; on Linux it needs a Secret Service
+    #[test]
+    #[ignore]
+    fn real_keyring_keeps_a_key_and_gives_it_back() {
+        assert!(std::env::var_os("HIAI_KEYRING_TEST").is_some(), "set HIAI_KEYRING_TEST=1");
+        let key = format!("hiai-test-{}", std::process::id());
+        assert!(matches!(keep("roundtrip", &key, false), Ok(Kept::Keyring(_))), "the keyring took the key");
+        assert_eq!(read("keyring:roundtrip").unwrap(), key);
+        off_runtime(|| keyring::Entry::new(SERVICE, "roundtrip").and_then(|e| e.delete_credential()).map_err(|e| e.to_string())).unwrap();
+        assert!(read("keyring:roundtrip").is_err(), "gone again");
     }
 }

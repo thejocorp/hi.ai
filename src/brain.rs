@@ -249,6 +249,11 @@ impl Index {
             })
             .collect()
     }
+
+    fn note(&self, path: &str) -> Result<&Note, String> {
+        let p = safe(path)?;
+        self.notes.get(&p).ok_or_else(|| format!("no note '{p}'. Try: hi-ai brain ls"))
+    }
 }
 
 /// A path inside the vault: relative, no "..", no absolute part.
@@ -307,10 +312,6 @@ pub(crate) fn log(file: &Path, cmd: &str, path: &str, tier: &str) {
 pub fn run(idx: &Index, args: &[String], logfile: &Path) -> Result<String, String> {
     let cmd = args.first().map_or("help", String::as_str);
     let arg = args[1.min(args.len())..].join(" ");
-    let note = |p: &str| -> Result<&Note, String> {
-        let p = safe(p)?;
-        idx.notes.get(&p).ok_or_else(|| format!("no note '{p}'. Try: hi-ai brain ls"))
-    };
     match cmd {
         "help" => Ok(GUIDE.to_string()),
         "ls" => {
@@ -330,17 +331,17 @@ pub fn run(idx: &Index, args: &[String], logfile: &Path) -> Result<String, Strin
             Ok(out)
         }
         "overview" => {
-            let n = note(&arg)?;
+            let n = idx.note(&arg)?;
             log(logfile, "overview", &n.path, "L1");
             Ok(format!("{}\nL0: {}\nL1: {}\n(full text: {} tokens, hi-ai brain read {})\n", n.path, n.line, n.overview, thousands(n.t2()), n.path))
         }
         "read" => {
-            let n = note(&arg)?;
+            let n = idx.note(&arg)?;
             log(logfile, "read", &n.path, "L2");
             Ok(format!("{}\n", n.body))
         }
         "raw" => {
-            let n = note(&arg)?;
+            let n = idx.note(&arg)?;
             log(logfile, "raw", &n.path, "L2");
             fs::read_to_string(idx.root.join(&n.path)).map_err(|e| e.to_string())
         }
@@ -423,6 +424,24 @@ pub fn state() -> Value {
     let (short, full) = idx.notes.values().fold((0, 0), |(s, f), n| (s + n.t0() + n.t1(), f + n.t2()));
     let reads: Vec<Value> = fs::read_to_string(log_path()).unwrap_or_default().lines().rev().take(15).filter_map(|l| serde_json::from_str(l).ok()).collect();
     json!({"backend": {"name": "local vault"}, "vault": root, "exists": root.is_dir(), "git": is_git, "commit": commit, "notes": notes, "short": short, "full": full, "reads": reads, "proposals": crate::proposal::list(&crate::proposal::dir(), &root)})
+}
+
+/// One note's levels for the Brain page, without writing to the agent reads log; refuses paths outside the vault.
+pub fn note(idx: &Index, path: &str) -> Result<Value, String> {
+    let n = idx.note(path)?;
+    Ok(json!({"line": n.line, "overview": n.overview, "body": n.body}))
+}
+
+pub fn note_at(path: &str) -> Result<Value, String> {
+    let p = safe(path)?;
+    let root = vault_path();
+    let mut g = INDEX.lock().unwrap_or_else(|e| e.into_inner());
+    if g.as_ref().is_none_or(|i| i.root != root) {
+        *g = Some(Index::new(root));
+    }
+    let idx = g.as_mut().unwrap();
+    idx.refresh();
+    note(idx, &p)
 }
 
 #[cfg(test)]
@@ -509,6 +528,17 @@ mod tests {
             assert!(run(&i, &["read".into(), bad.into()], &log).is_err(), "{bad}");
         }
         assert!(!log.exists());
+    }
+
+    #[test]
+    fn reading_a_note_for_the_page_refuses_paths_outside_the_vault_and_writes_no_log() {
+        let d = tmp("page-note");
+        fs::write(d.join("a.md"), "---\nline: One\noverview: Two\n---\nThree").unwrap();
+        let i = Index::new(d.clone());
+        for bad in ["../x.md", "/etc/passwd", "a/../../x", "..\\x"] {
+            assert!(note(&i, bad).is_err(), "{bad}");
+        }
+        assert_eq!(note(&i, "a.md").unwrap(), json!({"line": "One", "overview": "Two", "body": "Three"}));
     }
 
     #[test]

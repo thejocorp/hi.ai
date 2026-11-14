@@ -24,7 +24,7 @@
     const mine = ++seq; await xterm(); if (mine !== seq) return;
     if (sock) { sock.close(); sock = null; }
     if (!term) {
-      term = new Terminal({ fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: { background: '#03203D', foreground: '#E9F1F7', cursor: '#EB2F33', cursorAccent: '#03203D', selectionBackground: '#295273' } });
+      term = new Terminal({ fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme() });
       fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(box);
       term.onData(d => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({ input: d })); });
       term.onResize(({ cols, rows }) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({ resize: [cols, rows] })); });

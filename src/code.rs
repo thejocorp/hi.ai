@@ -377,11 +377,15 @@ fn cli_run(tool: &str, args: &[String]) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     const LIST: &str = r#"{"projects":[{"name":"tmp-proj","root_path":"ROOT","branch":"main"}],"total":1}"#;
+    #[cfg(unix)]
     const STATUS: &str = r#"{"project":"tmp-proj","nodes":878,"edges":3006,"status":"ready","root_path":"ROOT","indexed_at":"2026-11-12T23:29:34Z"}"#;
+    #[cfg(unix)]
     const ROWS: &str = r#"{"columns":["a.name","a.file_path","a.start_line"],"rows":[["run","src/b.rs","287"],["banner","src/a.rs","416"],["other","src/a.rs","12"]],"returned":3}"#;
 
     /// a fake tool: a shell script that prints recorded JSON for each tool name; the folder holds the files the hits point at
+    #[cfg(unix)]
     fn fake(tag: &str) -> (PathBuf, String) {
         let d = std::env::temp_dir().join(format!("hiai-code-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(d.join("src")).unwrap();
@@ -399,6 +403,7 @@ mod tests {
         (root, tool.to_str().unwrap().into())
     }
 
+    #[cfg(unix)]
     #[test]
     fn parses_callers_sorted_by_file_and_line() {
         let (root, tool) = fake("parse");
@@ -421,6 +426,7 @@ mod tests {
         assert_eq!(lines, ["(router) --[CALLS]--> (verify)", "(verify) --[CALLS]--> (read)", "(worker) --[CALLS]--> (verify)", "Constraint: change verify without breaking router, worker."]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn status_and_index() {
         let (root, tool) = fake("status");
@@ -431,6 +437,7 @@ mod tests {
         assert!(cli_run(&tool, &["status".into(), "--repo".into(), root.to_str().unwrap().into()]).unwrap().contains("878 nodes"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_second_index_of_the_same_repo_is_refused_while_one_runs() {
         let (root, _) = fake("busy");
@@ -452,6 +459,7 @@ mod tests {
         assert!(e.contains("MIT") && e.contains("only its binary"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn unreadable_output_is_an_error_not_a_panic() {
         let (root, _) = fake("junk");
@@ -467,12 +475,16 @@ mod tests {
             assert!(!valid_name(bad), "{bad}");
         }
         assert!(repo_path("").is_err() && repo_path("/no/such/dir").is_err() && repo_path("/etc/hostname").is_err());
-        assert!(!repo_path("/tmp/../tmp").unwrap().to_str().unwrap().contains(".."));
-        let (root, tool) = fake("safe");
-        assert!(where_used(&tool, &root, "x\" RETURN 1 //").is_err());
-        assert!(cli_run(&tool, &["where".into()]).unwrap_err().contains("hi-ai code"));
+        #[cfg(unix)]
+        {
+            assert!(!repo_path("/tmp/../tmp").unwrap().to_str().unwrap().contains(".."));
+            let (root, tool) = fake("safe");
+            assert!(where_used(&tool, &root, "x\" RETURN 1 //").is_err());
+            assert!(cli_run(&tool, &["where".into()]).unwrap_err().contains("hi-ai code"));
+        }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_slow_tool_is_stopped() {
         let (root, _) = fake("slow");

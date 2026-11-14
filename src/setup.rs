@@ -186,6 +186,85 @@ const CHECKED_SCRIPTS: &[&str] = &["curl -fsSL https://claude.ai/install.sh | ba
 /// an agent's own sign-in, from its --help on 14 Nov 2026; the others sign in on their first start
 const SIGNIN: &[(&str, &[&str])] = &[("claude", &["claude", "auth", "login"]), ("hermes", &["hermes", "setup"])];
 
+/// S64: what hi.ai can see of an agent's sign-in, read on this computer and in each agent's --help on 14 Nov 2026:
+/// its settings files, its saved sign-in (only whether the file is there, never what it holds), the variables that
+/// sign it in, and its own status command. Paths are under the home folder.
+struct SignFacts {
+    id: &'static str,
+    config: &'static [&'static str],
+    creds: &'static [&'static str],
+    env: &'static [&'static str],
+    /// prints JSON with "loggedIn", exits 0 when signed in; empty: the agent has no status command hi.ai can read
+    check: &'static [&'static str],
+}
+
+// shortcut: Claude Code and Hermes only; an agent without a row here shows only where its program is
+const SIGN_FACTS: &[SignFacts] = &[
+    SignFacts {
+        id: "claude",
+        config: &[".claude.json", ".claude/settings.json"],
+        creds: &[".claude/.credentials.json"],
+        env: &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+        check: &["claude", "auth", "status", "--json"],
+    },
+    // `hermes auth status` needs a provider id, so hi.ai cannot ask it in general
+    SignFacts { id: "hermes", config: &[".hermes/config.yaml"], creds: &[".hermes/auth.json", ".hermes/.env"], env: &[], check: &[] },
+];
+
+/// one row per agent found on PATH: binary, settings, saved sign-in and the agent's own answer
+fn sign_rows(home: &FsPath, path: &OsStr, env: impl Fn(&str) -> bool) -> Vec<Value> {
+    let hermes = std::env::var_os("HERMES_HOME").map(PathBuf::from);
+    let at = |rel: &str| match (rel.strip_prefix(".hermes/"), &hermes) {
+        (Some(r), Some(h)) => h.join(r),
+        _ => home.join(rel),
+    };
+    let mut rows = vec![];
+    for c in crate::catalog::all().into_iter().filter(|c| c.group != crate::catalog::Group::Shell) {
+        let Some(bin) = on_path(c.bin, path) else { continue };
+        let f = SIGN_FACTS.iter().find(|f| f.id == c.bin);
+        let config = f.map(|f| f.config.iter().any(|p| at(p).exists()));
+        let creds = f.map(|f| {
+            if f.creds.iter().any(|p| at(p).exists()) {
+                "file"
+            } else if f.env.iter().any(|e| env(e)) {
+                "variable"
+            } else {
+                "none"
+            }
+        });
+        let check = f.filter(|f| !f.check.is_empty()).map(|f| f.check);
+        let verified = check.map(|cmd| {
+            let mut c = std::process::Command::new(&bin);
+            c.args(&cmd[1..]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            output_within(c, 5).and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok().and_then(|v| v["loggedIn"].as_bool()).or(Some(o.status.success())))
+        });
+        rows.push(json!({"id": c.bin, "name": c.name, "binary": tilde(&bin), "config": config, "credentials": creds,
+            "verified": verified.flatten(), "how": check.map(|c| c.join(" ")), "can_sign_in": SIGNIN.iter().any(|s| s.0 == c.bin)}));
+    }
+    rows
+}
+
+/// a short command's output, or None when it does not start or takes longer than `secs`
+// shortcut: a command that hangs is left to end on its own (std cannot kill it from here); only status commands run
+pub(crate) fn output_within(mut c: std::process::Command, secs: u64) -> Option<std::process::Output> {
+    c.stdout(std::process::Stdio::piped());
+    let child = c.spawn().ok()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    rx.recv_timeout(Duration::from_secs(secs)).ok()?.ok()
+}
+
+pub async fn signin_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(e) = board::guard_read(&app, &headers) {
+        return e.into_response();
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let rows = tokio::task::spawn_blocking(move || sign_rows(&crate::budget::home_dir(), &path, |k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))).await.unwrap_or_default();
+    Json(json!({"agents": rows})).into_response()
+}
+
 const NPM_NOTE: &str = "Needs npm. If npm cannot write its global folder, follow the install page instead.";
 
 const TOOLS: &[Tool] = &[
@@ -704,7 +783,7 @@ pub fn report_sync(files: &agent::Files, f: Family, path: &OsStr, wait: Duration
     }
 
     // the state directory
-    let state = agent::state_dir();
+    let state = files.log.parent().map_or_else(agent::state_dir, FsPath::to_path_buf);
     let probe = state.join(".setup-check");
     let writable = fs::create_dir_all(&state).and_then(|_| fs::write(&probe, b"ok")).is_ok();
     let _ = fs::remove_file(&probe);
@@ -1248,7 +1327,13 @@ pub async fn local(State(app): State<Arc<App>>, headers: HeaderMap) -> Response 
         .agents
         .iter()
         .filter(|a| a.command.get(1).is_some_and(|c| c == "ask"))
-        .map(|a| json!({"name": a.name, "base": a.command.iter().skip_while(|c| *c != "--endpoint").nth(1), "models": a.models.iter().map(|m| m.name.clone()).collect::<Vec<_>>()}))
+        .map(|a| {
+            // S64: where its key is, never the key: the page offers to move a key file into the keyring
+            let at = key_arg(&a.command).map(|(_, v)| v);
+            let ring = at.as_deref().is_some_and(|v| v.starts_with("keyring:"));
+            json!({"name": a.name, "base": a.command.iter().skip_while(|c| *c != "--endpoint").nth(1), "models": a.models.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
+                "key": at.as_ref().map(|_| if ring { "keyring" } else { "file" }), "key_file": at.filter(|_| !ring).map(|v| tilde(FsPath::new(&v)))})
+        })
         .collect();
     Json(json!({"hardware": tokio::task::spawn_blocking(hardware).await.unwrap_or_default(), "servers": servers, "agents": used})).into_response()
 }
@@ -1303,6 +1388,68 @@ pub async fn add_server(State(app): State<Arc<App>>, headers: HeaderMap, Json(r)
     match add_model_server(&app.files.config, &name, &base, &model, &model, kept.as_ref().map(|k| k.at()).as_deref()) {
         Ok((added, writer)) => Json(json!({"added": added, "writer": writer, "key_note": kept.map(|k| k.note())})).into_response(),
         Err(e) => fail(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+/// where a model server's key is: the index of its flag in the command and the value (keyring:<name> or a file)
+fn key_arg(cmd: &[String]) -> Option<(usize, String)> {
+    let i = cmd.iter().position(|c| c == "--key-in" || c == "--key-file")?;
+    Some((i, cmd.get(i + 1)?.clone()))
+}
+
+#[derive(serde::Deserialize)]
+pub struct NameReq {
+    name: String,
+}
+
+pub async fn key_to_keyring_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<NameReq>) -> Response {
+    if let Err(e) = board::guard(&app, &headers) {
+        return e.into_response();
+    }
+    match key_to_keyring(&app.files.config, &r.name) {
+        // no keyring here is an answer, not a failure: the page shows why and nothing changed
+        Ok((moved, note)) => Json(json!({"note": note, "moved": moved})).into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+/// S64: moves a model server's key from its file into the system keyring. agents.json points there only after the
+/// keyring gave the key back; hi.ai's own key file goes after that, a file of the person's stays (other programs may
+/// read it). Without a keyring nothing changes: Ok with false and why.
+pub(crate) fn key_to_keyring(config: &FsPath, name: &str) -> Result<(bool, String), String> {
+    let cfg = agent::Config::load(config)?;
+    let a = cfg.agents.iter().find(|a| a.name == name && a.command.get(1).is_some_and(|c| c == "ask")).ok_or_else(|| format!("Setup has no model server '{name}'."))?;
+    let (_, at) = key_arg(&a.command).ok_or_else(|| format!("{name} has no key."))?;
+    let ring = format!("keyring:{name}");
+    if at.starts_with("keyring:") {
+        return Ok((true, format!("The key of {name} is in the system keyring already.")));
+    }
+    let key = crate::keys::read(&at)?;
+    let shown = tilde(FsPath::new(&at));
+    match crate::keys::keep(name, &key, false) {
+        Err(crate::keys::Fail::NoKeyring(why)) => return Ok((false, format!("{why} The key stays in {shown}."))),
+        Err(crate::keys::Fail::Other(why)) => return Err(format!("{why} The key stays in {shown}.")),
+        Ok(_) => {}
+    }
+    edit_config(config, |o| {
+        let a = o.get_mut("agents").and_then(Value::as_array_mut).and_then(|l| l.iter_mut().find(|a| a["name"] == name)).ok_or("The model server is gone from agents.json.")?;
+        let cmd = a["command"].as_array_mut().ok_or("\"command\" is not a list.")?;
+        let i = cmd.iter().position(|c| c == "--key-in" || c == "--key-file").ok_or("The key setting is gone from agents.json.")?;
+        cmd[i] = json!("--key-in");
+        *cmd.get_mut(i + 1).ok_or("The key setting in agents.json has no value.")? = json!(ring);
+        Ok(())
+    })?;
+    // read back: agents.json points at the keyring, and the keyring gives this key
+    let points = agent::Config::load(config).ok().and_then(|c| c.agents.iter().find(|a| a.name == name).and_then(|a| key_arg(&a.command))).is_some_and(|(_, v)| v == ring);
+    if !points || crate::keys::read(&ring).ok().as_deref() != Some(key.as_str()) {
+        return Err(format!("The keyring or agents.json did not read back as written; {shown} stays."));
+    }
+    let file = crate::projects::expand(&at);
+    if file == crate::keys::own_file(name) {
+        fs::remove_file(&file).map_err(|e| format!("The key is in the system keyring, but {shown} could not be removed: {e}"))?;
+        Ok((true, format!("The key of {name} is in the system keyring; its file is gone.")))
+    } else {
+        Ok((true, format!("The key of {name} is in the system keyring. Your file {shown} stays, since other programs may read it; delete it when nothing else needs it.")))
     }
 }
 
@@ -1461,6 +1608,51 @@ mod tests {
     use super::*;
     use crate::agent::tests::tmp;
 
+    #[cfg(unix)]
+    #[test]
+    fn sign_in_rows_say_what_is_found_and_ask_the_agent() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("signin");
+        let (home, bin) = (d.join("home"), d.join("bin"));
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        let claude = bin.join("claude");
+        fs::write(&claude, "#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\n").unwrap();
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::ffi::OsString::from(bin.as_os_str());
+        let rows = sign_rows(&home, &path, |_| false);
+        assert_eq!(rows.len(), 1, "only agents found on PATH: {rows:?}");
+        let r = &rows[0];
+        assert_eq!((r["config"].clone(), r["credentials"].clone(), r["verified"].clone()), (json!(false), json!("none"), json!(true)));
+        fs::write(home.join(".claude.json"), "{}").unwrap();
+        fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
+        fs::write(&claude, "#!/bin/sh\necho '{\"loggedIn\": false}'; exit 1\n").unwrap();
+        let r = &sign_rows(&home, &path, |k| k == "ANTHROPIC_API_KEY")[0];
+        assert_eq!((r["config"].clone(), r["credentials"].clone(), r["verified"].clone()), (json!(true), json!("file"), json!(false)));
+        assert_eq!(r["how"], "claude auth status --json");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_key_moves_to_the_keyring_only_when_there_is_one() {
+        let d = tmp("key-move");
+        let cfg = d.join("agents.json");
+        let f = d.join("k");
+        fs::write(&f, "sk-x\n").unwrap();
+        add_model_server(&cfg, "paid", "https://x.example/v1", "m", "m", Some(&f.display().to_string())).unwrap();
+        let before = fs::read(&cfg).unwrap();
+        // unit tests have no keyring: nothing changes and the person learns why
+        let (moved, e) = key_to_keyring(&cfg, "paid").unwrap();
+        assert!(!moved && e.contains("no system keyring") && e.contains("stays in"), "{e}");
+        assert_eq!(fs::read(&cfg).unwrap(), before);
+        assert!(f.exists());
+        add_model_server(&cfg, "ring", "https://y.example/v1", "m", "m", Some("keyring:ring")).unwrap();
+        assert!(key_to_keyring(&cfg, "ring").unwrap().1.contains("already"));
+        assert!(key_to_keyring(&cfg, "nope").is_err());
+        assert_eq!(key_arg(&["x".into(), "--key-file".into(), "/k".into()]), Some((1, "/k".to_string())));
+        let _ = fs::remove_dir_all(&d);
+    }
+
     fn osr(id: &str, like: &str) -> String {
         format!("PRETTY_NAME=\"x\"\nID={id}\nID_LIKE=\"{like}\"\nVERSION_ID=\"1\"\n")
     }
@@ -1582,6 +1774,7 @@ mod tests {
     }
 
     /// a PATH folder with fake tools; the files come from write_script, which never races with a fork
+    #[cfg(unix)]
     fn fake_path(tag: &str, tools: &[(&str, &str)]) -> (PathBuf, std::ffi::OsString) {
         let d = tmp(tag);
         for (n, v) in tools {
@@ -1591,10 +1784,12 @@ mod tests {
         (d, p)
     }
 
+    #[cfg(unix)]
     fn files(d: &FsPath) -> agent::Files {
         agent::Files { config: d.join("agents.json"), log: d.join("log") }
     }
 
+    #[cfg(unix)]
     fn item<'a>(r: &'a Report, id: &str) -> &'a Item {
         r.items.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("no item {id}"))
     }
@@ -1613,6 +1808,7 @@ mod tests {
         let _ = fs::remove_dir_all(d);
     }
 
+    #[cfg(unix)]
     #[test]
     fn detection_reads_a_fake_path_and_its_versions() {
         let (d, path) = fake_path("setup-detect", &[("git", "git version 9.9"), ("codex", "codex 1.2"), ("chromium", "Chromium 1")]);
@@ -1643,6 +1839,7 @@ mod tests {
         assert_eq!(r.starter.as_ref().unwrap()["idea"], "codex/default");
     }
 
+    #[cfg(unix)]
     #[test]
     fn no_git_and_no_agent_is_not_ok_and_runs_dry() {
         let (d, path) = fake_path("setup-none", &[]);
@@ -1658,6 +1855,7 @@ mod tests {
         assert!(item(&other, "git").install.is_none() && text(&other).contains("Install page for git: https://git-scm.com"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn agents_json_missing_broken_or_valid() {
         let (d, path) = fake_path("setup-cfg", &[("git", "git 1"), ("coder", "x")]);
@@ -1679,6 +1877,7 @@ mod tests {
         assert!(r.starter.is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_usage_command_is_checked_and_a_silent_one_warns() {
         let (d, path) = fake_path("setup-usage", &[("git", "git 1"), ("u-ok", "SLOW DOWN a bit"), ("u-bad", "")]);
@@ -1731,16 +1930,19 @@ mod tests {
         );
         assert_eq!(m, 3);
         // a command that fails the first time and works the second is reported ok
-        let d = tmp("setup-flaky");
-        let mark = d.join("seen");
-        crate::write_script(&d.join("flaky"), &format!("#!/bin/sh\nif [ -e {m} ]; then echo v2; else touch {m}; exec sleep 30; fi\n", m = mark.display()));
-        let p = d.join("flaky");
-        let mut tries = 0;
-        let got = retry(3, Duration::ZERO, || {
-            tries += 1;
-            run_capture(&p, &[], Duration::from_millis(300))
-        });
-        assert_eq!((tries, got.map(|g| g.0.trim().to_string())), (2, Some("v2".into())));
+        #[cfg(unix)]
+        {
+            let d = tmp("setup-flaky");
+            let mark = d.join("seen");
+            crate::write_script(&d.join("flaky"), &format!("#!/bin/sh\nif [ -e {m} ]; then echo v2; else touch {m}; exec sleep 30; fi\n", m = mark.display()));
+            let p = d.join("flaky");
+            let mut tries = 0;
+            let got = retry(3, Duration::ZERO, || {
+                tries += 1;
+                run_capture(&p, &[], Duration::from_millis(300))
+            });
+            assert_eq!((tries, got.map(|g| g.0.trim().to_string())), (2, Some("v2".into())));
+        }
     }
 
     #[test]

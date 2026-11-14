@@ -103,9 +103,33 @@ pub fn create(root: &Path, id: &str, question: &str, max: usize) -> Result<(), S
 }
 
 /// a run is live when the process that claimed it still exists
-/// shortcut: reads /proc, so Linux only; upgrade when hi.ai runs elsewhere
 fn alive(st: &Value) -> bool {
-    st["status"] == "running" && st["pid"].as_u64().is_some_and(|p| p > 0 && Path::new(&format!("/proc/{p}")).exists())
+    st["status"] == "running" && st["pid"].as_u64().is_some_and(pid_alive)
+}
+
+fn pid_alive(p: u64) -> bool {
+    if p == 0 {
+        return false;
+    }
+    if p == u64::from(std::process::id()) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        if Path::new("/proc").is_dir() {
+            return Path::new(&format!("/proc/{p}")).exists();
+        }
+        std::process::Command::new("kill").args(["-0", &p.to_string()]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    }
+    #[cfg(not(unix))]
+    {
+        std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {p}"), "/NH"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().any(|w| w == p.to_string()))
+    }
 }
 
 /// marks the run as running in this process; one run at a time, so the agent and the network are not flooded
@@ -996,7 +1020,7 @@ esac"#,
         let body = format!(
             r#"for p; do :; done
 echo x >> '{}'
-printf '%s\n' "$p" | grep -E '^[0-9]+\. ' | sed -E 's|^([0-9]+)\. (.*)|{{"q":"\2","urls":["https://example.org/\2"]}}|' | paste -sd, | sed 's/^/[/; s/$/]/'"#,
+printf '%s\n' "$p" | grep -E '^[0-9]+\. ' | sed -E 's|^([0-9]+)\. (.*)|{{"q":"\2","urls":["https://example.org/\2"]}}|' | paste -sd, - | sed 's/^/[/; s/$/]/'"#,
             calls.display()
         );
         let p = dir.join("agent.sh");
@@ -1101,7 +1125,7 @@ printf '%s\n' "$p" | grep -E '^[0-9]+\. ' | sed -E 's|^([0-9]+)\. (.*)|{{"q":"\2
         // scope: a bad answer first (one retry inside the stage); questions: the agent fails once, then works
         let (f1, f2) = (dir.join("f1"), dir.join("f2"));
         let extra = format!(
-            "case \"$p\" in \"Task: scope\"*) [ -e {f1} ] || {{ touch {f1}; echo garbage; exit 0; }};; \"Task: questions\"*) [ -e {f2} ] || {{ touch {f2}; echo boom >&2; exit 1; }};; esac",
+            "case \"$p\" in \"Task: scope\"*) [ -e '{f1}' ] || {{ touch '{f1}'; echo garbage; exit 0; }};; \"Task: questions\"*) [ -e '{f2}' ] || {{ touch '{f2}'; echo boom >&2; exit 1; }};; esac",
             f1 = f1.display(),
             f2 = f2.display()
         );
@@ -1118,6 +1142,7 @@ printf '%s\n' "$p" | grep -E '^[0-9]+\. ' | sed -E 's|^([0-9]+)\. (.*)|{{"q":"\2
         assert!(d.join("02-questions.json").is_file() && d.join("03-searches.json").is_file());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn stop_ends_a_running_agent_between_and_inside_stages() {
         let dir = agent::tests::tmp("rs-stop");
@@ -1137,7 +1162,7 @@ printf '%s\n' "$p" | grep -E '^[0-9]+\. ' | sed -E 's|^([0-9]+)\. (.*)|{{"q":"\2
         let s = state(&e.ctx.root, &id).unwrap();
         assert_eq!((s["status"].as_str(), s["stages"][1]["status"].as_str()), (Some("stopped"), Some("waiting")));
         let pid = fs::read_to_string(&probe).unwrap();
-        assert!(!Path::new(&format!("/proc/{}", pid.trim())).exists(), "the sleep child is gone");
+        assert!(!pid_alive(pid.trim().parse().unwrap()), "the sleep child is gone");
         assert!(begin(&e.ctx.root, &id).is_ok() && fs::read_to_string(d.join("state.json")).unwrap().contains("running"));
         assert!(begin(&e.ctx.root, &id).is_err(), "a second run is refused while one is live");
         assert!(stop(&e.ctx.root, "../x").is_err());

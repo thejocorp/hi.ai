@@ -120,8 +120,21 @@ pub struct Term {
 }
 
 /// signal a whole process group; true when the group had a member to signal
+#[cfg(unix)]
 fn killpg(sig: &str, pid: u32) -> bool {
     std::process::Command::new("sh").args(["-c", "kill -s \"$0\" -- \"-$1\" 2>/dev/null", sig, &pid.to_string()]).status().is_ok_and(|s| s.success())
+}
+
+/// ends the process and its child tree on Windows; taskkill /T without /F asks first, /F forces it
+#[cfg(not(unix))]
+fn killpg(sig: &str, pid: u32) -> bool {
+    use std::process::{Command, Stdio};
+    if sig == "0" {
+        return false;
+    }
+    let pid = pid.to_string();
+    let run = |args: &[&str]| Command::new("taskkill").args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    (sig != "KILL" && run(&["/T", "/PID", &pid])) || run(&["/F", "/T", "/PID", &pid])
 }
 
 /// TERM to a process group, KILL after 2 seconds; for a child that was started in its own group
@@ -133,7 +146,7 @@ pub async fn kill_group(pid: u32) {
 }
 
 impl Term {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn spawn(cmd: &[String], cwd: Option<&str>, cap: usize, on_exit: impl FnOnce(i32) + Send + 'static) -> Result<Arc<Term>, String> {
         Term::spawn_env(cmd, cwd, &[], cap, on_exit)
     }
@@ -151,8 +164,13 @@ impl Term {
                 b.env_remove(&k);
             }
         }
+        // an empty value takes the variable out (a pane on another model must not carry the person's own key)
         for (k, v) in env {
-            b.env(k, v);
+            if v.is_empty() {
+                b.env_remove(k);
+            } else {
+                b.env(k, v);
+            }
         }
         if let Some(d) = cwd {
             b.cwd(d);
@@ -276,10 +294,12 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn sh(script: &str) -> Vec<String> {
         ["sh", "-c", script].map(String::from).to_vec()
     }
 
+    #[cfg(unix)]
     async fn until(t: &Term, f: impl Fn(&str) -> bool) -> String {
         for _ in 0..100 {
             let s = String::from_utf8_lossy(&t.attach().0).into_owned();
@@ -302,6 +322,7 @@ mod tests {
         assert_eq!(r.bytes(), [b'x'; 10]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn typed_input_reaches_the_process_and_the_replay_holds_it() {
         let t = Term::spawn(&sh("read a; echo got:$a"), None, 4096, |_| {}).unwrap();
@@ -319,6 +340,7 @@ mod tests {
         assert_eq!(t.exit_code(), Some(0));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_reconnect_replays_every_line_in_order() {
         let t = Term::spawn(&sh("for i in $(seq 1 400); do echo line $i; sleep 0.002; done"), None, RING_CAP, |_| {}).unwrap();
@@ -337,6 +359,7 @@ mod tests {
         assert_eq!(lines, want);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn stop_ends_the_whole_process_group() {
         let t = Term::spawn(&sh("sleep 300 & sleep 300 & wait"), None, 4096, |_| {}).unwrap();
@@ -352,6 +375,7 @@ mod tests {
         assert!(!t.group_alive());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn stop_after_exit_signals_nothing() {
         // the shell ends at once but leaves a member in its group; a reused pid would look just like this
@@ -362,6 +386,7 @@ mod tests {
         killpg("KILL", t.pid);
     }
 
+    #[cfg(unix)]
     async fn until_exit(t: &Term) {
         for _ in 0..100 {
             if t.exit_code().is_some() {
@@ -372,6 +397,7 @@ mod tests {
         panic!("no exit");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn stop_kills_a_process_that_ignores_term() {
         let t = Term::spawn(&sh("trap '' TERM; while true; do sleep 1; done"), None, 4096, |_| {}).unwrap();
