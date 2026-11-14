@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai projects</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+:root{color-scheme:dark;--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.sub{color:var(--dim);font-size:14px}
+.err{color:var(--live)}
+button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:6px 14px;cursor:pointer;min-height:36px}
+button.go{border-color:var(--live)}button:hover{border-color:var(--accent)}button.go:hover{border-color:var(--live)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-height:40px;width:100%}
+ul.rows{list-style:none;margin:0;padding:0}
+ul.rows li{display:grid;grid-template-columns:8px minmax(120px,220px) 1fr auto;gap:2px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+ul.rows li:first-child{border-top:0}
+ul.rows .mark{width:8px;height:8px;border-radius:50%;background:var(--line)}
+ul.rows li.cur .mark{background:var(--live)}
+ul.rows b{font:500 14px/20px var(--mono,monospace);overflow-wrap:anywhere}
+ul.rows .what{color:var(--dim);font-size:14px;overflow-wrap:anywhere}
+ul.rows .act{display:flex;gap:8px;align-items:center;justify-self:end}
+.here{font:12px/20px var(--mono,monospace);color:var(--live);padding:0 6px}
+.form{display:grid;grid-template-columns:1fr 1.4fr auto;gap:12px;align-items:end}
+.form label{display:block;font-size:14px;color:var(--dim);margin-bottom:6px}
+#msg:empty{display:none}#msg{margin-top:10px}
+@media (max-width:640px){ul.rows li{grid-template-columns:8px 1fr}ul.rows .what,ul.rows .act{grid-column:2}ul.rows .act{justify-self:start}.form{grid-template-columns:1fr}}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="ri">projects</span><span class="rp">.</span><span class="ri">switch</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your work</span><span class="rp">"</span><span class="rp">)</span><span class="rp">?;</span></code></p>
+<p class="purpose">A project is a name and its folder. The one you pick here, or in the title bar, decides which tasks the board shows and where a new task works.</p>
+  <section class="card">
+    <h2>Your projects</h2>
+        <ul class="rows" id="list"></ul>
+    <p class="sub err" id="msg" role="alert"></p>
+  </section>
+  <section class="card">
+    <h2>New project</h2>
+    <div class="form">
+      <div><label for="name">Name</label><input id="name" maxlength="60" placeholder="My app" autocomplete="off"></div>
+      <div><label for="folder">Folder</label><input id="folder" placeholder="~/src/my-app" autocomplete="off" spellcheck="false"></div>
+      <button class="go" id="make" type="button">Create project</button>
+    </div>
+    <p class="sub">A folder that does not exist yet is made for you.</p>
+  </section>
+  <section class="card" id="foundbox" hidden>
+    <h2>Code folders on this computer</h2>
+    <p class="sub">Folders with a git repo in ~/src that are not a project yet.</p>
+    <ul class="rows" id="found"></ul>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const tilde = f => f.replace(/^\/home\/[^/]+/, '~');
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'That failed.'); return j;
+}
+const btn = (text, fn, cls) => { const b = el('button', text, cls); b.type = 'button'; b.onclick = async () => { b.disabled = true; $('msg').textContent = ''; try { await fn(); } catch (e) { $('msg').textContent = e.message; } b.disabled = false; }; return b; };
+let cards = [];
+function count(folder) {
+  const mine = cards.filter(c => c.folder && (c.folder + '/').startsWith(folder + '/'));
+  const run = mine.filter(c => c.column === 'running').length;
+  return mine.length ? mine.length + ' task' + (mine.length === 1 ? '' : 's') + (run ? ', ' + run + ' running' : '') : 'no tasks yet';
+}
+function show(d) {
+  $('list').replaceChildren(...d.projects.map(p => {
+    const li = el('li', null, p.id === d.current ? 'cur' : ''); li.append(el('i', null, 'mark'), el('b', p.name), el('span', tilde(p.folder) + ' · ' + count(p.folder), 'what'));
+    const act = el('span', null, 'act');
+    if (p.id === d.current) act.append(el('span', 'open now', 'here')); else act.append(btn('Switch to it', async () => { show(await post('/projects/current', { id: p.id })); }));
+    act.append(btn('Remove', async () => { if (confirm('Remove ' + p.name + ' from the list? Its folder and its tasks stay.')) show(await post('/projects/remove', { id: p.id })); }));
+    li.append(act); return li;
+  }));
+  if (!d.projects.length) $('list').append(el('li', 'No project yet. Create one below, or add a code folder from this computer.', 'sub'));
+  else { const li = el('li', null, d.current ? '' : 'cur'); li.append(el('i', null, 'mark'), el('b', 'All projects'), el('span', 'every task on the board', 'what'));
+    const act = el('span', null, 'act'); act.append(d.current ? btn('Show all', async () => { show(await post('/projects/current', { id: '' })); }) : el('span', 'open now', 'here')); li.append(act); $('list').append(li); }
+  $('foundbox').hidden = !d.found.length;
+  $('found').replaceChildren(...d.found.map(f => { const li = el('li'); li.append(el('i', null, 'mark'), el('b', f.name), el('span', tilde(f.folder), 'what'));
+    const act = el('span', null, 'act'); act.append(btn('Add as project', async () => { show(await post('/projects', { name: f.name, folder: f.folder })); })); li.append(act); return li; }));
+}
+async function load() {
+  try { cards = (await (await fetch('/board.json')).json()).cards || []; } catch (e) { cards = []; }
+  const r = await fetch('/projects.json'); const d = await r.json();
+  if (!r.ok) { $('msg').textContent = d.error || 'The projects could not be read.'; return; }
+  show(d);
+}
+let typed = false;
+$('folder').oninput = () => { typed = true; };
+$('name').oninput = () => { if (!typed) $('folder').value = $('name').value.trim() ? '~/src/' + $('name').value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : ''; };
+$('make').onclick = async () => {
+  $('make').disabled = true; $('msg').textContent = '';
+  try { show(await post('/projects', { name: $('name').value, folder: $('folder').value })); $('name').value = ''; $('folder').value = ''; typed = false; }
+  catch (e) { $('msg').textContent = e.message; }
+  $('make').disabled = false;
+};
+load();
+</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,1713 @@
+//! hi.ai: runs a prompt graph (nodes are prompts, edges carry answers) and shows each step live.
+
+use axum::{
+    extract::{Query, Request, State},
+    http::{header, HeaderMap, Method, StatusCode},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::IsTerminal,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+mod agent;
+mod board;
+mod brain;
+mod budget;
+mod calls;
+mod canvas;
+mod catalog;
+mod code;
+mod conflicts;
+mod desktop;
+mod hygiene;
+mod idea;
+mod keys;
+mod ledger;
+mod local;
+mod phone;
+mod projects;
+mod promptcheck;
+mod proposal;
+mod report;
+mod research;
+mod rules;
+mod seat;
+mod session;
+mod setup;
+mod stream;
+mod term;
+mod viking;
+mod voice;
+mod work;
+
+const DEFAULT_GRAPH: &str = include_str!("../examples/graph.json");
+const PAGE: &str = include_str!("../web/index.html");
+const MENU: &str = include_str!("../web/menu.html");
+const CANVAS_PAGE: &str = include_str!("../web/canvas.html");
+const BUDGET_PAGE: &str = include_str!("../web/budget.html");
+const AGENTS_PAGE: &str = include_str!("../web/agents.html");
+const CODE_PAGE: &str = include_str!("../web/code.html");
+const BRAIN_PAGE: &str = include_str!("../web/brain.html");
+const IDEA_PAGE: &str = include_str!("../web/idea.html");
+const REPORTS_PAGE: &str = include_str!("../web/reports.html");
+const RESEARCH_PAGE: &str = include_str!("../web/research.html");
+const SETUP_PAGE: &str = include_str!("../web/setup.html");
+const PROJECTS_PAGE: &str = include_str!("../web/projects.html");
+const SEAT_PAGE: &str = include_str!("../web/seat.html");
+const BOARD_PAGE: &str = include_str!("../web/board.html");
+const XTERM_JS: &str = include_str!("../web/vendor/xterm.js");
+const XTERM_CSS: &str = include_str!("../web/vendor/xterm.css");
+const FIT_JS: &str = include_str!("../web/vendor/addon-fit.js");
+const SEARCH_JS: &str = include_str!("../web/vendor/addon-search.js");
+/// Monaco's diff editor (MIT, monaco-editor 0.57.0): the six files its public `vs/editor` module and the diff worker
+/// load, found by serving the package and watching the requests; no language bundles, so no syntax colours yet
+const MONACO: &[(&str, &str, &[u8])] = &[
+    ("vs/loader.js", "text/javascript", include_bytes!("../web/vendor/monaco/vs/loader.js")),
+    ("vs/editor.js", "text/javascript", include_bytes!("../web/vendor/monaco/vs/editor.js")),
+    ("vs/editor-BdtEMBbM.js", "text/javascript", include_bytes!("../web/vendor/monaco/vs/editor-BdtEMBbM.js")),
+    ("vs/editorWorkerHost-B_VpI68A.js", "text/javascript", include_bytes!("../web/vendor/monaco/vs/editorWorkerHost-B_VpI68A.js")),
+    ("vs/editor/editor.main.css", "text/css", include_bytes!("../web/vendor/monaco/vs/editor/editor.main.css")),
+    ("vs/assets/editor.worker-_vAIFJDs.js", "text/javascript", include_bytes!("../web/vendor/monaco/vs/assets/editor.worker-_vAIFJDs.js")),
+];
+
+async fn monaco(axum::extract::Path(p): axum::extract::Path<String>) -> Response {
+    match MONACO.iter().find(|(name, _, _)| *name == p) {
+        Some((_, mime, body)) => ([(axum::http::header::CONTENT_TYPE, *mime), (axum::http::header::CACHE_CONTROL, "max-age=86400")], *body).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+const WEBGL_JS: &str = include_str!("../web/vendor/addon-webgl.js");
+const HELP: &str = "hi.ai: a prompt graph you can watch
+
+usage:
+  hi-ai [--dry] [graph.json]      start the server (HI_AI_ADDR, default 127.0.0.1:8650)
+                                  graphs/research.json: scope, three finders side by side, writer, checker
+  hi-ai open                      start it if needed and open the app window
+  hi-ai doctor [--json]           check what is installed and what is missing
+  hi-ai desktop install|remove    add or remove the launcher and icons
+  hi-ai brain ls|find|overview|read|raw|propose|help
+  hi-ai code index|where|status
+  hi-ai report check <file> [--max-claims N]
+  hi-ai research start|resume|stop|show
+  hi-ai --help                    this text
+
+Pages: open the address in a browser. The README has every feature.
+";
+const LOGO: &str = include_str!("../web/logo.svg");
+const UI_CSS: &str = include_str!("../web/ui.css");
+const UI_JS: &str = include_str!("../web/ui.js");
+const DRAWER_JS: &str = include_str!("../web/drawer.js");
+const GUIDE_JS: &str = include_str!("../web/guide.js");
+const CATALOG_JS: &str = include_str!("../web/catalog.js");
+const VOICE_JS: &str = include_str!("../web/voice.js");
+// {hi} greets on the desktop launcher; {ai} marks the running app (tab, taskbar, tray)
+const ICON_HI: &str = include_str!("../web/icon-hi.svg");
+const ICON_AI: &str = include_str!("../web/icon-ai.svg");
+const API: &str = "https://api.minimax.io/v1/chat/completions";
+const MODEL: &str = "MiniMax-M3.1-Flash";
+const MAX_TASK_CHARS: usize = 4000;
+
+#[derive(Deserialize, Serialize, Clone)]
+struct Graph {
+    start: String,
+    max_steps: usize,
+    nodes: Vec<Node>,
+}
+
+/// kind "llm": ask the model `prompt`, go to `next`.
+/// kind "gate": read the SCORE in node `from`, go to `pass` or `fail`.
+/// kind "out": fill `prompt` without the model, go to `next`.
+/// kind "fan": run the llm nodes in `fan` side by side, each in its own context, then go to `next`.
+#[derive(Deserialize, Serialize, Clone)]
+struct Node {
+    id: String,
+    label: String,
+    kind: String,
+    x: f32,
+    y: f32,
+    #[serde(default)]
+    prompt: String,
+    /// "agent/model" from agents.json: an llm node with this runs that CLI agent instead of the direct model
+    #[serde(default)]
+    agent: String,
+    #[serde(default)]
+    next: String,
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    min: u32,
+    #[serde(default)]
+    pass: String,
+    #[serde(default)]
+    fail: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fan: Vec<String>,
+}
+
+impl Graph {
+    fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    /// Every edge must lead to a node or to "end", so a run can never get lost.
+    fn check(&self) -> Result<(), String> {
+        let ok = |id: &str| id == "end" || self.node(id).is_some();
+        if !ok(&self.start) {
+            return Err(format!("start node '{}' is missing", self.start));
+        }
+        for n in &self.nodes {
+            let edges = match n.kind.as_str() {
+                "llm" | "out" => vec![&n.next],
+                "gate" if self.node(&n.from).is_none() => return Err(format!("gate '{}' reads missing node '{}'", n.id, n.from)),
+                "gate" => vec![&n.pass, &n.fail],
+                "fan" if n.fan.is_empty() => return Err(format!("fan '{}' runs no nodes", n.id)),
+                "fan" => match n.fan.iter().find(|m| !self.node(m).is_some_and(|x| x.kind == "llm")) {
+                    Some(bad) => return Err(format!("fan '{}' runs '{bad}', which is not an llm node", n.id)),
+                    None => vec![&n.next],
+                },
+                k => return Err(format!("node '{}' has unknown kind '{k}'", n.id)),
+            };
+            if let Some(bad) = edges.into_iter().find(|e| !ok(e)) {
+                return Err(format!("node '{}' points to missing node '{bad}'", n.id));
+            }
+        }
+        Ok(())
+    }
+}
+
+enum Brain {
+    Dry(Duration),
+    MiniMax { key: String, http: reqwest::Client },
+}
+
+impl Brain {
+    fn name(&self) -> &'static str {
+        match self {
+            Brain::Dry(_) => "dry run",
+            // the page is shown on a public stream: no brand names there
+            Brain::MiniMax { .. } => "live model",
+        }
+    }
+
+    async fn ask(&self, prompt: &str, round: usize) -> Result<String, String> {
+        match self {
+            Brain::Dry(wait) => {
+                tokio::time::sleep(*wait).await;
+                // shortcut: canned text that fails once then passes, so the loop shows; real answers need the key
+                let score = if round == 1 { 5 } else { 9 };
+                let words = prompt.split_whitespace().count();
+                Ok(format!("Dry run, round {round}: read a prompt of {words} words.\nSCORE: {score}"))
+            }
+            Brain::MiniMax { key, http } => chat(http, key, json!([{"role": "user", "content": prompt}])).await,
+        }
+    }
+}
+
+async fn chat(http: &reqwest::Client, key: &str, messages: Value) -> Result<String, String> {
+    chat_at(http, API, MODEL, Some(key), messages, json!({"reasoning_effort": "low"})).await.map(|r| r.0)
+}
+
+/// one call to any OpenAI compatible chat server (a local one such as Ollama or llama.cpp, or a paid API):
+/// the answer without its thinking, and the server's usage block
+async fn chat_at(http: &reqwest::Client, url: &str, model: &str, key: Option<&str>, messages: Value, extra: Value) -> Result<(String, Value), String> {
+    let mut body = json!({"model": model, "messages": messages});
+    if let (Some(b), Some(e)) = (body.as_object_mut(), extra.as_object()) {
+        b.extend(e.clone());
+    }
+    let mut req = http.post(url).json(&body);
+    if let Some(k) = key {
+        req = req.bearer_auth(k);
+    }
+    let resp = req.send().await.map_err(|e| format!("the model did not answer: {e}"))?;
+    let status = resp.status();
+    let v: Value = resp.json().await.map_err(|e| format!("the model sent no JSON ({status}): {e}"))?;
+    match v["choices"][0]["message"]["content"].as_str() {
+        Some(t) if status.is_success() => Ok((strip_think(t), v["usage"].clone())),
+        _ => Err(format!("the model said {status}: {}", short(&v.to_string()))),
+    }
+}
+
+/// `hi-ai ask --endpoint <url> [--key-in keyring:<name> | <file>] [--model <id>] <prompt>`: one call to an OpenAI compatible server,
+/// printed as {"result", "usage"} like a CLI agent's answer, so agents.json can use any local or paid model as an agent
+async fn ask_cli(args: &[String]) -> i32 {
+    let (mut base, mut key_file, mut model, mut prompt) = (None, None, String::new(), None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--endpoint" => base = it.next().cloned(),
+            // --key-file: agents.json written before S64
+            "--key-in" | "--key-file" => key_file = it.next().cloned(),
+            "--model" => model = it.next().cloned().unwrap_or_default(),
+            _ => prompt = Some(a.clone()),
+        }
+    }
+    let (Some(base), Some(prompt)) = (base, prompt) else {
+        eprintln!("usage: hi-ai ask --endpoint http://127.0.0.1:11434/v1 [--key-in keyring:<name> | <file>] [--model <id>] \"<prompt>\"");
+        return 2;
+    };
+    let key = match key_file.map(|at| keys::read(&at)) {
+        Some(Err(e)) => {
+            eprintln!("{e}");
+            return 1;
+        }
+        k => k.map(|k| k.unwrap_or_default()),
+    };
+    // the caller (a graph, the research engine) sets the real time limit; this only stops a server that never ends
+    let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(1800)).build() else { return 1 };
+    let url = format!("{}/chat/completions", base.trim_end_matches('/'));
+    match chat_at(&http, &url, &model, key.as_deref(), json!([{"role": "user", "content": prompt}]), json!({})).await {
+        Ok((text, u)) => {
+            println!("{}", json!({"result": text, "usage": {"input_tokens": u["prompt_tokens"], "output_tokens": u["completion_tokens"]}}));
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// one call to the built-in prompt writer: the MiniMax API with hi.ai's own instructions as the system message
+pub(crate) async fn minimax(system: &str, prompt: &str) -> Result<String, String> {
+    let key = api_key().ok_or("The prompt writer needs a MiniMax key: set MINIMAX_API_KEY, or put the key in ~/.config/api-keys/minimax.")?;
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(90)).build().map_err(|e| e.to_string())?;
+    chat(&http, &key, json!([{"role": "system", "content": system}, {"role": "user", "content": prompt}])).await
+}
+
+/// Older MiniMax models put their thinking in <think> tags inside the text.
+fn strip_think(t: &str) -> String {
+    t.rsplit("</think>").next().unwrap_or(t).trim().to_string()
+}
+
+fn short(s: &str) -> String {
+    s.chars().take(300).collect()
+}
+
+/// The last "SCORE: n" in the text (also "**Score:** 8/10").
+fn score(text: &str) -> Option<u32> {
+    let up = text.to_uppercase();
+    let after = &up[up.rfind("SCORE")? + "SCORE".len()..];
+    let digits: String = after.trim_start_matches([':', '*', ' ', '=']).chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// One pass over the template, so text inside an answer is never filled again.
+fn fill(template: &str, vars: &HashMap<String, String>) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        match rest[i..].find('}').map(|j| (j, &rest[i + 1..i + j])) {
+            Some((j, name)) if vars.contains_key(name) => {
+                out.push_str(&vars[name]);
+                rest = &rest[i + j + 1..];
+            }
+            _ => {
+                out.push('{');
+                rest = &rest[i + 1..];
+            }
+        }
+    }
+    out + rest
+}
+
+#[derive(Serialize, Default, Clone)]
+struct Run {
+    task: String,
+    running: bool,
+    active: String,
+    steps: Vec<Step>,
+    outcome: String,
+    usage: Vec<UsageLine>,
+}
+
+#[derive(Serialize, Clone)]
+struct UsageLine {
+    agent: String,
+    line: String,
+    level: &'static str,
+}
+
+#[derive(Serialize, Clone)]
+struct Step {
+    node: String,
+    round: usize,
+    text: String,
+    secs: f32,
+    next: String,
+    agent: String,
+    #[serde(flatten)]
+    used: stream::Used,
+}
+
+struct App {
+    graph: Graph,
+    brain: Brain,
+    run: Mutex<Run>,
+    files: agent::Files,
+    /// the last usage line per agent, for the agents page
+    usage: Mutex<HashMap<String, String>>,
+    board: Arc<board::Board>,
+    phone: phone::Phone,
+}
+
+const NODE_AGENT_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// The agent of every agent node, resolved against the config: an unknown name fails here, before anything runs.
+fn node_specs(app: &App) -> Result<(HashMap<String, agent::Spec>, agent::Config), String> {
+    let cfg = agent::Config::load(&app.files.config)?;
+    let mut out = HashMap::new();
+    for n in app.graph.nodes.iter().filter(|n| n.kind == "llm" && !n.agent.is_empty()) {
+        out.insert(n.id.clone(), cfg.resolve(&n.agent).map_err(|e| format!("Node '{}': {e}", n.label))?);
+    }
+    Ok((out, cfg))
+}
+
+/// Reads the usage of each agent the graph uses, once. STOP refuses the run, SLOW DOWN only shows.
+async fn check_usage(app: &App, specs: &HashMap<String, agent::Spec>, cfg: &agent::Config) -> Result<(), String> {
+    let mut seen: Vec<&str> = vec![];
+    for n in &app.graph.nodes {
+        let Some(sp) = specs.get(&n.id) else { continue };
+        if seen.contains(&sp.agent.as_str()) {
+            continue;
+        }
+        seen.push(&sp.agent);
+        let Some(cmd) = cfg.agent(&sp.agent).and_then(|a| a.usage.as_ref()).filter(|c| !c.is_empty()) else { continue };
+        let Some((line, level)) = agent::usage_of(cmd).await else { continue };
+        app.usage.lock().unwrap().insert(sp.agent.clone(), line.clone());
+        app.run.lock().unwrap().usage.push(UsageLine { agent: sp.agent.clone(), line: line.clone(), level: level.name() });
+        if level == agent::Level::Stop {
+            return Err(format!("Not started: the usage of agent '{}' says STOP ({line}). Wait, or pick another agent.", sp.agent));
+        }
+    }
+    Ok(())
+}
+
+/// What one pass of the graph costs before it runs: model calls, how many are CLI agents and how many run side by side,
+/// the prompt templates' own tokens, and what one Claude Code session loads at start here (Start load, with the switches)
+async fn graph_cost(State(app): State<Arc<App>>) -> Json<Value> {
+    let g = &app.graph;
+    let llm: Vec<&Node> = g.nodes.iter().filter(|n| n.kind == "llm").collect();
+    let est = |s: &str| (s.chars().count() as f64 / 3.5).ceil() as u64;
+    let claude = llm.iter().filter(|n| n.agent.starts_with("claude") || n.agent == "cli/claude").count();
+    let start = if claude > 0 { tokio::task::spawn_blocking(|| canvas::totals(&canvas::parts(&budget::scan_default()), &canvas::load_off()).0).await.ok() } else { None };
+    Json(json!({
+        "calls": llm.len(),
+        "agents": llm.iter().filter(|n| !n.agent.is_empty()).count(),
+        "claude": claude,
+        "side_by_side": g.nodes.iter().map(|n| n.fan.len()).max().unwrap_or(0),
+        "template_tokens": llm.iter().map(|n| est(&n.prompt)).sum::<u64>(),
+        "loops": g.nodes.iter().any(|n| n.kind == "gate"),
+        "max_steps": g.max_steps,
+        "claude_start": start,
+    }))
+}
+
+/// Walks the graph from `start` and returns the outcome: "done", "stopped ..." or an error.
+async fn run_graph(app: &Arc<App>, task: &str) -> String {
+    let g = &app.graph;
+    let (specs, cfg) = match node_specs(app) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    if let Err(e) = check_usage(app, &specs, &cfg).await {
+        return e;
+    }
+    let mut vars: HashMap<String, String> = g.nodes.iter().map(|n| (n.id.clone(), String::new())).collect();
+    vars.insert("task".into(), task.into());
+    let mut rounds: HashMap<String, usize> = HashMap::new();
+    let mut cur = g.start.clone();
+    for _ in 0..g.max_steps {
+        if cur == "end" {
+            break;
+        }
+        let node = g.node(&cur).expect("graph was checked").clone();
+        let round = {
+            let r = rounds.entry(cur.clone()).or_default();
+            *r += 1;
+            *r
+        };
+        app.run.lock().unwrap().active = cur.clone();
+        let t0 = Instant::now();
+        let mut used = stream::Used::default();
+        let (text, next) = match node.kind.as_str() {
+            "llm" => {
+                let prompt = fill(&node.prompt, &vars);
+                let asked = match specs.get(&node.id) {
+                    Some(sp) => agent::run(sp, &prompt, &node.id, NODE_AGENT_TIMEOUT, &app.files.log).await.map(|o| stream::digest(&o)),
+                    None => app.brain.ask(&prompt, round).await.map(|text| stream::Digest { text, ..Default::default() }),
+                };
+                match asked {
+                    Ok(d) => {
+                        used = d.used;
+                        (d.text, node.next.clone())
+                    }
+                    Err(e) => return format!("{} failed: {e}", node.label),
+                }
+            }
+            "out" => (fill(&node.prompt, &vars), node.next.clone()),
+            "fan" => {
+                // each member gets the same answers so far and its own fresh context; the next node reads all of them
+                let mut set = tokio::task::JoinSet::new();
+                for m in &node.fan {
+                    let member = g.node(m).expect("graph was checked").clone();
+                    let (a, sp, prompt) = (app.clone(), specs.get(m).cloned(), fill(&member.prompt, &vars));
+                    set.spawn(async move {
+                        let t0 = Instant::now();
+                        let asked = match sp {
+                            Some(sp) => agent::run(&sp, &prompt, &member.id, NODE_AGENT_TIMEOUT, &a.files.log).await.map(|o| stream::digest(&o)),
+                            None => a.brain.ask(&prompt, round).await.map(|text| stream::Digest { text, ..Default::default() }),
+                        };
+                        (member, asked, t0.elapsed().as_secs_f32())
+                    });
+                }
+                let mut done = vec![];
+                while let Some(res) = set.join_next().await {
+                    let (member, asked, secs) = match res {
+                        Ok(x) => x,
+                        Err(e) => return format!("{} failed: {e}", node.label),
+                    };
+                    let d = match asked {
+                        Ok(d) => d,
+                        Err(e) => {
+                            set.abort_all();
+                            return format!("{} failed: {e}", member.label);
+                        }
+                    };
+                    vars.insert(member.id.clone(), d.text.clone());
+                    app.run.lock().unwrap().steps.push(Step { node: member.id.clone(), round, text: d.text, secs, next: node.next.clone(), agent: member.agent.clone(), used: d.used });
+                    done.push(member.label);
+                }
+                (format!("{} ran side by side: {}.", done.len(), done.join(", ")), node.next.clone())
+            }
+            _ => {
+                let back = g.node(&node.fail).map_or("the end", |n| n.label.as_str());
+                match vars.get(&node.from).and_then(|t| score(t)) {
+                    Some(s) if s >= node.min => (format!("Score {s} of 10 reaches {}: pass.", node.min), node.pass.clone()),
+                    Some(s) => (format!("Score {s} of 10 is below {}: back to the {back}.", node.min), node.fail.clone()),
+                    None => (format!("No score found: back to the {back}."), node.fail.clone()),
+                }
+            }
+        };
+        vars.insert(cur.clone(), text.clone());
+        let secs = t0.elapsed().as_secs_f32();
+        let step = Step { node: cur.clone(), round, text, secs, next: next.clone(), agent: node.agent.clone(), used };
+        app.run.lock().unwrap().steps.push(step);
+        cur = next;
+    }
+    if cur == "end" {
+        "done".into()
+    } else {
+        format!("stopped after {} steps", g.max_steps)
+    }
+}
+
+#[derive(Deserialize)]
+struct IdeaReq {
+    idea: String,
+    /// the current project's folder: its code graph joins the prompt when it is indexed
+    #[serde(default)]
+    folder: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AnswerReq {
+    id: String,
+    yes: bool,
+}
+
+/// the app window's Quit: stops the server the same way the tray's Quit does (running agents end with it)
+async fn quit(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    desktop::QUIT.notify_one();
+    Json(json!({"ok": true})).into_response()
+}
+
+/// the newest agent session on this computer, the one the person works in right now, with its tokens per turn
+async fn session_latest(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(e) = board::guard_read(&app, &headers) {
+        return e.into_response();
+    }
+    match tokio::task::spawn_blocking(|| session::newest().map(|p| session::read(&p))).await {
+        Ok(Some(Ok(s))) => Json(s).into_response(),
+        Ok(Some(Err(e))) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response(),
+        _ => Json(json!({"none": "No agent session was found on this computer."})).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SwitchesReq {
+    off: Vec<String>,
+}
+
+/// the Canvas switches; the next Claude Code terminal hi.ai opens starts with them
+async fn switches_set(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<SwitchesReq>) -> Response {
+    if let Err(e) = board::guard(&app, &headers) {
+        return e.into_response();
+    }
+    if r.off.len() > 500 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "Too many switches."}))).into_response();
+    }
+    match canvas::save_off(&r.off) {
+        Ok(()) => Json(json!({"off": r.off})).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+/// a yes or no on a vault proposal: only the hi.ai page on this computer may answer
+/// the Brain page's search box: OpenViking's meaning search when it is set up, else the vault's word search; the same
+/// answer as `hi-ai brain find`, logged apart so the page never counts as an agent's read
+async fn brain_find(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if let Err(e) = board::guard_read(&app, &headers) {
+        return e.into_response();
+    }
+    let q = q.get("q").map(|s| s.trim().to_string()).unwrap_or_default();
+    if q.is_empty() || q.chars().count() > 300 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "Type a few words, at most 300 characters."}))).into_response();
+    }
+    let (args, log) = (vec!["find".to_string(), q], agent::state_dir().join("brain-page-search.jsonl"));
+    let (by, out) = match viking::from_env() {
+        Some(v) => ("meaning", viking::run(&v, &args, &log).await),
+        None => ("words", tokio::task::spawn_blocking(move || brain::run(&brain::Index::new(brain::vault_path()), &args, &log)).await.unwrap_or_else(|_| Err("The search failed.".into()))),
+    };
+    match out {
+        Ok(text) => Json(json!({"by": by, "text": text})).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+async fn brain_answer(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AnswerReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    match tokio::task::spawn_blocking(move || proposal::answer(&proposal::dir(), &brain::vault_path(), &r.id, r.yes)).await {
+        Ok(Ok(m)) => {
+            // the vault took the change; OpenViking gets it next, only what changed
+            let sent = match viking::from_env() {
+                Some(v) => match viking::sync(&v, &brain::vault_path()).await {
+                    Ok(s) => format!(" OpenViking: {}", s.trim()),
+                    Err(e) => format!(" Not sent to OpenViking ({e}). Run hi-ai brain sync."),
+                },
+                None => String::new(),
+            };
+            Json(json!({"message": format!("{m}{sent}")})).into_response()
+        }
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "The answer failed."}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ReportReq {
+    text: String,
+    #[serde(default)]
+    max_claims: Option<usize>,
+}
+
+/// starts a report check: only the hi.ai page on this computer may, because it makes hi.ai fetch the web and call the agent
+async fn report_check(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<ReportReq>) -> Response {
+    if !term::is_loopback(&app.board.addr) || !term::origin_ok(&headers, &app.board.addr) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "Reports are checked from the hi.ai page on this computer."}))).into_response();
+    }
+    if r.text.trim().is_empty() || r.text.chars().count() > report::MAX_REPORT_CHARS {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("The report must be 1 to {} characters.", report::MAX_REPORT_CHARS)}))).into_response();
+    }
+    match report::start(app.files.clone(), r.text, r.max_claims.unwrap_or(report::DEFAULT_MAX).clamp(1, 200)) {
+        Ok(id) => Json(json!({"id": id})).into_response(),
+        Err(e) => (StatusCode::CONFLICT, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+async fn report_state(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    match report::valid_id(&id).then(|| report::state(&report::root(), &id)).flatten() {
+        Some(v) => Json(v).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({"error": "No such check."}))).into_response(),
+    }
+}
+
+async fn report_list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    Json(tokio::task::spawn_blocking(|| report::list(&report::root())).await.ok()).into_response()
+}
+
+/// a kept copy of a source, always as plain text so a saved page cannot run in the browser
+async fn report_file(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path((id, file)): axum::extract::Path<(String, String)>) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    match report::copy_path(&report::root(), &id, &file).and_then(|p| std::fs::read(p).ok()) {
+        Some(b) => ([("content-type", "text/plain; charset=utf-8"), ("x-content-type-options", "nosniff")], b).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ResearchReq {
+    question: String,
+    #[serde(default)]
+    max_sources: Option<usize>,
+}
+
+/// starts a research run: it makes hi.ai search, fetch the web and call the agent, so only the hi.ai page on this computer may
+async fn research_start(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<ResearchReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    let q = r.question.trim().to_string();
+    if q.is_empty() || q.chars().count() > research::MAX_QUESTION_CHARS {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("The question must be 1 to {} characters.", research::MAX_QUESTION_CHARS)}))).into_response();
+    }
+    let root = research::root();
+    let id = research::new_id();
+    let max = r.max_sources.unwrap_or(research::DEFAULT_SOURCES).clamp(1, research::MAX_SOURCES);
+    let started = research::env(&app.files, false).and_then(|e| research::create(&root, &id, &q, max).and_then(|_| research::begin(&root, &id)).map(|_| e));
+    match started {
+        Ok(e) => {
+            research::spawn(e, id.clone());
+            Json(json!({"id": id})).into_response()
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(root.join(&id));
+            (StatusCode::CONFLICT, Json(json!({"error": e}))).into_response()
+        }
+    }
+}
+
+async fn research_resume(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    match research::env(&app.files, false).and_then(|e| research::begin(&research::root(), &id).map(|_| e)) {
+        Ok(e) => {
+            research::spawn(e, id.clone());
+            Json(json!({"id": id})).into_response()
+        }
+        Err(e) => (StatusCode::CONFLICT, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+async fn research_stop(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    match research::stop(&research::root(), &id) {
+        Ok(()) => Json(json!({"id": id})).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+async fn research_state(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    match tokio::task::spawn_blocking(move || research::state(&research::root(), &id)).await.ok().flatten() {
+        Some(v) => Json(v).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({"error": "No such run."}))).into_response(),
+    }
+}
+
+async fn research_list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    Json(tokio::task::spawn_blocking(|| research::list(&research::root())).await.ok()).into_response()
+}
+
+/// a kept copy of a page, as plain text like the report checker's (the folder layout is the same)
+async fn research_file(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path((id, file)): axum::extract::Path<(String, String)>) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    match report::copy_path(&research::root(), &id, &file).and_then(|p| std::fs::read(p).ok()) {
+        Some(b) => ([("content-type", "text/plain; charset=utf-8"), ("x-content-type-options", "nosniff")], b).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct CodeReq {
+    repo: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// runs the code graph tool off the async threads; the answer or one plain error line
+async fn code_job(f: impl FnOnce() -> Result<Value, String> + Send + 'static) -> Response {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => (if e == code::BUSY { StatusCode::CONFLICT } else { StatusCode::BAD_REQUEST }, Json(json!({"error": e, "missing": e == code::MISSING}))).into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "The code graph job failed."}))).into_response(),
+    }
+}
+
+async fn code_status(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    let repo = q.get("repo").cloned().unwrap_or_default();
+    code_job(move || {
+        let t = code::tool();
+        // a missing tool is a state of this computer, not a bad request: the page shows how to install it
+        if let Err(e) = code::available(&t) {
+            return Ok(json!({"indexed": false, "missing": e == code::MISSING, "error": e}));
+        }
+        if repo.trim().is_empty() {
+            return Ok(code::status_json(&None));
+        }
+        Ok(code::status_json(&code::status(&t, &code::repo_path(&repo)?)?))
+    })
+    .await
+}
+
+async fn code_index(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<CodeReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    code_job(move || Ok(code::status_json(&Some(code::index(&code::tool(), &code::repo_path(&r.repo)?)?)))).await
+}
+
+async fn code_where(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<CodeReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    code_job(move || Ok(code::answer_json(&r.name, &code::where_used(&code::tool(), &code::repo_path(&r.repo)?, &r.name)?))).await
+}
+
+async fn voice_start(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    match voice::start().await {
+        Ok(()) => Json(json!({"recording": true})).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+async fn voice_stop(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    match voice::stop().await {
+        Ok(text) => Json(json!({"text": text})).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+async fn idea_json(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<IdeaReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    let idea = req.idea.trim();
+    if idea.is_empty() || idea.chars().count() > MAX_TASK_CHARS {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("The idea must be 1 to {MAX_TASK_CHARS} characters.")}))).into_response();
+    }
+    let folder = req.folder.as_deref().map(str::trim).filter(|f| !f.is_empty() && std::path::Path::new(f).is_dir());
+    match idea::run(idea, folder, &app.files).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct RunReq {
+    task: String,
+}
+
+async fn start(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<RunReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    match begin(&app, &req.task) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// Starts a run of the graph on `task`. The page and the terminal prompt both come here.
+fn begin(app: &Arc<App>, task: &str) -> Result<(), (StatusCode, String)> {
+    let task = task.trim().to_string();
+    if task.is_empty() || task.chars().count() > MAX_TASK_CHARS {
+        return Err((StatusCode::BAD_REQUEST, format!("The task must be 1 to {MAX_TASK_CHARS} characters.")));
+    }
+    node_specs(app).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    {
+        let mut run = app.run.lock().unwrap();
+        if run.running {
+            return Err((StatusCode::CONFLICT, "A run is still going.".into()));
+        }
+        *run = Run { task: task.clone(), running: true, ..Default::default() };
+    }
+    let a = app.clone();
+    tokio::spawn(async move {
+        let outcome = run_graph(&a, &task).await;
+        let mut run = a.run.lock().unwrap();
+        run.running = false;
+        run.active.clear();
+        run.outcome = outcome;
+    });
+    Ok(())
+}
+
+/// every page and route of this computer's listener; `gated` puts the doors in front
+fn routes(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/", get(|| async { page(PAGE, "/") }))
+        .route("/graph", get(|State(a): State<Arc<App>>| async move { Json(json!({"graph": a.graph, "brain": a.brain.name()})) }))
+        .route("/state", get(|State(a): State<Arc<App>>| async move { Json(a.run.lock().unwrap().clone()) }))
+        .route("/run", post(start))
+        .route("/idea", get(|| async { page(IDEA_PAGE, "/idea") }))
+        .route("/idea.json", post(idea_json))
+        .route("/voice.json", get(|| async { Json(voice::status()) }))
+        .route("/voice/options.json", get(voice::options_route))
+        .route("/voice/choose", post(voice::choose))
+        .route("/voice/setup.json", get(voice::setup_state))
+        .route("/voice/text", post(voice::text_route).layer(axum::extract::DefaultBodyLimit::max(voice::MAX_WAV)))
+        .route("/voice/start", post(voice_start))
+        .route("/voice/stop", post(voice_stop))
+        .route("/agents", get(|| async { page(AGENTS_PAGE, "/agents") }))
+        .route(
+            "/agents.json",
+            get(|State(a): State<Arc<App>>| async move {
+                let usage = a.usage.lock().unwrap().clone();
+                match agent::Config::load(&a.files.config) {
+                    Ok(c) => Json(json!({"rows": agent::rows(&c, &a.files.log, &usage), "config": a.files.config.display().to_string()})).into_response(),
+                    Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response(),
+                }
+            }),
+        )
+        .route("/brain", get(|| async { page(BRAIN_PAGE, "/brain") }))
+        .route(
+            "/brain.json",
+            get(|| async {
+                let mut s = tokio::task::spawn_blocking(brain::state).await.ok();
+                if let (Some(s), Some(v)) = (s.as_mut(), viking::from_env()) {
+                    s["backend"] = json!({"name": "OpenViking", "up": v.healthy().await});
+                }
+                Json(s)
+            }),
+        )
+        .route("/brain/answer", post(brain_answer))
+        .route("/brain/find", get(brain_find))
+        .route("/reports", get(|| async { page(REPORTS_PAGE, "/reports") }))
+        .route("/reports.json", get(report_list))
+        .route("/reports/check", post(report_check))
+        .route("/reports/{id}/state.json", get(report_state))
+        .route("/reports/{id}/files/{file}", get(report_file))
+        .route("/research", get(|| async { page(RESEARCH_PAGE, "/research") }))
+        .route("/research.json", get(research_list))
+        .route("/research/start", post(research_start))
+        .route("/research/{id}/state.json", get(research_state))
+        .route("/research/{id}/resume", post(research_resume))
+        .route("/research/{id}/stop", post(research_stop))
+        .route("/research/{id}/files/{file}", get(research_file))
+        .route("/seat", get(|| async { page(SEAT_PAGE, "/seat") }))
+        .route("/seat.json", get(seat::state))
+        .route("/seat/open", post(seat::open_route))
+        .route("/seat/fill", post(seat::fill_route))
+        .route("/seat/take", post(seat::take_route))
+        .route("/seat/paste", post(seat::paste_route).layer(axum::extract::DefaultBodyLimit::max(4 << 20)))
+        .route("/code", get(|| async { page(CODE_PAGE, "/code") }))
+        .route("/code/status.json", get(code_status))
+        .route("/code/index", post(code_index))
+        .route("/code/where", post(code_where))
+        .route("/projects", get(|| async { page(PROJECTS_PAGE, "/projects") }).post(projects::add_route))
+        .route("/projects.json", get(projects::list))
+        .route("/projects/current", post(projects::current_route))
+        .route("/projects/remove", post(projects::remove_route))
+        .route("/setup", get(|| async { page(SETUP_PAGE, "/setup") }))
+        .route("/setup.json", get(setup::state))
+        .route("/first.json", get(|State(app): State<Arc<App>>| async move { Json(json!({"first": !app.files.config.exists()})) }))
+        .route("/setup/connections.json", get(setup::connections))
+        .route("/setup/connection", post(setup::connection_change))
+        .route("/setup/local.json", get(setup::local))
+        .route("/setup/model-server", post(setup::add_server))
+        .route("/setup/searxng", post(setup::set_searx))
+        .route("/setup/system", post(setup::set_system))
+        .route("/setup/starter", post(setup::write_starter_route))
+        .route("/setup/install/{id}", post(setup::install))
+        .route("/setup/signin/{id}", post(setup::signin))
+        .route("/setup/small-model", post(local::begin))
+        .route("/setup/small-model.json", get(local::state))
+        .route("/setup/local-picks.json", get(local::picks_route))
+        .route("/setup/cloud.json", get(setup::cloud))
+        .route("/setup/first-answer", post(setup::first_answer))
+        .route("/board", get(|| async { page(BOARD_PAGE, "/board") }))
+        .route("/board.json", get(board::state))
+        .route("/board/new", post(board::new_card))
+        .route("/phone.json", get(phone::state))
+        .route("/phone/on", post(phone::on))
+        .route("/phone/off", post(phone::off))
+        .route("/phone/control", post(phone::control))
+        .route("/phone/qr.svg", get(phone::qr))
+        .route("/files", post(board::upload).layer(axum::extract::DefaultBodyLimit::max(board::MAX_FILE_BYTES)))
+        .route("/board/{id}/move", post(board::move_card))
+        .route("/board/{id}/delete", post(board::delete_card))
+        .route("/board/{id}/finding", post(board::add_finding))
+        .route("/board/{id}/start", post(board::start_card))
+        .route("/board/{id}/stop", post(board::stop_card))
+        .route("/board/{id}/merge", post(board::merge_card))
+        .route("/board/{id}/diff", get(board::diff))
+        .route("/board/{id}/diff/file", get(board::diff_file))
+        .route("/board/{id}/answer", post(board::answer))
+        .route("/board/{id}/hook", post(board::hook))
+        .route("/term/{id}/ws", get(board::ws))
+        .route("/board/{id}/send", post(board::send))
+        .route("/board/{id}/file", get(board::file_view))
+        .route("/board/{id}/review", post(board::review))
+        .route("/board/{id}/session.json", get(board::session_view))
+        .route("/session.json", get(session_latest))
+        .route("/switches.json", get(|| async { Json(json!({"off": canvas::load_off()})) }))
+        .route("/catalog.json", get(|| async { Json(catalog::report(&std::env::var_os("PATH").unwrap_or_default(), setup::family())) }))
+        .route("/ledger.json", get(ledger::get_rows))
+        .route("/ledger", post(ledger::save))
+        .route("/ledger/verify", post(ledger::verify))
+        .route("/graph/cost.json", get(graph_cost))
+        .route("/prompt/check", post(|Json(v): Json<Value>| async move { Json(json!({"findings": promptcheck::check(v["text"].as_str().unwrap_or_default()), "source": promptcheck::SOURCE})) }))
+        .route("/hygiene.json", get(|| async { Json(tokio::task::spawn_blocking(hygiene::scan_default).await.unwrap_or_default()) }))
+        .route("/switches", post(switches_set))
+        .route("/vendor/xterm.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], XTERM_JS) }))
+        .route("/vendor/addon-fit.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], FIT_JS) }))
+        .route("/vendor/monaco/{*path}", get(monaco))
+        .route("/vendor/addon-search.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], SEARCH_JS) }))
+        .route("/vendor/addon-webgl.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], WEBGL_JS) }))
+        .route("/vendor/xterm.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], XTERM_CSS) }))
+        .route("/budget", get(|| async { page(BUDGET_PAGE, "/budget") }))
+        .route("/logo.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], LOGO) }))
+        .route("/ui.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], UI_CSS) }))
+        .route("/guide.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], GUIDE_JS) }))
+        .route("/drawer.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], DRAWER_JS) }))
+        .route("/catalog.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], CATALOG_JS) }))
+        .route("/voice.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], VOICE_JS) }))
+        .route("/ui.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], UI_JS.replace("__VERSION__", env!("CARGO_PKG_VERSION"))) }))
+        .route("/quit", post(quit))
+        .route("/icon-hi.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], ICON_HI) }))
+        .route("/icon-ai.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], ICON_AI) }))
+        .route("/budget.json", get(|| async { Json(tokio::task::spawn_blocking(budget::scan_default).await.ok()) }))
+        .route("/canvas", get(|| async { page(CANVAS_PAGE, "/canvas") }))
+        .route("/rules.json", get(rules::list))
+        .route("/rules/preview", post(rules::preview))
+        .route("/rules/write", post(rules::write))
+        .route("/canvas-parts.json", get(|| async { Json(tokio::task::spawn_blocking(|| canvas::parts(&budget::scan_default())).await.ok()) }))
+        .route(
+            "/canvas.json",
+            // ?off=plugin:a@m,tool:Bash : the switches that are off
+            get(|Query(q): Query<HashMap<String, String>>| async move {
+                let off: Vec<String> = q.get("off").map(|o| o.split(',').map(String::from).collect()).unwrap_or_default();
+                Json(tokio::task::spawn_blocking(move || canvas::document(&canvas::parts(&budget::scan_default()), &off)).await.ok())
+            }),
+        )
+        .route(
+            "/calls.json",
+            // ?days=30&until=2026-11-11T06:40:00Z ; both optional
+            get(|Query(q): Query<HashMap<String, String>>| async move {
+                let days = q.get("days").and_then(|d| d.parse().ok()).filter(|d| (1..=3650).contains(d)).unwrap_or(30);
+                let until = q.get("until").cloned();
+                if until.as_deref().is_some_and(|u| calls::secs(u).is_none()) {
+                    return (StatusCode::BAD_REQUEST, "until must look like 2026-11-11T06:40:00Z").into_response();
+                }
+                Json(tokio::task::spawn_blocking(move || calls::scan(&budget::claude_home(), until.as_deref(), days)).await.ok()).into_response()
+            }),
+        )
+        .route("/conflicts.json", get(|| async { Json(conflicts_cached().await) }))
+        .with_state(app)
+}
+
+/// the doors of this computer's listener: the host name first, then the page's own Origin and cookie for changes
+fn gated(routes: Router, addr: &str) -> Router {
+    let hosts = Arc::new(Hosts::from_env(addr));
+    routes.layer(middleware::from_fn_with_state(hosts.clone(), write_gate)).layer(middleware::from_fn_with_state(hosts, host_gate))
+}
+
+/// the cookie a hi.ai page gets with its HTML; named after the port, so two servers on one computer keep theirs
+fn session_cookie(addr: &str) -> String {
+    format!("hiai_s_{}", addr.rsplit_once(':').map_or("", |(_, p)| p))
+}
+
+/// Kept in a file only this user reads, so a restart of hi.ai does not lock out pages that are already open.
+/// shortcut: never rotated; rotate it when hi.ai serves more than this computer's own pages
+fn session_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(|| {
+        let fresh = || board::token().unwrap_or_else(|e| die(e));
+        if cfg!(test) {
+            return fresh();
+        }
+        let f = agent::state_dir().join("session-key");
+        if let Some(k) = std::fs::read_to_string(&f).ok().map(|k| k.trim().to_string()).filter(|k| k.len() == 32) {
+            return k;
+        }
+        let k = fresh();
+        let _ = std::fs::create_dir_all(agent::state_dir());
+        let _ = owner_only_file(&f).and_then(|mut w| std::io::Write::write_all(&mut w, k.as_bytes()));
+        k
+    })
+}
+
+/// Localhost is not authorisation (MCP Inspector, CVE-2025-49596): a request that changes something or opens a
+/// terminal socket needs the page's own Origin and the cookie its HTML brought. A site open in the browser has
+/// neither: it cannot read our Set-Cookie, and the browser names its real Origin.
+/// shortcut: any program of any user on this computer can fetch a page and so the cookie; hand the cookie out only
+/// through a launch link with a one-time key before hi.ai runs on a computer that several people use
+async fn write_gate(State(h): State<Arc<Hosts>>, req: Request, next: Next) -> Response {
+    let name = session_cookie(&h.addr);
+    let has = phone::cookie(req.headers(), &name).is_some_and(|c| phone::same(&c, session_key()));
+    let reads = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) && !req.headers().contains_key(header::UPGRADE);
+    let path = req.uri().path();
+    // an agent's hook posts from its own process; the secret in its address stands in for both
+    let hook = path.starts_with("/board/") && path.ends_with("/hook");
+    if !reads && !hook && !(has && term::origin_ok(req.headers(), &h.addr)) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "This request did not come from a hi.ai page on this computer, so it was refused. Reload the page and try again."}))).into_response();
+    }
+    let mut res = next.run(req).await;
+    let html = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+    if reads && html && !has {
+        if let Ok(v) = header::HeaderValue::from_str(&format!("{name}={}; HttpOnly; SameSite=Strict; Path=/", session_key())) {
+            res.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+    res
+}
+
+/// The menu's sections that hold more than one page; their pages show as tabs over the content (S72). Each old
+/// address still opens its own page, so links and the guide keep working.
+const TABS: &[(&str, &[(&str, &str)])] =
+    &[("Research", &[("/research", "Research"), ("/reports", "Reports"), ("/seat", "Seat")]), ("Brain & Context", &[("/brain", "Brain"), ("/code", "Code"), ("/budget", "Start load")])];
+
+/// a page with the one shared menu (web/menu.html): its own item marked, and its section's tabs over the content
+fn page(html: &str, path: &str) -> Html<String> {
+    let tabs = TABS.iter().find(|(_, t)| t.iter().any(|(p, _)| *p == path));
+    let item = tabs.map_or(path, |(_, t)| t[0].0);
+    let mut menu = MENU.trim_end().to_string();
+    let href = format!("href=\"{item}\"");
+    if let Some(i) = menu.find(&href) {
+        // a section with tabs: the tab is the page, the menu item marks the section
+        menu.insert_str(i + href.len(), if tabs.is_none() { " aria-current=\"page\"" } else { " aria-current=\"true\"" });
+    }
+    let strip = tabs.map_or_else(String::new, |(name, t)| {
+        let links: String = t.iter().map(|(p, l)| format!("<a href=\"{p}\"{}>{l}</a>", if *p == path { " aria-current=\"page\"" } else { "" })).collect();
+        format!("\n<nav class=\"tabs\" aria-label=\"{}\">{links}</nav>", name.replace('&', "&amp;"))
+    });
+    Html(html.replacen("<!--menu-->", &menu, 1).replacen("<main>", &format!("<main>{strip}"), 1))
+}
+
+/// the names this server answers to
+struct Hosts {
+    addr: String,
+    extra: Vec<String>,
+}
+
+impl Hosts {
+    fn from_env(addr: &str) -> Hosts {
+        let extra = std::env::var("HI_AI_HOSTS").unwrap_or_default().split(',').map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
+        Hosts { addr: addr.into(), extra }
+    }
+
+    fn ok(&self, host: &str) -> bool {
+        let port = self.addr.rsplit_once(':').map_or("", |(_, p)| p);
+        let local = [self.addr.clone(), format!("localhost:{port}"), format!("127.0.0.1:{port}"), format!("[::1]:{port}")];
+        local.iter().chain(&self.extra).any(|h| h.eq_ignore_ascii_case(host))
+    }
+}
+
+/// A page on another name that points at this computer (DNS rebinding) sends its own Host, so it is refused.
+async fn host_gate(State(h): State<Arc<Hosts>>, req: Request, next: Next) -> Response {
+    if req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).is_some_and(|v| h.ok(v)) {
+        return next.run(req).await;
+    }
+    (StatusCode::FORBIDDEN, "hi.ai does not answer to this host name. Open it as 127.0.0.1 or localhost, or list the name in HI_AI_HOSTS.").into_response()
+}
+
+/// A new file only this user may read: mode 0600 on Unix. On Windows a file under the user's profile already
+/// inherits an access list for that user, the administrators and the system only.
+pub(crate) fn owner_only_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path)
+}
+
+/// Ctrl-C or SIGTERM, then every terminal is stopped (TERM, then KILL) before the server exits.
+async fn shutdown(app: Arc<App>) {
+    #[cfg(unix)]
+    let term = async {
+        let mut s = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap_or_else(|e| die(e));
+        s.recv().await
+    };
+    // Windows has no SIGTERM; a stop arrives as Ctrl-C or Ctrl-Break, which ctrl_c covers
+    #[cfg(not(unix))]
+    let term = std::future::pending::<Option<()>>();
+    tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term => {}, _ = desktop::QUIT.notified() => {} }
+    desktop::close_window();
+    // open page sockets could hold a graceful stop forever
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        std::process::exit(0)
+    });
+    // research, report checks and the idea box run agents outside the board's terminals
+    tokio::join!(app.board.stop_all(), agent::stop_all());
+    local::stop();
+}
+
+/// The start screen: the name, what thinks, the measured start load of the last session, where to look.
+fn banner(addr: &str, brain: &str, start: Option<u64>, color: bool) -> String {
+    // the logo colours as 24 bit terminal colours; plain text when the output is not a terminal
+    let c = |rgb: &str, t: &str| if color { format!("\x1b[{rgb}m{t}\x1b[0m") } else { t.to_string() };
+    // the logo line uses only the logo's colours: Stone Blue code, Scarlet Red name
+    let (code, red, dim, ok) = ("38;2;99;156;197", "1;38;2;235;47;51", "38;2;157;180;201", "38;2;63;191;143");
+    let load = match start {
+        Some(n) => format!("your last agent session loaded {} tokens before you typed", budget::thousands(n)),
+        None => "no agent session log yet: start one, then open the start load page".into(),
+    };
+    format!(
+        "\n  {}{}{}\n  {}\n\n  {} {}\n  {} {}\n  {}\n",
+        c(code, "fn main() {println!(\""),
+        c(red, "hi ai"),
+        c(code, "\");}"),
+        c(dim, &format!("hi.ai {}  a prompt graph you can watch", env!("CARGO_PKG_VERSION"))),
+        c(ok, "●"),
+        c(dim, &format!("brain: {brain}")),
+        c(ok, "●"),
+        c(dim, &load),
+        c(dim, &format!("→ http://{addr}   start load: http://{addr}/budget")),
+    )
+}
+
+/// Type an idea in the terminal and it runs, like the Run button on the page.
+fn idea_prompt(app: Arc<App>, addr: String, color: bool) {
+    let rt = tokio::runtime::Handle::current();
+    std::thread::spawn(move || {
+        let _rt = rt.enter();
+        let label = if color { "\x1b[1m  Idea:\x1b[0m " } else { "  Idea: " };
+        let mut line = String::new();
+        loop {
+            print!("\n{label}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            line.clear();
+            if std::io::stdin().read_line(&mut line).unwrap_or(0) == 0 {
+                break;
+            }
+            if line.trim().is_empty() {
+                continue;
+            }
+            let size = format!("{} characters, about {} tokens", line.trim().chars().count(), budget::estimate(line.trim()));
+            match begin(&app, &line) {
+                Ok(()) => println!("  {size}. Running: watch it on http://{addr}"),
+                Err((_, why)) => println!("  {why}"),
+            }
+        }
+    });
+}
+
+fn api_key() -> Option<String> {
+    let file = || {
+        let home = std::env::var("HOME").ok()?;
+        std::fs::read_to_string(format!("{home}/.config/api-keys/minimax")).ok()
+    };
+    std::env::var("MINIMAX_API_KEY").ok().or_else(|| keys::read("keyring:minimax").ok()).or_else(file).map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
+}
+
+fn die(msg: impl std::fmt::Display) -> ! {
+    eprintln!("hi.ai: {msg}");
+    std::process::exit(1)
+}
+
+/// `hi-ai hook`: an agent's hook command. Passes the hook JSON from stdin to the board and always exits 0 quickly,
+/// so a server that is down never blocks the agent.
+async fn hook() {
+    use std::io::Read;
+    let (mut body, Ok(url)) = (String::new(), std::env::var("HI_AI_HOOK")) else { return };
+    let _ = std::io::stdin().read_to_string(&mut body);
+    if let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(3)).build() {
+        let _ = http.post(url).header("Content-Type", "application/json").body(body).send().await;
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    desktop::add_local_bin();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--help" || a == "-h" || a == "help") {
+        print!("{HELP}");
+        return;
+    }
+    if args.first().is_some_and(|a| a == "ask") {
+        std::process::exit(ask_cli(&args[1..]).await);
+    }
+    if args.first().is_some_and(|a| a == "brain") {
+        std::process::exit(viking::cli(&args[1..]).await);
+    }
+    if args.first().is_some_and(|a| a == "code") {
+        std::process::exit(code::cli(&args[1..]));
+    }
+    if args.first().is_some_and(|a| a == "report") {
+        std::process::exit(report::cli(&args[1..]).await);
+    }
+    if args.first().is_some_and(|a| a == "research") {
+        std::process::exit(research::cli(&args[1..]).await);
+    }
+    if args.first().is_some_and(|a| a == "seat") {
+        std::process::exit(seat::cli(&args[1..]).await);
+    }
+    if args.first().is_some_and(|a| a == "doctor") {
+        std::process::exit(setup::cli(&args[1..]).await);
+    }
+    if args.first().is_some_and(|a| a == "open") {
+        std::process::exit(desktop::open_cli());
+    }
+    if args.first().is_some_and(|a| a == "desktop") {
+        std::process::exit(desktop::cli(&args[1..]));
+    }
+    if args.first().is_some_and(|a| a == "hook") {
+        return hook().await;
+    }
+    if args.first().is_some_and(|a| a == "rule") {
+        std::process::exit(rules::cli(&args[1..]));
+    }
+    // the server only: the commands above run as hooks on every tool call and must stay fast
+    desktop::login_env();
+    let src = match args.iter().find(|a| !a.starts_with("--")) {
+        Some(p) => std::fs::read_to_string(p).unwrap_or_else(|e| die(format!("cannot read {p}: {e}"))),
+        None => DEFAULT_GRAPH.to_string(),
+    };
+    let graph: Graph = serde_json::from_str(&src).unwrap_or_else(|e| die(format!("bad graph: {e}")));
+    graph.check().unwrap_or_else(|e| die(format!("bad graph: {e}")));
+    let brain = match (args.iter().any(|a| a == "--dry"), api_key()) {
+        (false, Some(key)) => Brain::MiniMax { key, http: reqwest::Client::builder().timeout(Duration::from_secs(180)).build().unwrap_or_else(|e| die(e)) },
+        _ => Brain::Dry(Duration::from_millis(1500)),
+    };
+    let addr = std::env::var("HI_AI_ADDR").unwrap_or_else(|_| "127.0.0.1:8650".into());
+    // bound before the board loads: a second server (a manual start while the tray one runs) stops here, before it commits in running cards' worktrees
+    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| die(format!("cannot listen on {addr}: {e}")));
+    // warm the slow rule scan so the first Start load page does not wait for it
+    tokio::spawn(conflicts_cached());
+    let app = Arc::new(App {
+        graph,
+        brain,
+        run: Mutex::new(Run::default()),
+        files: agent::Files::default_paths(),
+        usage: Mutex::new(HashMap::new()),
+        board: Arc::new(board::Board::load(agent::state_dir().join("board.json"), &addr)),
+        phone: Default::default(),
+    });
+    tokio::spawn(board::watch_waits(app.board.clone()));
+    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let load = budget::scan_default().latest.map(|s| s.start);
+    print!("{}", banner(&addr, app.brain.name(), load, color));
+    if std::io::stdin().is_terminal() {
+        idea_prompt(app.clone(), addr.clone(), color);
+    }
+
+    let routes = routes(app.clone());
+    // the phone link serves the same routes behind its own gate
+    let _ = app.phone.routes.set(routes.clone());
+    let router = gated(routes, &addr);
+    // the tray lives as long as the server; with no tray host it logs one line and the server goes on
+    let _tray = if args.iter().any(|a| a == "--tray") { desktop::tray().await } else { None };
+    if !args.iter().any(|a| a == "--dry") {
+        tokio::spawn(viking::start_if_down());
+        tokio::spawn(local::start_if_set());
+        tokio::spawn(local::refresh_catalog_daily());
+    }
+    axum::serve(listener, router).with_graceful_shutdown(shutdown(app)).await.unwrap_or_else(|e| die(e));
+}
+
+/// writes an executable test script through `sh`, so this process never holds a write handle a parallel test's fork could inherit (exec would fail with "Text file busy")
+#[cfg(test)]
+pub(crate) fn write_script(path: &std::path::Path, text: &str) {
+    use std::io::Write;
+    let mut c = std::process::Command::new("sh").args(["-c", "cat > \"$0\" && chmod 755 \"$0\""]).arg(path).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success());
+}
+
+/// the scan walks every checkout and asks systemd (about 2 s), so pages share one result for a minute
+async fn conflicts_cached() -> Value {
+    static LAST: std::sync::Mutex<Option<(std::time::Instant, Value)>> = std::sync::Mutex::new(None);
+    if let Some((t, v)) = LAST.lock().unwrap().as_ref() {
+        if t.elapsed() < Duration::from_secs(60) {
+            return v.clone();
+        }
+    }
+    let v = tokio::task::spawn_blocking(|| serde_json::to_value(conflicts::scan_default()).unwrap_or(Value::Null)).await.unwrap_or(Value::Null);
+    *LAST.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_page_has_the_same_menu_with_its_own_place_marked() {
+        let pages = [
+            ("/", PAGE),
+            ("/projects", PROJECTS_PAGE),
+            ("/canvas", CANVAS_PAGE),
+            ("/budget", BUDGET_PAGE),
+            ("/agents", AGENTS_PAGE),
+            ("/code", CODE_PAGE),
+            ("/brain", BRAIN_PAGE),
+            ("/idea", IDEA_PAGE),
+            ("/reports", REPORTS_PAGE),
+            ("/research", RESEARCH_PAGE),
+            ("/setup", SETUP_PAGE),
+            ("/seat", SEAT_PAGE),
+            ("/board", BOARD_PAGE),
+        ];
+        let rail = |p: &str| p.split_once("<div class=\"rail\">").and_then(|(_, r)| r.split_once("</nav>\n<button")).map(|(m, _)| m.to_string()).expect("a page without the shared menu");
+        let unmarked = |m: &str| m.replace(" aria-current=\"page\"", "").replace(" aria-current=\"true\"", "");
+        let plain = unmarked(&rail(&page(PAGE, "/").0));
+        for (path, src) in pages {
+            assert!(src.contains("<!--menu-->") && !src.contains("aria-label=\"Pages\""), "{path} has its own menu");
+            let html = page(src, path).0;
+            assert_eq!(unmarked(&rail(&html)), plain, "{path}");
+            // its own link is marked once (menu, switcher or tab), so every page is reachable from the menu
+            assert_eq!(html.matches(&format!("href=\"{path}\" aria-current=\"page\"")).count(), 1, "{path} does not mark itself");
+            // marks in the markup; a page's script or style may name the attribute (the setup steps do)
+            assert!(html.matches("aria-current=\"").count() <= 2, "{path}");
+            assert!(html.contains("<link rel=\"stylesheet\" href=\"/ui.css\">"), "{path}");
+            assert_eq!(html.matches("<header class=\"top\">").count(), 1, "{path}");
+            assert!(html.contains("<p class=\"sig\"><code>") && html.contains("<script src=\"/ui.js\" defer></script>"), "{path} lacks its code line or the status bar");
+        }
+        assert!(page(REPORTS_PAGE, "/reports").0.contains("<a href=\"/research\" aria-current=\"true\""), "a tab marks its menu item as the section");
+        assert_eq!(plain.matches(" href=\"").count(), 9, "the switcher's link and eight menu items");
+    }
+
+    use super::*;
+    use std::path::PathBuf;
+
+    fn test_app(graph: Graph, files: agent::Files) -> App {
+        App {
+            graph,
+            brain: Brain::Dry(Duration::ZERO),
+            run: Mutex::new(Run::default()),
+            files,
+            usage: Mutex::new(HashMap::new()),
+            board: Arc::new(board::Board::load(std::env::temp_dir().join(format!("hiai-test-board-{}.json", std::process::id())), "127.0.0.1:1")),
+            phone: Default::default(),
+        }
+    }
+
+    #[test]
+    fn only_our_own_host_names_get_an_answer() {
+        let h = Hosts { addr: "127.0.0.1:8650".into(), extra: vec!["hi.lan:8650".into()] };
+        for ok in ["127.0.0.1:8650", "localhost:8650", "LOCALHOST:8650", "[::1]:8650", "hi.lan:8650"] {
+            assert!(h.ok(ok), "{ok}");
+        }
+        for bad in ["evil.example:8650", "127.0.0.1:9999", "127.0.0.1", "", "hi.lan:1"] {
+            assert!(!h.ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn score_reads_the_last_score() {
+        assert_eq!(score("SCORE: 3\nlater **Score:** 8/10"), Some(8));
+        assert_eq!(score("no number here"), None);
+    }
+
+    #[test]
+    fn the_start_screen_shows_real_numbers() {
+        use budget::thousands;
+        assert_eq!((thousands(0), thousands(999), thousands(1000), thousands(75_170)), ("0".into(), "999".into(), "1,000".into(), "75,170".into()));
+        let plain = banner("127.0.0.1:8650", "dry run", Some(75_170), false);
+        assert!(plain.contains("hi.ai") && plain.contains("75,170 tokens") && plain.contains("http://127.0.0.1:8650/budget"));
+        assert!(!plain.contains('\x1b'));
+        assert!(plain.contains("fn main() {println!(\"hi ai\");}"));
+        assert!(banner("a", "b", None, true).contains("\x1b[1;38;2;235;47;51mhi ai"));
+    }
+
+    #[test]
+    fn fill_is_one_pass() {
+        let vars: HashMap<String, String> = [("task", "{critic}"), ("critic", "x")].map(|(k, v)| (k.into(), v.into())).into();
+        assert_eq!(fill("{task}|{critic}|{nope}", &vars), "{critic}|x|{nope}");
+    }
+
+    #[test]
+    fn check_finds_a_lost_edge() {
+        let mut g: Graph = serde_json::from_str(DEFAULT_GRAPH).unwrap();
+        assert!(g.check().is_ok());
+        g.nodes[0].next = "nowhere".into();
+        assert!(g.check().unwrap_err().contains("nowhere"));
+    }
+
+    #[tokio::test]
+    async fn a_fan_runs_its_agents_side_by_side_and_the_next_node_reads_them_all() {
+        let dir = agent::tests::tmp("fan");
+        let slow = agent::tests::fake(&dir, "slow.sh", &format!("sleep 1\n{}", agent::tests::REPLY));
+        let files = agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") };
+        std::fs::write(&files.config, json!({"agents": [{"name": "tool", "command": ["sh", slow], "models": [{"name": "small"}]}]}).to_string()).unwrap();
+        let g: Graph = serde_json::from_value(json!({"start": "fan", "max_steps": 4, "nodes": [
+            {"id": "fan", "label": "Find", "kind": "fan", "x": 0, "y": 0, "fan": ["a", "b", "c"], "next": "w"},
+            {"id": "a", "label": "A", "kind": "llm", "x": 1, "y": 0, "prompt": "{task} 1", "agent": "tool/small", "next": "w"},
+            {"id": "b", "label": "B", "kind": "llm", "x": 1, "y": 1, "prompt": "{task} 2", "agent": "tool/small", "next": "w"},
+            {"id": "c", "label": "C", "kind": "llm", "x": 1, "y": 2, "prompt": "{task} 3", "agent": "tool/small", "next": "w"},
+            {"id": "w", "label": "Writer", "kind": "out", "x": 2, "y": 0, "prompt": "{a}|{b}|{c}", "next": "end"}
+        ]}))
+        .unwrap();
+        g.check().unwrap();
+        let app = Arc::new(test_app(g, files));
+        let t0 = Instant::now();
+        assert_eq!(run_graph(&app, "t").await, "done");
+        assert!(t0.elapsed() < Duration::from_millis(2500), "three 1 s agents took {:?}: not side by side", t0.elapsed());
+        let run = app.run.lock().unwrap();
+        let mut members: Vec<&str> = run.steps.iter().filter(|s| s.agent == "tool/small").map(|s| s.node.as_str()).collect();
+        members.sort_unstable();
+        assert_eq!(members, ["a", "b", "c"]);
+        assert!(run.steps.iter().any(|s| s.node == "fan" && s.text.starts_with("3 ran side by side")));
+        assert_eq!(run.steps.last().unwrap().text.matches("The answer.").count(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_example_research_graph_is_valid() {
+        let g: Graph = serde_json::from_str(include_str!("../graphs/research.json")).unwrap();
+        g.check().unwrap();
+        assert_eq!(g.node("find").unwrap().fan.len(), 3);
+    }
+
+    #[test]
+    fn a_fan_may_only_run_llm_nodes() {
+        let g: Graph = serde_json::from_value(json!({"start": "f", "max_steps": 2, "nodes": [
+            {"id": "f", "label": "F", "kind": "fan", "x": 0, "y": 0, "fan": ["o"], "next": "end"},
+            {"id": "o", "label": "O", "kind": "out", "x": 1, "y": 0, "next": "end"}
+        ]}))
+        .unwrap();
+        assert!(g.check().unwrap_err().contains("not an llm node"));
+    }
+
+    #[tokio::test]
+    async fn dry_run_retries_once_then_passes() {
+        let graph: Graph = serde_json::from_str(DEFAULT_GRAPH).unwrap();
+        let app = Arc::new(test_app(graph, agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") }));
+        assert_eq!(run_graph(&app, "say hi").await, "done");
+        let run = app.run.lock().unwrap();
+        let path: Vec<&str> = run.steps.iter().map(|s| s.node.as_str()).collect();
+        assert_eq!(path, ["builder", "critic", "gate", "builder", "critic", "gate", "answer"]);
+        assert!(run.steps[6].text.contains("round 2"));
+    }
+
+    /// a two node graph: the first node on a chosen agent, the second on the dry brain
+    fn agent_graph(key: &str) -> Graph {
+        serde_json::from_value(json!({"start": "a", "max_steps": 4, "nodes": [
+            {"id": "a", "label": "A", "kind": "llm", "x": 0, "y": 0, "prompt": "Do {task}", "agent": key, "next": "b"},
+            {"id": "b", "label": "B", "kind": "llm", "x": 1, "y": 0, "prompt": "Check {a}", "next": "end"}
+        ]}))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_unknown_agent_stops_before_the_run_starts() {
+        let dir = agent::tests::tmp("unknown");
+        let files = agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") };
+        std::fs::write(&files.config, json!({"agents": [{"name": "tool", "command": ["sh"], "models": [{"name": "small"}]}]}).to_string()).unwrap();
+        for key in ["ghost/small", "tool/huge"] {
+            let app = Arc::new(test_app(agent_graph(key), files.clone()));
+            let out = run_graph(&app, "t").await;
+            assert!(out.contains("Node 'A'") && (out.contains("Unknown agent") || out.contains("no model")), "{out}");
+            assert!(app.run.lock().unwrap().steps.is_empty());
+            assert_eq!(begin(&app, "t").unwrap_err().0, StatusCode::BAD_REQUEST);
+            assert!(!app.run.lock().unwrap().running);
+        }
+        assert!(!files.log.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_node_runs_on_the_fake_agent_after_the_usage_check() {
+        let dir = agent::tests::tmp("node");
+        let script = agent::tests::fake(&dir, "fake.sh", agent::tests::REPLY);
+        let files = agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") };
+        let usage = |text: &str| agent::tests::fake(&dir, "usage.sh", &format!("echo '{text}'; echo more"));
+        let cfg = |u: &str| json!({"agents": [{"name": "tool", "command": ["sh", script], "usage": ["sh", u], "models": [{"name": "small"}]}]}).to_string();
+        // SLOW DOWN warns and runs
+        std::fs::write(&files.config, cfg(&usage("SLOW DOWN: week 80%"))).unwrap();
+        let app = Arc::new(test_app(agent_graph("tool/small"), files.clone()));
+        assert_eq!(run_graph(&app, "t").await, "done");
+        {
+            let run = app.run.lock().unwrap();
+            assert_eq!((run.usage[0].level, run.steps[0].agent.as_str(), run.steps[1].agent.as_str()), ("slow", "tool/small", ""));
+            assert!(run.steps[0].text.starts_with("The answer."), "{}", run.steps[0].text);
+        }
+        assert_eq!(std::fs::read_to_string(&files.log).unwrap().lines().count(), 1);
+        // STOP refuses before any call
+        std::fs::write(&files.config, cfg(&usage("STOP: week 95%"))).unwrap();
+        let app = Arc::new(test_app(agent_graph("tool/small"), files.clone()));
+        let out = run_graph(&app, "t").await;
+        assert!(out.starts_with("Not started") && out.contains("STOP"), "{out}");
+        assert!(app.run.lock().unwrap().steps.is_empty());
+        assert_eq!(std::fs::read_to_string(&files.log).unwrap().lines().count(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_phone_needs_its_one_time_pairing_and_then_reaches_only_the_board() {
+        let mut app = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") });
+        app.board = Arc::new(board::Board::load(std::env::temp_dir().join(format!("hiai-test-board-phone-{}.json", std::process::id())), "127.0.0.1:0"));
+        let app = Arc::new(app);
+        // a stand-in for the real routes: /board/x answers whether the board's own origin check passes
+        let check = |State(a): State<Arc<App>>, h: HeaderMap| async move { board::guard(&a, &h).is_ok().to_string() };
+        let routes = Router::new().route("/board.json", get(|| async { "cards" })).route("/board/x", post(check)).route("/phone.json", get(|| async { "secret" })).with_state(app.clone());
+        let _ = app.phone.routes.set(routes);
+        phone::start(&app, "127.0.0.1").await.unwrap();
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(phone::state(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap();
+        let (link, base) = (v["link"].as_str().unwrap().to_string(), format!("http://{}", v["addr"].as_str().unwrap()));
+        let c = reqwest::Client::new();
+        let get = |p: &str, cookie: &str| c.get(format!("{base}{p}")).header("cookie", cookie).send();
+        assert_eq!(get("/board.json", "").await.unwrap().status(), 403);
+        assert_eq!(get("/pair/0123", "").await.unwrap().status(), 403);
+        let r = c.get(&link).send().await.unwrap();
+        assert_eq!(r.status(), 200);
+        let cookie = r.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+        assert_eq!(c.get(&link).send().await.unwrap().status(), 403, "the link works once");
+        assert_eq!(get("/board.json", &cookie).await.unwrap().text().await.unwrap(), "cards");
+        assert_eq!(get("/phone.json", &cookie).await.unwrap().status(), 404, "the phone cannot pair others");
+        assert_eq!(get("/board.json", "hiai_phone=00000000000000000000000000000000").await.unwrap().status(), 403);
+        let send = |o: &str| c.post(format!("{base}/board/x")).header("cookie", &cookie).header("origin", o).send();
+        assert_eq!(send("http://evil.example").await.unwrap().status(), 403);
+        assert_eq!(send(&base).await.unwrap().status(), 403, "the phone only watches until the computer allows typing");
+        let mut h = HeaderMap::new();
+        h.insert(header::ORIGIN, "http://127.0.0.1:0".parse().unwrap());
+        assert_eq!(phone::control(State(app.clone()), h, Json(serde_json::from_value(json!({"on": true})).unwrap())).await.status(), 200);
+        assert_eq!(send(&base).await.unwrap().text().await.unwrap(), "true");
+        // a page on another name that points at this address is refused
+        assert_eq!(c.get(format!("{base}/board.json")).header("cookie", &cookie).header("host", "evil.example").send().await.unwrap().status(), 403);
+        phone::stop(&app);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(get("/board.json", &cookie).await.map_or(true, |r| r.status() == 503), "off: nothing answers");
+    }
+
+    #[tokio::test]
+    async fn every_route_that_changes_something_needs_the_page_cookie_and_origin_and_host() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let mut app = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") });
+        app.board = Arc::new(board::Board::load(std::env::temp_dir().join(format!("hiai-test-board-gate-{}.json", std::process::id())), &addr));
+        let router = gated(routes(Arc::new(app)), &addr);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let (base, c) = (format!("http://{addr}"), reqwest::Client::new());
+        let r = c.get(format!("{base}/board")).send().await.unwrap();
+        let cookie = r.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+        assert!(cookie.starts_with(&format!("{}=", session_cookie(&addr))), "the page brings the cookie: {cookie}");
+        // read from the route table itself, so a new route cannot slip by
+        let changes: Vec<String> = include_str!("main.rs")
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with(".route(\"") && l.contains("post("))
+            .filter_map(|l| l.split('"').nth(1))
+            .map(|p| p.replace("{id}", "c1").replace("{file}", "x").replace("{*path}", "x"))
+            .collect();
+        assert!(changes.len() > 40, "{changes:?}");
+        // the hook brings its own secret in the address (board tests); the rest needs the page
+        for p in changes.iter().filter(|p| !p.ends_with("/hook")) {
+            for (ck, origin, host, why) in [
+                ("", base.as_str(), "", "no cookie"),
+                (cookie.as_str(), "http://evil.example", "", "a foreign page"),
+                (cookie.as_str(), "", "", "no Origin"),
+                (cookie.as_str(), base.as_str(), "evil.example", "another host name"),
+            ] {
+                let mut rq = c.post(format!("{base}{p}")).header("content-type", "application/json").body("{}");
+                for (k, v) in [("cookie", ck), ("origin", origin), ("host", host)] {
+                    if !v.is_empty() {
+                        rq = rq.header(k, v);
+                    }
+                }
+                let r = rq.send().await.unwrap();
+                let (code, body) = (r.status(), r.text().await.unwrap_or_default());
+                assert_eq!(code, 403, "{p} with {why}: {body}");
+                assert!(body.contains("did not come from a hi.ai page") || body.contains("does not answer to this host name"), "{p} with {why} was refused by its handler, not the door: {body}");
+            }
+        }
+        let ws = c
+            .get(format!("{base}/term/c1/ws"))
+            .header("origin", &base)
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ws.status(), 403, "a terminal socket without the cookie");
+        let ok = c.post(format!("{base}/prompt/check")).header("cookie", &cookie).header("origin", &base).json(&json!({"text": "Summarise the file."})).send().await.unwrap();
+        assert_eq!(ok.status(), 200, "the page itself passes");
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_saved_under_a_safe_name_and_a_foreign_page_cannot_save_one() {
+        let dir = agent::tests::tmp("upload");
+        let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") }));
+        let from = |o: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::ORIGIN, o.parse().unwrap());
+            h
+        };
+        let q = |n: &str| Query(HashMap::from([("name".to_string(), n.to_string())]));
+        let r = board::upload(State(app.clone()), from("http://127.0.0.1:1"), q("../../.bashrc shot 1.png"), axum::body::Bytes::from_static(b"png")).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap()).unwrap();
+        let path = PathBuf::from(v["path"].as_str().unwrap());
+        assert_eq!(path.parent().unwrap(), dir.join("files"));
+        assert!(path.file_name().unwrap().to_str().unwrap().ends_with("-bashrc-shot-1.png"), "{path:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"png");
+        assert_eq!(board::upload(State(app.clone()), from("http://evil.example"), q("x.png"), axum::body::Bytes::from_static(b"png")).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(board::upload(State(app.clone()), from("http://127.0.0.1:1"), q("x.png"), axum::body::Bytes::new()).await.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn report_and_research_reads_refuse_a_foreign_page_and_a_listen_address_off_this_computer() {
+        let files = agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") };
+        let local = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files.clone()));
+        let mut lan = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files);
+        lan.board = Arc::new(board::Board::load(std::env::temp_dir().join(format!("hiai-test-board-lan-{}.json", std::process::id())), "0.0.0.0:8650"));
+        let lan = Arc::new(lan);
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        let two = |a: &str, b: &str| axum::extract::Path((a.to_string(), b.to_string()));
+        for (app, h) in [(local, foreign), (lan, HeaderMap::new())] {
+            assert_eq!(report_file(State(app.clone()), h.clone(), two("1-0", "s01.txt")).await.status(), StatusCode::FORBIDDEN);
+            assert_eq!(research_file(State(app.clone()), h.clone(), two("1-0", "s01.txt")).await.status(), StatusCode::FORBIDDEN);
+            assert_eq!(report_state(State(app.clone()), h.clone(), axum::extract::Path("1-0".into())).await.status(), StatusCode::FORBIDDEN);
+            assert_eq!(report_list(State(app.clone()), h.clone()).await.status(), StatusCode::FORBIDDEN);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_install_route_refuses_an_unknown_tool_a_foreign_origin_and_a_tool_without_a_command() {
+        let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") }));
+        let from = |o: Option<&str>| {
+            let mut h = HeaderMap::new();
+            if let Some(o) = o {
+                h.insert(header::ORIGIN, o.parse().unwrap());
+            }
+            h
+        };
+        let code = |r: Response| r.status();
+        let own = "http://127.0.0.1:1";
+        let go = |id: &str, h: HeaderMap| setup::install(State(app.clone()), axum::extract::Path(id.to_string()), h);
+        assert_eq!(code(go("not-a-tool", from(Some(own))).await), StatusCode::NOT_FOUND);
+        // a command string in the id is just an unknown id
+        assert_eq!(code(go("git; touch /tmp/x", from(Some(own))).await), StatusCode::NOT_FOUND);
+        // the origin is checked before the id, so a foreign page learns nothing and starts nothing
+        assert_eq!(code(go("git", from(Some("http://evil.example"))).await), StatusCode::FORBIDDEN);
+        assert_eq!(code(go("git", from(None)).await), StatusCode::FORBIDDEN);
+        // a known tool with no confirmed command refuses too
+        assert_eq!(code(go("hex", from(Some(own))).await), StatusCode::BAD_REQUEST);
+        let starter = |h: HeaderMap, yes: bool| setup::write_starter_route(State(app.clone()), h, Json(serde_json::from_value(json!({"yes": yes})).unwrap()));
+        assert_eq!(code(starter(from(Some("http://evil.example")), true).await), StatusCode::FORBIDDEN);
+        assert_eq!(code(starter(from(Some(own)), false).await), StatusCode::BAD_REQUEST);
+    }
+}

@@ -1,0 +1,25 @@
+# Runs tools/ci (format, clippy, tests, leak-guard, page scripts) on Linux, Windows and macOS for every push and pull
+# request, and cargo deny once: it checks the dependency graph of every target, so one run covers all three systems.
+# Windows and macOS are expected to fail until S65 puts the 14 uses of std::os::unix behind cfg(unix) (14 Nov 2026).
+# Without the private word list (kept off the repo), leak-guard checks key shapes only.
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  ci:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add rustfmt clippy
+      - run: sh tools/ci
+        shell: bash
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2

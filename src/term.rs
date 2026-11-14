@@ -1,0 +1,433 @@
+//! The terminal supervisor (step S13): the hi.ai server owns every terminal, keeps its output,
+//! and lets any number of page views attach, detach and reattach without restarting the agent.
+
+use axum::http::{header, HeaderMap};
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use std::{
+    collections::VecDeque,
+    io::{Read, Write},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::sync::broadcast;
+
+// shortcut: 2 MB of output per terminal, older bytes fall off; a log file per terminal when someone needs more
+pub const RING_CAP: usize = 2 * 1024 * 1024;
+const KILL_AFTER: Duration = Duration::from_secs(3);
+
+/// the newest `cap` bytes, in order
+pub struct Ring {
+    cap: usize,
+    buf: VecDeque<u8>,
+}
+
+impl Ring {
+    pub fn new(cap: usize) -> Ring {
+        Ring { cap, buf: VecDeque::new() }
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.buf.extend(bytes);
+        let extra = self.buf.len().saturating_sub(self.cap);
+        self.buf.drain(..extra);
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        self.buf.iter().copied().collect()
+    }
+}
+
+/// the variables an agent session sets for its own children (and nothing a person configures, such as a model provider)
+pub fn inherited_session(k: &str) -> bool {
+    k == "CLAUDECODE"
+        || k == "CLAUDE_PID"
+        || k == "CLAUDE_EFFORT"
+        || k.strip_prefix("CLAUDE_CODE_").is_some_and(|r| ["SESSION", "CHILD", "BRIDGE", "MESSAGING", "ENTRYPOINT", "EXECPATH"].iter().any(|w| r.starts_with(w)))
+}
+
+/// None means the process is gone
+pub type Chunk = Option<Vec<u8>>;
+
+/// When an agent waits for the person: its output ran for a while without being typed into, then stopped.
+/// Measured 14 Nov 2026 on claude, hermes and agy: a working agent prints every second (its spinner), an idle one
+/// nothing, so no screen text has to be understood and it works for every agent.
+#[derive(Default)]
+pub struct Activity {
+    /// set by the first keystroke or a task given at start: a fresh agent drawing its start screen is not a turn
+    armed: bool,
+    /// the person typed since the last tick
+    answered: bool,
+    typed: Option<Instant>,
+    /// first and last output of the current run
+    run: Option<(Instant, Instant)>,
+}
+
+/// output this soon after a keystroke is its echo or the screen's answer to it
+const ECHO: Duration = Duration::from_secs(1);
+/// a pause this long ends a run
+const QUIET: Duration = Duration::from_secs(3);
+/// a run this long is work, not a redraw
+const WORK: Duration = Duration::from_millis(1500);
+
+impl Activity {
+    pub fn typed(&mut self, now: Instant) {
+        (self.armed, self.answered, self.typed, self.run) = (true, true, Some(now), None);
+    }
+
+    pub fn arm(&mut self) {
+        self.armed = true;
+    }
+
+    pub fn output(&mut self, now: Instant) {
+        if self.typed.is_some_and(|t| now.duration_since(t) < ECHO) {
+            return;
+        }
+        self.run = match self.run {
+            Some((start, last)) if now.duration_since(last) < QUIET => Some((start, now)),
+            _ => Some((now, now)),
+        };
+    }
+
+    /// Some(true) once when work has gone quiet, Some(false) when the person typed: only an answer ends a wait,
+    /// so a hook that already said "waits" is not undone by the last output of the same turn
+    pub fn tick(&mut self, now: Instant) -> Option<bool> {
+        if std::mem::take(&mut self.answered) {
+            return Some(false);
+        }
+        let (start, last) = self.run?;
+        if !self.armed {
+            self.run = None;
+            return None;
+        }
+        if now.duration_since(last) < QUIET {
+            return None;
+        }
+        self.run = None;
+        (last.duration_since(start) >= WORK).then_some(true)
+    }
+}
+
+pub struct Term {
+    ring: Mutex<Ring>,
+    tx: broadcast::Sender<Chunk>,
+    writer: Mutex<Box<dyn Write + Send>>,
+    master: Mutex<Box<dyn MasterPty + Send>>,
+    pid: u32,
+    exit: Mutex<Option<i32>>,
+    activity: Mutex<Activity>,
+    /// the program's own name, for notices: "claude", "hermes"
+    pub exe: String,
+}
+
+/// signal a whole process group; true when the group had a member to signal
+fn killpg(sig: &str, pid: u32) -> bool {
+    std::process::Command::new("sh").args(["-c", "kill -s \"$0\" -- \"-$1\" 2>/dev/null", sig, &pid.to_string()]).status().is_ok_and(|s| s.success())
+}
+
+/// TERM to a process group, KILL after 2 seconds; for a child that was started in its own group
+pub async fn kill_group(pid: u32) {
+    if killpg("TERM", pid) {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        killpg("KILL", pid);
+    }
+}
+
+impl Term {
+    #[cfg(test)]
+    pub fn spawn(cmd: &[String], cwd: Option<&str>, cap: usize, on_exit: impl FnOnce(i32) + Send + 'static) -> Result<Arc<Term>, String> {
+        Term::spawn_env(cmd, cwd, &[], cap, on_exit)
+    }
+
+    /// Starts `cmd` in a pty. The child is a session leader, so its pid is also its process group.
+    pub fn spawn_env(cmd: &[String], cwd: Option<&str>, env: &[(&str, String)], cap: usize, on_exit: impl FnOnce(i32) + Send + 'static) -> Result<Arc<Term>, String> {
+        let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).map_err(|e| format!("No terminal could be opened: {e}"))?;
+        let mut b = CommandBuilder::new(cmd.first().ok_or("The command is empty.")?);
+        b.args(&cmd[1..]);
+        b.env("TERM", "xterm-256color");
+        // hi.ai started from inside an agent session must not hand that session on: Claude Code then runs as its
+        // child and keeps no transcript, so the session view stays empty
+        for (k, _) in std::env::vars_os() {
+            if k.to_str().is_some_and(inherited_session) {
+                b.env_remove(&k);
+            }
+        }
+        for (k, v) in env {
+            b.env(k, v);
+        }
+        if let Some(d) = cwd {
+            b.cwd(d);
+        }
+        let mut child = pair.slave.spawn_command(b).map_err(|e| format!("The command could not start: {e}. Check it in agents.json."))?;
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+        let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+        let (tx, _) = broadcast::channel(1024);
+        let t = Arc::new(Term {
+            ring: Mutex::new(Ring::new(cap)),
+            tx,
+            writer: Mutex::new(writer),
+            master: Mutex::new(pair.master),
+            pid: child.process_id().ok_or("The process has no id.")?,
+            exit: Mutex::new(None),
+            activity: Mutex::default(),
+            exe: cmd.first().map(|c| c.rsplit('/').next().unwrap_or(c).to_string()).unwrap_or_default(),
+        });
+        let r = t.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            while let Ok(n @ 1..) = reader.read(&mut buf) {
+                // push and send under one lock, so a viewer never misses or repeats a byte
+                let mut ring = r.ring.lock().unwrap();
+                ring.push(&buf[..n]);
+                let _ = r.tx.send(Some(buf[..n].to_vec()));
+                r.activity.lock().unwrap().output(Instant::now());
+            }
+        });
+        let w = t.clone();
+        std::thread::spawn(move || {
+            let code = child.wait().map_or(-1, |s| s.exit_code() as i32);
+            // let the reader drain what the process wrote last
+            std::thread::sleep(Duration::from_millis(200));
+            *w.exit.lock().unwrap() = Some(code);
+            let _ = w.tx.send(None);
+            on_exit(code);
+        });
+        Ok(t)
+    }
+
+    /// the whole buffer so far, and the live output after it
+    pub fn attach(&self) -> (Vec<u8>, broadcast::Receiver<Chunk>) {
+        let ring = self.ring.lock().unwrap();
+        (ring.bytes(), self.tx.subscribe())
+    }
+
+    pub fn exit_code(&self) -> Option<i32> {
+        *self.exit.lock().unwrap()
+    }
+
+    /// the agent got a task at start, so its first turn counts as work
+    pub fn arm(&self) {
+        self.activity.lock().unwrap().arm();
+    }
+
+    /// see Activity::tick
+    pub fn waits(&self) -> Option<bool> {
+        self.activity.lock().unwrap().tick(Instant::now())
+    }
+
+    pub fn input(&self, bytes: &[u8]) {
+        self.activity.lock().unwrap().typed(Instant::now());
+        let mut w = self.writer.lock().unwrap();
+        let _ = w.write_all(bytes).and_then(|_| w.flush());
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        if (2..=500).contains(&cols) && (2..=300).contains(&rows) {
+            let _ = self.master.lock().unwrap().resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+        }
+    }
+
+    /// TERM to the whole process group, KILL after 3 seconds if anything is left
+    pub async fn stop(&self) {
+        // an exited child's pid may belong to someone else by now
+        if self.exit_code().is_some() || !killpg("TERM", self.pid) {
+            return;
+        }
+        let mut waited = Duration::ZERO;
+        while waited < KILL_AFTER {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            waited += Duration::from_millis(100);
+            if !self.group_alive() {
+                return;
+            }
+        }
+        killpg("KILL", self.pid);
+    }
+
+    pub fn group_alive(&self) -> bool {
+        killpg("0", self.pid)
+    }
+}
+
+/// The page that talks to a terminal must be served by this very server. Another site in the same
+/// browser sends its own Origin, so it is refused. A request with no Origin is refused too.
+pub fn origin_ok(headers: &HeaderMap, addr: &str) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else { return false };
+    let Some(host) = origin.strip_prefix("http://") else { return false };
+    let port = addr.rsplit_once(':').map_or("", |(_, p)| p);
+    host == addr || (is_loopback(addr) && [format!("localhost:{port}"), format!("127.0.0.1:{port}")].iter().any(|h| h == host))
+}
+
+pub fn is_loopback(addr: &str) -> bool {
+    addr.parse::<std::net::SocketAddr>().is_ok_and(|a| a.ip().is_loopback())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_parent_session_is_left_out() {
+        for k in ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_ENTRYPOINT"] {
+            assert!(inherited_session(k), "{k}");
+        }
+        for k in ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "PATH"] {
+            assert!(!inherited_session(k), "{k}");
+        }
+    }
+
+    fn sh(script: &str) -> Vec<String> {
+        ["sh", "-c", script].map(String::from).to_vec()
+    }
+
+    async fn until(t: &Term, f: impl Fn(&str) -> bool) -> String {
+        for _ in 0..100 {
+            let s = String::from_utf8_lossy(&t.attach().0).into_owned();
+            if f(&s) {
+                return s;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("not seen in time: {:?}", String::from_utf8_lossy(&t.attach().0));
+    }
+
+    #[test]
+    fn the_ring_keeps_the_newest_bytes_in_order() {
+        let mut r = Ring::new(10);
+        r.push(b"abcdef");
+        assert_eq!(r.bytes(), b"abcdef");
+        r.push(b"ghijkl");
+        assert_eq!(r.bytes(), b"cdefghijkl");
+        r.push(&[b'x'; 25]);
+        assert_eq!(r.bytes(), [b'x'; 10]);
+    }
+
+    #[tokio::test]
+    async fn typed_input_reaches_the_process_and_the_replay_holds_it() {
+        let t = Term::spawn(&sh("read a; echo got:$a"), None, 4096, |_| {}).unwrap();
+        t.input(b"abc\n");
+        until(&t, |s| s.contains("got:abc")).await;
+        // a viewer that comes late gets the same bytes first
+        let (old, _rx) = t.attach();
+        assert!(String::from_utf8_lossy(&old).contains("got:abc"));
+        for _ in 0..40 {
+            if t.exit_code().is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(t.exit_code(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn a_reconnect_replays_every_line_in_order() {
+        let t = Term::spawn(&sh("for i in $(seq 1 400); do echo line $i; sleep 0.002; done"), None, RING_CAP, |_| {}).unwrap();
+        let (first, mut rx) = t.attach();
+        let mut seen = first;
+        // read a part, then leave
+        while seen.iter().filter(|b| **b == b'\n').count() < 100 {
+            if let Ok(Some(c)) = rx.recv().await {
+                seen.extend(c);
+            }
+        }
+        drop(rx);
+        let s = until(&t, |s| s.contains("line 400")).await;
+        let lines: Vec<&str> = s.lines().collect();
+        let want: Vec<String> = (1..=400).map(|i| format!("line {i}")).collect();
+        assert_eq!(lines, want);
+    }
+
+    #[tokio::test]
+    async fn stop_ends_the_whole_process_group() {
+        let t = Term::spawn(&sh("sleep 300 & sleep 300 & wait"), None, 4096, |_| {}).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(t.group_alive());
+        t.stop().await;
+        for _ in 0..40 {
+            if !t.group_alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!t.group_alive());
+    }
+
+    #[tokio::test]
+    async fn stop_after_exit_signals_nothing() {
+        // the shell ends at once but leaves a member in its group; a reused pid would look just like this
+        let t = Term::spawn(&sh("trap '' HUP; sleep 300 & exit 0"), None, 4096, |_| {}).unwrap();
+        until_exit(&t).await;
+        t.stop().await;
+        assert!(t.group_alive(), "stop must not signal a group after exit");
+        killpg("KILL", t.pid);
+    }
+
+    async fn until_exit(t: &Term) {
+        for _ in 0..100 {
+            if t.exit_code().is_some() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no exit");
+    }
+
+    #[tokio::test]
+    async fn stop_kills_a_process_that_ignores_term() {
+        let t = Term::spawn(&sh("trap '' TERM; while true; do sleep 1; done"), None, 4096, |_| {}).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        t.stop().await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!t.group_alive());
+    }
+
+    #[test]
+    fn only_our_own_page_may_drive_a_terminal() {
+        let h = |o: Option<&str>| {
+            let mut m = HeaderMap::new();
+            if let Some(o) = o {
+                m.insert(header::ORIGIN, o.parse().unwrap());
+            }
+            m
+        };
+        let a = "127.0.0.1:8650";
+        assert!(origin_ok(&h(Some("http://127.0.0.1:8650")), a));
+        assert!(origin_ok(&h(Some("http://localhost:8650")), a));
+        assert!(!origin_ok(&h(Some("http://evil.example")), a));
+        assert!(!origin_ok(&h(Some("http://127.0.0.1:9999")), a));
+        assert!(!origin_ok(&h(Some("https://127.0.0.1:8650")), a));
+        assert!(!origin_ok(&h(Some("null")), a));
+        assert!(!origin_ok(&h(None), a));
+        assert!(!origin_ok(&h(Some("http://localhost:8650")), "0.0.0.0:8650"));
+        assert!(origin_ok(&h(Some("http://192.168.1.5:8650")), "192.168.1.5:8650"));
+        assert!(is_loopback(a) && !is_loopback("0.0.0.0:8650") && !is_loopback("192.168.1.5:8650"));
+    }
+
+    #[test]
+    fn work_that_goes_quiet_waits_once_and_echoes_or_blips_never_do() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut a = Activity::default();
+        // a fresh agent draws its start screen for 2 s before anyone typed: not a turn
+        a.output(at(0));
+        a.output(at(2000));
+        assert_eq!(a.tick(at(5500)), None);
+        let t0 = t0 + Duration::from_secs(10);
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // the person types: echo, then a spinner for 4 s, then silence
+        a.typed(at(0));
+        assert_eq!(a.tick(at(100)), Some(false));
+        a.output(at(50));
+        for ms in (1200..5200).step_by(500) {
+            a.output(at(ms));
+        }
+        assert_eq!(a.tick(at(5000)), None, "still working");
+        assert_eq!(a.tick(at(7000)), None, "quiet for 2 s only");
+        assert_eq!(a.tick(at(8200)), Some(true), "quiet for 3 s after work");
+        assert_eq!(a.tick(at(9200)), None, "said once");
+        // a status line blip or a redraw after a resize is not work
+        a.output(at(20_000));
+        a.output(at(20_300));
+        assert_eq!(a.tick(at(24_000)), None);
+    }
+}

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai code</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+:root{--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:28px}
+.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.err{color:var(--warn)}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+input{flex:1 1 220px;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:15px ui-monospace,monospace}
+input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button{background:var(--panel);color:var(--text);border:1px solid var(--accent);border-radius:10px;padding:10px 16px;font:inherit;cursor:pointer}
+button.main{border-color:var(--live)}
+button:disabled{opacity:.5;cursor:wait}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
+code{font:13px ui-monospace,monospace;color:var(--dim);word-break:break-all}
+td code{color:var(--text)}
+.big{font-size:22px;font-variant-numeric:tabular-nums}
+@media (max-width:640px){
+  table,tbody,tr,td{display:block}thead{display:none}
+  tr{padding:10px 0;border-bottom:1px solid var(--line)}
+  td{border:0;padding:2px 0}
+  td[data-k]::before{content:attr(data-k) ": ";color:var(--dim)}
+}
+.logo{display:block;width:371px;max-width:100%;height:auto}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="ri">code</span><span class="rp">:</span><span class="rp">:</span><span class="ri">graph</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your repo</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">map</span><span class="rp">(</span><span class="rp">|</span><span class="ri">f</span><span class="rp">|</span> <span class="ri">f</span><span class="rp">.</span><span class="ri">calls</span><span class="rp">(</span><span class="rp">)</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="purpose">A map of your code: which function calls which, so an agent finds its way without reading every file.</p>
+  <section class="card" id="missing" hidden>
+    <h2>Tool missing</h2>
+    <p>The code graph comes from codebase-memory-mcp. It reads a repo once and keeps a graph of who calls what. It is MIT licensed.</p>
+    <p class="sub">Install only its binary, for example to <code>~/.local/bin</code>, or set <code>HI_AI_CODE_GRAPH</code> to its path. Do not run its installer: it writes configs, skills and hooks into your agents.</p>
+  </section>
+  <section class="card">
+    <h2>Repo</h2>
+    <div class="row"><input id="repo" aria-label="Repo folder" placeholder="/path/to/repo" autocomplete="off" spellcheck="false"><button id="index" class="main">Index</button></div>
+    <p class="sub" id="status" role="status">Enter a folder.</p>
+  </section>
+  <section class="card">
+    <h2>Where is this used</h2>
+    <div class="row"><input id="name" aria-label="Function name" placeholder="function_name" autocomplete="off" spellcheck="false"><button id="ask">Ask</button></div>
+    <p class="sub" id="msg" role="status"></p>
+    <div id="out" hidden>
+      <div class="big" id="big"></div>
+      <p class="sub" id="small"></p>
+      <div class="wrap"><table>
+        <thead><tr><th>File and line</th><th>Called from</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <p class="sub">The line is where the calling function starts. A call written inside a macro argument may be missing.</p>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const num = n => Math.round(n).toLocaleString('en-US');
+const fail = (el, e) => { el.className = 'sub err'; el.textContent = e; };
+const post = async (url, body) => {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({ error: 'hi.ai gave no answer.' }));
+  if (d.missing) $('missing').hidden = false;
+  if (!r.ok) throw new Error(d.error || 'Failed.');
+  return d;
+};
+const showStatus = d => {
+  $('status').className = 'sub';
+  $('status').textContent = d.indexed ? 'Indexed: ' + num(d.nodes) + ' nodes, ' + num(d.edges) + ' edges, state ' + d.state + ', at ' + d.indexed_at + '.' : 'Not indexed yet.';
+};
+const status = async () => {
+  try {
+    const r = await fetch('/code/status.json?repo=' + encodeURIComponent($('repo').value.trim()));
+    const d = await r.json();
+    if (d.missing) $('missing').hidden = false;
+    if (d.error) return fail($('status'), d.error);
+    showStatus(d);
+  } catch { fail($('status'), 'hi.ai is not reachable. Is the server running?'); }
+};
+$('repo').addEventListener('change', status);
+$('index').onclick = async () => {
+  const b = $('index'); b.disabled = true; $('status').className = 'sub'; $('status').textContent = 'Indexing. A big repo can take minutes.';
+  try { showStatus(await post('/code/index', { repo: $('repo').value.trim() })); } catch (e) { fail($('status'), e.message); }
+  b.disabled = false;
+};
+const ask = async () => {
+  const b = $('ask'); b.disabled = true; $('msg').className = 'sub'; $('msg').textContent = 'Asking.'; $('out').hidden = true;
+  try {
+    const d = await post('/code/where', { repo: $('repo').value.trim(), name: $('name').value.trim() });
+    $('msg').textContent = '';
+    $('rows').replaceChildren(...d.hits.map(h => {
+      const tr = document.createElement('tr');
+      for (const [k, t, c] of [['File and line', h.file + ':' + h.line, 1], ['Called from', h.symbol, 1]]) {
+        const td = document.createElement('td'); td.dataset.k = k; const e = document.createElement('code'); e.textContent = t; td.append(e); tr.append(td);
+      }
+      return tr;
+    }));
+    $('big').textContent = d.hits.length ? d.hits.length + ' callers in ' + d.files + ' files' : 'No callers in the graph';
+    $('small').textContent = d.hits.length ? 'This answer: ' + num(d.answer_tokens) + ' tokens. The files it points to: ' + num(d.file_tokens) + ' tokens that an agent need not read.' : '';
+    $('out').hidden = false;
+  } catch (e) { fail($('msg'), e.message); }
+  b.disabled = false;
+};
+$('ask').onclick = ask;
+$('name').addEventListener('keydown', e => { if (e.key === 'Enter') ask(); });
+// a link like /code?repo=/path&name=fn fills the boxes and asks
+const q = new URLSearchParams(location.search);
+$('repo').value = q.get('repo') || ''; $('name').value = q.get('name') || '';
+status().then(() => { if ($('name').value) ask(); });
+</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

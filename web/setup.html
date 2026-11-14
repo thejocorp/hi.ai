@@ -1,0 +1,921 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai setup</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+:root{color-scheme:dark;--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:28px}
+.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+.card.missing{border-left:4px solid var(--warn)}
+.card.warn{border-left:4px solid var(--warn)}
+.card.extra{border-left:4px solid var(--line)}
+.chip.extra{color:var(--dim);border-color:var(--line)}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+h3{margin:0 0 4px;font-size:18px}
+.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.err{color:var(--warn)}
+.chip{display:inline-block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:999px;padding:0 8px;margin-left:8px;vertical-align:middle}
+.chip.missing{color:var(--warn)}.chip.warn{color:var(--warn)}.chip.ok{color:var(--ok)}
+dl{margin:10px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
+dt{color:var(--dim);font-size:14px}dd{margin:0;overflow-wrap:anywhere}
+pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 ui-monospace,monospace;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;max-height:240px;overflow:auto}
+.btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+body.first main > :not(#first):not(.keep), body.first #start > :not(.steps), body.first #cards > :not(#fix-agents), body.first [data-for="local"] > ol{display:none}
+body.first .small{border:0;margin-top:0;padding-top:0}
+.small{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.small h3{margin:0;font-size:15px}
+.small progress{width:100%;margin-top:10px}
+button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px;display:inline-flex;align-items:center}
+button.go{border-color:var(--live)}
+button.go:focus-visible{outline-color:var(--live)}
+button:hover{border-color:var(--accent)}button.go:hover{border-color:var(--live)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.opt{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.ask pre{max-height:none}
+.ask{border:1px solid var(--live);border-radius:10px;padding:10px 12px;margin-top:10px}
+.lead{margin:0 0 4px}
+.paths{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+.distros{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.distros[hidden]{display:none}
+.distros button{font:13px var(--mono);padding:6px 12px}
+.distros button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--blue) 12%,var(--navy))}
+.path{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px 16px;border-radius:12px;background:var(--bg)}
+.path b{font:500 14px/1.3 var(--mono);color:var(--text)}
+.path span{color:var(--dim);font-size:14px;line-height:1.45}
+.path i{font:12px/1.4 var(--mono);font-style:normal;color:var(--dim);margin-top:auto;padding-top:4px}
+.path[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--blue) 12%,var(--navy))}
+.path .rec{font:500 12px/1.4 var(--mono);font-style:normal;color:var(--accent)}
+.path .now{color:var(--text)}
+.path .facts{display:flex;flex-direction:column;gap:2px;margin-top:auto;padding-top:6px}
+.path .facts span{font:12px/1.45 var(--mono);color:var(--dim)}
+.pickrow[hidden]{display:none}
+.pickrow{display:flex;align-items:center;gap:10px;margin-top:12px;font:13px var(--mono);color:var(--dim)}
+.pickrow select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-height:40px}
+.pickrow select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#voice progress{width:100%;margin-top:10px}
+.wizbar{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 14px;padding:0;list-style:none;font:13px/1.4 var(--mono);color:var(--dim);counter-reset:s}
+.wizbar li{counter-increment:s}.wizbar li::before{content:counter(s) " "}
+.wizbar li[aria-current]{color:var(--text)}
+#wizhead{margin:0 0 6px}
+ul.plan{margin:6px 0 14px;padding-left:20px;line-height:1.6}
+#express progress,#answerbox progress{width:100%;margin-top:10px}
+#answer{margin:12px 0 0;padding:10px 14px;border-left:2px solid var(--accent);color:var(--text)}
+#wiznav{justify-content:flex-end;margin:0 0 20px}
+#wiznav[hidden],#later[hidden],#first [hidden],#wiznav [hidden]{display:none}
+a.path{text-decoration:none}
+.offer{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;overflow-wrap:anywhere;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.offer b{font:500 14px/1.3 var(--mono);color:var(--text)}
+.offer>span{color:var(--dim);font-size:14px;line-height:1.45}
+.offer .facts{display:flex;flex-direction:column;gap:2px;margin-top:auto;padding-top:6px}
+.offer .facts span{font:12px/1.45 var(--mono);color:var(--dim)}
+.offer a{color:var(--accent);font-size:14px}
+.offer .when{font:12px/1.45 var(--mono);color:var(--dim)}
+#cloudlist .paths{margin-top:8px}
+.steps ol{margin:14px 0 0;padding-left:22px;color:var(--text);line-height:1.6}
+.steps li::marker{font:500 13px var(--mono);color:var(--accent)}
+.steps a,.lead a{color:var(--accent)}
+details.needs{margin-top:14px}
+details.needs summary{cursor:pointer;font:13px/1.4 var(--mono);color:var(--dim)}
+details.needs summary:hover{color:var(--text)}
+details.needs table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px}
+details.needs th{text-align:left;font:500 12px/1.4 var(--mono);color:var(--dim);padding:6px 10px 6px 0;border-bottom:1px solid var(--line)}
+details.needs td{padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text)}
+details.needs td:first-child{white-space:nowrap;font-family:var(--mono);font-size:13px}
+details.needs tr.here td{background:color-mix(in srgb,var(--blue) 12%,transparent)}
+.hw{margin:10px 0 0;color:var(--text)}
+.srvlist{list-style:none;margin:8px 0 0;padding:0}
+.srvlist li{display:grid;grid-template-columns:minmax(100px,140px) minmax(160px,240px) 1fr;gap:8px 16px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.srvlist li:first-child{border-top:0}
+.srvlist b{font:500 14px/1.3 var(--mono)}
+.srvlist .models{display:flex;flex-wrap:wrap;gap:6px}
+.srvlist .models button,.presets button{min-height:32px;padding:4px 12px;font-size:13px}
+form.srv{display:grid;grid-template-columns:1fr 2fr 2fr 1.5fr auto;gap:10px;align-items:end;margin-top:12px}
+form.srv.one{grid-template-columns:minmax(0,1fr) auto}
+form.srv label{min-width:0;display:flex;flex-direction:column;gap:4px;font:12px/1.4 var(--mono);color:var(--dim)}
+form.srv input{font:14px/1.3 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0}
+form.srv input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+@media (max-width:900px){.paths{grid-template-columns:1fr}form.srv{grid-template-columns:1fr 1fr}.srvlist li{grid-template-columns:1fr}}
+.role{display:grid;grid-template-columns:1fr minmax(200px,300px);gap:6px 18px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.role:first-child{border-top:0}
+.role b{display:block;font:500 14px/20px var(--mono);color:var(--text)}
+.role .what{display:block;color:var(--dim);font-size:14px}
+.role select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-height:40px;width:100%}
+.role select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h3.minor{font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:18px 0 0}
+#connmsg:empty{display:none}
+@media (max-width:620px){.role{grid-template-columns:1fr}}
+.head{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:flex-end;justify-content:space-between}
+.head dl{margin:0}
+.side{display:flex;flex-direction:column;align-items:flex-end;gap:12px}
+#sum:empty,#err:empty{display:none}
+/* one mark for each state, used in the counts and in every row: ok a blue dot, check a red ring, missing a red dot */
+.mark{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.missing>.mark,.mark.missing{background:var(--live)}
+.warn>.mark,.mark.warn{background:none;box-shadow:inset 0 0 0 1.5px var(--live)}
+.counts{display:flex;gap:18px;font:13px/20px var(--mono);color:var(--dim)}
+.counts span{display:inline-flex;align-items:center;gap:7px}
+.counts b{font-weight:500;color:var(--text)}
+#checks h2{margin:22px 0 4px}#checks h2:first-child{margin-top:0}
+ul.checks{list-style:none;margin:0;padding:0}
+ul.checks li{display:grid;grid-template-columns:8px minmax(110px,180px) 1fr auto;gap:2px 14px;align-items:start;padding:8px 0;border-top:1px solid var(--line);font-size:14px;line-height:20px}
+ul.checks li:first-child{border-top:0}
+ul.checks .mark{margin-top:6px}
+ul.checks b{font:500 13px/20px var(--mono);color:var(--text);overflow-wrap:anywhere}
+ul.checks .what{color:var(--dim);overflow-wrap:anywhere}
+ul.checks .st{font:12px/20px var(--mono);color:var(--dim)}
+ul.checks li.missing .st,ul.checks li.warn .st{color:var(--live)}
+ul.checks a{color:inherit;text-decoration:none}ul.checks a:hover b,ul.checks a:focus-visible b{text-decoration:underline}
+@media (max-width:620px){ul.checks li{grid-template-columns:8px 1fr auto}ul.checks .st{grid-area:1/3}ul.checks .what{grid-area:2/2/3/4}.side{align-items:flex-start}}
+.logo{display:block;width:371px;max-width:100%;height:auto}
+@media (max-width:520px){dl{grid-template-columns:1fr}dt{margin-top:6px}}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="ri">setup</span><span class="rp">:</span><span class="rp">:</span><span class="ri">check</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your tools</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">install</span><span class="rp">(</span><span class="rp">&amp;</span><span class="ri">missing</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="purpose">Check that this computer has what hi.ai needs, and choose which agent does which job.</p>
+  <section class="card" id="first" hidden>
+    <h2>Welcome to hi.ai</h2>
+    <div id="firstq">
+      <p class="lead">How do you want to set up? You can skip any step; what you skip waits on this page as a card.</p>
+      <div class="paths" role="group" aria-label="How to set up">
+        <button type="button" class="path" data-mode="express"><b>Express</b><span>One summary of what fits this computer and one yes. hi.ai does the rest and ends with its first answer.</span></button>
+        <button type="button" class="path" data-mode="manual"><b>Manual</b><span>One step at a time: your computer, cloud and subscriptions, agent, local AI, voice, brain, first answer.</span></button>
+        <button type="button" class="path" data-mode="skip"><b>Skip for now</b><span>Show the whole page and set things up yourself.</span></button>
+      </div>
+    </div>
+    <div id="express" hidden>
+      <p class="lead">Express on this computer. Nothing downloads before your yes.</p>
+      <ul class="plan" id="explan"></ul>
+      <div class="btns"><button type="button" class="go" id="exgo" disabled>Checking this computer</button><button type="button" id="exback">Back</button></div>
+      <progress id="exbar" hidden></progress>
+      <p class="sub" id="exmsg" role="status"></p>
+    </div>
+    <div id="wiz" hidden>
+      <ol class="wizbar" id="wizbar" aria-label="Steps"></ol>
+      <h3 id="wizhead" tabindex="-1"></h3>
+      <div id="wizbrain" hidden>
+        <p class="sub">The brain is the folder of notes your agents read; it works without anything more. <a href="https://github.com/volcengine/OpenViking" target="_blank" rel="noopener noreferrer">OpenViking</a> adds a one line summary of each note and search by meaning. It is optional, open source under AGPL-3.0, and installs with uv. hi.ai's README, section Brain server, has the five steps; this step shows them only, it installs nothing.</p>
+      </div>
+    </div>
+    <div id="answerbox" hidden>
+      <p class="sub" id="answerq"></p>
+      <div class="btns"><button type="button" class="go" id="askgo">Ask hi.ai</button></div>
+      <blockquote id="answer" hidden></blockquote>
+      <p class="sub" id="answermsg" role="status"></p>
+      <div class="btns" id="answerdone" hidden><button type="button" class="go" id="tocockpit">Open the Cockpit</button><button type="button" id="tofull">Show the whole page</button></div>
+    </div>
+    <p class="lead" id="firstdone" hidden>hi.ai can think now. <a href="/idea">Open the Cockpit</a> and ask it something. The rest of this page is below.</p>
+  </section>
+  <section class="card" id="later" hidden>
+    <h2>Not set up yet</h2>
+    <p class="sub">Each card opens its part of this page.</p>
+    <div class="paths" id="laterlist"></div>
+  </section>
+  <section class="card" id="os">
+    <h2>Your system</h2>
+    <p class="lead">Which system is this computer? Install commands on this page follow your choice.</p>
+    <div class="paths" role="group" aria-label="Your system">
+      <button type="button" class="path" data-os="linux" aria-pressed="false"><b>Linux</b><span>Debian, Ubuntu, Arch, Fedora and their relatives.</span><i>apt · dnf · pacman</i></button>
+      <button type="button" class="path" data-os="macos" aria-pressed="false"><b>macOS</b><span>Apple computers. Install commands use Homebrew.</span><i>brew</i></button>
+      <button type="button" class="path" data-os="windows" aria-pressed="false"><b>Windows</b><span>hi.ai terminals need a Linux shell. Run hi.ai inside WSL, then pick Linux here.</span><i>winget · WSL</i></button>
+    </div>
+    <div class="distros" id="distros" role="group" aria-label="Which Linux" hidden>
+      <button type="button" data-os="debian" aria-pressed="false">Debian</button><button type="button" data-os="ubuntu" aria-pressed="false">Ubuntu</button><button type="button" data-os="arch" aria-pressed="false">Arch</button><button type="button" data-os="fedora" aria-pressed="false">Fedora</button><button type="button" data-os="other" aria-pressed="false">Other Linux</button>
+    </div>
+    <p class="sub" id="osmsg" role="status"></p>
+  </section>
+  <section class="card" id="start">
+    <h2>Get started</h2>
+    <p class="lead">hi.ai needs a model to think with. Pick the way that suits you; you can mix them later, one job at a time.</p>
+    <div class="paths" role="group" aria-label="How hi.ai thinks">
+      <button type="button" class="path" data-path="sub" aria-pressed="false"><b>Subscription agents</b><span>Command line coding agents you already pay for and sign into.</span><i>Any computer · a monthly plan</i></button>
+      <button type="button" class="path" data-path="api" aria-pressed="false"><b>API keys</b><span>Pay per use through any OpenAI compatible API.</span><i>Any computer · cents per task</i></button>
+      <button type="button" class="path" data-path="local" aria-pressed="false"><b>Local models</b><span>Everything runs on this computer. Private, no account, no running cost.</span><i>A graphics card helps · see Models</i></button>
+    </div>
+    <div class="steps" data-for="sub" hidden><ol>
+      <li>Install one agent from the list under <a href="#checks">Agents</a> below, with its install button.</li>
+      <li>Sign in once. When hi.ai finds Claude Code or Hermes it offers a Sign in button that opens a terminal here; other agents ask on their first start.</li>
+      <li>Press Check again, add it under <a href="#conn">Connections</a>, and pick it for each job. Board tasks need an agent like this.</li>
+    </ol></div>
+    <div class="steps" data-for="api" hidden><ol>
+      <li>Get a key from a provider with an OpenAI compatible API. One account such as OpenRouter reaches many models.</li>
+      <li>Under <a href="#models">Models</a>, pick the preset or type the address, then the model and the key. The key is kept in its own file that only you can read.</li>
+      <li>Pick the model for each job under <a href="#conn">Connections</a>.</li>
+    </ol></div>
+    <div class="steps" data-for="local" hidden><ol>
+      <li>Install a model server: Ollama is the easiest start, llama.cpp gives the most control; LM Studio and vLLM work too.</li>
+      <li>Download a model that fits your memory: the advice under <a href="#models">Models</a> shows the size for this computer.</li>
+      <li>Press Find model servers, add the model, and pick it under <a href="#conn">Connections</a>. For research, run SearXNG on this computer as the web search.</li>
+    </ol>
+    <div class="small" id="small">
+      <h3>One click, nothing to install first</h3>
+      <div class="sub">hi.ai downloads llama.cpp and an open model, checks both against the checksums their publishers list, and runs it on this computer's processor. No account, no graphics card. Three models fit this computer; pick one.</div>
+      <div class="paths" id="smallpicks" role="group" aria-label="Which model"></div>
+      <p class="sub" id="smallsrc"></p>
+      <div class="btns"><button type="button" class="go" id="smallgo">Set up the small model</button></div>
+      <progress id="smallbar" max="1" value="0" hidden></progress>
+      <div class="sub" id="smallmsg" role="status"></div>
+    </div></div>
+    <details class="needs"><summary>What each feature needs</summary>
+      <table>
+        <thead><tr><th scope="col">Feature</th><th scope="col">Needs</th><th scope="col">Fully local</th></tr></thead>
+        <tbody>
+          <tr><td>Idea box</td><td>Any model.</td><td>Yes</td></tr>
+          <tr><td>Graph Canvas</td><td>A model for each step; cheap models do simple steps well.</td><td>Yes</td></tr>
+          <tr><td>Board tasks</td><td>An agent that edits files and runs commands in a terminal.</td><td>Yes, with an agent such as opencode or aider pointed at your model server</td></tr>
+          <tr><td>Research</td><td>A judge with strong reasoning, and web search: a search agent or SearXNG.</td><td>Yes, with SearXNG; a 30B class model or larger for good reports</td></tr>
+          <tr><td>Reports and Seat</td><td>The judge model.</td><td>Yes</td></tr>
+          <tr><td>Brain server</td><td>OpenViking with an embedding model and a summary model.</td><td>Yes</td></tr>
+          <tr><td>Code map</td><td>codebase-memory-mcp; no model.</td><td>Yes</td></tr>
+          <tr><td>Dictation</td><td>Hex, a speech model that runs on this computer.</td><td>Yes</td></tr>
+        </tbody>
+      </table>
+    </details>
+  </section>
+  <section class="card" id="cloud">
+    <h2>Cloud and subscriptions</h2>
+    <p class="lead">Offers that think in the cloud: what each is good for, in plain words, with the price from its official page.</p>
+    <div class="paths" role="group" aria-label="What you have">
+      <button type="button" class="path" data-cloud="have" aria-pressed="false"><b>I have one</b><span>See what to install or set up for it.</span></button>
+      <button type="button" class="path" data-cloud="choose" aria-pressed="false"><b>Help me choose</b><span>Every offer, what it is good for and what it costs.</span></button>
+      <button type="button" class="path" data-cloud="free" aria-pressed="false"><b>Only local and free</b><span>What costs nothing, on this computer and in the cloud.</span></button>
+    </div>
+    <div id="cloudlist" hidden></div>
+    <p class="sub" id="cloudmsg" role="status"></p>
+  </section>
+  <section class="card" id="here">
+    <h2>This computer</h2>
+    <div class="head">
+      <dl><dt>Host name</dt><dd id="host">Checking.</dd><dt>System</dt><dd id="sys"></dd><dt>Address</dt><dd id="addr"></dd></dl>
+      <div class="side">
+        <div class="counts" id="counts" aria-hidden="true"></div>
+        <button id="again" type="button">Check again</button>
+      </div>
+    </div>
+    <div class="sub" id="sum" role="status">Checking. Some checks wait a few seconds and try again.</div>
+    <div class="sub err" id="err" role="alert"></div>
+  </section>
+  <section class="card" id="conn" hidden>
+    <h2>Connections</h2>
+    <p class="sub lead">Which agent and model does each job in hi.ai. A change is saved at once in <span id="cfile"></span>; the step before stays as agents.json.bak.</p>
+    <div id="roles"></div>
+    <div id="addbox" hidden>
+      <h3 class="minor">Agents on this computer that hi.ai does not use yet</h3>
+      <div class="btns" id="adds"></div>
+      <p class="sub">An agent you add starts with its default model. If it asks you to log in, open it once in a terminal.</p>
+    </div>
+    <p class="sub" id="connmsg" role="status"></p>
+  </section>
+  <section class="card" id="models">
+    <h2>Models</h2>
+    <p class="lead">Use a model from a server on this computer or from a paid API as an agent. Once added, it can do any job under Connections.</p>
+    <p class="hw" id="hw">Reading this computer's memory.</p>
+    <details class="needs" id="fit"><summary>Which local model fits</summary>
+      <table>
+        <thead><tr><th scope="col">Memory for the model</th><th scope="col">Fits at 4-bit</th><th scope="col">Good for</th></tr></thead>
+        <tbody id="fitrows"></tbody>
+      </table>
+      <p class="sub">At 4-bit a model needs about 0.6 GB per billion parameters, plus 1 to 4 GB for its context. The memory is the graphics card's, or the shared memory of a Mac. Without a graphics card the model runs from RAM, several times slower.</p>
+    </details>
+    <h3 class="minor">Model servers on this computer</h3>
+    <div id="servers"><p class="sub">Looking for servers.</p></div>
+    <div class="btns"><button type="button" id="scan">Find model servers</button></div>
+    <h3 class="minor">Add a model server or an API</h3>
+    <div class="btns presets" id="presets"></div>
+    <form id="addsrv" class="srv">
+      <label>Name<input id="srvname" required maxlength="24" placeholder="local" autocomplete="off"></label>
+      <label>Address<input id="srvbase" required placeholder="http://127.0.0.1:11434/v1" autocomplete="off"></label>
+      <label>Model<input id="srvmodel" required placeholder="the model id the server lists" autocomplete="off"></label>
+      <label>Key<input id="srvkey" type="password" placeholder="only for a paid API" autocomplete="off"></label>
+      <button type="submit" class="go">Add model</button>
+    </form>
+    <p class="sub" id="srvmsg" role="status"></p>
+  </section>
+  <section class="card" id="voice">
+    <h2>Voice</h2>
+    <p class="lead">Speak into any prompt box instead of typing. Pick how your speech becomes text. You can change it here later.</p>
+    <p class="hw" id="voicehw">Reading this computer.</p>
+    <div class="paths" id="voiceopts" role="group" aria-label="How speech becomes text"></div>
+    <label class="pickrow" id="voicelang" hidden>Language <select id="voicelangs"><option value="">Found by itself</option><option value="ar">Arabic</option><option value="zh">Chinese</option><option value="nl">Dutch</option><option value="en">English</option><option value="fr">French</option><option value="de">German</option><option value="hi">Hindi</option><option value="it">Italian</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="pl">Polish</option><option value="pt">Portuguese</option><option value="ro">Romanian</option><option value="ru">Russian</option><option value="es">Spanish</option><option value="tr">Turkish</option><option value="uk">Ukrainian</option></select></label>
+    <div class="btns"><button type="button" class="go" id="voicego" disabled>Pick one above</button></div>
+    <progress id="voicebar" hidden></progress>
+    <p class="sub" id="voicemsg" role="status"></p>
+  </section>
+  <div id="starter"></div>
+  <div id="cards"></div>
+  <section class="card" id="checks" hidden></section>
+  <nav class="btns" id="wiznav" aria-label="Setup steps" hidden><button type="button" id="wizback">Back</button><button type="button" id="wizskip">Skip this step</button><button type="button" class="go" id="wiznext">Next</button></nav>
+  <section class="card" id="agentdir">
+    <h2>Agents for the terminal</h2>
+    <p class="sub">Every command line agent hi.ai knows. Install one here; it then opens in the Cockpit with one click. Most need a sign-in the first time you start them.</p>
+    <div id="dirbox"><p class="sub">Loading.</p></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const WORD = { ok: 'ok', warn: 'check', missing: 'missing' };
+const GROUPS = [['core', 'Core'], ['agent', 'Agents'], ['network', 'Network'], ['config', 'Settings'], ['optional', 'Extras']];
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'The request failed.');
+  return j;
+}
+function field(dl, k, v) { if (v) { dl.append(el('dt', k), el('dd', v)); } }
+function link(href, text) { const a = el('a', text); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
+
+// first run (no agents.json yet): Express, Manual or Skip (S73). Manual shows one step's part of this page at a
+// time; skipped steps come back as calm cards once the wizard ends.
+let wasFirst = false, wizMode = null, wizAt = 0, lastSetup = null;
+const skipped = new Set();
+function looked() { try { return sessionStorage.getItem('hi.ai.look') === '1'; } catch { return false; } }
+function firstMode(first) {
+  const on = (first && !looked()) || wizMode !== null, done = wasFirst && !first && wizMode === null;
+  $('first').hidden = !(on || done); $('firstq').hidden = done || wizMode !== null; $('firstdone').hidden = !done;
+  document.body.classList.toggle('first', on);
+  wasFirst = wasFirst || on;
+  renderLater();
+}
+function endWizard() {
+  try { sessionStorage.setItem('hi.ai.look', '1'); } catch { /* private window */ }
+  wizMode = null; ['express', 'wiz', 'answerbox'].forEach(id => { $(id).hidden = true; }); $('wiznav').hidden = true;
+  document.querySelectorAll('main > .keep').forEach(x => x.classList.remove('keep'));
+  firstMode(false); $('first').hidden = true; window.scrollTo(0, 0);
+}
+const STEPS = [
+  { id: 'computer', title: 'Your computer', show: ['os', 'here'] },
+  { id: 'cloud', title: 'Cloud and subscriptions', show: ['cloud'] },
+  { id: 'agent', title: 'Agent', show: ['agentdir', 'starter', 'cards'] },
+  { id: 'local', title: 'Local AI', show: ['start'] },
+  { id: 'voice', title: 'Voice', show: ['voice'] },
+  { id: 'brain', title: 'Brain', show: [] },
+  { id: 'answer', title: 'First answer', show: [] },
+];
+function wizShow() {
+  const st = STEPS[wizAt], last = wizAt === STEPS.length - 1;
+  document.querySelectorAll('main > .keep').forEach(x => x.classList.remove('keep'));
+  st.show.forEach(id => $(id).classList.add('keep'));
+  $('wiznav').classList.add('keep'); $('wiznav').hidden = false;
+  if (st.id === 'local') pick('local');
+  if (st.id === 'cloud' && !document.querySelector('[data-cloud][aria-pressed="true"]')) showCloud('choose');
+  $('wizbar').replaceChildren(...STEPS.map((x, i) => {
+    const li = el('li', x.title + (skipped.has(x.id) ? ' (skipped)' : ''));
+    if (i === wizAt) li.setAttribute('aria-current', 'step');
+    return li;
+  }));
+  $('wizhead').textContent = 'Step ' + (wizAt + 1) + ' of ' + STEPS.length + ': ' + st.title;
+  $('wizbrain').hidden = st.id !== 'brain'; $('answerbox').hidden = st.id !== 'answer';
+  if (st.id === 'answer') {
+    const none = !lastSetup || lastSetup.first;
+    $('askgo').disabled = none;
+    $('answerq').textContent = none ? 'hi.ai has no model to ask yet. Set one up under Local AI, or with a cloud offer, then come back to this step.' : 'hi.ai asks its model one short question, so you see it answer.';
+  }
+  $('wizback').disabled = wizAt === 0; $('wizskip').hidden = last; $('wiznext').textContent = last ? 'Finish' : 'Next';
+  window.scrollTo(0, 0); $('wizhead').focus({ preventScroll: true });
+}
+$('wizback').onclick = () => { if (wizAt > 0) { wizAt--; wizShow(); } };
+$('wizskip').onclick = () => { skipped.add(STEPS[wizAt].id); wizAt++; wizShow(); };
+$('wiznext').onclick = () => { skipped.delete(STEPS[wizAt].id); if (wizAt === STEPS.length - 1) endWizard(); else { wizAt++; wizShow(); } };
+
+// Express: one summary from this computer's facts, one yes; the recommended model is set up, then the first answer
+let exPick = null;
+async function express() {
+  $('express').hidden = false; $('exgo').disabled = true; $('exmsg').textContent = '';
+  let d;
+  try { d = await (await fetch('/setup/local-picks.json')).json(); } catch { $('exmsg').textContent = 'hi.ai does not answer.'; return; }
+  exPick = d.picks.find(m => m.id === d.recommended) || null;
+  const later = 'Left for later, as cards on this page: a command line agent, cloud offers, voice, and the brain server.';
+  if (!exPick) {
+    $('explan').replaceChildren(el('li', 'This computer has ' + (d.ram_gb || '?') + ' GB of memory, too little for a local model.'), el('li', 'Express cannot set one up here. Manual, step Cloud and subscriptions, shows offers that think in the cloud.'));
+    $('exgo').textContent = 'Nothing to set up'; return;
+  }
+  $('explan').replaceChildren(
+    el('li', 'This computer: ' + d.ram_gb + ' GB of memory.'),
+    el('li', 'Local AI: ' + exPick.name + ', a ' + gb(exPick.size_gb) + ' download from Hugging Face, checked against its published checksum. It runs on the processor, needs no account, and nothing leaves this computer. Licence ' + exPick.licence + '.'),
+    el('li', 'Then hi.ai asks it one short question, so you see it answer.'),
+    el('li', later));
+  $('exgo').textContent = 'Yes: download ' + gb(exPick.size_gb) + ' and set it up'; $('exgo').disabled = false;
+}
+$('exgo').onclick = async () => {
+  $('exgo').disabled = true; $('exback').disabled = true;
+  try { await post('/setup/small-model', { id: exPick.id }); smallSel = exPick.id; followSmall(); }
+  catch (x) { $('exmsg').textContent = x.message; $('exmsg').className = 'sub err'; $('exgo').disabled = false; $('exback').disabled = false; }
+};
+$('exback').onclick = () => { wizMode = null; $('express').hidden = true; firstMode(lastSetup ? lastSetup.first : true); };
+// the small model job mirrored into Express; when it ends well, the first answer follows
+function exFollow(j) {
+  if (wizMode !== 'express') return;
+  $('exbar').hidden = smallBar.hidden; $('exbar').max = smallBar.max; $('exbar').value = smallBar.value;
+  $('exmsg').textContent = smallMsg.textContent; $('exmsg').className = smallMsg.className;
+  if (j.running) return;
+  if (j.error) { $('exgo').textContent = 'Try again'; $('exgo').disabled = false; $('exback').disabled = false; return; }
+  if (j.set_up && j.answers) { $('exgo').hidden = true; $('exback').hidden = true; $('answerbox').hidden = false; ask(); }
+}
+
+// the first answer: hi.ai asks the Idea box's model one question through the connection it will use from now on
+async function ask() {
+  $('askgo').disabled = true; $('answer').hidden = true; $('answerdone').hidden = true;
+  $('answermsg').className = 'sub'; $('answermsg').textContent = 'Asking. A local model can take a minute the first time.';
+  try {
+    const j = await post('/setup/first-answer');
+    $('answerq').textContent = 'hi.ai asked ' + j.agent + (j.model && j.model !== '-' ? '/' + j.model : '') + ': ' + j.question;
+    $('answer').textContent = j.answer || '(an empty answer)'; $('answer').hidden = false;
+    $('answermsg').textContent = ''; $('answerdone').hidden = false;
+  } catch (x) { $('answermsg').className = 'sub err'; $('answermsg').textContent = x.message; }
+  $('askgo').disabled = false; $('askgo').textContent = 'Ask again'; $('askgo').classList.toggle('go', $('answer').hidden);
+}
+$('askgo').onclick = ask;
+$('tofull').onclick = endWizard;
+$('tocockpit').onclick = () => { try { sessionStorage.setItem('hi.ai.look', '1'); } catch { /* private window */ } location.href = '/idea'; };
+
+document.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => {
+  if (b.dataset.mode === 'skip') { endWizard(); return; }
+  wizMode = b.dataset.mode; firstMode(true);
+  if (wizMode === 'express') express();
+  else { wizAt = 0; $('wiz').hidden = false; wizShow(); }
+}; });
+
+// calm cards for what is not set up yet, from this computer's facts; none while the wizard runs
+function renderLater() {
+  const d = lastSetup, card = (href, title, line) => { const a = el('a', null, 'path'); a.href = href; a.append(el('b', title), el('span', line)); return a; };
+  if (!d || document.body.classList.contains('first')) { $('later').hidden = true; return; }
+  const item = id => (d.items || []).find(i => i.id === id) || {};
+  const cards = [];
+  if (d.first) cards.push(card('#start', 'A model to think with', 'hi.ai needs one model: a subscription agent, an API key, or a free model on this computer.'));
+  if (item('agents').status && item('agents').status !== 'ok') cards.push(card('#agentdir', 'A command line agent', 'Board tasks need one that edits files and runs commands.'));
+  if (voiceData && !voiceData.choice) cards.push(card('#voice', 'Voice', 'Speak instead of typing. Off until you pick how speech becomes text.'));
+  if (item('viking').status === 'missing') cards.push(card('#checks', 'Brain server', 'Optional: summaries and search by meaning over your notes.'));
+  $('laterlist').replaceChildren(...cards); $('later').hidden = !cards.length;
+}
+
+// the no-account path: hi.ai fetches, checks and starts a small model; the page follows its steps
+const smallGo = document.getElementById('smallgo'), smallBar = document.getElementById('smallbar'), smallMsg = document.getElementById('smallmsg');
+function mb(n) { return Math.round(n / 1e6).toLocaleString() + ' MB'; }
+function showSmall(j) {
+  smallGo.disabled = j.running;
+  smallBar.hidden = !(j.running && j.total);
+  if (j.total) { smallBar.max = j.total; smallBar.value = j.done; }
+  const last = (j.said || []).slice(-1)[0] || '';
+  if (j.error) { smallMsg.textContent = j.error; smallMsg.className = 'sub err'; smallGo.textContent = 'Try again'; }
+  else if (j.running) { smallMsg.textContent = j.step + (j.total ? ': ' + mb(j.done) + ' of ' + mb(j.total) : '') + '…'; smallMsg.className = 'sub'; }
+  else if (j.set_up && j.answers) { smallMsg.textContent = last || 'The small model runs on this computer.'; smallMsg.className = 'sub'; smallGo.textContent = 'Check it again'; }
+  else { smallMsg.textContent = last; smallMsg.className = 'sub'; }
+  exFollow(j);
+}
+async function followSmall() {
+  let ran = false;
+  for (;;) {
+    let j;
+    try { j = await (await fetch('/setup/small-model.json')).json(); } catch { smallMsg.textContent = 'hi.ai does not answer.'; return; }
+    showSmall(j);
+    if (!j.running) { if (ran) { load(); loadPicks(); } return; }
+    ran = true;
+    await new Promise(r => setTimeout(r, 1000));
+  }
+}
+smallGo.onclick = async () => {
+  smallGo.disabled = true;
+  try { await post('/setup/small-model', { id: smallSel }); followSmall(); }
+  catch (x) { smallMsg.textContent = x.message; smallMsg.className = 'sub err'; smallGo.disabled = false; }
+};
+followSmall();
+
+// the three model picks for this computer (S73): the button names the download, a card what was measured here
+let smallSel = null, smallData = null;
+const ROLE = { fast: 'Fast: the smallest that runs well here.', balanced: 'Balanced: the best all-rounder for this computer.', quality: 'Quality: the biggest that runs comfortably here.' };
+const day = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+function showPicks(d) {
+  smallData = d;
+  if (!d.picks.length) {
+    $('smallpicks').replaceChildren(); smallGo.disabled = true;
+    $('smallsrc').textContent = 'This computer has too little memory for a local model. A cloud offer works instead.';
+    return;
+  }
+  if (!d.picks.some(m => m.id === smallSel)) smallSel = d.picks.some(m => m.id === d.in_use) ? d.in_use : d.recommended;
+  $('smallpicks').replaceChildren(...d.picks.map(m => {
+    const b = el('button', null, 'path'); b.type = 'button';
+    b.setAttribute('aria-pressed', String(m.id === smallSel));
+    b.append(el('b', m.name));
+    if (m.id === d.recommended) b.append(el('em', 'Recommended for this computer', 'rec'));
+    if (m.id === d.in_use) b.append(el('em', 'In use now', 'rec now'));
+    b.append(el('span', m.roles.map(r => ROLE[r]).join(' ') + ' ' + m.about));
+    const facts = ['Download: ' + gb(m.size_gb) + ' from Hugging Face', 'Memory: runs well with ' + m.ram_gb + ' GB' + (m.fit === 'tight' ? '. This computer has less, so it will be slow' : '')];
+    if (m.here) facts.push('On this computer: ' + m.here.tok_s + ' tokens a second' + (m.here.ram_gb ? ', ' + gb(m.here.ram_gb) + ' at most' : ''));
+    facts.push('Licence: ' + m.licence + '. Free. Nothing leaves this computer.');
+    const f = el('span', null, 'facts'); f.append(...facts.map(t => el('span', t))); b.append(f);
+    b.onclick = () => { smallSel = m.id; showPicks(smallData); };
+    return b;
+  }));
+  $('smallsrc').replaceChildren('Picked from ', link('https://github.com/AtomicBot-ai/atomic-agent', 'Atomic Agent\'s list'), ' (MIT). Sizes, licences and checksums from Hugging Face, checked ' + day(d.checked) + '.' + (stale(d.checked) ? ' That is more than 30 days ago; the sources have the current facts.' : '') + ' The memory figures are that list\'s and do not follow the download size: a smaller file can need more memory. The cards go from least to most memory.');
+  const m = d.picks.find(x => x.id === smallSel);
+  if (!smallGo.disabled) smallGo.textContent = m.id === d.in_use ? 'Check it again' : 'Download ' + gb(m.size_gb) + ' and set it up';
+}
+// Cloud and subscriptions (S73): the offers from hi.ai's catalog, each with its official page and the day it was checked
+let cloud = null, cloudWanted = null;
+const stale = d => (Date.now() - Date.parse(d + 'T12:00:00')) / 864e5 > 30;
+function offer(o, sub, full) {
+  const c = el('div', null, 'offer');
+  c.append(el('b', o.maker && o.maker !== o.name ? o.name + ' · ' + o.maker : o.name));
+  if (full) c.append(el('span', o.good_for));
+  const facts = full ? [o.plans, 'Free: ' + o.free] : [];
+  if (o.now) facts.push('Right now: ' + o.now.models + ' models, ' + o.now.free + ' of them free (read from OpenRouter, ' + day(o.now.read) + ')');
+  if (o.agent_names.length) facts.push('Works with: ' + o.agent_names.join(', '));
+  if (o.how) facts.push(o.how);
+  else if (sub && o.agent_names.length) facts.push('Next: install ' + o.agent_names[0] + ' under CLI Agents, then sign in with this plan.');
+  const f = el('span', null, 'facts'); f.append(...facts.map(t => el('span', t)));
+  c.append(f, link(o.link, sub ? 'Official plans and sign up' : 'Get a key'), el('span', 'Checked ' + day(o.checked) + (stale(o.checked) ? '. This may have changed; the official page has the current facts.' : '.'), 'when'));
+  return c;
+}
+function showCloud(mode) {
+  if (!cloud) { cloudWanted = mode; return; }
+  document.querySelectorAll('[data-cloud]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cloud === mode)));
+  const free = o => /^Yes/.test(o.free), full = mode !== 'have';
+  const group = (title, list, sub) => {
+    const shown = mode === 'free' ? list.filter(free) : list;
+    if (!shown.length) return [];
+    const g = el('div', null, 'paths'); g.append(...shown.map(o => offer(o, sub, full)));
+    return [el('h3', title, 'minor'), g];
+  };
+  const parts = [];
+  if (mode === 'free') {
+    const p = el('p', null, 'sub');
+    p.append('On this computer, a model and voice cost nothing: see ', Object.assign(el('a', 'Local models'), { href: '#start' }), ' and ', Object.assign(el('a', 'Voice'), { href: '#voice' }), '. In the cloud, these have a free start:');
+    parts.push(p);
+  }
+  parts.push(...group('Subscriptions', cloud.subscriptions, true), ...group('Pay as you go', cloud.pay_as_you_go, false));
+  $('cloudlist').replaceChildren(...parts); $('cloudlist').hidden = false;
+}
+document.querySelectorAll('[data-cloud]').forEach(b => { b.onclick = () => showCloud(b.dataset.cloud); });
+fetch('/setup/cloud.json').then(r => r.json()).then(d => { cloud = d; if (cloudWanted) showCloud(cloudWanted); }).catch(x => { $('cloudmsg').textContent = x.message; });
+
+function loadPicks() { fetch('/setup/local-picks.json').then(r => r.json()).then(showPicks).catch(x => { $('smallsrc').textContent = x.message; }); }
+loadPicks();
+
+// one install block: the fixed command, a confirm that shows it, then the terminal
+function installBlock(it) {
+  const box = el('div');
+  if (it.install) {
+    box.append(el('pre', it.install));
+    if (it.needs_root) box.append(el('div', 'This command uses sudo and asks for your password in the terminal.', 'sub'));
+    if (it.note) box.append(el('div', it.note, 'sub'));
+    const bar = el('div', null, 'btns'); const b = el('button', 'Install', 'go'); b.type = 'button'; bar.append(b);
+    if (it.page) bar.append(link(it.page, 'Install page'));
+    const ask = el('div', null, 'ask'); ask.hidden = true;
+    b.onclick = () => {
+      ask.hidden = false; b.disabled = true;
+      const yes = el('button', 'Yes, run it', 'go'); yes.type = 'button';
+      const no = el('button', 'Cancel'); no.type = 'button';
+      const row = el('div', null, 'btns'); row.append(yes, no);
+      ask.replaceChildren(el('div', 'hi.ai will run this in the terminal drawer:'), el('pre', it.install), row);
+      no.onclick = () => { ask.hidden = true; b.disabled = false; };
+      yes.onclick = async () => {
+        yes.disabled = true;
+        try { const j = await post('/setup/install/' + encodeURIComponent(it.id)); ask.hidden = true; b.disabled = false; showTerm(it.name, j.term); }
+        catch (x) { ask.append(el('div', x.message, 'sub err')); yes.disabled = false; }
+      };
+    };
+    box.append(bar, ask);
+  } else {
+    // a setting with its own steps (its note) needs no install command line
+    if (!it.note) box.append(el('div', 'No install command is confirmed for this system. Use the tool\'s own install page.', 'sub'));
+    else box.append(el('div', it.note, 'sub'));
+    if (it.page) { const bar = el('div', null, 'btns'); bar.append(link(it.page, 'Install page')); box.append(bar); }
+  }
+  return box;
+}
+
+// an optional extra that is not set up is a choice, not a fault: a calm card, not a red one
+const isExtra = i => !i.required && i.group === 'optional' && i.status === 'missing';
+function card(it) {
+  const st = isExtra(it) ? 'extra' : it.status;
+  const c = el('section', null, 'card ' + st); c.id = 'fix-' + it.id;
+  const h = el('h3', it.name); h.append(el('span', isExtra(it) ? 'optional' : WORD[it.status], 'chip ' + st));
+  if (it.required) h.append(el('span', 'required', 'chip'));
+  c.append(h, el('div', it.line));
+  const dl = el('dl'); field(dl, 'Needed for', it.feature); field(dl, 'Without it', it.without); if (dl.children.length) c.append(dl);
+  const opts = it.options || [];
+  if (opts.length) {
+    for (const o of opts) {
+      const d = el('div', null, 'opt'); const t = el('strong', o.name); t.append(el('span', o.status === 'missing' ? 'not found' : 'found', 'chip ' + (o.status === 'missing' ? 'missing' : 'ok')));
+      d.append(t);
+      if (o.status === 'missing') d.append(installBlock(o)); else d.append(el('div', o.line, 'sub'));
+      c.append(d);
+    }
+    c.append(el('div', 'After the install, log in once: open the agent in a terminal and follow its login steps. Then check again.', 'sub'));
+  } else if (it.group === 'network') { if (it.note) c.append(el('div', it.note, 'sub')); }
+  else if (it.group !== 'config' && it.status === 'missing') c.append(installBlock(it));
+  if (it.id === 'searxng') c.append(searxForm());
+  return c;
+}
+
+// the SearXNG address, checked with a real json search before it is saved
+function searxForm() {
+  const f = el('form', null, 'srv one'), msg = el('div', null, 'sub'); msg.setAttribute('role', 'status');
+  const lab = el('label'); lab.append(el('span', 'SearXNG address'));
+  const inp = el('input'); inp.placeholder = 'http://127.0.0.1:8888'; inp.maxLength = 300; inp.autocomplete = 'off'; lab.append(inp);
+  const b = el('button', 'Save address', 'go'); b.type = 'submit';
+  f.append(lab, b);
+  f.onsubmit = async e => {
+    e.preventDefault(); b.disabled = true; msg.textContent = 'Asking SearXNG for a test search.';
+    try { await post('/setup/searxng', { url: inp.value }); msg.textContent = 'Saved. Research now searches through it.'; load(); }
+    catch (x) { msg.textContent = x.message; }
+    b.disabled = false;
+  };
+  const box = el('div'); box.append(f, msg); return box;
+}
+
+// the agents found that hi.ai can sign in; the sign-in runs in the terminal drawer
+function signinBar(opts) {
+  const bar = el('div', null, 'btns');
+  for (const o of opts) {
+    const b = el('button', 'Sign in to ' + o.id); b.type = 'button'; bar.append(b);
+    b.onclick = async () => { b.disabled = true; try { const j = await post('/setup/signin/' + encodeURIComponent(o.id)); showTerm(o.name, j.term, 'Sign in'); } catch (x) { $('err').textContent = x.message; } b.disabled = false; };
+  }
+  return bar;
+}
+function starterCard(cfg, where, signable) {
+  const c = el('section', null, 'card missing');
+  c.append(el('h3', 'First run: a starter agents.json'), el('div', 'hi.ai found CLI agents on this computer. This file lists them. It will be written to ' + where + ' only after you say yes, and never over a file that exists.', 'sub'), el('pre', JSON.stringify(cfg, null, 2)));
+  if (signable.length) c.append(el('div', 'Sign in once first, in the terminal that opens below:', 'sub'), signinBar(signable));
+  const bar = el('div', null, 'btns'); const b = el('button', 'Yes, write it', 'go'); b.type = 'button'; bar.append(b); c.append(bar);
+  b.onclick = async () => { b.disabled = true; try { await post('/setup/starter', { yes: true }); load(); conn(); } catch (x) { $('err').textContent = x.message; b.disabled = false; } };
+  return c;
+}
+
+// step 1: the system; Linux opens its families, the found one is preselected until the person picks
+const LINUX = ['debian', 'ubuntu', 'arch', 'fedora', 'other'], NAMES = {debian: 'Debian', ubuntu: 'Ubuntu', arch: 'Arch', fedora: 'Fedora', other: 'another Linux', macos: 'macOS', windows: 'Windows'};
+let found = 'other', picks = 0;
+function showOs(d) {
+  found = d.detected;
+  const os = LINUX.includes(d.system_id) ? 'linux' : d.system_id;
+  document.querySelectorAll('[data-os]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.os === os || b.dataset.os === d.system_id)));
+  $('distros').hidden = os !== 'linux';
+  $('osmsg').textContent = (d.chosen ? 'Your choice: ' + d.system + '.' : 'Found ' + d.system + '. Press it to confirm, or pick another.') +
+    (d.chosen && d.detected !== d.system_id ? ' This computer says it is ' + NAMES[d.detected] + '.' : '') +
+    (d.system_id === 'windows' ? ' Terminals and install buttons need a Linux shell: install WSL, start hi.ai there, then pick Linux.' : '');
+}
+document.querySelectorAll('[data-os]').forEach(b => b.onclick = async () => {
+  const id = b.dataset.os === 'linux' ? (LINUX.includes(found) ? found : 'debian') : b.dataset.os;
+  try {
+    const j = await post('/setup/system', {system: id}); picks++;
+    showOs({system_id: j.system, system: j.name, detected: found, chosen: true}); $('sys').textContent = j.name;
+    load();
+  } catch (x) { $('osmsg').textContent = x.message; }
+});
+
+let busy = false, again = false;
+async function load() {
+  // a request while a check runs is not lost: it runs once that check ends
+  if (busy) { again = true; return; } busy = true; $('err').textContent = '';
+  try {
+    const seen = picks, r = await fetch('/setup.json'), d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'The check failed.');
+    $('host').textContent = d.host; $('addr').textContent = d.addr;
+    if (seen === picks) { $('sys').textContent = d.system; showOs(d); }  // a check that began before the last pick shows nothing old
+    const n = s => d.items.filter(i => i.status === s && !isExtra(i)).length;
+    $('counts').replaceChildren(...[['ok', 'ok'], ['warn', 'to check'], ['missing', 'missing']].map(([s, w]) => { const sp = el('span'); sp.append(el('i', null, 'mark ' + s), el('b', String(n(s))), document.createTextNode(w)); return sp; }));
+    $('sum').textContent = d.ok ? '' : 'Something hi.ai needs is missing. Its fix is below.';
+    $('again').setAttribute('aria-label', 'Check again. ' + d.summary);
+    const signable = (d.items.find(i => i.id === 'agents')?.options || []).filter(o => o.status !== 'missing' && (d.signin || []).includes(o.id));
+    $('starter').replaceChildren(...(d.starter ? [starterCard(d.starter, d.config, signable)] : []));
+    lastSetup = d; firstMode(d.first);
+    const bad = d.items.filter(i => i.status !== 'ok');
+    bad.sort((a, b) => (b.required - a.required) || (a.status === b.status ? 0 : a.status === 'missing' ? -1 : 1));
+    $('cards').replaceChildren(...bad.map(card));
+    // every check, in its group; a row that needs you links to its fix above
+    const known = GROUPS.map(g => g[0]), rest = [...new Set(d.items.map(i => i.group))].filter(g => !known.includes(g)).map(g => [g, g]);
+    const parts = [];
+    for (const [g, label] of [...GROUPS, ...rest]) {
+      const its = d.items.filter(i => i.group === g); if (!its.length) continue;
+      const ul = el('ul', null, 'checks');
+      ul.append(...its.map(i => {
+        const li = el('li', null, i.status), name = el('b', i.name);
+        li.append(el('i', null, 'mark'));
+        if (i.status === 'ok') li.append(name); else { const a = el('a'); a.href = '#fix-' + i.id; a.append(name); li.append(a); }
+        li.append(el('span', i.line, 'what'), el('span', WORD[i.status], 'st'));
+        return li;
+      }));
+      parts.push(el('h2', label), ul);
+    }
+    $('checks').replaceChildren(...parts); $('checks').hidden = !parts.length;
+  } catch (x) { $('err').textContent = x.message; $('sum').textContent = 'The check did not finish.'; }
+  busy = false;
+  if (again) { again = false; load(); }
+}
+$('again').onclick = load;
+
+// connections: the job of each agent, saved in agents.json at once
+async function conn(d) {
+  if (!d) { try { const r = await fetch('/setup/connections.json'); d = await r.json(); if (!r.ok) return; } catch (x) { return; } }
+  $('conn').hidden = false; $('cfile').textContent = d.file;
+  if (d.error) $('connmsg').textContent = d.error;
+  $('roles').replaceChildren(...d.roles.map(ro => {
+    const row = el('div', null, 'role'), lab = el('label'), sel = el('select');
+    sel.id = 'role-' + ro.key; lab.htmlFor = sel.id; lab.append(el('b', ro.name), el('span', ro.what, 'what'));
+    const opt = (v, t) => { const o = el('option', t); o.value = v; return o; };
+    sel.append(opt('', ro.key === 'judge' ? 'Same as the idea box' : 'Not set'), ...d.choices.map(c => opt(c, c)));
+    if (ro.key === 'idea') sel.append(opt(d.writer, 'Built-in prompt writer (' + d.writer + ')'));
+    if (ro.value && ![...sel.options].some(o => o.value === ro.value)) sel.append(opt(ro.value, ro.value + ' (not in the file)'));
+    sel.value = ro.value;
+    sel.onchange = async () => {
+      sel.disabled = true;
+      try { await post('/setup/connection', { key: ro.key, value: sel.value }); ro.value = sel.value; $('connmsg').textContent = ro.name + ': saved.'; }
+      catch (x) { $('connmsg').textContent = x.message; sel.value = ro.value; }
+      sel.disabled = false;
+    };
+    row.append(lab, sel); return row;
+  }));
+  $('addbox').hidden = !d.addable.length;
+  $('adds').replaceChildren(...d.addable.map(n => {
+    const b = el('button', 'Add ' + n); b.type = 'button';
+    b.onclick = async () => { b.disabled = true; try { conn(await post('/setup/connection', { name: n })); $('connmsg').textContent = n + ' added.'; load(); } catch (x) { $('connmsg').textContent = x.message; b.disabled = false; } };
+    return b;
+  }));
+}
+conn();
+
+// get started: the chosen way shows its three steps; the choice stays in this browser
+const paths = document.querySelectorAll('.path[data-path]');
+const pick = p => {
+  paths.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.path === p)));
+  document.querySelectorAll('.steps').forEach(d => { d.hidden = d.dataset.for !== p; });
+  try { localStorage.setItem('hi.ai.path', p); } catch (x) { /* private window */ }
+};
+paths.forEach(b => { b.onclick = () => pick(b.dataset.path); });
+try { const p = localStorage.getItem('hi.ai.path'); if (p) pick(p); } catch (x) { /* private window */ }
+
+// models: this computer's memory, the advice row that fits, the servers found, and adding a model as an agent
+const FIT = [[8, '7 to 8B', 'The idea box and simple graph steps.'], [16, '12 to 14B, or a 20 to 30B mixture of experts partly in RAM', 'Most jobs; research on simple questions.'], [24, '30 to 35B', 'Every job, including the research judge.'], [48, '70B', 'Close to the large paid models.']];
+const PRESETS = [['Ollama', 'ollama', 'http://127.0.0.1:11434/v1'], ['llama.cpp', 'llamacpp', 'http://127.0.0.1:8080/v1'], ['LM Studio', 'lmstudio', 'http://127.0.0.1:1234/v1'], ['vLLM', 'vllm', 'http://127.0.0.1:8000/v1'], ['OpenRouter', 'openrouter', 'https://openrouter.ai/api/v1']];
+$('presets').replaceChildren(...PRESETS.map(([t, n, b]) => {
+  const x = el('button', t); x.type = 'button';
+  x.onclick = () => { $('srvname').value = n; $('srvbase').value = b; $('srvmodel').focus(); };
+  return x;
+}));
+async function addModel(name, base, model, key, fileOk) {
+  try {
+    const r = await post('/setup/model-server', { name, base, model, key, file_ok: !!fileOk });
+    // S64: no keyring here; a key file only after this yes
+    if (r.no_keyring) {
+      const b = el('button', 'Keep it in a file'); b.type = 'button';
+      b.onclick = async () => { b.disabled = true; if (await addModel(name, base, model, key, true)) $('srvkey').value = ''; else b.disabled = false; };
+      $('srvmsg').replaceChildren(r.ask + ' ', b);
+      return false;
+    }
+    $('srvmsg').textContent = r.added + ' added' + (r.writer ? ' and writes your prompts now.' : '.') + ' Pick it for any job under Connections.' + (r.key_note ? ' ' + r.key_note : '');
+    conn(); models(false); load();
+    return true;
+  } catch (x) { $('srvmsg').textContent = x.message; return false; }
+}
+async function models(scan) {
+  if (scan) $('servers').replaceChildren(el('p', 'Looking for servers.', 'sub'));
+  let d; try { const r = await fetch('/setup/local.json'); d = await r.json(); if (!r.ok) return; } catch (x) { return; }
+  const hw = d.hardware || {}, gpus = hw.gpus || [];
+  const vram = Math.max(0, ...gpus.map(g => g.vram_gb || 0));
+  $('hw').textContent = 'This computer: ' + (hw.ram_gb ? hw.ram_gb + ' GB RAM' : 'RAM unknown') + (gpus.length ? ', ' + gpus.map(g => g.name + (g.vram_gb ? ' ' + g.vram_gb + ' GB' : ' (memory not readable)')).join(', ') : ', no graphics card found') + '.';
+  // a card sold as 24 GB reports about 22.7 binary GB, so a tenth of room
+  const here = FIT.reduce((a, f, i) => (vram >= f[0] * 0.9 ? i : a), -1);
+  $('fitrows').replaceChildren(...FIT.map((f, i) => {
+    const tr = el('tr'); if (i === here) tr.className = 'here';
+    tr.append(el('td', f[0] + ' GB' + (i === FIT.length - 1 ? ' and more' : '')), el('td', f[1]), el('td', f[2] + (i === here ? ' The largest card found here fits this.' : '')));
+    return tr;
+  }));
+  const short = m => m.split('/').pop().toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '');
+  const added = new Set((d.agents || []).flatMap(a => a.models.map(m => a.base + ' ' + m)));
+  const list = el('ul', null, 'srvlist');
+  for (const s of d.servers) {
+    const li = el('li'), box = el('div', null, 'models');
+    li.append(el('b', s.name), el('span', s.base, 'sub'), box);
+    if (!s.models.length) box.append(el('span', 'No model loaded yet.', 'sub'));
+    for (const m of s.models.slice(0, 12)) {
+      const b = el('button', 'Use ' + m); b.type = 'button';
+      if (added.has(s.base + ' ' + short(m))) { b.textContent = m + ' added'; b.disabled = true; }
+      b.onclick = async () => { b.disabled = true; if (!await addModel(s.name, s.base, m, '')) b.disabled = false; };
+      box.append(b);
+    }
+    list.append(li);
+  }
+  $('servers').replaceChildren(d.servers.length ? list : el('p', 'No model server answers on this computer. Start one, then press Find model servers.', 'sub'));
+  if (d.agents && d.agents.length) $('servers').append(el('p', 'Added already: ' + d.agents.map(a => a.name + ' (' + a.models.join(', ') + ')').join('; ') + '.', 'sub'));
+}
+$('scan').onclick = () => models(true);
+$('addsrv').onsubmit = async e => {
+  e.preventDefault();
+  const b = e.submitter; if (b) b.disabled = true;
+  if (await addModel($('srvname').value, $('srvbase').value, $('srvmodel').value, $('srvkey').value)) $('srvkey').value = '';
+  if (b) b.disabled = false;
+};
+models(false);
+
+// the terminal: the server owns it, the drawer at the bottom shows it (web/drawer.js); when it ends Setup checks again
+function showTerm(name, id, verb = 'Install') {
+  window.hiDrawer.attach(verb + ': ' + name, id, () => load());
+}
+load();
+</script>
+<script src="/catalog.js"></script>
+<script>
+// an install from the directory: the command shows first, it runs only after a yes, in the terminal drawer
+agentDirectory(document.getElementById('dirbox'), {install(a, ask, b) {
+  ask.hidden = false; b.disabled = true;
+  const yes = el('button', 'Yes, run it', 'go'); yes.type = 'button';
+  const no = el('button', 'Cancel'); no.type = 'button';
+  const row = el('div', null, 'btns'); row.append(yes, no);
+  ask.replaceChildren(el('div', 'hi.ai will run this in the terminal drawer:'), el('pre', a.install), row);
+  no.onclick = () => { ask.hidden = true; b.disabled = false; };
+  yes.onclick = async () => {
+    yes.disabled = true;
+    try { const j = await post('/setup/install/' + encodeURIComponent(a.bin)); ask.hidden = true; b.disabled = false; showTerm(a.name, j.term); }
+    catch (x) { ask.append(el('div', x.message, 'sub err')); yes.disabled = false; }
+  };
+}});
+
+// Voice (S70b): each option with its facts and the one that fits this computer; nothing downloads before the
+// person picks one and presses the button, which names the size
+let voiceSel = null, voiceData = null;
+const gb = x => x.toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' GB';
+function voiceFacts(o) {
+  const f = [o.runs];
+  if (o.download_mb) f.push(o.ready ? 'Downloaded already' : 'Download: ' + o.download_mb + ' MB, only when you pick it');
+  if (o.ram_gb) f.push('Memory: about ' + gb(o.ram_gb) + ' while it writes, none between recordings');
+  if (o.secs) f.push('Speed: ' + o.secs + ' s for a ' + o.sample_secs + ' s sentence on ' + o.measured_on);
+  if (o.here) f.push('On this computer: ' + o.here.secs + ' s for ' + o.here.sample_secs + ' s of speech, ' + gb(o.here.ram_gb) + ' at most');
+  if (o.languages) f.push('Languages: ' + o.languages);
+  f.push(o.cost + '. ' + o.privacy);
+  return f;
+}
+function voiceBtn() {
+  const d = voiceData, o = d.options.find(x => x.id === voiceSel), go = $('voicego');
+  if (!o) { go.disabled = true; go.textContent = 'Pick one above'; return; }
+  const whisper = o.id.startsWith('whisper'), lang = $('voicelangs').value;
+  $('voicelang').hidden = !whisper;
+  const same = o.id === d.choice && o.ready && (!whisper || lang === (d.language || ''));
+  go.disabled = same;
+  go.textContent = same ? 'In use' : o.ready ? 'Use it' : 'Download ' + o.download_mb + ' MB and use it';
+}
+function showVoice(d) {
+  voiceData = d;
+  renderLater();
+  $('voicehw').textContent = 'hi.ai may use ' + (d.ram_gb ? d.ram_gb + ' GB of memory and ' : '') + d.cpus + ' processor threads here. Speech to text runs on the processor, so no graphics card is needed.';
+  if (!d.options.some(o => o.id === voiceSel)) voiceSel = d.choice || d.recommended;
+  $('voicelangs').value = d.language || '';
+  $('voiceopts').replaceChildren(...d.options.map(o => {
+    const b = el('button', null, 'path'); b.type = 'button';
+    b.setAttribute('aria-pressed', String(o.id === voiceSel));
+    b.append(el('b', o.name));
+    if (o.id === d.recommended) b.append(el('em', 'Recommended for this computer', 'rec'));
+    if (o.id === d.choice) b.append(el('em', 'In use now', 'rec now'));
+    if (o.good_for) b.append(el('span', o.good_for));
+    const f = el('span', null, 'facts'); f.append(...voiceFacts(o).map(t => el('span', t))); b.append(f);
+    b.onclick = () => { voiceSel = o.id; showVoice(voiceData); };
+    return b;
+  }));
+  voiceBtn();
+}
+async function followVoice() {
+  const bar = $('voicebar'), msg = $('voicemsg');
+  for (;;) {
+    const j = await (await fetch('/voice/setup.json')).json();
+    bar.hidden = !(j.running && j.total);
+    if (j.total) { bar.max = j.total; bar.value = j.done; }
+    if (j.error) throw new Error(j.error);
+    if (!j.running) { msg.textContent = (j.said || []).slice(-1)[0] || ''; break; }
+    msg.textContent = j.step + (j.total ? ': ' + mb(j.done) + ' of ' + mb(j.total) : '') + '…';
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  showVoice(await (await fetch('/voice/options.json')).json());
+}
+$('voicelangs').onchange = voiceBtn;
+$('voicego').onclick = async () => {
+  const o = voiceData.options.find(x => x.id === voiceSel), go = $('voicego'), msg = $('voicemsg');
+  go.disabled = true; msg.className = 'sub'; msg.textContent = '';
+  try {
+    const j = await post('/voice/choose', { choice: o.id, language: $('voicelangs').value || null });
+    if (j.options) { msg.textContent = o.id === 'off' ? 'Voice is off. Speak is hidden in every box.' : 'Saved: ' + o.name + '.'; showVoice(j); }
+    else await followVoice();
+  } catch (x) { msg.textContent = x.message; msg.className = 'sub err'; $('voicebar').hidden = true; voiceBtn(); }
+};
+fetch('/voice/options.json').then(r => r.json()).then(d => {
+  showVoice(d);
+  // a download that runs on after a reload keeps its progress here
+  return fetch('/voice/setup.json').then(r => r.json()).then(j => j.running && followVoice());
+}).catch(x => { $('voicemsg').textContent = x.message; $('voicemsg').className = 'sub err'; });
+</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

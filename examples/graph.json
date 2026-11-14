@@ -1,0 +1,25 @@
+{
+  "start": "builder",
+  "max_steps": 12,
+  "nodes": [
+    {
+      "id": "builder", "label": "Builder", "kind": "llm", "x": 130, "y": 200,
+      "prompt": "You are the builder. Do this task as well as you can.\n\nTask: {task}\n\nYour last draft (empty on the first try):\n{builder}\n\nNotes from the critic on that draft (empty on the first try):\n{critic}\n\nWrite only the new answer.",
+      "next": "critic"
+    },
+    {
+      "id": "critic", "label": "Critic", "kind": "llm", "x": 380, "y": 200,
+      "prompt": "You are a strict critic. Check this answer to the task.\n\nTask: {task}\n\nAnswer:\n{builder}\n\nName the biggest flaws in at most five short lines. End with one line: SCORE: n, where n is 0 to 10 and 8 means ready to ship.",
+      "next": "gate"
+    },
+    {
+      "id": "gate", "label": "Gate", "kind": "gate", "x": 630, "y": 200,
+      "from": "critic", "min": 8, "pass": "answer", "fail": "builder"
+    },
+    {
+      "id": "answer", "label": "Answer", "kind": "out", "x": 880, "y": 200,
+      "prompt": "{builder}",
+      "next": "end"
+    }
+  ]
+}

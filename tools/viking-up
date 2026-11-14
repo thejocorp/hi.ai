@@ -1,0 +1,28 @@
+#!/bin/sh
+# Starts OpenViking for the hi.ai brain on this computer, with a local embedding model, when it is not running yet.
+#   tools/viking-up         start (hi.ai runs it by itself when ~/.config/hi.ai/viking.json names it in "start")
+#   tools/viking-up stop    stop both servers
+# Needs: uv tool install openviking, llama-cpp-python[server] in that tool's Python, the model file below,
+# ~/.openviking/ov.conf, the root key in ~/.config/api-keys/openviking and the MiniMax key in ~/.config/api-keys/minimax.
+# Both servers listen on 127.0.0.1 only. Logs: ~/.local/state/openviking/
+set -eu
+PY="$HOME/.local/share/uv/tools/openviking/bin/python"
+MODEL="${VIKING_EMBED_MODEL:-$HOME/.cache/openviking/models/bge-small-en-v1.5-f16.gguf}"
+LOG="$HOME/.local/state/openviking"
+mkdir -p "$LOG"
+up() { curl -s -m 2 -o /dev/null "$1"; }
+if [ "${1:-}" = stop ]; then
+    for p in embed server; do [ -f "$LOG/$p.pid" ] && kill "$(cat "$LOG/$p.pid")" 2>/dev/null; rm -f "$LOG/$p.pid"; done
+    exit 0
+fi
+up http://127.0.0.1:1933/health && exit 0
+if ! up http://127.0.0.1:1934/v1/models; then
+    setsid nice -n 10 "$PY" -m llama_cpp.server --model "$MODEL" --embedding true --n_ctx 512 \
+        --host 127.0.0.1 --port 1934 >> "$LOG/embed.log" 2>&1 < /dev/null &
+    echo $! > "$LOG/embed.pid"
+    i=0; until up http://127.0.0.1:1934/v1/models || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done
+fi
+# keys go to the server's environment only; ov.conf reads them as ${OPENVIKING_ROOT_KEY} and ${MINIMAX_API_KEY}
+OPENVIKING_ROOT_KEY="$(cat "$HOME/.config/api-keys/openviking")" MINIMAX_API_KEY="$(cat "$HOME/.config/api-keys/minimax")" \
+    setsid nice -n 10 "$HOME/.local/bin/openviking-server" >> "$LOG/server.log" 2>&1 < /dev/null &
+echo $! > "$LOG/server.pid"

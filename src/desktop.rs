@@ -1,0 +1,663 @@
+//! The desktop part: `hi-ai open`, the tray icon and `hi-ai desktop install|remove`. Linux only.
+//! Two icons: `{hi}` marks the shortcut that starts the app, `{ai}` marks the running app (window and tray).
+use crate::{agent::state_dir, budget::home_dir, ICON_AI, ICON_HI};
+use std::{
+    io::Write,
+    net::{TcpStream, ToSocketAddrs},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+/// Every file hi.ai writes carries this text, so install never overwrites and remove never deletes a foreign file.
+const MARK: &str = "X-hi-ai=1";
+/// the Qt app window (needs python3 with PyQt6 WebEngine); without it the window is a Chromium app window
+const WINDOW_PY: &str = include_str!("../desktop/window.py");
+const COLORS: &str = include_str!("../desktop/hi-ai.colors");
+/// The tray's Quit asks the server to stop the same way Ctrl-C does.
+pub static QUIT: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn env_dir(name: &str, fallback: &str) -> PathBuf {
+    match std::env::var(name) {
+        Ok(v) if !v.is_empty() => PathBuf::from(v),
+        _ => home_dir().join(fallback),
+    }
+}
+
+/// this program's path; when an update replaced the file while it runs, Linux adds " (deleted)" and the new one sits at the old name
+pub(crate) fn exe() -> std::io::Result<PathBuf> {
+    let p = std::env::current_exe()?;
+    Ok(p.to_str().and_then(|s| s.strip_suffix(" (deleted)")).map(PathBuf::from).unwrap_or(p))
+}
+
+/// Agents installed per person land in ~/.local/bin (Claude Code's own installer among them), and agent lines call them
+/// by name; a start from the desktop menu may lack that folder on PATH. Called first thing, before any task runs.
+pub(crate) fn add_local_bin() {
+    let (Some(home), old) = (std::env::var_os("HOME"), std::env::var_os("PATH").unwrap_or_default()) else { return };
+    let bin = PathBuf::from(home).join(".local/bin");
+    let mut all: Vec<PathBuf> = std::env::split_paths(&old).collect();
+    if !all.contains(&bin) {
+        all.push(bin);
+        if let Ok(p) = std::env::join_paths(all) {
+            std::env::set_var("PATH", p);
+        }
+    }
+}
+
+/// S64: a start from a launcher (or from Finder on macOS, PATH=/usr/bin:/bin) lacks what the login shell sets up, so
+/// agents installed by Homebrew, nvm or a shell rc are not found. hi.ai reads `$SHELL -ilc env` once at the server's
+/// start, before anything probes for agents, and fills in what is missing. HI_AI_LOGIN_ENV=0 skips it.
+pub(crate) fn login_env() {
+    if std::env::var_os("HI_AI_LOGIN_ENV").is_some_and(|v| v == "0") {
+        return;
+    }
+    let Some(shell) = std::env::var_os("SHELL").filter(|s| !s.is_empty()) else { return };
+    let Some(out) = login_shell(Path::new(&shell), None) else { return };
+    let now: Vec<(String, String)> = std::env::vars().collect();
+    for (k, v) in login_vars(&now, &out) {
+        std::env::set_var(k, v);
+    }
+}
+
+/// the login shell's environment as it prints it (after a marker, so an rc that echoes cannot mix in), or None when
+/// the shell fails or takes longer than 5 seconds; `home` only for the test
+fn login_shell(shell: &Path, home: Option<&Path>) -> Option<String> {
+    const MARK: &str = "__HIAI_LOGIN_ENV__";
+    let mut c = Command::new(shell);
+    // env -0 keeps values with line breaks whole; an env without -0 prints lines
+    c.args(["-ilc", &format!("printf '\\n{MARK}\\n'; env -0 2>/dev/null || env")]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    if let Some(h) = home {
+        c.env_clear().env("HOME", h).env("PATH", "/usr/bin:/bin");
+    }
+    let mut child = c.spawn().ok()?;
+    let mut out = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut out, &mut b);
+        let _ = tx.send(b);
+    });
+    // an rc that waits for input or hangs must not hold hi.ai's start
+    let Ok(b) = rx.recv_timeout(Duration::from_secs(5)) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let _ = child.wait();
+    let text = String::from_utf8_lossy(&b).into_owned();
+    text.split_once(&format!("\n{MARK}\n")).map(|(_, env)| env.to_string())
+}
+
+/// what to set from the login environment: PATH keeps its own order and gets the login folders it lacks; any other
+/// variable only where it is unset; never the shell's own bookkeeping
+fn login_vars(now: &[(String, String)], login: &str) -> Vec<(String, String)> {
+    let sep = if login.contains('\0') { '\0' } else { '\n' };
+    let has = |k: &str| now.iter().any(|(n, _)| n == k);
+    let mut set = Vec::new();
+    for (k, v) in login.split(sep).filter_map(|l| l.split_once('=')) {
+        if k.is_empty() || k.contains(char::is_whitespace) || ["PWD", "OLDPWD", "SHLVL", "_"].contains(&k) || k.starts_with("BASH_FUNC_") {
+            continue;
+        }
+        if k == "PATH" {
+            let mine = now.iter().find(|(n, _)| n == "PATH").map(|(_, p)| p.as_str()).unwrap_or_default();
+            let mut all: Vec<PathBuf> = std::env::split_paths(mine).collect();
+            let before = all.len();
+            all.extend(std::env::split_paths(v).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>());
+            let mut seen = std::collections::HashSet::new();
+            all.retain(|p| seen.insert(p.clone()));
+            if all.len() > before {
+                if let Some(p) = std::env::join_paths(all).ok().and_then(|p| p.into_string().ok()) {
+                    set.push((k.to_string(), p));
+                }
+            }
+        } else if !has(k) {
+            set.push((k.to_string(), v.to_string()));
+        }
+    }
+    set
+}
+
+pub(crate) fn data_home() -> PathBuf {
+    env_dir("XDG_DATA_HOME", ".local/share")
+}
+
+fn addr() -> String {
+    std::env::var("HI_AI_ADDR").unwrap_or_else(|_| "127.0.0.1:8650".into())
+}
+
+/// the window opens on the board: the cards and their agents are where the day's work is
+fn url(addr: &str) -> String {
+    format!("http://{}/idea", addr.replace("0.0.0.0", "127.0.0.1"))
+}
+
+// ---------- open ----------
+
+fn answers(addr: &str) -> bool {
+    addr.to_socket_addrs().ok().and_then(|mut a| a.next()).is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(300)).is_ok())
+}
+
+/// Starts the server only when nothing answers, then waits for it. Returns true when it had to start one.
+fn ensure_server(addr: &str, up: impl Fn(&str) -> bool, start: impl FnOnce() -> std::io::Result<()>, wait: Duration) -> Result<bool, String> {
+    if up(addr) {
+        return Ok(false);
+    }
+    start().map_err(|e| format!("cannot start the server: {e}"))?;
+    let end = Instant::now() + wait;
+    while Instant::now() < end {
+        if up(addr) {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("the server did not answer on {addr} within {} s, see the log in {}", wait.as_secs(), state_dir().display()))
+}
+
+/// detached: its own session when `setsid` exists, else at least its own process group; no terminal, no stdin
+pub(crate) fn detached(cmd: Command) -> Command {
+    let prog = cmd.get_program().to_owned();
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_owned()).collect();
+    let mut c = if which("setsid").is_some() {
+        let mut c = Command::new("setsid");
+        c.arg(&prog).args(&args);
+        c
+    } else {
+        let mut c = Command::new(&prog);
+        c.args(&args);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut c, 0);
+        // CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS: no console, and Ctrl-C to hi.ai does not reach it
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0000_0200 | 0x0000_0008);
+        c
+    };
+    c.stdin(Stdio::null());
+    c
+}
+
+fn which(name: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+fn start_server() -> std::io::Result<()> {
+    let log_dir = state_dir();
+    std::fs::create_dir_all(&log_dir)?;
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join("server.log"))?;
+    let mut args = vec!["--tray"];
+    // main falls back to the dry brain without a key; saying it keeps the mode visible in the process list
+    if crate::api_key().is_none() {
+        args.push("--dry");
+    }
+    let mut c = detached({
+        let mut c = Command::new(exe()?);
+        c.args(args);
+        c
+    });
+    c.stdout(log.try_clone()?).stderr(log).spawn().map(|_| ())
+}
+
+/// The app window command: its own profile so the window class applies and the person's browser is never touched.
+fn window_cmd(browser: &Path, url: &str, profile: &Path) -> Command {
+    let mut c = Command::new(browser);
+    c.arg(format!("--app={url}")).arg("--class=hi-ai").arg(format!("--user-data-dir={}", profile.display()));
+    c
+}
+
+/// the Qt window when its file is installed and Qt WebEngine imports
+fn qt_window(url: &str) -> Option<Command> {
+    let py = data_home().join("hi.ai/window.py");
+    let ok = py.is_file() && Command::new("python3").args(["-c", "import PyQt6.QtWebEngineWidgets"]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    ok.then(|| {
+        let mut c = Command::new("python3");
+        c.arg(py).arg(url);
+        c
+    })
+}
+
+fn open_window(url: &str) -> std::io::Result<()> {
+    // the Qt window carries its own name, so the taskbar shows {ai}; a Chromium app window is named after its host,
+    // and another app's launcher that claims that name puts its icon on hi.ai. The Qt window also hides into the tray.
+    if let Some(c) = qt_window(url) {
+        return detached(c).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ());
+    }
+    let c = match crate::setup::browser() {
+        Some(b) => {
+            // shortcut: raising an open window needs wmctrl on X11; on Wayland or without it a second window opens, upgrade with a portal call
+            let raised = Command::new("wmctrl").args(["-x", "-a", "hi-ai"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            if raised.is_ok_and(|s| s.success()) {
+                return Ok(());
+            }
+            let profile = data_home().join("hi.ai/window");
+            std::fs::create_dir_all(&profile)?;
+            window_cmd(&b, url, &profile)
+        }
+        None => {
+            let mut c = Command::new("xdg-open");
+            c.arg(url);
+            c
+        }
+    };
+    detached(c).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ())
+}
+
+pub fn open_cli() -> i32 {
+    let a = addr();
+    match ensure_server(&a, answers, start_server, Duration::from_secs(10)).and_then(|_| open_window(&url(&a)).map_err(|e| format!("cannot open the window: {e}"))) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("hi.ai: {e}");
+            1
+        }
+    }
+}
+
+// ---------- tray ----------
+
+struct Tray;
+
+fn tray_icon_root() -> PathBuf {
+    data_home().join("hi.ai/icons")
+}
+
+impl ksni::Tray for Tray {
+    fn id(&self) -> String {
+        "hi-ai".into()
+    }
+    fn title(&self) -> String {
+        "hi.ai".into()
+    }
+    fn icon_theme_path(&self) -> String {
+        tray_icon_root().display().to_string()
+    }
+    fn icon_name(&self) -> String {
+        "hi-ai".into()
+    }
+    fn tool_tip(&self) -> ksni::ToolTip {
+        ksni::ToolTip { title: "hi.ai is running".into(), ..Default::default() }
+    }
+    fn activate(&mut self, _x: i32, _y: i32) {
+        open_self();
+    }
+    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        use ksni::menu::StandardItem;
+        vec![
+            StandardItem { label: "Open hi.ai".into(), activate: Box::new(|_| open_self()), ..Default::default() }.into(),
+            StandardItem { label: "Quit hi.ai".into(), activate: Box::new(|_| QUIT.notify_one()), ..Default::default() }.into(),
+        ]
+    }
+}
+
+/// the server is already up, so `open` only opens the window
+fn open_self() {
+    if let Ok(exe) = exe() {
+        let _ = spawn_reaped(detached({
+            let mut c = Command::new(exe);
+            c.arg("open");
+            c
+        }));
+    }
+}
+
+/// starts a short helper from the long-running server and waits for it on a thread, so no zombie stays behind
+fn spawn_reaped(mut c: Command) -> std::io::Result<u32> {
+    let mut child = c.stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    let pid = child.id();
+    std::thread::spawn(move || child.wait());
+    Ok(pid)
+}
+
+/// Shows the tray icon. Without a D-Bus session or a tray host it logs one line and returns None; the server never stops for it.
+pub async fn tray() -> Option<ksni::Handle<impl ksni::Tray>> {
+    use ksni::TrayMethods;
+    let dir = tray_icon_root().join("hicolor/scalable/apps");
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("hi-ai.svg"), ICON_AI)) {
+        eprintln!("hi.ai: no tray icon, cannot write the icon: {e}");
+        return None;
+    }
+    // assume_sni_available: a host that starts later (panel still loading at login) picks the icon up
+    match Tray.assume_sni_available(true).spawn().await {
+        Ok(h) => Some(h),
+        Err(e) => {
+            eprintln!("hi.ai: no tray: {e}");
+            None
+        }
+    }
+}
+
+// ---------- install and remove ----------
+
+fn quote_exec(p: &str) -> String {
+    let p = p.replace('%', "%%");
+    if !p.chars().any(|c| " \t\n\"'\\<>~|&;$*?#()`".contains(c)) {
+        return p;
+    }
+    // quoted argument rules first, then the string level doubles every backslash
+    let q: String = p.chars().flat_map(|c| if "\"`$\\".contains(c) { vec!['\\', c] } else { vec![c] }).collect();
+    format!("\"{}\"", q.replace('\\', "\\\\"))
+}
+
+fn entry_text(exe: &Path) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nVersion=1.0\nName=hi.ai\nComment=A prompt graph you can watch\nExec={} open\nIcon=hi-ai-start\nTerminal=false\nStartupNotify=false\nCategories=Development;\n{MARK}\n",
+        quote_exec(&exe.display().to_string())
+    )
+}
+
+fn window_entry_text() -> String {
+    // The taskbar matches the running window (class hi-ai) to this entry, so it shows {ai} while the menu and desktop shortcut show {hi}.
+    format!("[Desktop Entry]\nType=Application\nVersion=1.0\nName=hi.ai\nIcon=hi-ai\nNoDisplay=true\nStartupWMClass=hi-ai\n{MARK}\n")
+}
+
+fn svg(text: &str) -> String {
+    format!("<!-- {MARK} -->\n{text}")
+}
+
+fn is_ours(p: &Path) -> bool {
+    std::fs::read_to_string(p).is_ok_and(|t| t.contains(MARK))
+}
+
+/// `{ai}` without its tile, for the title bar and other 16 and 22 px places: on the navy bar the tile vanished and the signs were tiny
+const ICON_AI_SMALL: &str = include_str!("../web/icon-ai-small.svg");
+
+/// The Qt window listens on its own socket in the temp folder (QLocalServer, "hi-ai-window-<uid>"): when hi.ai
+/// stops, the window closes at once instead of noticing seconds later that the server is gone.
+/// shortcut: the Qt window runs on Linux only; on other systems there is nothing to tell until the S65 window
+pub fn close_window() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(uid) = std::fs::metadata("/proc/self").map(|m| m.uid()) {
+            tell(&std::env::temp_dir().join(format!("hi-ai-window-{uid}")), b"quit");
+        }
+    }
+}
+
+#[cfg(unix)]
+fn tell(sock: &Path, msg: &[u8]) -> bool {
+    use std::io::Write;
+    std::os::unix::net::UnixStream::connect(sock).and_then(|mut s| s.write_all(msg)).is_ok()
+}
+
+/// every file install writes: path and text
+fn files(data: &Path, exe: &Path, desktop_dir: Option<&Path>) -> Vec<(PathBuf, String)> {
+    let icons = data.join("icons/hicolor/scalable/apps");
+    let small = |px: &str| data.join(format!("icons/hicolor/{px}/apps/hi-ai.svg"));
+    let apps = data.join("applications");
+    let mut v = vec![
+        (icons.join("hi-ai.svg"), svg(ICON_AI)),
+        (icons.join("hi-ai-start.svg"), svg(ICON_HI)),
+        (small("16x16"), svg(ICON_AI_SMALL)),
+        (small("22x22"), svg(ICON_AI_SMALL)),
+        (apps.join("hi-ai.desktop"), entry_text(exe)),
+        (apps.join("hi-ai-window.desktop"), window_entry_text()),
+        (data.join("hi.ai/window.py"), WINDOW_PY.to_string()),
+        (data.join("hi.ai/hi-ai.colors"), COLORS.to_string()),
+    ];
+    if let Some(d) = desktop_dir {
+        v.push((d.join("hi-ai.desktop"), entry_text(exe)));
+    }
+    v
+}
+
+/// Writes the files, all or none: a file without our mark stops everything before the first write.
+fn install(data: &Path, exe: &Path, desktop_dir: Option<&Path>) -> Result<Vec<PathBuf>, String> {
+    let all = files(data, exe, desktop_dir);
+    if let Some((p, _)) = all.iter().find(|(p, _)| p.exists() && !is_ours(p)) {
+        return Err(format!("{} exists and was not written by hi.ai, so it stays as it is", p.display()));
+    }
+    for (p, text) in &all {
+        let w = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(p, text));
+        w.map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+    }
+    // KDE launches a desktop file only with the exec bit
+    #[cfg(unix)]
+    if let Some(d) = desktop_dir {
+        use std::os::unix::fs::PermissionsExt;
+        let p = d.join("hi-ai.desktop");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("cannot mark {} executable: {e}", p.display()))?;
+    }
+    Ok(all.into_iter().map(|(p, _)| p).collect())
+}
+
+/// removes only files that carry the mark
+fn remove(data: &Path, desktop_dir: Option<&Path>) -> Vec<PathBuf> {
+    let all = files(data, Path::new("hi-ai"), desktop_dir);
+    all.into_iter().map(|(p, _)| p).filter(|p| is_ours(p) && std::fs::remove_file(p).is_ok()).collect()
+}
+
+fn desktop_dir() -> Option<PathBuf> {
+    let out = Command::new("xdg-user-dir").arg("DESKTOP").stderr(Stdio::null()).output().ok()?;
+    let s = String::from_utf8(out.stdout).ok()?;
+    let s = s.trim();
+    (!s.is_empty()).then(|| PathBuf::from(s))
+}
+
+/// tools that refresh caches and trust; absent or failing is fine
+fn quiet(prog: &str, args: &[&std::ffi::OsStr]) {
+    if which(prog).is_some() {
+        let _ = Command::new(prog).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+}
+
+fn refresh(data: &Path) {
+    quiet("update-desktop-database", &[data.join("applications").as_os_str()]);
+    quiet("gtk-update-icon-cache", &["-f".as_ref(), "-t".as_ref(), data.join("icons/hicolor").as_os_str()]);
+}
+
+pub fn cli(args: &[String]) -> i32 {
+    let data = data_home();
+    let want_icon = args.iter().any(|a| a == "--desktop-icon");
+    let done = |msg: String| {
+        println!("{msg}");
+        let _ = std::io::stdout().flush();
+        0
+    };
+    match args.first().map(String::as_str) {
+        Some("install") => {
+            let dd = if want_icon {
+                match desktop_dir() {
+                    Some(d) => Some(d),
+                    None => {
+                        eprintln!("hi.ai: no desktop folder found (xdg-user-dir DESKTOP)");
+                        return 1;
+                    }
+                }
+            } else {
+                None
+            };
+            let exe = match exe() {
+                Ok(e) => e,
+                Err(e) => {
+                    eprintln!("hi.ai: cannot find this program: {e}");
+                    return 1;
+                }
+            };
+            match install(&data, &exe, dd.as_deref()) {
+                Ok(list) => {
+                    refresh(&data);
+                    if let Some(d) = &dd {
+                        // GNOME shows a desktop launcher only when it is marked trusted
+                        quiet("gio", &["set".as_ref(), d.join("hi-ai.desktop").as_os_str(), "metadata::trusted".as_ref(), "true".as_ref()]);
+                    }
+                    done(format!("installed:\n{}", list.iter().map(|p| format!("  {}", p.display())).collect::<Vec<_>>().join("\n")))
+                }
+                Err(e) => {
+                    eprintln!("hi.ai: {e}");
+                    1
+                }
+            }
+        }
+        Some("remove") => {
+            let gone = remove(&data, desktop_dir().as_deref());
+            refresh(&data);
+            done(format!("removed {} files{}", gone.len(), gone.iter().map(|p| format!("\n  {}", p.display())).collect::<String>()))
+        }
+        _ => {
+            eprintln!("usage: hi-ai desktop install [--desktop-icon] | hi-ai desktop remove");
+            2
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_login_shell_fills_in_what_a_launcher_start_lacks() {
+        let now = vec![("PATH".to_string(), "/usr/bin:/bin".to_string()), ("LANG".to_string(), "C.UTF-8".to_string())];
+        let login = "PATH=/opt/homebrew/bin:/usr/bin:/bin\0LANG=de_DE.UTF-8\0NVM_DIR=/h/.nvm\0SHLVL=2\0PWD=/h\0BASH_FUNC_x%%=() { echo\n}\0";
+        let set = login_vars(&now, login);
+        assert_eq!(set, [("PATH".to_string(), "/usr/bin:/bin:/opt/homebrew/bin".to_string()), ("NVM_DIR".to_string(), "/h/.nvm".to_string())]);
+        assert!(login_vars(&now, "PATH=/bin:/usr/bin\n").is_empty(), "nothing new: nothing set");
+        // a real bash login in a throwaway home whose profile adds a folder and a variable
+        #[cfg(unix)]
+        if Path::new("/bin/bash").exists() {
+            let d = tmp("login-env");
+            std::fs::write(d.join(".bash_profile"), "echo noise from the profile\nexport PATH=\"$HOME/agents/bin:$PATH\"\nexport HIAI_LOGIN_TEST=yes\n").unwrap();
+            let out = login_shell(Path::new("/bin/bash"), Some(&d)).expect("bash answers");
+            let set = login_vars(&now, &out);
+            let path = set.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone()).unwrap_or_default();
+            assert!(path.starts_with("/usr/bin:/bin:") && path.contains("/agents/bin"), "{path}");
+            assert!(set.iter().any(|(k, v)| k == "HIAI_LOGIN_TEST" && v == "yes") && !set.iter().any(|(k, _)| k.contains("noise")));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("hiai-desktop-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn entry_texts() {
+        let t = entry_text(Path::new("/opt/my apps/hi-ai"));
+        assert!(t.contains("Exec=\"/opt/my apps/hi-ai\" open\n"));
+        assert!(t.contains("StartupNotify=false\n") && t.contains("Icon=hi-ai-start\n") && t.contains("Categories=Development;\n") && t.contains("Name=hi.ai\n"));
+        assert!(entry_text(Path::new("/usr/bin/hi-ai")).contains("Exec=/usr/bin/hi-ai open\n"));
+        assert_eq!(quote_exec("/a b/c$d"), "\"/a b/c\\\\$d\"");
+        let w = window_entry_text();
+        assert!(w.contains("NoDisplay=true\n") && w.contains("Icon=hi-ai\n") && w.contains("StartupWMClass=hi-ai\n"));
+        assert!(t.contains(MARK) && w.contains(MARK));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_marks_and_remove_keeps_foreign_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, desk, exe) = (tmp("inst"), tmp("desk"), Path::new("/x/hi-ai"));
+        let list = install(&d, exe, Some(&desk)).unwrap();
+        assert_eq!(list.len(), 9);
+        assert!(std::fs::read_to_string(d.join("icons/hicolor/16x16/apps/hi-ai.svg")).unwrap().contains("no tile"));
+        for p in &list {
+            assert!(is_ours(p), "{}", p.display());
+        }
+        let icon = std::fs::read_to_string(d.join("icons/hicolor/scalable/apps/hi-ai.svg")).unwrap();
+        assert!(icon.contains("<svg") && icon.contains(&ICON_AI[..40]));
+        assert_ne!(icon, std::fs::read_to_string(d.join("icons/hicolor/scalable/apps/hi-ai-start.svg")).unwrap());
+        assert_eq!(std::fs::metadata(desk.join("hi-ai.desktop")).unwrap().permissions().mode() & 0o111, 0o111);
+        assert!(install(&d, exe, Some(&desk)).is_ok(), "own files are updated");
+        // a foreign file stops everything, nothing else is written or deleted
+        let foreign = d.join("applications/hi-ai-window.desktop");
+        std::fs::write(&foreign, "[Desktop Entry]\nName=mine\n").unwrap();
+        let e = install(&d, Path::new("/y/hi-ai"), None).unwrap_err();
+        assert!(e.contains("hi-ai-window.desktop"));
+        assert!(std::fs::read_to_string(d.join("applications/hi-ai.desktop")).unwrap().contains("/x/hi-ai"));
+        let gone = remove(&d, Some(&desk));
+        assert_eq!(gone.len(), 8);
+        assert!(foreign.exists() && !desk.join("hi-ai.desktop").exists());
+        assert_eq!(std::fs::read_to_string(&foreign).unwrap(), "[Desktop Entry]\nName=mine\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_window_hears_quit_on_its_socket() {
+        use std::io::Read;
+        let sock = tmp("winsock").join("s");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        assert!(tell(&sock, b"quit"));
+        let mut got = String::new();
+        l.accept().unwrap().0.read_to_string(&mut got).unwrap();
+        assert_eq!(got, "quit");
+        assert!(!tell(&sock.with_file_name("none"), b"quit"), "no window: nothing to tell, no error");
+    }
+
+    #[test]
+    fn answers_sees_a_listener() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(answers(&l.local_addr().unwrap().to_string()));
+        assert!(!answers("127.0.0.1:1"));
+    }
+
+    #[test]
+    fn open_starts_a_server_only_when_none_answers() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let up = AtomicBool::new(true);
+        let probe = |_: &str| up.load(SeqCst);
+        let r = ensure_server("x", probe, || panic!("a server answers, nothing may start"), Duration::from_secs(1));
+        assert_eq!(r, Ok(false));
+        up.store(false, SeqCst);
+        let r = ensure_server(
+            "x",
+            probe,
+            || {
+                up.store(true, SeqCst);
+                Ok(())
+            },
+            Duration::from_secs(3),
+        );
+        assert_eq!(r, Ok(true));
+        up.store(false, SeqCst);
+        let r = ensure_server("x", probe, || Ok(()), Duration::from_millis(300));
+        assert!(r.unwrap_err().contains("did not answer"));
+    }
+
+    #[test]
+    fn a_helper_started_from_the_server_leaves_no_zombie() {
+        let state = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| s.rsplit(')').next()?.split_whitespace().next().map(String::from));
+        // the way open_self started `hi-ai open` before: spawned and dropped
+        let dropped = detached(Command::new("true")).spawn().unwrap().id();
+        let reaped = spawn_reaped(detached(Command::new("true"))).unwrap();
+        let mut seen = (None, Some(String::new()));
+        for _ in 0..50 {
+            seen = (state(dropped), state(reaped));
+            if seen == (Some("Z".into()), None) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(seen, (Some("Z".into()), None), "a dropped child stays a zombie, a reaped one is gone");
+    }
+
+    #[test]
+    fn the_window_opens_on_the_board() {
+        assert_eq!(url("0.0.0.0:8650"), "http://127.0.0.1:8650/idea");
+    }
+
+    #[test]
+    fn the_window_title_bar_takes_the_app_colours_without_touching_the_desktop_scheme() {
+        assert!(WINDOW_PY.contains("app.setProperty(\"KDE_COLOR_SCHEME_PATH\", scheme)"));
+        assert!(COLORS.contains(MARK), "the scheme carries our mark, so install and remove know it");
+        for must in ["activeBackground=3,32,61", "BackgroundNormal=3,32,61", "DecorationFocus=99,156,197", "ForegroundNegative=235,47,51"] {
+            assert!(COLORS.contains(must), "hi-ai.colors lost {must}");
+        }
+    }
+
+    #[test]
+    fn the_qt_window_names_itself_so_the_taskbar_shows_our_icon_and_hides_into_the_tray() {
+        // KDE takes the taskbar icon from the launcher whose StartupWMClass or desktop file name the window carries
+        assert!(window_entry_text().contains("StartupWMClass=hi-ai\n"));
+        for must in ["setApplicationName(\"hi-ai\")", "setDesktopFileName(\"hi-ai-window\")", "QApplication([\"hi-ai\"])", "def closeEvent", "self.isMinimized()", "self.hide()", MARK] {
+            assert!(WINDOW_PY.contains(must), "window.py lost {must}");
+        }
+    }
+
+    #[test]
+    fn window_command_has_class_and_own_profile() {
+        let c = window_cmd(Path::new("/b/chromium"), "http://127.0.0.1:1/", Path::new("/p/window"));
+        let a: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(a, ["--app=http://127.0.0.1:1/", "--class=hi-ai", "--user-data-dir=/p/window"]);
+    }
+}

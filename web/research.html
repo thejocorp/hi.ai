@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai research</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+:root{color-scheme:dark;--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:28px}
+.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.err{color:var(--warn)}
+textarea,input[type=number]{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:15px/1.4 ui-sans-serif,system-ui,sans-serif}
+textarea{min-height:84px;resize:vertical}
+#max{width:auto;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:14px/1.3 var(--mono);min-height:40px}
+textarea:focus-visible,button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
+button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px;display:inline-flex;align-items:center}
+button.go{border-color:var(--live)}
+button.go:focus-visible{outline-color:var(--live)}
+button:hover{border-color:var(--accent)}button.go:hover{border-color:var(--live)}
+button:disabled{opacity:.5;cursor:default}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 ui-monospace,monospace;color:var(--dim);max-height:200px;overflow:auto}
+.strip{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.strip li{border:1px solid currentColor;border-radius:10px;padding:6px 8px;min-width:0}
+.strip b{display:block;font-weight:400;color:var(--text);font-size:14px;overflow-wrap:anywhere}
+.strip span{font-size:13px}
+.done{color:var(--ok)}.running{color:var(--live)}.failed{color:var(--warn)}.waiting{color:var(--dim)}
+.rep h3{margin:18px 0 6px;font-size:20px}.rep h4{margin:16px 0 6px;font-size:16px;color:var(--dim)}
+.rep{overflow-wrap:anywhere}.rep p{margin:8px 0}.rep ul{margin:6px 0;padding-left:20px}.rep li{margin:6px 0}
+a.ref{color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:0 4px;font-size:13px;white-space:nowrap}
+a.ref:hover,a.ref:focus-visible{border-color:var(--accent);color:var(--text)}
+.passage{border-left:3px solid var(--accent);padding:4px 0 4px 12px;margin-top:10px}
+.passage p{white-space:pre-wrap;word-break:break-word;margin:6px 0}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
+.logo{display:block;width:371px;max-width:100%;height:auto}
+ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+@media (max-width:700px){
+  .strip{grid-template-columns:repeat(2,1fr)}
+  table,tbody,tr,td{display:block}thead{display:none}
+  tr{padding:12px 0;border-bottom:1px solid var(--line)}
+  td{border:0;padding:3px 0}
+}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="rk">let</span> <span class="ri">report</span> <span class="rp">=</span> <span class="ri">research</span><span class="rp">:</span><span class="rp">:</span><span class="ri">run</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your question</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="rk">await</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="purpose">Ask a question. hi.ai searches the web, keeps every page it reads, and writes a report where each claim links to its source.</p>
+  <section class="card">
+    <h2>Ask a question</h2>
+    <textarea id="q" aria-label="Question" maxlength="2000" placeholder="What do you want to know?"></textarea>
+    <div class="btns">
+      <button class="go" id="go">Start</button>
+      <button type="button" id="speak" hidden>Speak</button>
+      <label class="sub" for="max">Depth</label><select id="max" title="How many sources the run reads and checks"><option value="6">Quick, 6 sources</option><option value="12" selected>Standard, 12 sources</option><option value="30">Deep, 30 sources</option></select>
+      <a href="/seat" id="toseat">Ask in the browser seat</a>
+      <span class="sub" id="msg" role="status"></span>
+    </div>
+    <p class="sub" id="wiring"></p>
+    <p class="sub">Your agent plans the questions, hi.ai searches, fetches and keeps each page, and every claim in the report links to a stored passage. Each stage is saved, so a stopped run goes on where it stopped.</p>
+  </section>
+  <section class="card" id="run" hidden>
+    <h2 id="title">Run</h2>
+    <ol class="strip" id="strip"></ol>
+    <div class="btns">
+      <button id="resume">Resume</button>
+      <button id="stop">Stop</button>
+      <span class="sub err" id="err" role="alert"></span>
+    </div>
+    <pre id="lines" role="log" aria-live="polite" style="margin-top:12px"></pre>
+  </section>
+  <section class="card rep" id="rep" hidden>
+    <h2>Report</h2>
+    <div id="md"></div>
+    <div class="passage" id="pass" hidden></div>
+  </section>
+  <section class="card" id="aud" hidden>
+    <h2>Source audit</h2>
+    <div class="wrap"><table>
+      <thead><tr><th>Source</th><th>Fetch</th><th>Passages</th><th>Claims</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+  <section class="card">
+    <h2>Earlier runs</h2>
+    <ul class="old" id="old"></ul>
+    <p class="sub" id="none" hidden>No runs yet.</p>
+  </section>
+</main>
+<script>
+// which models will do the run, so the wiring is never a guess
+fetch('/setup/connections.json').then(r => r.ok ? r.json() : null).then(d => {
+  if (!d) return;
+  const v = k => (d.roles.find(r => r.key === k) || {}).value;
+  const w = document.getElementById('wiring'), a = document.createElement('a');
+  a.href = '/setup#conn'; a.textContent = 'Change under Setup';
+  w.append('Judge: ' + (v('judge') || v('idea') || 'not set') + '. Web search: ' + (v('search') || 'not set') + '. ', a, '.');
+}).catch(() => {});
+
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const WORD = { done: 'done', running: 'running', failed: 'failed', waiting: 'waiting' };
+const FETCH = { ok: 'read', http_error: 'could not be read', too_big: 'too big', refused: 'refused', timeout: 'timed out', error: 'could not be read', not_text: 'not a text page' };
+let timer = null, current = null, passages = {};
+const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : null;
+function link(href, text, cls) { const a = el('a', text, cls); a.href = href; if (/^https?:/i.test(href)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; } return a; }
+function showPassage(id) {
+  const p = passages[id]; const box = $('pass'); if (!p) return;
+  box.hidden = false;
+  const kids = [el('strong', 'Passage ' + id + (p.counter ? ' (from the counter search)' : ''))];
+  const src = el('div', null, 'sub');
+  const u = safeUrl(p.url);
+  src.append(u ? link(u, p.host) : el('span', p.host), document.createTextNode('  '));
+  if (p.copy) src.append(link('/research/' + current + '/files/' + p.copy, 'Kept copy'));
+  kids.push(src, el('p', p.text));
+  box.replaceChildren(...kids);
+  box.scrollIntoView({ block: 'nearest' });
+}
+function inline(parent, text) {
+  for (const part of text.split(/(\[p\d+\])/)) {
+    const m = /^\[(p\d+)\]$/.exec(part);
+    if (m) { const a = el('a', part, 'ref'); a.href = '#' + m[1]; a.onclick = e => { e.preventDefault(); showPassage(m[1]); }; parent.append(a); }
+    else if (part) parent.append(document.createTextNode(part));
+  }
+}
+// text nodes only: the report comes from an agent
+function renderMd(md) {
+  const out = []; let ul = null;
+  for (const line of md.split('\n')) {
+    if (line.startsWith('- ')) { if (!ul) { ul = el('ul'); out.push(ul); } const li = el('li'); inline(li, line.slice(2)); ul.append(li); continue; }
+    ul = null;
+    if (!line.trim()) continue;
+    const h = /^(#{1,3}) (.*)$/.exec(line);
+    if (h) out.push(el(h[1].length === 1 ? 'h3' : 'h4', h[2])); else { const p = el('p'); inline(p, line); out.push(p); }
+  }
+  $('md').replaceChildren(...out);
+}
+function render(s) {
+  $('run').hidden = false;
+  $('title').textContent = s.question;
+  $('strip').replaceChildren(...s.stages.map((g, i) => { const li = el('li', null, g.status); li.append(el('b', (i + 1) + ' ' + g.name), el('span', WORD[g.status] || g.status)); if (g.note) li.title = g.note; return li; }));
+  $('lines').textContent = (s.lines || []).join('\n');
+  $('lines').scrollTop = 1e9;
+  $('err').textContent = s.error || '';
+  const finished = s.stages.every(g => g.status === 'done');
+  $('stop').disabled = !s.running;
+  $('resume').disabled = s.running || finished;
+  passages = {}; for (const p of s.passages || []) passages[p.id] = p;
+  $('rep').hidden = !s.report;
+  if (s.report) renderMd(s.report);
+  $('aud').hidden = !(s.audit || []).length;
+  $('rows').replaceChildren(...(s.audit || []).map(a => {
+    const tr = document.createElement('tr'); const t = document.createElement('td');
+    let host = a.url; try { host = new URL(a.url).host; } catch {}
+    const u = safeUrl(a.url); const x = u ? link(u, host) : el('span', host); x.title = a.url; t.append(x);
+    if (a.copy) { t.append(document.createTextNode('  '), link('/research/' + s.id + '/files/' + a.copy, 'Kept copy')); }
+    const f = el('td', FETCH[a.status] || a.status); if (a.status !== 'ok') f.className = 'err';
+    tr.append(t, f, el('td', String(a.passages)), el('td', String(a.claims))); return tr;
+  }));
+  return s.running;
+}
+async function poll(id) {
+  try {
+    const r = await fetch('/research/' + id + '/state.json'); if (!r.ok) throw 0;
+    if (!render(await r.json())) { clearInterval(timer); loadList(); }
+  } catch { clearInterval(timer); $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable.'; }
+}
+function watch(id) { current = id; $('pass').hidden = true; clearInterval(timer); poll(id); timer = setInterval(() => poll(id), 1500); }
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'That failed.'); return j;
+}
+$('go').onclick = async () => {
+  const question = $('q').value.trim();
+  $('msg').className = 'sub'; $('msg').textContent = '';
+  if (!question) { $('msg').className = 'sub err'; $('msg').textContent = 'Type a question first.'; return; }
+  try { const j = await post('/research/start', { question, max_sources: Number($('max').value) || 12 }); location.hash = j.id; watch(j.id); }
+  catch (e) { $('msg').className = 'sub err'; $('msg').textContent = e.message || 'hi.ai is not reachable.'; }
+};
+$('toseat').onclick = () => { $('toseat').href = '/seat?prompt=' + encodeURIComponent($('q').value.trim()); };
+$('resume').onclick = async () => { try { await post('/research/' + current + '/resume'); $('err').textContent = ''; watch(current); } catch (e) { $('err').textContent = e.message; } };
+$('stop').onclick = async () => { try { await post('/research/' + current + '/stop'); } catch (e) { $('err').textContent = e.message; } };
+async function loadList() {
+  try {
+    const l = await (await fetch('/research.json')).json() || [];
+    $('none').hidden = l.length > 0;
+    $('old').replaceChildren(...l.map(x => {
+      const li = document.createElement('li');
+      const a = el('a', x.question.length > 70 ? x.question.slice(0, 70) + '...' : x.question); a.href = '#' + x.id; a.onclick = () => watch(x.id);
+      li.append(a, el('span', '  ' + (x.running ? 'running' : x.status) + ', ' + (x.created || '').replace('T', ' ').replace('Z', ' UTC'), 'sub'));
+      return li;
+    }));
+  } catch {}
+}
+loadList();
+if (location.hash.length > 1) watch(location.hash.slice(1));
+</script>
+<script src="/voice.js"></script>
+<script>hiVoice(document.getElementById('speak'), document.getElementById('q'), document.getElementById('msg'));</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

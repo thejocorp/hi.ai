@@ -1,0 +1,580 @@
+//! The directory of command line AI agents hi.ai knows: who makes each one, its licence and repo, what it is best at,
+//! how to install it on each system, and how it takes a prompt. Facts come from each tool's own README or --help,
+//! checked on 14 Nov 2026; a field the sources did not confirm is None, never a guess. claude, agy and hermes were
+//! checked against their own --help; the flags of the others come from their official docs, gathered by a research agent.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::ffi::OsStr;
+
+pub const CHECKED: &str = "14 Nov 2026";
+
+#[derive(Serialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Group {
+    /// coding agents made by a model maker
+    Maker,
+    /// open source or bring-your-own-key agents
+    Open,
+    /// pipes and one-liners for the shell, not agents that edit a repo
+    Shell,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Cli {
+    pub bin: &'static str,
+    pub name: &'static str,
+    pub group: Group,
+    pub maker: &'static str,
+    pub licence: &'static str,
+    pub repo: &'static str,
+    pub best: &'static str,
+    pub linux: Option<&'static str>,
+    pub macos: Option<&'static str>,
+    pub windows: Option<&'static str>,
+    /// the prompt goes where <prompt> is
+    pub oneshot: Option<&'static str>,
+    pub resume: Option<&'static str>,
+    pub plan: Option<&'static str>,
+    /// the project instruction file it reads
+    pub rules: Option<&'static str>,
+    /// commands worth knowing inside a session
+    pub tips: &'static [&'static str],
+    /// state of the project when it matters (archived, dormant)
+    pub note: &'static str,
+}
+
+const fn cli(bin: &'static str, name: &'static str, group: Group, maker: &'static str, licence: &'static str, repo: &'static str, best: &'static str) -> Cli {
+    Cli { bin, name, group, maker, licence, repo, best, linux: None, macos: None, windows: None, oneshot: None, resume: None, plan: None, rules: None, tips: &[], note: "" }
+}
+
+pub fn all() -> Vec<Cli> {
+    use Group::*;
+    vec![
+        Cli {
+            linux: Some("curl -fsSL https://claude.ai/install.sh | bash"),
+            macos: Some("brew install --cask claude-code"),
+            windows: Some("winget install Anthropic.ClaudeCode"),
+            oneshot: Some("claude -p \"<prompt>\""),
+            resume: Some("claude --continue"),
+            plan: Some("claude --permission-mode plan"),
+            rules: Some("CLAUDE.md"),
+            tips: &["/plan", "/effort xhigh", "/compact <what to keep>", "/context", "claude --resume"],
+            ..cli(
+                "claude",
+                "Claude Code",
+                Maker,
+                "Anthropic",
+                "Proprietary",
+                "https://github.com/anthropics/claude-code",
+                "Deep multi-file changes, helpers that run in parallel, hooks and fine-grained permissions.",
+            )
+        },
+        Cli {
+            linux: Some("npm install -g @openai/codex"),
+            macos: Some("brew install --cask codex"),
+            windows: Some("powershell -ExecutionPolicy ByPass -c \"irm https://chatgpt.com/codex/install.ps1 | iex\""),
+            oneshot: Some("codex exec \"<prompt>\""),
+            resume: Some("codex resume --last"),
+            plan: Some("codex --sandbox read-only"),
+            rules: Some("AGENTS.md"),
+            tips: &["/plan", "codex resume"],
+            ..cli("codex", "Codex CLI", Maker, "OpenAI", "Apache-2.0", "https://github.com/openai/codex", "Lean on tokens; hands long jobs to cloud sandboxes.")
+        },
+        Cli {
+            linux: Some("npm install -g @google/gemini-cli"),
+            macos: Some("brew install gemini-cli"),
+            windows: Some("npm install -g @google/gemini-cli"),
+            oneshot: Some("gemini -p \"<prompt>\""),
+            resume: Some("gemini --resume latest"),
+            plan: Some("gemini --approval-mode=plan"),
+            rules: Some("GEMINI.md"),
+            ..cli("gemini", "Gemini CLI", Maker, "Google", "Apache-2.0", "https://github.com/google-gemini/gemini-cli", "Open source agent for Gemini models with a large context window.")
+        },
+        Cli {
+            oneshot: Some("agy -p \"<prompt>\""),
+            resume: Some("agy --continue"),
+            plan: Some("agy --mode plan"),
+            rules: Some("AGENTS.md or GEMINI.md"),
+            tips: &["agy -i \"<prompt>\"", "agy --effort xhigh", "agy models", "/model"],
+            ..cli("agy", "Antigravity CLI", Maker, "Google", "Proprietary", "https://antigravity.google", "One binary, many models (Gemini, Claude, open models), plan mode and headless runs.")
+        },
+        Cli {
+            linux: Some("npm install -g @qwen-code/qwen-code@latest"),
+            macos: Some("brew install qwen-code"),
+            windows: Some("irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex"),
+            oneshot: Some("qwen -p \"<prompt>\""),
+            resume: Some("qwen --continue"),
+            plan: Some("qwen --approval-mode plan"),
+            rules: Some("QWEN.md"),
+            ..cli("qwen", "Qwen Code", Maker, "Alibaba (Qwen)", "Apache-2.0", "https://github.com/QwenLM/qwen-code", "Open source agent tuned for Qwen Coder models.")
+        },
+        Cli {
+            linux: Some("curl -LsSf https://mistral.ai/vibe/install.sh | bash"),
+            macos: Some("curl -LsSf https://mistral.ai/vibe/install.sh | bash"),
+            windows: Some("uv tool install mistral-vibe"),
+            oneshot: Some("vibe -p \"<prompt>\""),
+            resume: Some("vibe --continue"),
+            plan: Some("vibe --plan"),
+            rules: Some("AGENTS.md"),
+            ..cli("vibe", "Mistral Vibe", Maker, "Mistral AI", "Apache-2.0", "https://github.com/mistralai/mistral-vibe", "Small, fast agent for Mistral's Devstral models.")
+        },
+        Cli {
+            linux: Some("curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash"),
+            macos: Some("curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash"),
+            windows: Some("irm https://code.kimi.com/kimi-code/install.ps1 | iex"),
+            oneshot: Some("kimi -p \"<prompt>\""),
+            resume: Some("kimi --continue"),
+            plan: Some("kimi --plan"),
+            rules: Some("AGENTS.md"),
+            note: "Successor of the archived Kimi CLI (MoonshotAI/kimi-cli).",
+            ..cli("kimi", "Kimi Code CLI", Maker, "Moonshot AI", "MIT", "https://github.com/MoonshotAI/kimi-code", "Agent for Kimi models.")
+        },
+        Cli {
+            linux: Some("curl -fsSL https://cli.kiro.dev/install | bash"),
+            macos: Some("curl -fsSL https://cli.kiro.dev/install | bash"),
+            windows: Some("irm 'https://cli.kiro.dev/install.ps1' | iex"),
+            oneshot: Some("kiro-cli chat --no-interactive \"<prompt>\""),
+            resume: Some("kiro-cli chat --resume"),
+            plan: Some("/plan in the session"),
+            rules: Some(".kiro/steering/*.md and AGENTS.md"),
+            note: "Successor of the Amazon Q Developer CLI.",
+            ..cli("kiro-cli", "Kiro CLI", Maker, "AWS", "Proprietary", "https://kiro.dev", "Spec-driven work and AWS integration.")
+        },
+        Cli {
+            linux: Some("npm install -g @github/copilot"),
+            macos: Some("brew install copilot-cli"),
+            windows: Some("npm install -g @github/copilot"),
+            oneshot: Some("copilot -p \"<prompt>\""),
+            resume: Some("copilot --continue"),
+            plan: Some("copilot --plan"),
+            rules: Some(".github/copilot-instructions.md and AGENTS.md"),
+            ..cli(
+                "copilot",
+                "GitHub Copilot CLI",
+                Maker,
+                "GitHub",
+                "Proprietary",
+                "https://github.com/github/copilot-cli",
+                "The Copilot coding agent in the terminal, tied to GitHub issues and pull requests.",
+            )
+        },
+        Cli {
+            linux: Some("curl https://cursor.com/install -fsS | bash"),
+            macos: Some("curl https://cursor.com/install -fsS | bash"),
+            windows: Some("irm 'https://cursor.com/install?win32=true' | iex"),
+            oneshot: Some("cursor-agent -p \"<prompt>\""),
+            resume: Some("cursor-agent --continue"),
+            plan: Some("cursor-agent --plan"),
+            rules: Some(".cursor/rules and AGENTS.md"),
+            note: "Also installs the shorter command agent.",
+            ..cli("cursor-agent", "Cursor CLI", Maker, "Anysphere (Cursor)", "Proprietary", "https://cursor.com/cli", "Cursor's agent outside the editor, with its models and rules.")
+        },
+        Cli {
+            linux: Some("curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"),
+            macos: Some("curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"),
+            oneshot: Some("hermes chat --oneshot -q \"<prompt>\""),
+            resume: Some("hermes --continue"),
+            plan: Some("/plan in the session"),
+            rules: Some("AGENTS.md"),
+            tips: &["hermes -r <name>", "/compress", "/verbose new", "/skills"],
+            ..cli(
+                "hermes",
+                "Hermes Agent",
+                Open,
+                "Nous Research",
+                "MIT",
+                "https://github.com/NousResearch/hermes-agent",
+                "Long-lived agent with skills, profiles and saved sessions; runs many agents side by side.",
+            )
+        },
+        Cli {
+            linux: Some("curl -fsSL https://opencode.ai/v2/install | bash"),
+            macos: Some("brew install anomalyco/tap/opencode-v2"),
+            windows: Some("npm i -g @opencode/cli@latest"),
+            oneshot: Some("opencode run \"<prompt>\""),
+            resume: Some("opencode --continue"),
+            plan: Some("opencode --agent plan"),
+            rules: Some("AGENTS.md"),
+            ..cli(
+                "opencode",
+                "OpenCode",
+                Open,
+                "Anomaly (formerly SST)",
+                "MIT",
+                "https://github.com/anomalyco/opencode",
+                "Most used open source terminal agent; 75+ model providers, bring your own key.",
+            )
+        },
+        // README and `atomic-agent run --help` at commit 1c5eacc (0.7.0), 14 Nov 2026: the installer ships a single
+        // binary with its own Node; Node 25.7 or newer is only for running it from source
+        Cli {
+            linux: Some("curl -fsSL https://atomicagent.io/install | sh"),
+            macos: Some("curl -fsSL https://atomicagent.io/install | sh"),
+            windows: Some("irm https://atomicagent.io/install.ps1 | iex"),
+            oneshot: Some("echo \"<prompt>\" | atomic-agent run"),
+            ..cli(
+                "atomic-agent",
+                "Atomic Agent",
+                Open,
+                "Atomic Bot",
+                "MIT",
+                "https://github.com/AtomicBot-ai/atomic-agent",
+                "Local-first agent: its loop and memory stay on this computer, and it runs open models here with its own llama.cpp build.",
+            )
+        },
+        Cli {
+            linux: Some("curl -fsSL https://install.openhands.dev/install.sh | sh"),
+            macos: Some("curl -fsSL https://install.openhands.dev/install.sh | sh"),
+            windows: Some("uv tool install openhands --python 3.12"),
+            oneshot: Some("openhands --headless -t \"<prompt>\""),
+            resume: Some("openhands --resume --last"),
+            rules: Some("AGENTS.md"),
+            ..cli(
+                "openhands",
+                "OpenHands CLI",
+                Open,
+                "OpenHands",
+                "MIT",
+                "https://github.com/OpenHands/OpenHands-CLI",
+                "Open platform for software agents; can drive other agents through the Agent Client Protocol.",
+            )
+        },
+        Cli {
+            linux: Some("curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash"),
+            macos: Some("curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash"),
+            oneshot: Some("goose run -t \"<prompt>\""),
+            resume: Some("goose session --resume"),
+            rules: Some(".goosehints and AGENTS.md"),
+            ..cli(
+                "goose",
+                "Goose",
+                Open,
+                "Agentic AI Foundation (from Block)",
+                "Apache-2.0",
+                "https://github.com/aaif-goose/goose",
+                "Extensible with MCP servers and hooks; switches models mid-session.",
+            )
+        },
+        Cli {
+            linux: Some("npm install -g @charmland/crush"),
+            macos: Some("brew install charmbracelet/tap/crush"),
+            windows: Some("winget install charmbracelet.crush"),
+            oneshot: Some("crush run \"<prompt>\""),
+            rules: Some("CRUSH.md or AGENTS.md"),
+            ..cli("crush", "Crush", Open, "Charm", "FSL-1.1-MIT", "https://github.com/charmbracelet/crush", "Fast single Go binary with LSP and MCP built in and a polished terminal UI.")
+        },
+        Cli {
+            linux: Some("curl -fsSL https://ampcode.com/install.sh | bash"),
+            macos: Some("curl -fsSL https://ampcode.com/install.sh | bash"),
+            windows: Some("npm install -g @ampcode/cli"),
+            oneshot: Some("amp -x \"<prompt>\""),
+            resume: Some("amp threads continue"),
+            rules: Some("AGENTS.md"),
+            ..cli("amp", "Amp", Open, "Sourcegraph", "Proprietary", "https://ampcode.com", "Shared team threads and deep codebase search.")
+        },
+        Cli {
+            linux: Some("curl -fsSL https://pi.dev/install.sh | sh"),
+            macos: Some("curl -fsSL https://pi.dev/install.sh | sh"),
+            windows: Some("powershell -c \"irm https://pi.dev/install.ps1 | iex\""),
+            oneshot: Some("pi -p \"<prompt>\""),
+            resume: Some("pi --continue"),
+            rules: Some("AGENTS.md"),
+            ..cli("pi", "Pi", Open, "Earendil", "MIT", "https://github.com/earendil-works/pi", "Minimal agent that is easy to read and change.")
+        },
+        Cli {
+            linux: Some("npm i -g cline"),
+            macos: Some("npm i -g cline"),
+            windows: Some("npm i -g cline"),
+            oneshot: Some("cline --json \"<prompt>\""),
+            plan: Some("cline --plan"),
+            rules: Some(".clinerules and AGENTS.md"),
+            ..cli("cline", "Cline CLI", Open, "Cline", "Apache-2.0", "https://github.com/cline/cline", "The Cline agent as a CLI and SDK, outside the editor.")
+        },
+        Cli {
+            linux: Some("npm install -g @kilocode/cli"),
+            macos: Some("brew install Kilo-Org/tap/kilo"),
+            windows: Some("npm install -g @kilocode/cli"),
+            oneshot: Some("kilo run \"<prompt>\""),
+            resume: Some("kilo --continue"),
+            plan: Some("kilo --agent plan"),
+            rules: Some("AGENTS.md"),
+            ..cli("kilo", "Kilo CLI", Open, "Kilo Code", "MIT", "https://github.com/Kilo-Org/kilocode", "Agent with many providers and modes (architect, code, debug).")
+        },
+        Cli {
+            linux: Some("npm i -g @continuedev/cli"),
+            macos: Some("npm i -g @continuedev/cli"),
+            windows: Some("npm i -g @continuedev/cli"),
+            oneshot: Some("cn -p \"<prompt>\""),
+            resume: Some("cn --resume"),
+            plan: Some("cn --readonly"),
+            rules: Some("AGENTS.md and .continue/rules"),
+            ..cli("cn", "Continue CLI", Open, "Continue", "Apache-2.0", "https://github.com/continuedev/continue", "Open source agent whose checks also run in CI.")
+        },
+        Cli {
+            linux: Some("npm install -g @augmentcode/auggie@latest"),
+            macos: Some("npm install -g @augmentcode/auggie@latest"),
+            windows: Some("npm install -g @augmentcode/auggie@latest"),
+            oneshot: Some("auggie --print \"<prompt>\""),
+            resume: Some("auggie --continue"),
+            plan: Some("/plan in the session"),
+            rules: Some("AGENTS.md"),
+            ..cli("auggie", "Auggie", Open, "Augment Code", "Proprietary", "https://github.com/augmentcode/auggie", "Augment's context engine for large codebases in the terminal.")
+        },
+        Cli {
+            linux: Some("curl -fsSL https://app.factory.ai/cli | sh"),
+            macos: Some("curl -fsSL https://app.factory.ai/cli | sh"),
+            windows: Some("irm https://app.factory.ai/cli/windows | iex"),
+            oneshot: Some("droid exec \"<prompt>\""),
+            resume: Some("droid --resume"),
+            plan: Some("droid exec --use-spec \"<prompt>\""),
+            rules: Some("AGENTS.md"),
+            note: "droid exec is read-only unless --auto low, medium or high is given.",
+            ..cli("droid", "Factory Droid", Open, "Factory", "Proprietary", "https://factory.ai", "Agents for whole tasks, from ticket to pull request.")
+        },
+        Cli {
+            linux: Some("python -m pip install aider-install && aider-install"),
+            macos: Some("python -m pip install aider-install && aider-install"),
+            windows: Some("python -m pip install aider-install && aider-install"),
+            oneshot: Some("aider --message \"<prompt>\""),
+            resume: Some("aider --restore-chat-history"),
+            plan: Some("aider --chat-mode ask"),
+            note: "Last commit 22 May 2026.",
+            ..cli("aider", "Aider", Open, "Aider", "Apache-2.0", "https://github.com/Aider-AI/aider", "Git-first pair programmer with a repo map; works well with local models.")
+        },
+        Cli {
+            linux: Some("pip install mini-swe-agent"),
+            macos: Some("pip install mini-swe-agent"),
+            windows: Some("pip install mini-swe-agent"),
+            oneshot: Some("mini -t \"<prompt>\" -y --exit-immediately"),
+            ..cli(
+                "mini",
+                "mini-swe-agent",
+                Open,
+                "SWE-agent team (Princeton, Stanford)",
+                "MIT",
+                "https://github.com/SWE-agent/mini-swe-agent",
+                "A 100-line agent that fixes GitHub issues with bash only; good for research and benchmarks.",
+            )
+        },
+        Cli {
+            linux: Some("curl -sL https://plandex.ai/install.sh | bash"),
+            macos: Some("curl -sL https://plandex.ai/install.sh | bash"),
+            oneshot: Some("plandex tell \"<prompt>\""),
+            note: "No commit since 3 Oct 2025.",
+            ..cli("plandex", "Plandex", Open, "Plandex", "MIT", "https://github.com/plandex-ai/plandex", "Large multi-step plans with changes kept in a sandbox until you apply them.")
+        },
+        Cli {
+            linux: Some("curl -fsSL https://openclaw.ai/install.sh | bash"),
+            macos: Some("curl -fsSL https://openclaw.ai/install.sh | bash"),
+            windows: Some("iwr -useb https://openclaw.ai/install.ps1 | iex"),
+            oneshot: Some("openclaw agent --message \"<prompt>\""),
+            resume: Some("openclaw resume"),
+            rules: Some("AGENTS.md"),
+            note: "A personal assistant across chat apps and devices, not only a coding agent.",
+            ..cli("openclaw", "OpenClaw", Open, "OpenClaw", "MIT", "https://github.com/openclaw/openclaw", "Personal agent that acts across apps and platforms.")
+        },
+        Cli {
+            linux: Some("curl -fsSL https://raw.githubusercontent.com/danielmiessler/fabric/main/scripts/installer/install.sh | bash"),
+            macos: Some("curl -fsSL https://raw.githubusercontent.com/danielmiessler/fabric/main/scripts/installer/install.sh | bash"),
+            oneshot: Some("cat notes.txt | fabric -p <pattern>"),
+            ..cli("fabric", "Fabric", Shell, "Daniel Miessler", "MIT", "https://github.com/danielmiessler/Fabric", "Reusable prompt patterns chained with Unix pipes.")
+        },
+        Cli {
+            linux: Some("uv tool install llm"),
+            macos: Some("brew install llm"),
+            windows: Some("pip install llm"),
+            oneshot: Some("llm \"<prompt>\""),
+            ..cli("llm", "LLM", Shell, "Simon Willison", "Apache-2.0", "https://github.com/simonw/llm", "Any model from the shell; every prompt and answer logged to SQLite.")
+        },
+        Cli {
+            linux: Some("pip install shell-gpt"),
+            macos: Some("pip install shell-gpt"),
+            windows: Some("pip install shell-gpt"),
+            oneshot: Some("sgpt \"<prompt>\""),
+            ..cli("sgpt", "ShellGPT", Shell, "TheR1D", "MIT", "https://github.com/TheR1D/shell_gpt", "Shell commands and quick answers from a prompt.")
+        },
+        Cli {
+            linux: Some("cargo install aichat"),
+            macos: Some("brew install aichat"),
+            windows: Some("cargo install aichat"),
+            ..cli("aichat", "AIChat", Shell, "sigoden", "MIT or Apache-2.0", "https://github.com/sigoden/aichat", "Chat, shell assistant and simple RAG in one Rust binary.")
+        },
+    ]
+}
+
+/// retired tools named in older lists, with where they went
+pub const RETIRED: &[(&str, &str)] =
+    &[("Kimi CLI (kimi-cli)", "archived; use Kimi Code CLI"), ("Amazon Q Developer CLI (q)", "replaced by Kiro CLI"), ("Mods (Charm)", "archived; Charm builds Crush now")];
+
+/// What the Workspace's action bar types into a running session. Checked 14 Nov 2026 against each tool itself:
+/// claude's built-in command list, hermes_cli/commands.py and its Ctrl+C handler, `agy changelog`. Agents not
+/// listed get no buttons until someone checks theirs.
+#[derive(Serialize, Debug)]
+pub struct Keys {
+    /// typed without Enter: the person writes the task after it
+    pub plan: &'static str,
+    pub compact: &'static str,
+    pub context: &'static str,
+    /// the side question command; the question follows it and stays out of the main conversation
+    pub side: &'static str,
+    /// the key that stops the turn that runs now
+    pub interrupt: &'static str,
+    /// asked before the interrupt key when it can also end the session
+    pub interrupt_ask: Option<&'static str>,
+    /// where each key above was read, with the version and the date (S71); an agent whose keys are not checked has none,
+    /// so the page shows no macro for it
+    pub checked: &'static str,
+}
+
+pub fn keys(bin: &str) -> Option<Keys> {
+    let (plan, context, side) = ("/plan ", "/context", "/btw ");
+    match bin {
+        "claude" => Some(Keys {
+            plan,
+            compact: "/compact",
+            context,
+            side,
+            interrupt: "\x1b",
+            interrupt_ask: None,
+            checked: "Claude Code 2.1.325, its commands reference and interactive mode pages (code.claude.com/docs), 14 Nov 2026",
+        }),
+        "agy" => Some(Keys {
+            plan,
+            compact: "/compact",
+            context,
+            side,
+            interrupt: "\x1b",
+            interrupt_ask: None,
+            checked: "agy 1.5.8, the changelog inside the program (/plan, /compact, /context, /btw) and its \"esc to cancel\" hint, 14 Nov 2026",
+        }),
+        // hermes: Ctrl+C stops a running turn, but closes an idle session
+        "hermes" => Some(Keys {
+            plan,
+            compact: "/compress",
+            context,
+            side,
+            interrupt: "\x03",
+            interrupt_ask: Some("Ctrl+C stops hermes while it works. If it is idle, it closes the session (hermes -c brings it back). Send it?"),
+            checked: "Hermes Agent 0.23.1, its command table hermes_cli/commands.py (/plan writes a plan file and runs nothing, /compress, /btw, /context), 14 Nov 2026",
+        }),
+        _ => None,
+    }
+}
+
+pub fn find(bin: &str) -> Option<Cli> {
+    all().into_iter().find(|c| c.bin == bin)
+}
+
+/// the install command for the system the person picked on Setup
+pub fn install_for(c: &Cli, f: crate::setup::Family) -> Option<&'static str> {
+    use crate::setup::Family::*;
+    match f {
+        MacOs => c.macos,
+        Windows => c.windows,
+        _ => c.linux,
+    }
+}
+
+/// What an agent's Linux install line needs besides curl, read from each official install script on 14 Nov 2026
+/// (fetched, not run). "" its own program; "uv" its installer fetches its own Python; "node" Node.js and npm;
+/// "pip" Python with pip. None: not checked. A person with nothing installed starts with the first kind.
+pub fn needs(bin: &str) -> Option<&'static str> {
+    match bin {
+        "claude" | "kiro-cli" | "cursor-agent" | "opencode" | "openhands" | "goose" | "amp" | "droid" => Some(""),
+        "hermes" | "vibe" => Some("uv"),
+        "pi" | "codex" | "gemini" | "qwen" | "copilot" | "crush" | "cline" | "kilo" | "cn" | "auggie" => Some("node"),
+        "aider" | "mini" | "sgpt" => Some("pip"),
+        _ => None,
+    }
+}
+
+/// the same in words for the Setup page
+pub fn needs_line(bin: &str) -> Option<&'static str> {
+    Some(match needs(bin)? {
+        "" => "Its installer brings its own program; it needs only curl.",
+        "uv" => "Its installer fetches its own Python; it needs only curl.",
+        "node" => "Needs Node.js and npm first.",
+        _ => "Needs Python with pip first.",
+    })
+}
+
+/// every agent with whether it is on this computer and where
+pub fn report(path: &OsStr, f: crate::setup::Family) -> Value {
+    let items: Vec<Value> = all()
+        .into_iter()
+        .map(|c| {
+            let at = crate::setup::on_path(c.bin, path);
+            let install = install_for(&c, f);
+            let mut v = serde_json::to_value(&c).unwrap_or_default();
+            v["installed"] = json!(at.is_some());
+            v["path"] = json!(at.map(|p| p.display().to_string()));
+            v["install"] = json!(install);
+            v["keys"] = json!(keys(c.bin));
+            v["needs"] = json!(needs(c.bin));
+            v
+        })
+        .collect();
+    json!({"checked": CHECKED, "system": f.name(), "agents": items, "retired": RETIRED.iter().map(|(a, b)| json!({"name": a, "note": b})).collect::<Vec<_>>()})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_macro_says_where_it_was_checked() {
+        for bin in ["claude", "agy", "hermes"] {
+            let k = keys(bin).unwrap();
+            assert!(k.checked.contains("2026") && k.checked.chars().any(|c| c.is_ascii_digit()) && k.checked.contains('.'), "{bin}: a version and a date");
+        }
+        // unchecked agents get no macros
+        assert!(keys("codex").is_none() && keys("gemini").is_none() && keys("opencode").is_none());
+    }
+
+    #[test]
+    fn what_an_installer_needs_matches_its_own_line() {
+        for c in all() {
+            let Some(l) = c.linux else { continue };
+            let want = if l.contains("npm ") {
+                Some("node")
+            } else if l.contains("pip ") {
+                Some("pip")
+            } else {
+                needs(c.bin)
+            };
+            assert_eq!(needs(c.bin), want, "{}: {l}", c.bin);
+        }
+        assert_eq!((needs("claude"), needs("hermes"), needs("nothing")), (Some(""), Some("uv"), None));
+    }
+
+    #[test]
+    fn every_agent_is_unique_complete_and_honest() {
+        let all = all();
+        let mut bins: Vec<&str> = all.iter().map(|c| c.bin).collect();
+        bins.sort_unstable();
+        bins.dedup();
+        assert_eq!(bins.len(), all.len(), "a command name is listed twice");
+        for c in &all {
+            assert!(c.repo.starts_with("https://"), "{} has no link", c.bin);
+            assert!(!c.best.is_empty() && !c.licence.is_empty() && !c.maker.is_empty(), "{} is missing a fact", c.bin);
+            if let Some(o) = c.oneshot {
+                assert!(o.starts_with(c.bin) || o.contains(&format!("| {}", c.bin)), "{}'s one-shot runs another program", c.bin);
+            }
+        }
+        assert!(all.iter().filter(|c| c.group == Group::Shell).count() >= 4);
+    }
+
+    #[test]
+    fn action_keys_belong_to_listed_agents_and_type_slash_commands() {
+        for bin in ["claude", "hermes", "agy"] {
+            let k = keys(bin).unwrap();
+            assert!(find(bin).is_some(), "{bin} is not in the list");
+            assert!([k.plan, k.compact, k.context, k.side].iter().all(|c| c.starts_with('/')), "{bin}");
+            assert!(k.plan.ends_with(' ') && k.side.ends_with(' ') && !k.compact.ends_with(' '), "{bin}");
+            assert!(k.interrupt.len() == 1 && k.interrupt.as_bytes()[0] < 0x20, "{bin}");
+        }
+        assert!(keys("hermes").unwrap().interrupt_ask.is_some());
+        assert!(keys("aider").is_none());
+    }
+}

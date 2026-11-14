@@ -1,0 +1,49 @@
+{
+  "start": "scope",
+  "max_steps": 14,
+  "nodes": [
+    {
+      "id": "scope", "label": "Scope", "kind": "llm", "x": 130, "y": 260,
+      "prompt": "Turn this task into exactly three research questions that together answer it. Write one question per line, numbered 1 to 3, nothing else.\n\nTask: {task}",
+      "next": "find"
+    },
+    {
+      "id": "find", "label": "Find", "kind": "fan", "x": 380, "y": 260,
+      "fan": ["q1", "q2", "q3"], "next": "writer"
+    },
+    {
+      "id": "q1", "label": "Question 1", "kind": "llm", "x": 630, "y": 120,
+      "prompt": "Answer only question 1 of this list. Give the facts and where each comes from; say what you could not find.\n\n{scope}",
+      "next": "writer"
+    },
+    {
+      "id": "q2", "label": "Question 2", "kind": "llm", "x": 630, "y": 260,
+      "prompt": "Answer only question 2 of this list. Give the facts and where each comes from; say what you could not find.\n\n{scope}",
+      "next": "writer"
+    },
+    {
+      "id": "q3", "label": "Question 3", "kind": "llm", "x": 630, "y": 400,
+      "prompt": "Answer only question 3 of this list. Give the facts and where each comes from; say what you could not find.\n\n{scope}",
+      "next": "writer"
+    },
+    {
+      "id": "writer", "label": "Writer", "kind": "llm", "x": 880, "y": 260,
+      "prompt": "Write the answer to the task from these three findings. Keep every source; drop what the findings do not support.\n\nTask: {task}\n\nFinding 1:\n{q1}\n\nFinding 2:\n{q2}\n\nFinding 3:\n{q3}\n\nYour last draft (empty on the first try):\n{writer}\n\nNotes from the checker on that draft (empty on the first try):\n{checker}",
+      "next": "checker"
+    },
+    {
+      "id": "checker", "label": "Checker", "kind": "llm", "x": 1130, "y": 260,
+      "prompt": "Check this answer against the findings. Name claims without a source and gaps, in at most five short lines. End with one line: SCORE: n, where n is 0 to 10 and 8 means ready.\n\nTask: {task}\n\nFindings:\n{q1}\n{q2}\n{q3}\n\nAnswer:\n{writer}",
+      "next": "gate"
+    },
+    {
+      "id": "gate", "label": "Gate", "kind": "gate", "x": 1380, "y": 260,
+      "from": "checker", "min": 8, "pass": "answer", "fail": "writer"
+    },
+    {
+      "id": "answer", "label": "Answer", "kind": "out", "x": 1630, "y": 260,
+      "prompt": "{writer}",
+      "next": "end"
+    }
+  ]
+}

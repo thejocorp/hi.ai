@@ -1,0 +1,630 @@
+//! Voice intake. Built in (S70): the page records the microphone and sends a WAV; hi.ai turns it into text on this
+//! computer's processor with sherpa-onnx (Apache-2.0) and NVIDIA's Parakeet TDT 0.6B v3 int8 (CC-BY-4.0, 25 European
+//! languages, found by itself: no language is set). Both download on the first press, each checked against the sha256 GitHub lists.
+//! Hex (S14) stays a plug in: with HI_AI_VOICE set or hex on PATH, Speak starts and stops Hex as before; its CLI
+//! replies in versioned JSON and `dictation stop --print` waits for the transcript instead of pasting it.
+use crate::{
+    board,
+    local::{self, Job},
+    App,
+};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{atomic::AtomicU64, Arc},
+    time::Duration,
+};
+
+/// about 8 minutes of 16 kHz mono
+pub const MAX_WAV: usize = 16 << 20;
+static JOB: Job = Job::new();
+
+fn home() -> PathBuf {
+    crate::desktop::data_home().join("hi.ai/voice")
+}
+
+/// the end of the name of sherpa-onnx's CPU build for this computer (its release names, 14 Nov 2026)
+fn sherpa_suffix(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("linux", "x86_64") => Some("-linux-x64-shared-no-tts.tar.bz2"),
+        ("linux", "aarch64") => Some("-linux-aarch64-shared-cpu.tar.bz2"),
+        ("macos", "aarch64") => Some("-osx-arm64-shared-no-tts.tar.bz2"),
+        ("macos", "x86_64") => Some("-osx-x64-shared-no-tts.tar.bz2"),
+        _ => None,
+    }
+}
+
+/// A built-in engine a person can pick on Setup (S70b). The reference numbers were measured on 14 Nov 2026 with
+/// `/usr/bin/time -v` on a 28-thread desktop (i7-14700KF), GPU hidden, 2 threads, a 17.6 s English sentence; the
+/// download is the model plus the 25 MB engine as GitHub lists them. After its download hi.ai measures this computer
+/// too, on a 10 s recording made from the model's own test files.
+pub struct Local {
+    pub id: &'static str,
+    pub name: &'static str,
+    asset: &'static str,
+    pub download_mb: u32,
+    pub ram_gb: f64,
+    pub secs: f64,
+    pub languages: &'static str,
+    pub good_for: &'static str,
+    /// a file in the unpacked model folder that shows it is complete
+    check: &'static str,
+    /// the archive's sha256 when GitHub lists none for it (older uploads), taken from a download on 14 Nov 2026
+    sha256: Option<&'static str>,
+}
+
+pub const LOCALS: &[Local] = &[
+    Local {
+        id: "parakeet",
+        name: "Parakeet v3 on the processor",
+        asset: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+        download_mb: 512,
+        ram_gb: 0.94,
+        secs: 2.1,
+        languages: "25 European languages, found by itself",
+        good_for: "The most accurate one here. Needs about 1 GB free while it writes.",
+        check: "encoder.int8.onnx",
+        sha256: None,
+    },
+    Local {
+        id: "whisper-base",
+        name: "Whisper base on the processor",
+        asset: "sherpa-onnx-whisper-base",
+        download_mb: 233,
+        ram_gb: 0.38,
+        secs: 1.8,
+        languages: "About 100 languages, found by itself or picked",
+        good_for: "For a computer with little memory. A little less accurate.",
+        check: "base-encoder.int8.onnx",
+        sha256: Some("911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de"),
+    },
+];
+
+/// the reference sentence the numbers above were measured on
+const REF_SAMPLE_SECS: f64 = 17.6;
+
+/// the model archive by its exact name (a prefix would also match whisper-base.en, English only), with its sha256
+fn model_asset(release: &Value, l: &Local) -> Option<(String, String, String)> {
+    let name = format!("{}.tar.bz2", l.asset);
+    let a = release["assets"].as_array()?.iter().find(|a| a["name"] == name.as_str())?;
+    let sha = l.sha256.or_else(|| a["digest"].as_str()?.strip_prefix("sha256:"))?;
+    Some((name, a["browser_download_url"].as_str()?.to_string(), sha.to_string()))
+}
+
+fn local_engine(id: &str) -> Option<&'static Local> {
+    LOCALS.iter().find(|l| l.id == id)
+}
+
+/// what the person picked on Setup and what is set up, in voice.json
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+struct Cfg {
+    /// off, hex, or a built-in engine's id; none until the person picks
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choice: Option<String>,
+    /// a Whisper language code; none: the engine finds the language
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bin: Option<PathBuf>,
+    /// the S70 layout, Parakeet's folder only; read once, then kept under models
+    #[serde(default, skip_serializing)]
+    model: Option<PathBuf>,
+    #[serde(default)]
+    models: BTreeMap<String, PathBuf>,
+    /// measured on this computer after the download: seconds for the 10 s sample, peak RAM
+    #[serde(default)]
+    here: BTreeMap<String, Value>,
+}
+
+fn read_cfg(text: &str) -> Cfg {
+    let mut c: Cfg = serde_json::from_str(text).unwrap_or_default();
+    if let Some(m) = c.model.take() {
+        c.models.entry("parakeet".into()).or_insert(m);
+        c.choice.get_or_insert_with(|| "parakeet".into());
+    }
+    c
+}
+
+fn cfg() -> Cfg {
+    read_cfg(&fs::read_to_string(home().join("voice.json")).unwrap_or_default())
+}
+
+fn save(c: &Cfg) -> Result<(), String> {
+    fs::create_dir_all(home()).and_then(|_| fs::write(home().join("voice.json"), serde_json::to_vec_pretty(c).unwrap_or_default())).map_err(|e| format!("Cannot save the voice choice: {e}"))
+}
+
+/// a built-in engine that is downloaded and complete: the program and the model folder
+fn ready_for(c: &Cfg, id: &str) -> Option<(PathBuf, PathBuf)> {
+    let l = local_engine(id)?;
+    let (bin, model) = (c.bin.clone()?, c.models.get(id)?.clone());
+    (bin.is_file() && model.join(l.check).is_file()).then_some((bin, model))
+}
+
+/// the built-in engine in use when it is set up: the person's pick, or the HI_AI_VOICE=builtin override's first set-up one
+fn current() -> Option<(&'static Local, PathBuf, PathBuf, Option<String>)> {
+    let c = cfg();
+    let picked = c.choice.as_deref().and_then(local_engine);
+    let l = picked.or_else(|| LOCALS.iter().find(|l| ready_for(&c, l.id).is_some()).filter(|_| engine() == "local"))?;
+    let (bin, model) = ready_for(&c, l.id)?;
+    Some((l, bin, model, c.language))
+}
+
+/// HI_AI_VOICE=builtin picks the built-in engine, any other value is a dictation command with Hex's CLI.
+/// Else the person's pick on Setup; with no pick yet, Hex when it is installed, else the built-in engine
+pub fn engine() -> &'static str {
+    match std::env::var("HI_AI_VOICE").ok().as_deref() {
+        Some("builtin") => return "local",
+        Some(_) => return "hex",
+        None => {}
+    }
+    match cfg().choice.as_deref() {
+        Some("off") => "off",
+        Some("hex") => "hex",
+        Some(_) => "local",
+        None if available() => "hex",
+        None => "local",
+    }
+}
+
+/// memory this process may use, in GiB
+fn ram_gb() -> Option<f64> {
+    crate::setup::memory_bytes().map(|b| b / 1073741824.0)
+}
+
+/// little memory or few cores: the small model; else the most accurate one
+fn recommend(ram_gb: f64, cpus: usize) -> &'static str {
+    if ram_gb < 4.0 || cpus <= 2 {
+        "whisper-base"
+    } else {
+        "parakeet"
+    }
+}
+
+fn engine_args(l: &Local, model: &Path, language: Option<&str>) -> Vec<String> {
+    let f = |n: &str| model.join(n).display().to_string();
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
+    let mut a = match l.id {
+        "whisper-base" => vec![
+            format!("--whisper-encoder={}", f("base-encoder.int8.onnx")),
+            format!("--whisper-decoder={}", f("base-decoder.int8.onnx")),
+            format!("--tokens={}", f("base-tokens.txt")),
+            "--whisper-task=transcribe".into(),
+            // sherpa-onnx's advice for multilingual Whisper models
+            "--whisper-tail-paddings=300".into(),
+            format!("--whisper-language={}", language.unwrap_or("")),
+        ],
+        _ => vec![
+            format!("--encoder={}", f("encoder.int8.onnx")),
+            format!("--decoder={}", f("decoder.int8.onnx")),
+            format!("--joiner={}", f("joiner.int8.onnx")),
+            format!("--tokens={}", f("tokens.txt")),
+            "--model-type=nemo_transducer".into(),
+        ],
+    };
+    a.push(format!("--num-threads={threads}"));
+    a
+}
+
+/// the peak memory line of /proc/<pid>/status, in kB
+pub(crate) fn hwm_kb(status: &str) -> Option<u64> {
+    status.lines().find_map(|l| l.strip_prefix("VmHWM:"))?.split_whitespace().next()?.parse().ok()
+}
+
+/// One run of the engine on a WAV file: the text, the seconds it took and its peak memory in GB. The engine starts,
+/// loads the model, writes the text and exits, so nothing stays in memory between recordings.
+/// shortcut: the model loads on every recording (about a second); keep sherpa-onnx's server running when that hurts
+async fn run_engine(bin: &Path, args: &[String], wav: &Path) -> Result<(String, f64, f64), String> {
+    let t0 = std::time::Instant::now();
+    let mut c = tokio::process::Command::new(bin);
+    c.args(args)
+        .arg(wav)
+        // the shared build keeps its libraries in lib/ next to bin/
+        .env("LD_LIBRARY_PATH", bin.parent().and_then(|b| b.parent()).map(|d| d.join("lib")).unwrap_or_default())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let child = c.spawn().map_err(|e| format!("The speech engine could not start: {e}"))?;
+    let status = child.id().map(|p| PathBuf::from(format!("/proc/{p}/status")));
+    // VmHWM is the highest the process got; read it while it runs, a finished one has none
+    let poll = tokio::spawn(async move {
+        let mut peak = 0;
+        while let Some(k) = status.as_ref().and_then(|p| fs::read_to_string(p).ok()).as_deref().and_then(hwm_kb) {
+            peak = peak.max(k);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        peak
+    });
+    let out = tokio::time::timeout(Duration::from_secs(180), child.wait_with_output()).await;
+    let secs = t0.elapsed().as_secs_f64();
+    let peak = poll.await.unwrap_or(0);
+    let out = out.map_err(|_| "The speech engine did not finish within 3 minutes.".to_string())?.map_err(|e| format!("The speech engine failed: {e}"))?;
+    let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    match heard(&all) {
+        Some(t) if !t.is_empty() => Ok((t, secs, peak as f64 / 1048576.0)),
+        Some(_) => Err(NO_SPEECH.into()),
+        None => Err(format!("The speech engine gave no text (exit {}).", out.status.code().unwrap_or(-1))),
+    }
+}
+
+/// the sample rate and the samples of a 16-bit mono PCM WAV
+fn pcm16(w: &[u8]) -> Option<(u32, &[u8])> {
+    if w.len() < 12 || &w[..4] != b"RIFF" || &w[8..12] != b"WAVE" {
+        return None;
+    }
+    let (mut i, mut rate, mut ok) = (12, 0, false);
+    while i + 8 <= w.len() {
+        let n = u32::from_le_bytes(w[i + 4..i + 8].try_into().ok()?) as usize;
+        let body = &w[i + 8..(i + 8 + n).min(w.len())];
+        match &w[i..i + 4] {
+            b"fmt " if body.len() >= 16 => {
+                rate = u32::from_le_bytes(body[4..8].try_into().ok()?);
+                ok = body[..4] == [1, 0, 1, 0] && body[14..16] == [16, 0];
+            }
+            b"data" => return (ok && rate > 0).then_some((rate, body)),
+            _ => {}
+        }
+        i += 8 + n + (n & 1);
+    }
+    None
+}
+
+fn wav_bytes(rate: u32, pcm: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(44 + pcm.len());
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    for x in [16u32.to_le_bytes(), [1, 0, 1, 0], rate.to_le_bytes(), (rate * 2).to_le_bytes(), [2, 0, 16, 0]] {
+        v.extend_from_slice(&x);
+    }
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    v.extend_from_slice(pcm);
+    v
+}
+
+/// a 10 s recording from the model's own test files (speech repeated with short pauses), to time this computer
+fn sample10(model: &Path) -> Result<PathBuf, String> {
+    let mut wavs: Vec<PathBuf> = fs::read_dir(model.join("test_wavs"))
+        .map_err(|e| format!("The model has no test recordings: {e}"))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wav"))
+        .collect();
+    wavs.sort();
+    let src = fs::read(wavs.first().ok_or("The model has no test recordings.")?).map_err(|e| e.to_string())?;
+    let (rate, pcm) = pcm16(&src).ok_or("The model's test recording is not 16-bit mono.")?;
+    let want = rate as usize * 2 * 10;
+    let mut out = Vec::with_capacity(want + pcm.len());
+    while out.len() < want {
+        out.extend_from_slice(pcm);
+        out.resize(out.len() + rate as usize * 2 * 3 / 10, 0);
+    }
+    out.truncate(want);
+    let f = home().join("sample-10s.wav");
+    fs::write(&f, wav_bytes(rate, &out)).map_err(|e| e.to_string())?;
+    Ok(f)
+}
+
+async fn set_up(id: &'static str) -> Result<(), String> {
+    let l = local_engine(id).ok_or("There is no such speech engine.")?;
+    let mut c = cfg();
+    if ready_for(&c, id).is_none() {
+        let suffix = sherpa_suffix(std::env::consts::OS, std::env::consts::ARCH).ok_or("There is no ready build of the speech engine for this system yet.")?;
+        let http = local::http()?;
+        let dir = home();
+        fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+        if !c.bin.as_ref().is_some_and(|b| b.is_file()) {
+            JOB.update(|p| p.step = "Looking up the newest speech engine".into());
+            let rel = local::get_json(&http, "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=10").await?;
+            let (name, url, sha) = local::pick_asset(&rel, "sherpa-onnx-v", suffix).ok_or("No sherpa-onnx build for this system in its newest releases.")?;
+            let arc = dir.join(&name);
+            local::fetch(&JOB, &http, &url, &arc, &sha, "the speech engine (sherpa-onnx)").await?;
+            let eng = dir.join(name.trim_end_matches(".tar.bz2"));
+            local::unpack(&arc, &eng)?;
+            c.bin = Some(local::find_file(&eng, "sherpa-onnx-offline", 3).ok_or("The speech engine archive has no sherpa-onnx-offline.")?);
+            let _ = fs::remove_file(&arc);
+        }
+        JOB.update(|p| p.step = "Looking up the speech model".into());
+        let models = local::get_json(&http, "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/asr-models").await?;
+        let (mname, murl, msha) = model_asset(&models, l).ok_or("The speech model is not listed in sherpa-onnx's releases any more.")?;
+        let marc = dir.join(&mname);
+        local::fetch(&JOB, &http, &murl, &marc, &msha, &format!("the speech model ({})", l.name)).await?;
+        JOB.update(|p| (p.step, p.done, p.total) = ("Unpacking the speech model".into(), 0, 0));
+        let (a, into) = (marc.clone(), dir.clone());
+        tokio::task::spawn_blocking(move || local::unpack(&a, &into)).await.map_err(|e| e.to_string())??;
+        let _ = fs::remove_file(&marc);
+        c.models.insert(id.into(), dir.join(l.asset));
+        if ready_for(&c, id).is_none() {
+            return Err(format!("The speech model archive did not hold {}.", l.check));
+        }
+    }
+    c.choice = Some(id.into());
+    save(&c)?;
+    JOB.update(|p| (p.step, p.done, p.total) = ("Measuring it on this computer".into(), 0, 0));
+    if let Some((bin, model)) = ready_for(&c, id) {
+        let measured = match sample10(&model) {
+            Ok(wav) => run_engine(&bin, &engine_args(l, &model, c.language.as_deref()), &wav).await,
+            Err(e) => Err(e),
+        };
+        match measured {
+            Ok((_, secs, gb)) => {
+                c.here.insert(id.into(), json!({"secs": (secs * 10.0).round() / 10.0, "sample_secs": 10, "ram_gb": (gb * 100.0).round() / 100.0}));
+                save(&c)?;
+            }
+            Err(e) => JOB.say(format!("Measuring did not work: {e}")),
+        }
+    }
+    JOB.say(format!("Ready: {} turns speech into text on this computer.", l.name));
+    Ok(())
+}
+
+/// the text in sherpa-onnx-offline's JSON result line
+fn heard(out: &str) -> Option<String> {
+    out.lines().filter(|l| l.trim_start().starts_with('{')).find_map(|l| serde_json::from_str::<Value>(l.trim()).ok()?["text"].as_str().map(|t| t.trim().to_string()))
+}
+
+/// one recording to text: hi.ai writes the WAV, the engine reads it and prints one JSON line
+pub async fn transcribe(wav: &[u8]) -> Result<String, String> {
+    let (l, bin, model, lang) = current().ok_or("No speech engine is set up yet. Pick one on Setup, under Voice.")?;
+    if wav.len() < 44 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return Err("That was not a WAV recording.".into());
+    }
+    static N: AtomicU64 = AtomicU64::new(0);
+    let f = home().join(format!("rec-{}-{}.wav", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    fs::write(&f, wav).map_err(|e| e.to_string())?;
+    let r = run_engine(&bin, &engine_args(l, &model, lang.as_deref()), &f).await;
+    let _ = fs::remove_file(&f);
+    r.map(|x| x.0)
+}
+
+/// what the page needs to show Speak: the engine, and for the built-in one whether it is set up and can run here
+pub fn status() -> Value {
+    let e = engine();
+    let can = match e {
+        "hex" => available(),
+        "off" => false,
+        _ => sherpa_suffix(std::env::consts::OS, std::env::consts::ARCH).is_some(),
+    };
+    json!({"available": can, "engine": e, "ready": current().is_some()})
+}
+
+/// Setup's Voice step: every option with its facts, the one that fits this computer, and the person's pick
+pub fn options() -> Value {
+    let c = cfg();
+    let ram = ram_gb();
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let can = sherpa_suffix(std::env::consts::OS, std::env::consts::ARCH).is_some();
+    let mut list = vec![
+        json!({"id": "off", "name": "Off: type only", "good_for": "No speech to text. Turn it on here any time.", "runs": "Nothing runs. Speak is hidden.", "privacy": "The microphone is never used.", "cost": "Free", "ready": true}),
+    ];
+    if can {
+        list.extend(LOCALS.iter().map(|l| {
+            json!({"id": l.id, "name": l.name, "runs": "This computer, on the processor", "download_mb": l.download_mb, "ram_gb": l.ram_gb, "secs": l.secs,
+                "sample_secs": REF_SAMPLE_SECS, "measured_on": "a 28-thread desktop, 2 threads", "here": c.here.get(l.id), "languages": l.languages,
+                "good_for": l.good_for, "cost": "Free", "privacy": "The recording stays on this computer.", "ready": ready_for(&c, l.id).is_some()})
+        }));
+    }
+    if available() {
+        list.push(json!({"id": "hex", "name": "Hex, installed here", "runs": "This computer, through the Hex app", "privacy": "Hex writes the text on this computer.", "cost": "Free", "ready": true}));
+    }
+    json!({"ram_gb": ram.map(|r| (r * 10.0).round() / 10.0), "cpus": cpus, "recommended": if can { recommend(ram.unwrap_or(0.0), cpus) } else { "off" },
+        "choice": c.choice, "language": c.language, "options": list})
+}
+
+pub async fn options_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    Json(tokio::task::spawn_blocking(options).await.unwrap_or_default()).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct Choose {
+    choice: String,
+    #[serde(default)]
+    language: Option<String>,
+}
+
+/// the person's pick: off and Hex are saved at once; a built-in engine downloads only now, with its progress
+pub async fn choose(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Choose>) -> Response {
+    if let Err(e) = board::guard(&app, &headers) {
+        return e.into_response();
+    }
+    let bad = |e: &str| (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response();
+    let mut c = cfg();
+    c.language = r.language.filter(|l| (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_lowercase()));
+    match (r.choice.as_str(), local_engine(&r.choice)) {
+        ("hex", _) if !available() => bad("Hex is not installed here."),
+        ("off" | "hex", _) => {
+            c.choice = Some(r.choice);
+            match save(&c) {
+                Ok(()) => Json(options()).into_response(),
+                Err(e) => bad(&e),
+            }
+        }
+        (_, Some(l)) => match save(&c) {
+            Ok(()) => (StatusCode::ACCEPTED, Json(JOB.begin(set_up(l.id)))).into_response(),
+            Err(e) => bad(&e),
+        },
+        _ => bad("There is no such voice option."),
+    }
+}
+
+pub async fn setup_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    let mut v = serde_json::to_value(JOB.snapshot()).unwrap_or_default();
+    v["ready"] = json!(current().is_some());
+    Json(v).into_response()
+}
+
+pub async fn text_route(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    match transcribe(&body).await {
+        Ok(t) => Json(json!({"text": t})).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+/// the dictation command; `HI_AI_VOICE` points at another one with the same CLI
+fn tool() -> String {
+    std::env::var("HI_AI_VOICE").unwrap_or_else(|_| "hex".into())
+}
+
+/// true when the dictation command is installed, so the page can offer the button
+pub fn available() -> bool {
+    let t = tool();
+    if t.contains('/') {
+        return std::path::Path::new(&t).is_file();
+    }
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(&t).is_file()))
+}
+
+pub async fn start() -> Result<(), String> {
+    run(&tool(), &["dictation", "start", "--json"]).await.map(|_| ())
+}
+
+/// stops the recording and returns what was said
+pub async fn stop() -> Result<String, String> {
+    text(&run(&tool(), &["dictation", "stop", "--print", "--json"]).await?)
+}
+
+fn text(v: &Value) -> Result<String, String> {
+    match v["text"].as_str().map(str::trim) {
+        Some(t) if v["status"] == "transcript" && !t.is_empty() => Ok(t.to_string()),
+        _ => Err(NO_SPEECH.into()),
+    }
+}
+
+const NO_SPEECH: &str = "No speech was heard. Try again a little closer to the microphone.";
+
+async fn run(tool: &str, args: &[&str]) -> Result<Value, String> {
+    let mut c = tokio::process::Command::new(tool);
+    c.args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    // Hex waits up to 60 s for a transcript
+    let out = tokio::time::timeout(Duration::from_secs(70), c.output())
+        .await
+        .map_err(|_| "The dictation did not answer within 70 seconds.".to_string())?
+        .map_err(|e| format!("The dictation app could not start: {e}. Install Hex or set HI_AI_VOICE."))?;
+    reply(out.status.code(), &String::from_utf8_lossy(&out.stdout))
+}
+
+/// Hex's exit codes and JSON reply as one result with a plain message
+fn reply(code: Option<i32>, stdout: &str) -> Result<Value, String> {
+    let v: Value = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
+    match (code, v["code"].as_str()) {
+        (Some(0), _) if v["status"] != "error" => Ok(v),
+        (Some(3), _) | (_, Some("not-running")) => Err("Hex is not running. Open it once (hex start), then press Speak again.".into()),
+        (Some(4), _) | (_, Some("no-speech")) => Err(NO_SPEECH.into()),
+        (_, Some("not-recording")) => Err("Nothing was recording. Press Speak first.".into()),
+        _ => Err(v["message"].as_str().map_or_else(|| format!("The dictation failed (exit {}).", code.unwrap_or(-1)), String::from)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_build_the_model_and_the_text_are_read_from_real_shapes() {
+        // shapes as GitHub listed them and as sherpa-onnx's docs show its output, 14 Nov 2026
+        let rel = json!([
+            {"tag_name": "fa-models", "assets": [{"name": "x.tar.bz2", "browser_download_url": "u0", "digest": "sha256:00"}]},
+            {"tag_name": "v2.0.1", "assets": [
+                {"name": "sherpa-onnx-v2.0.1-linux-x64-shared-no-tts-lib.tar.bz2", "browser_download_url": "u1", "digest": "sha256:11"},
+                {"name": "sherpa-onnx-v2.0.1-linux-x64-shared-no-tts.tar.bz2", "browser_download_url": "u2", "digest": "sha256:22"}]}
+        ]);
+        let pick = |s| local::pick_asset(&rel, "sherpa-onnx-v", s).map(|a| a.1);
+        assert_eq!(pick(sherpa_suffix("linux", "x86_64").unwrap()).as_deref(), Some("u2"));
+        assert_eq!(sherpa_suffix("windows", "x86_64"), None);
+        // Whisper's older uploads have no digest, so its pinned sha256 counts; the English-only .en archive is not it
+        let models = json!({"tag_name": "asr-models", "assets": [
+            {"name": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2", "browser_download_url": "m2", "digest": "sha256:aa"},
+            {"name": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2", "browser_download_url": "m3", "digest": "sha256:bb"},
+            {"name": "sherpa-onnx-whisper-base.en.tar.bz2", "browser_download_url": "w-en", "digest": null},
+            {"name": "sherpa-onnx-whisper-base.tar.bz2", "browser_download_url": "w", "digest": null}]});
+        assert_eq!(model_asset(&models, &LOCALS[0]).map(|a| (a.1, a.2)), Some(("m3".into(), "bb".into())));
+        assert_eq!(model_asset(&models, &LOCALS[1]).map(|a| (a.1, a.2)), Some(("w".into(), LOCALS[1].sha256.unwrap().into())));
+        let out =
+            "Started\n\nDone!\n\n./x/test_wavs/en.wav\n{\"lang\": \"\", \"emotion\": \"\", \"text\": \" Ask not what your country can do for you.\", \"timestamps\": [0.00]}\n----\nnum threads: 2";
+        assert_eq!(heard(out).as_deref(), Some("Ask not what your country can do for you."));
+        assert_eq!(heard("no result here"), None);
+    }
+
+    #[tokio::test]
+    async fn only_a_wav_reaches_the_engine() {
+        // without a set-up engine it says how to get one; a set-up one gets only WAV bytes
+        if current().is_none() {
+            assert!(transcribe(b"RIFF....WAVEfmt ").await.unwrap_err().contains("set up yet"));
+        } else {
+            assert!(transcribe(b"<html>").await.unwrap_err().contains("not a WAV"));
+        }
+    }
+
+    #[test]
+    fn the_pick_the_memory_limit_and_the_sample_are_read_right() {
+        // the S70 layout becomes a Parakeet pick; a new file has no pick, so nothing downloads by itself
+        let old = read_cfg(r#"{"bin": "/v/bin/sherpa-onnx-offline", "model": "/v/parakeet"}"#);
+        assert_eq!((old.choice.as_deref(), old.models.get("parakeet").map(|p| p.display().to_string())), (Some("parakeet"), Some("/v/parakeet".into())));
+        assert!(read_cfg("").choice.is_none() && !serde_json::to_string(&old).unwrap().contains("\"model\""));
+        // a cgroup limit on the way up counts; "max" is no limit
+        let files = |p: &Path| match p.to_str()? {
+            "/sys/fs/cgroup/user.slice/user-1001.slice/memory.max" => Some("3221225472\n".to_string()),
+            "/sys/fs/cgroup/user.slice/memory.max" => Some("max\n".to_string()),
+            _ => None,
+        };
+        assert_eq!(crate::setup::cgroup_limit("0::/user.slice/user-1001.slice/session-4.scope\n", files), Some(3221225472.0));
+        assert_eq!(crate::setup::cgroup_limit("0::/system.slice/x.service\n", files), None);
+        assert_eq!((recommend(3.0, 8), recommend(16.0, 2), recommend(7.6, 4)), ("whisper-base", "whisper-base", "parakeet"));
+        assert_eq!(hwm_kb("Name:\tx\nVmHWM:\t  889536 kB\nVmRSS:\t 1 kB\n"), Some(889536));
+        // a 16-bit mono WAV round trip, and a stereo one refused
+        let w = wav_bytes(16000, &[1, 0, 2, 0]);
+        assert_eq!(pcm16(&w), Some((16000, &[1u8, 0, 2, 0][..])));
+        let mut stereo = w.clone();
+        stereo[22] = 2;
+        assert_eq!(pcm16(&stereo), None);
+        // Whisper gets the picked language, Parakeet finds it by itself
+        let wb = engine_args(&LOCALS[1], Path::new("/m"), Some("de"));
+        assert!(wb.contains(&"--whisper-language=de".to_string()) && wb.iter().any(|a| a == "--tokens=/m/base-tokens.txt"));
+        assert!(!engine_args(&LOCALS[0], Path::new("/m"), Some("de")).iter().any(|a| a.contains("language")));
+    }
+
+    #[test]
+    fn hex_replies_become_text_or_a_plain_message() {
+        let ok = reply(Some(0), r#"{"version": 4, "status": "transcript", "text": " Ship it. "}"#).unwrap();
+        assert_eq!(text(&ok).unwrap(), "Ship it.");
+        assert!(text(&serde_json::json!({"status": "transcript", "text": "  "})).is_err());
+        assert!(reply(Some(3), "").unwrap_err().contains("hex start"));
+        assert!(reply(Some(1), r#"{"version":4,"status":"error","code":"not-running","message":"x"}"#).unwrap_err().contains("not running"));
+        assert!(reply(Some(4), "").unwrap_err().contains("No speech"));
+        assert!(reply(Some(1), r#"{"version":4,"status":"error","code":"not-recording","message":"x"}"#).unwrap_err().contains("Press Speak"));
+        assert_eq!(reply(Some(1), r#"{"version":4,"status":"error","code":"busy","message":"Busy now"}"#).unwrap_err(), "Busy now");
+        assert!(reply(Some(1), "").unwrap_err().contains("exit 1"));
+    }
+
+    #[tokio::test]
+    async fn a_fake_dictation_app_round_trip() {
+        let dir = std::env::temp_dir().join(format!("hi-ai-voice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("fake-hex");
+        crate::write_script(&fake, "#!/bin/sh\ncase \"$2\" in start) echo '{\"version\":4,\"status\":\"done\",\"changed\":true}';; stop) echo '{\"version\":4,\"status\":\"transcript\",\"text\":\"a landing page for a bakery\"}';; esac\n");
+        let f = fake.to_str().unwrap();
+        assert!(run(f, &["dictation", "start", "--json"]).await.is_ok());
+        assert_eq!(text(&run(f, &["dictation", "stop", "--print", "--json"]).await.unwrap()).unwrap(), "a landing page for a bakery");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

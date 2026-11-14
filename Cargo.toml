@@ -1,0 +1,33 @@
+[package]
+name = "hi-ai"
+version = "0.1.0"
+edition = "2021"
+description = "A harness for command line AI agents: prompt graphs, a task board on git worktrees, research with checked sources"
+license = "MIT OR Apache-2.0"
+repository = "https://git.jo-cor.com/jocor/hi.ai"
+# the highest a dependency asks (uuid); clippy's incompatible_msrv lint checks hi.ai's own calls against it
+rust-version = "1.89"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+portable-pty = "0.9.0"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+ksni = "0.3"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+serde_json = "1"
+tungstenite = "0.29"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "signal", "fs", "io-util"] }
+# already in the tree through rustls; its sha256 checks the small model's downloads (local.rs)
+ring = "0.17"
+keyring = "4.2"
+
+[profile.dev]
+# no debug info: the build box has little disk
+debug = 0
+
+[profile.release]
+# a small binary: one optimised unit, link time optimisation, no symbols; panics still unwind so one failed request never stops the server
+codegen-units = 1
+lto = true
+strip = true

@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai board</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<link rel="stylesheet" href="/vendor/xterm.css">
+<style>
+:root{--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:1280px;margin:0 auto;padding:24px 16px 48px}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:28px}
+.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.err{color:var(--warn)}
+label{display:block;font-size:14px;color:var(--dim);margin:12px 0 4px}
+textarea,input,select{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+textarea{min-height:84px;resize:vertical}
+select option{background:var(--bg)}
+textarea:focus-visible,input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{font:inherit;font-size:15px;color:var(--text);background:var(--bg);border:1px solid var(--accent);border-radius:10px;padding:6px 12px;cursor:pointer}
+button:hover{background:var(--line)}
+button:disabled{opacity:.55;cursor:default}
+button.main{border-color:var(--live)}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}
+.cols{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:16px;align-items:start}
+.col{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;min-height:90px}
+.col h2{display:flex;align-items:center;justify-content:space-between}
+.col.running h2{color:var(--text)}
+.col.running h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--live);margin:0 8px 0 0;flex:none}
+.col.running h2 span.n{margin-left:auto}
+.k{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px}
+.k.open{border-color:var(--accent)}
+.k p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.meta{color:var(--dim);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
+.why{color:var(--warn);font-size:13px;margin-top:6px}
+.k ul{margin:8px 0 0;padding-left:18px;font-size:14px}
+.k .bar{margin-top:8px;gap:6px}
+.k button{font-size:13px;padding:4px 9px}
+.k form{display:flex;gap:6px;margin-top:8px}
+.k form input{padding:4px 8px;font-size:13px}
+.need{display:inline-block;color:var(--text);border:1px solid var(--warn);border-radius:999px;padding:1px 10px;font-size:12px;margin-top:8px}
+.q{border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:8px}
+.q b{font-size:13px}
+.q pre,.diff pre{margin:6px 0 0;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dim);max-height:160px;overflow:auto}
+.diff{margin-top:8px;font-size:14px}
+.diff summary{cursor:pointer;color:var(--dim)}
+.diff pre{max-height:360px}
+.diff .files{margin:6px 0 0;padding-left:0;list-style:none;font-size:13px;overflow-wrap:anywhere}
+.diff .files button{font-size:12px;padding:0 8px;min-height:22px;margin-left:6px}
+#sbs{width:min(1400px,96vw);height:min(86vh,1000px);padding:0;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text)}
+#sbs::backdrop{background:rgba(1,12,24,.7)}
+.sbshead{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font:13px ui-monospace,monospace}.sbshead b{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:500}
+#sbsbody{height:calc(100% - 46px)}#sbsbody>.why{padding:12px}
+.add{color:var(--ok)}.del{color:var(--warn)}
+#termbox[hidden]{display:none}
+#termhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+#termhead h2{margin:0}
+.attach{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.drop{outline:2px dashed var(--accent);outline-offset:4px}
+#reply{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#reply input{flex:1 1 220px;width:auto}
+#keys{display:flex;gap:6px;flex-wrap:wrap}
+#keys button{font-family:var(--mono);font-size:13px;padding:6px 10px}
+#phonebox[hidden],#phonepair[hidden]{display:none}
+#phonepair{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}
+#phoneqr{background:#fff;border-radius:8px;padding:8px}
+#phonepair>div{flex:1 1 260px}
+#phonepair details{max-width:420px;overflow-wrap:anywhere}
+#term{height:min(60vh,520px);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
+@media (max-width:1000px){.cols{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){.cols,.row{grid-template-columns:1fr}}
+.logo{display:block;width:371px;max-width:100%;height:auto}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="ri">board</span><span class="rp">.</span><span class="ri">add</span><span class="rp">(</span><span class="rt">Task</span><span class="rp">:</span><span class="rp">:</span><span class="ri">new</span><span class="rp">(</span><span class="rp">"</span><span class="rs">what to do</span><span class="rp">"</span><span class="rp">)</span><span class="rp">)</span><span class="rp">.</span><span class="ri">run</span><span class="rp">(</span><span class="ri">agent</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="purpose">Tasks for your agents. Each task runs in its own copy of the folder, and you review the changes before they count.</p>
+
+  <section class="card">
+    <h2>New task</h2>
+    <form id="form">
+      <label for="task">Task</label>
+      <textarea id="task" required maxlength="4000"></textarea>
+      <div class="attach"><button type="button" id="addfile">Add picture or file</button><input type="file" id="pick" multiple hidden><span class="sub">Or paste or drop it in the task. Long pasted text is saved as a .txt file.</span></div>
+      <div class="row">
+        <div><label for="agent">Agent and model</label><select id="agent"></select></div>
+        <div><label for="folder">Folder (optional)</label><input id="folder" placeholder="/path/to/project" autocomplete="off" list="folders"><datalist id="folders"></datalist></div>
+      </div>
+      <div class="bar"><button class="main" type="submit">Add task</button><button type="button" id="speak" hidden>Speak</button><span class="sub" id="msg" role="status"></span></div>
+    </form>
+  </section>
+
+  <p class="sub err" id="notice" role="status" hidden></p>
+
+  <p class="sub" id="scope" hidden></p>
+  <div class="cols" id="cols"></div>
+
+  <section class="card" id="termbox" hidden>
+    <div id="termhead"><h2 id="termtitle">Terminal</h2><button id="termclose" type="button">Close terminal</button><button id="termfile" type="button">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
+    <div id="term"></div>
+    <form id="reply" autocomplete="off"><input id="replytext" aria-label="Reply to the agent" placeholder="Type to the agent, then Send" enterkeyhint="send"><button type="submit">Send</button><div id="keys" aria-label="Keys for the terminal"></div></form>
+  </section>
+
+  <section class="card" id="phonebox" hidden>
+    <h2>Phone</h2>
+    <p class="sub" id="phonestate" role="status"></p>
+    <div class="bar"><button type="button" id="phoneon">Switch on</button><button type="button" id="phoneoff" hidden>Switch off</button></div>
+    <label class="sub" id="phonectl" hidden><input type="checkbox" id="phonetype"> Phone may type: keys, start, stop and move cards. Off, the phone only watches. Typing into a terminal is access to this computer.</label>
+    <div id="phonepair" hidden><img id="phoneqr" alt="QR code that pairs the phone" width="240" height="240"><div><p class="sub">Scan it with the phone's camera. The phone must be in the same mesh network (mesh VPN) as this computer. The code works once, for 10 minutes; the phone then opens this board.</p><details><summary class="sub">Show the link</summary><p class="sub" id="phonelink"></p></details></div></div>
+  </section>
+</main>
+<dialog id="sbs" aria-labelledby="sbstitle"><div class="sbshead"><b id="sbstitle"></b><button type="button" id="sbsclose">Close</button></div><div id="sbsbody"></div></dialog>
+<script src="/voice.js"></script>
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const NAMES = {backlog: 'Backlog', context_ready: 'Context ready', running: 'Running', review: 'Review', done: 'Done'};
+const ORDER = Object.keys(NAMES);
+let last = '', open = null, data = null, project = null;
+
+async function post(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+  if (!r.ok) { let e = r.statusText, u = false; try { const j = await r.json(); e = j.error || e; u = !!j.unmerged; } catch {} throw Object.assign(new Error(e), {unmerged: u}); }
+}
+const say = (t, bad) => { $('msg').className = bad ? 'sub err' : 'sub'; $('msg').textContent = t; };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const act = (label, fn, cls) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = async () => { try { await fn(); await load(true); } catch (e) { say(e.message, true); } }; return b; };
+
+// what the agent changed; fetched once per branch tip and kept
+// side by side: Monaco's diff editor (MIT, web/vendor/monaco), loaded on first use so the board stays light
+let monaco = null;
+function loadMonaco() {
+  return monaco = monaco || new Promise((ok, bad) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/vendor/monaco/vs/editor/editor.main.css'; document.head.append(css);
+    const s = document.createElement('script'); s.src = '/vendor/monaco/vs/loader.js'; s.onerror = () => { monaco = null; bad(new Error('The diff editor did not load.')); };
+    s.onload = () => {
+      self.MonacoEnvironment = {getWorker: () => new Worker('/vendor/monaco/vs/assets/editor.worker-_vAIFJDs.js', {type: 'module'})};
+      require.config({paths: {vs: '/vendor/monaco/vs'}});
+      require(['vs/editor'], ok, e => { monaco = null; bad(e); });
+    };
+    document.head.append(s);
+  });
+}
+async function sideBySide(c, path) {
+  const box = $('sbsbody'); $('sbstitle').textContent = path + ': before, then after'; box.replaceChildren(el('div', 'meta', 'Reading.')); $('sbs').showModal();
+  try {
+    const [m, r] = await Promise.all([loadMonaco(), fetch('/board/' + c.id + '/diff/file?path=' + encodeURIComponent(path))]);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'The file could not be read.');
+    box.replaceChildren();
+    const ed = m.editor.createDiffEditor(box, {readOnly: true, automaticLayout: true, theme: 'vs-dark', renderSideBySide: innerWidth > 760, fontSize: 13});
+    const model = {original: m.editor.createModel(d.old), modified: m.editor.createModel(d.new)};
+    ed.setModel(model);
+    $('sbs').addEventListener('close', () => { ed.dispose(); model.original.dispose(); model.modified.dispose(); }, {once: true});
+  } catch (e) { box.replaceChildren(el('div', 'why', e.message)); }
+}
+$('sbsclose').onclick = () => $('sbs').close();
+const diffs = {};
+function diffView(c) {
+  const d = el('div', 'diff'), key = c.id + ':' + c.head, v = diffs[key];
+  if (!v) {
+    d.append(el('div', 'meta', 'Reading the changes.'));
+    if (v === undefined) { diffs[key] = null; fetch('/board/' + c.id + '/diff').then(r => r.json()).then(j => { diffs[key] = j; load(true); }).catch(() => { delete diffs[key]; }); }
+    return d;
+  }
+  if (v.error) { d.append(el('div', 'why', v.error)); return d; }
+  if (!v.files.length) { d.append(el('div', 'meta', 'The agent changed no files.')); return d; }
+  const u = el('ul', 'files');
+  v.files.forEach(f => { const li = el('li', '', f.path + ' '); li.append(el('span', 'add', f.add == null ? 'binary' : '+' + f.add), document.createTextNode(' '), el('span', 'del', f.del == null ? '' : '-' + f.del));
+    if (f.add != null) { const b = el('button', '', 'Side by side'); b.type = 'button'; b.title = 'Before and after next to each other'; b.onclick = () => sideBySide(c, f.path); li.append(b); }
+    u.append(li); });
+  d.append(u);
+  const t = el('details'); t.append(el('summary', '', 'Full diff'), el('pre', '', v.diff));
+  if (v.truncated) t.append(el('div', 'meta', 'Shortcut: only the first 200 KB of the diff is shown.'));
+  d.append(t);
+  return d;
+}
+
+function card(c) {
+  const k = el('div', 'k' + (open === c.id ? ' open' : ''));
+  k.append(el('p', '', c.task || 'Terminal session (' + c.agent + ')'));
+  k.append(el('div', 'meta', c.agent + (c.folder ? ' in ' + c.folder : '')));
+  if (c.exit != null && c.column === 'review') k.append(el('div', 'meta', c.exit === 0 ? 'The agent ended.' : c.exit === 143 || c.exit === 137 ? 'The agent was stopped.' : 'The agent ended with code ' + c.exit + '.'));
+  if (c.column === 'running' && c.idle && !c.questions.length) k.append(el('div', 'meta', (c.wait_by === 'hook' ? 'The agent is waiting for you (its hook says so).' : 'The agent seems to wait for you (it went quiet for 3 s).') + ' Type in its terminal, or press Stop to send its work to Review.'));
+  if (c.why_not && c.column !== 'running' && c.column !== 'done') k.append(el('div', 'why', 'Cannot start: ' + c.why_not));
+  if (c.note) k.append(el('div', c.note.startsWith('Merged') ? 'meta' : 'why', c.note));
+  if (c.column === 'running' && c.questions.length) {
+    k.append(el('span', 'need', 'Needs you'));
+    c.questions.forEach(q => {
+      const d = el('div', 'q'); d.append(el('b', '', q.kind === 'permission' ? 'Permission: ' + q.tool : 'Question'), el('pre', '', q.detail));
+      if (q.kind === 'question') d.append(el('div', 'meta', q.choices.map(x => x.label).join(' / ')));
+      const bb = el('div', 'bar');
+      q.choices.filter(x => x.keys).forEach((x, xi) => bb.append(act(x.label, () => post('/board/' + c.id + '/answer', {question: q.id, choice: q.choices.indexOf(x)}))));
+      if (!q.choices.some(x => x.keys)) bb.append(el('span', 'meta', 'Answer it in the terminal.'));
+      d.append(bb); k.append(d);
+    });
+  }
+  if (c.findings.length) { const u = el('ul'); c.findings.forEach(f => u.append(el('li', '', f))); k.append(u); }
+  const bar = el('div', 'bar');
+  const go = async () => { await post('/board/' + c.id + '/start'); showTerm(c); };
+  if (c.column === 'backlog') { const b = act('Start', go); b.disabled = !!c.why_not; bar.append(b, act('Context ready', () => post('/board/' + c.id + '/move', {column: 'context_ready'}))); }
+  if (c.column === 'context_ready') { const b = act('Start', go); b.disabled = !!c.why_not; bar.append(b, act('Back to backlog', () => post('/board/' + c.id + '/move', {column: 'backlog'}))); }
+  if (c.column === 'running') bar.append(act('Stop', () => post('/board/' + c.id + '/stop')));
+  if (c.has_term) { const b = el('button', '', open === c.id ? 'Terminal is open' : 'Open terminal'); b.type = 'button'; b.onclick = () => showTerm(c); bar.append(b); }
+  // a second agent that runs another program reads the change; its findings join the list, Merge stays a click of yours
+  if (c.column === 'review' || (c.session && c.live && c.folder)) { const b = act('Review in another agent', () => post('/board/' + c.id + '/review', {agent: ''})); b.title = 'Sends the change to an agent that runs another program. Its findings show below; nothing is merged.'; bar.append(b); }
+  if (c.column === 'review' && c.branch) bar.append(act('Merge', () => post('/board/' + c.id + '/merge')));
+  if (c.column === 'review') bar.append(act('Done', () => post('/board/' + c.id + '/move', {column: 'done'})), act('Run again', go));
+  if (c.column === 'done') bar.append(act('Back to review', () => post('/board/' + c.id + '/move', {column: 'review'})));
+  if (c.column !== 'running') bar.append(act('Remove', async () => {
+    try { await post('/board/' + c.id + '/delete'); } catch (e) {
+      if (!e.unmerged || !confirm('This card has work that is not merged. Remove it and lose that work?')) throw e;
+      await post('/board/' + c.id + '/delete?force=1');
+    }
+  }));
+  k.append(bar);
+  if (c.branch && (c.column === 'review' || c.column === 'done')) k.append(diffView(c));
+  const f = el('form'); const i = el('input'); i.placeholder = 'Add a finding'; i.setAttribute('aria-label', 'Add a finding'); i.maxLength = 2000;
+  const s = el('button', '', 'Add'); s.type = 'submit'; f.append(i, s);
+  f.onsubmit = async e => { e.preventDefault(); if (!i.value.trim()) return; try { await post('/board/' + c.id + '/finding', {text: i.value}); await load(true); } catch (x) { say(x.message, true); } };
+  k.append(f);
+  return k;
+}
+
+// the project open in the title bar: its tasks are the ones whose folder lies inside its folder
+const inside = (f, dir) => !!f && (f + '/').startsWith(dir.replace(/\/$/, '') + '/');
+const shown = () => project ? data.cards.filter(c => inside(c.folder, project.folder) || (c.worktree && inside(c.worktree, project.folder))) : data.cards;
+function render() {
+  const cols = $('cols'); cols.replaceChildren();
+  if (project) {
+    const others = data.cards.length - shown().length;
+    $('scope').hidden = false;
+    $('scope').textContent = 'Project ' + project.name + ': the tasks in ' + project.folder.replace(/^\/home\/[^/]+/, '~') + '.' + (others ? ' ' + others + ' more in other projects; pick All projects in the title bar to see them.' : '');
+    if (!$('folder').value && document.activeElement !== $('folder')) $('folder').value = project.folder;
+  }
+  for (const col of ORDER) {
+    const mine = shown().filter(c => c.column === col);
+    const d = el('div', 'col ' + col); const h = el('h2'); h.append(el('span', '', NAMES[col]), el('span', 'n', String(mine.length)));
+    d.append(h); mine.forEach(c => d.append(card(c))); cols.append(d);
+  }
+  const sel = $('agent'), keep = sel.value;
+  if (sel.options.length !== data.agents.length) {
+    sel.replaceChildren();
+    for (const a of data.agents) { const o = el('option', '', a.key + (a.ok ? '' : ' (no terminal command)')); o.value = a.key; sel.append(o); }
+    if (keep) sel.value = keep;
+  }
+  // the folders of earlier cards, so the next card on the same repo is one pick
+  const dirs = [...new Set(data.cards.map(c => c.folder).filter(Boolean))];
+  if ($('folders').options.length !== dirs.length) $('folders').replaceChildren(...dirs.map(d => { const o = el('option'); o.value = d; return o; }));
+  $('notice').hidden = !data.notice; $('notice').textContent = data.notice || '';
+  if (!data.terminals) say('Terminals are off: hi.ai listens on more than this computer, and there is no login yet.', true);
+}
+
+async function load(force) {
+  try {
+    const t = await (await fetch('/board.json')).text();
+    if (t === last && !force) return;
+    // do not rebuild the cards under a person who is typing a finding
+    if (document.activeElement && document.activeElement.closest('.k')) return;
+    last = t; data = JSON.parse(t);
+    if (data.error) { say(data.error, true); return; }
+    render();
+  } catch { say('hi.ai is not reachable. Is the server running?', true); }
+}
+
+// the terminal: the server keeps the agent and its output, the page only looks at it
+let term = null, fit = null, sock = null, seq = 0;
+function showTerm(c) {
+  hideTerm();
+  open = c.id; const mine = ++seq;
+  $('termbox').hidden = false; $('termtitle').textContent = 'Terminal: ' + (c.task || c.agent + ' session').slice(0, 60);
+  term = new Terminal({fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: {background: '#03203D', foreground: '#E9F1F7', cursor: '#EB2F33', cursorAccent: '#03203D', selectionBackground: '#295273'}});
+  fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); fit.fit();
+  term.onData(d => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); });
+  term.onResize(({cols, rows}) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({resize: [cols, rows]})); });
+  connect(c.id, mine); load(true); $('termbox').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+}
+function connect(id, mine) {
+  if (mine !== seq) return;
+  const s = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/term/' + id + '/ws');
+  sock = s; s.binaryType = 'arraybuffer'; let ended = false;
+  s.onopen = () => { $('termstate').textContent = ''; term.reset(); s.send(JSON.stringify({resize: [term.cols, term.rows]})); };
+  s.onmessage = e => {
+    if (typeof e.data === 'string') { ended = true; $('termstate').textContent = 'The agent has ended.'; load(true); return; }
+    term.write(new Uint8Array(e.data));
+  };
+  // a dropped link comes back and replays the whole buffer, the agent keeps running
+  s.onclose = () => { if (mine === seq && !ended) { $('termstate').textContent = 'Reconnecting.'; setTimeout(() => connect(id, mine), 1000); } };
+}
+function hideTerm() {
+  seq++; if (sock) { sock.close(); sock = null; } if (term) { term.dispose(); term = null; }
+  open = null; $('termbox').hidden = true; $('termstate').textContent = '';
+}
+$('termclose').onclick = () => { hideTerm(); load(true); };
+new ResizeObserver(() => { if (fit && term) try { fit.fit(); } catch {} }).observe($('term'));
+
+// pictures, files and long pastes are saved by the server; the agent gets the path (it may read that folder)
+const LONG_PASTE = 1500, MAX_FILE = 25 << 20;
+async function save(f) {
+  if (f.size > MAX_FILE) throw new Error('it is bigger than 25 MB');
+  const r = await fetch('/files?name=' + encodeURIComponent(f.name || 'picture.png'), {method: 'POST', body: f});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j.path;
+}
+const label = (f, p) => f.type.startsWith('image/') ? '[picture: ' + p + '] ' : f.pasted ? '[pasted text, ' + f.pasted.toLocaleString('en') + ' characters: ' + p + '] ' : '[file: ' + p + '] ';
+async function attach(files, put, tell) {
+  for (const f of files) {
+    try { tell('Saving ' + (f.name || 'the picture') + '.'); put(label(f, await save(f)), f); tell(''); }
+    catch (x) { tell('Could not save ' + (f.name || 'the file') + ': ' + x.message, true); }
+  }
+}
+const toTask = t => { const b = $('task'); b.setRangeText(t, b.selectionStart, b.selectionEnd, 'end'); b.focus(); };
+// in a terminal a picture goes in as its bare path: the agent turns a pasted image path into the picture
+const toTerm = (t, f) => { if (term) term.paste(t.replace(/^\[(picture|file): (.*)\] $/, '$2 ')); };
+const termSay = t => { $('termstate').textContent = t; };
+const filesOf = d => [...(d && d.files || [])];
+function dropZone(box, put, tell) {
+  box.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); box.classList.add('drop'); } });
+  box.addEventListener('dragleave', () => box.classList.remove('drop'));
+  box.addEventListener('drop', e => { box.classList.remove('drop'); const f = filesOf(e.dataTransfer); if (f.length) { e.preventDefault(); attach(f, put, tell); } });
+}
+$('task').addEventListener('paste', e => {
+  const f = filesOf(e.clipboardData), t = e.clipboardData.getData('text/plain');
+  if (f.length) { e.preventDefault(); attach(f, toTask, say); }
+  else if (t.length > LONG_PASTE) { e.preventDefault(); attach([Object.assign(new File([t], 'pasted.txt', {type: 'text/plain'}), {pasted: t.length})], toTask, say); }
+});
+// capture: a picture never reaches the terminal's own paste, which only knows text (long text stays with the agent, which folds it itself)
+$('term').addEventListener('paste', e => { const f = filesOf(e.clipboardData); if (f.length && term) { e.preventDefault(); e.stopPropagation(); attach(f, toTerm, termSay); } }, true);
+dropZone($('task'), toTask, say); dropZone($('term'), toTerm, termSay);
+$('addfile').onclick = () => $('pick').click();
+$('pick').onchange = async () => { await attach([...$('pick').files], toTask, say); $('pick').value = ''; };
+$('termfile').onclick = () => $('termpick').click();
+$('termpick').onchange = async () => { await attach([...$('termpick').files], toTerm, termSay); $('termpick').value = ''; term && term.focus(); };
+
+// typing from a phone: a reply box and the keys a terminal needs; Enter goes a moment later so the agent reads the text as typed, not as one paste
+const send = d => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); };
+$('reply').onsubmit = async e => {
+  e.preventDefault(); const t = $('replytext').value; $('replytext').value = '';
+  if (t.length > LONG_PASTE) await attach([Object.assign(new File([t], 'pasted.txt', {type: 'text/plain'}), {pasted: t.length})], send, termSay);
+  else if (t) send(t);
+  setTimeout(() => send('\r'), 150);
+};
+for (const [name, keys] of [['Enter', '\r'], ['Esc', '\x1b'], ['Up', '\x1b[A'], ['Down', '\x1b[B'], ['Tab', '\t']]) {
+  const b = el('button', '', name); b.type = 'button'; b.onclick = () => { send(keys); }; $('keys').append(b);
+}
+
+// the phone link card shows only on this computer; the phone gets a refusal for /phone.json and never sees it
+async function phone(path, body) {
+  try {
+    const r = path ? await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})}) : await fetch('/phone.json');
+    const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText);
+    $('phonebox').hidden = false;
+    $('phonestate').textContent = j.on ? 'On. ' + (j.phones ? j.phones + (j.phones > 1 ? ' phones' : ' phone') + ' paired. ' : '') + 'It switches off after ' + j.idle_minutes + ' quiet minutes.' : 'Off. Switch it on to open this board on your phone over your private mesh network.';
+    $('phoneon').textContent = j.on ? 'New pairing code' : 'Switch on'; $('phoneoff').hidden = !j.on;
+    $('phonectl').hidden = !j.on; $('phonetype').checked = !!j.control;
+    $('phonepair').hidden = !j.link;
+    if (j.link) { $('phoneqr').src = '/phone/qr.svg?' + Date.now(); $('phonelink').textContent = j.link; }
+  } catch (x) { if (path) $('phonestate').textContent = x.message; }
+}
+$('phoneon').onclick = () => phone('/phone/on');
+$('phoneoff').onclick = () => phone('/phone/off');
+$('phonetype').onchange = e => phone('/phone/control', {on: e.target.checked});
+phone();
+
+$('form').onsubmit = async e => {
+  e.preventDefault(); say('');
+  try {
+    await post('/board/new', {task: $('task').value, agent: $('agent').value, folder: $('folder').value});
+    $('task').value = ''; await load(true);
+  } catch (x) { say(x.message, true); }
+};
+// a card made in the idea box arrives as #new={task, folder}: fill the form, the person picks the agent and adds it
+try {
+  const m = location.hash.match(/^#new=(.*)$/);
+  if (m) {
+    const v = JSON.parse(decodeURIComponent(m[1]));
+    $('task').value = v.task || ''; $('folder').value = v.folder || '';
+    history.replaceState(null, '', location.pathname);
+    say('From the idea box. Check the task, pick the agent, then Add task.'); $('agent').focus();
+  }
+} catch { say('The idea box link could not be read. Copy the prompt by hand.', true); }
+fetch('/projects.json').then(r => r.ok ? r.json() : null).then(d => { project = d && d.here || null; })
+  .catch(() => {}).finally(() => { load(true); setInterval(() => { if (!document.hidden) load(); }, 2000); });
+</script>
+<script>hiVoice(document.getElementById('speak'), document.getElementById('task'), document.getElementById('msg'));</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

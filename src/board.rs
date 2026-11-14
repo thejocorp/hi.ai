@@ -1,0 +1,1486 @@
+//! The board (step S13): task cards that run as real terminals. Cards are saved to board.json,
+//! terminals live in memory only (the supervisor in term.rs).
+
+use crate::{
+    agent, session,
+    term::{self, Term},
+    work, App,
+};
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path, Query, State,
+    },
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const MAX_FINDING_CHARS: usize = 2000;
+/// a work order with its context block; the idea itself stays at 4,000
+pub const MAX_TASK_CHARS: usize = 20_000;
+// shortcut (agents without task_arg only): the task is typed once the agent has printed something and then been quiet this long (or after the limit); a real ready signal later
+const QUIET: Duration = Duration::from_millis(1500);
+const TYPE_LIMIT: Duration = Duration::from_secs(20);
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Column {
+    Backlog,
+    ContextReady,
+    Running,
+    Review,
+    Done,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Card {
+    pub id: String,
+    pub task: String,
+    /// "agent/model"
+    pub agent: String,
+    pub folder: Option<String>,
+    pub column: Column,
+    /// what the person notes while reviewing, kept apart from the task
+    #[serde(default)]
+    pub findings: Vec<String>,
+    pub exit: Option<i32>,
+    pub created: i64,
+    #[serde(default)]
+    pub worktree: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// the checkout the worktree belongs to
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// the commit the worktree started from; the diff is against it
+    #[serde(default)]
+    pub base: Option<String>,
+    /// the branch tip when the agent ended
+    #[serde(default)]
+    pub head: Option<String>,
+    /// something the person should know, such as a merge that stopped
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub questions: Vec<Question>,
+    /// the agent finished its turn and waits for the person (its Stop hook); any later event clears it
+    #[serde(default)]
+    pub idle: bool,
+    /// how hi.ai knows it waits: "hook" (its Stop or permission hook said so) or "quiet" (a guess: it worked, then
+    /// went quiet for 3 s)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_by: Option<String>,
+    /// its hooks report to hi.ai, so the quiet guess stays off for it
+    #[serde(default)]
+    pub hooked: bool,
+    /// a terminal opened for the person to work in: no task is typed, no worktree is made, it ends in Done
+    #[serde(default)]
+    pub session: bool,
+    /// the agent's own transcript, from its hooks; the session view reads its tokens from it
+    #[serde(default)]
+    pub transcript: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub label: String,
+    /// typed into the terminal when the person picks this; none means answer in the terminal
+    pub keys: Option<String>,
+}
+
+/// what an agent waits for: a permission or a question, from its own hooks
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Question {
+    /// set by the board when the question is stored; the page answers by it, never by position
+    #[serde(default)]
+    pub id: String,
+    /// "permission" or "question"
+    pub kind: String,
+    pub tool: String,
+    /// the key input: a path, a command, the question text
+    pub detail: String,
+    pub choices: Vec<Choice>,
+}
+
+impl Question {
+    fn same(&self, o: &Question) -> bool {
+        (&self.kind, &self.tool, &self.detail, &self.choices) == (&o.kind, &o.tool, &o.detail, &o.choices)
+    }
+}
+
+const MAX_DETAIL: usize = 400;
+
+fn key_detail(input: &Value) -> String {
+    let pick = ["file_path", "command", "path", "url", "pattern", "query"].iter().find_map(|k| input[*k].as_str().map(String::from));
+    let text = pick.unwrap_or_else(|| input.to_string());
+    text.chars().take(MAX_DETAIL).collect()
+}
+
+/// the questions one hook event opens (none for most events)
+pub fn questions_from(v: &Value) -> Vec<Question> {
+    let tool = v["tool_name"].as_str().unwrap_or("").to_string();
+    match (v["hook_event_name"].as_str(), tool.as_str()) {
+        // the question tool also asks for permission; its own event carries the choices
+        (Some("PermissionRequest"), t) if t != "AskUserQuestion" => vec![Question {
+            id: String::new(),
+            kind: "permission".into(),
+            tool,
+            detail: key_detail(&v["tool_input"]),
+            choices: PERMISSION_CHOICES.iter().map(|(l, k)| Choice { label: (*l).into(), keys: Some((*k).into()) }).collect(),
+        }],
+        (Some("PreToolUse"), "AskUserQuestion") => v["tool_input"]["questions"]
+            .as_array()
+            .map(|qs| {
+                qs.iter()
+                    .map(|q| Question {
+                        id: String::new(),
+                        kind: "question".into(),
+                        tool: "AskUserQuestion".into(),
+                        detail: q["question"].as_str().unwrap_or("").chars().take(MAX_DETAIL).collect(),
+                        choices: q["options"].as_array().map(|o| o.iter().filter_map(|o| o["label"].as_str()).map(|l| Choice { label: l.into(), keys: None }).collect()).unwrap_or_default(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => vec![],
+    }
+}
+
+/// a later event of the session means the agent went on, so its open questions are over
+fn clears(event: &str) -> bool {
+    ["PostToolUse", "PostToolUseFailure", "PermissionDenied", "UserPromptSubmit", "Stop", "SessionEnd"].contains(&event)
+}
+
+// the real keys of Claude Code's permission prompt, checked on a real prompt
+const PERMISSION_CHOICES: [(&str, &str); 2] = [("Yes", "1"), ("No", "\x1b")];
+
+pub struct Board {
+    pub path: PathBuf,
+    /// host:port the server listens on; the only origin allowed to drive a terminal
+    pub addr: String,
+    cards: Mutex<Vec<Card>>,
+    terms: Mutex<HashMap<String, Arc<Term>>>,
+    /// card id to the secret in its HI_AI_HOOK address
+    tokens: Mutex<HashMap<String, String>>,
+    /// one merge at a time, so two cards never fight over the checkout
+    git_lock: Mutex<()>,
+    next_question: AtomicU64,
+    /// set when board.json could not be read: what happened, for the board page
+    notice: Option<String>,
+    frozen: bool,
+}
+
+impl Board {
+    /// A terminal dies with the server, so a card that was running comes back in Review.
+    /// A board.json that cannot be read is kept under another name, never overwritten.
+    pub fn load(path: PathBuf, addr: &str) -> Board {
+        let mut notice = None;
+        let mut cards: Vec<Card> = match fs::read_to_string(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+            r => match r.map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
+                Ok(c) => c,
+                Err(e) => {
+                    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    let bad = path.with_extension(format!("json.bad-{secs}"));
+                    let kept = fs::rename(&path, &bad).is_ok();
+                    eprintln!("hi.ai: {} could not be read ({e}); {}", path.display(), if kept { format!("kept as {}", bad.display()) } else { "left as it is".into() });
+                    notice = Some(if kept {
+                        format!("The saved board could not be read, so the board started empty. The old file is kept as {}.", bad.display())
+                    } else {
+                        "The saved board could not be read and could not be moved aside. Nothing is saved until it is fixed.".into()
+                    });
+                    vec![]
+                }
+            },
+        };
+        for c in cards.iter_mut().filter(|c| c.column == Column::Running) {
+            c.column = Column::Review;
+            c.questions.clear();
+            // the agent died with the server: save what it left, like the normal exit does
+            if let Some(p) = c.worktree.as_deref().filter(|p| std::path::Path::new(p).is_dir()) {
+                match work::commit_all(p, &c.task) {
+                    Ok(h) => c.head = Some(h),
+                    Err(e) => c.note = Some(format!("The agent's work could not be saved as a commit: {e}")),
+                }
+            }
+        }
+        // shortcut: when the file could not even be moved aside, saving stays off, so it is never overwritten; fix the file and restart
+        let frozen = notice.is_some() && path.exists();
+        Board {
+            path,
+            addr: addr.into(),
+            cards: Mutex::new(cards),
+            terms: Mutex::new(HashMap::new()),
+            tokens: Mutex::new(HashMap::new()),
+            git_lock: Mutex::new(()),
+            next_question: AtomicU64::new(1),
+            notice,
+            frozen,
+        }
+    }
+
+    fn save(&self, cards: &[Card]) {
+        if self.frozen {
+            return;
+        }
+        if let Some(d) = self.path.parent() {
+            let _ = fs::create_dir_all(d);
+        }
+        // a board that cannot be saved must not stop the work
+        let tmp = self.path.with_extension("json.tmp");
+        if fs::write(&tmp, serde_json::to_string_pretty(cards).unwrap_or_default()).is_ok() {
+            let _ = fs::rename(&tmp, &self.path);
+        }
+    }
+
+    /// change the cards and save
+    fn edit<T>(&self, f: impl FnOnce(&mut Vec<Card>) -> T) -> T {
+        let mut cards = self.cards.lock().unwrap();
+        let out = f(&mut cards);
+        self.save(&cards);
+        out
+    }
+
+    pub fn cards(&self) -> Vec<Card> {
+        self.cards.lock().unwrap().clone()
+    }
+
+    /// stops every live terminal (TERM, then KILL) and gives the exit handlers a moment to save the work
+    pub async fn stop_all(&self) {
+        let live: Vec<Arc<Term>> = self.terms.lock().unwrap().values().filter(|t| t.exit_code().is_none()).cloned().collect();
+        let stops: Vec<_> = live
+            .iter()
+            .map(|t| {
+                tokio::spawn({
+                    let t = t.clone();
+                    async move { t.stop().await }
+                })
+            })
+            .collect();
+        for s in stops {
+            let _ = s.await;
+        }
+        for _ in 0..20 {
+            if live.iter().all(|t| t.exit_code().is_some()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    pub(crate) fn term(&self, id: &str) -> Option<Arc<Term>> {
+        self.terms.lock().unwrap().get(id).cloned()
+    }
+
+    /// a terminal that is not a card (the setup page's installs); the same socket route and stop_all serve it
+    pub(crate) fn put_term(&self, id: &str, t: Arc<Term>) {
+        self.terms.lock().unwrap().insert(id.into(), t);
+    }
+
+    pub fn add(&self, task: &str, agent: &str, folder: Option<String>, session: bool) -> Card {
+        self.edit(|cards| {
+            let n = cards.iter().filter_map(|c| c.id.strip_prefix('c')?.parse::<u64>().ok()).max().unwrap_or(0) + 1;
+            let created = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            let c = Card {
+                id: format!("c{n}"),
+                task: task.into(),
+                agent: agent.into(),
+                folder,
+                column: Column::Backlog,
+                findings: vec![],
+                exit: None,
+                created,
+                worktree: None,
+                branch: None,
+                repo: None,
+                base: None,
+                head: None,
+                note: None,
+                questions: vec![],
+                idle: false,
+                wait_by: None,
+                hooked: false,
+                session,
+                transcript: None,
+            };
+            cards.push(c.clone());
+            c
+        })
+    }
+}
+
+type Reply = (StatusCode, Json<Value>);
+
+fn fail(code: StatusCode, msg: impl Into<String>) -> Reply {
+    (code, Json(json!({"error": msg.into()})))
+}
+
+/// every route that starts, stops or types into a process comes through here
+pub(crate) fn guard(app: &App, headers: &HeaderMap) -> Result<(), Reply> {
+    if !term::is_loopback(&app.board.addr) {
+        // shortcut: no login yet; needed before any non-local use
+        return Err(fail(StatusCode::FORBIDDEN, "Terminals only run when hi.ai listens on this computer alone (127.0.0.1). There is no login yet."));
+    }
+    if !term::origin_ok(headers, &app.board.addr) {
+        return Err(fail(StatusCode::FORBIDDEN, "This request did not come from the hi.ai page, so it was refused."));
+    }
+    Ok(())
+}
+
+/// the same for a GET: a page's own GET may carry no Origin, so only a foreign one is refused
+pub(crate) fn guard_read(app: &App, headers: &HeaderMap) -> Result<(), Reply> {
+    let foreign =
+        headers.contains_key(header::ORIGIN) && !term::origin_ok(headers, &app.board.addr) || headers.get("sec-fetch-site").is_some_and(|v| !matches!(v.as_bytes(), b"same-origin" | b"none"));
+    if !term::is_loopback(&app.board.addr) || foreign {
+        return Err(fail(StatusCode::FORBIDDEN, "This request did not come from the hi.ai page on this computer, so it was refused."));
+    }
+    Ok(())
+}
+
+/// a desktop notice that a card waits for the person
+/// shortcut: Linux only (notify-send); macOS and Windows come with the window for every system (S65)
+fn notice(c: &Card, exe: Option<String>) {
+    if cfg!(test) || c.agent.starts_with("shell/") {
+        return;
+    }
+    let who = exe.filter(|e| !e.is_empty()).unwrap_or_else(|| c.agent.trim_start_matches("cli/").split('/').next().unwrap_or_default().to_string());
+    let place = c.folder.as_deref().and_then(|f| f.rsplit('/').find(|s| !s.is_empty())).map(|f| format!("in {f}")).unwrap_or_default();
+    // a thread waits for it, so no finished notice process is left behind
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("notify-send")
+            .args(["-a", "hi.ai", &format!("{who} waits for you"), &place])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    });
+}
+
+/// once a second: a card whose agent went quiet after working waits for the person; typing or new work clears it
+pub async fn watch_waits(board: Arc<Board>) {
+    let mut every = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        every.tick().await;
+        let terms: Vec<(String, Arc<Term>)> = board.terms.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let cards = board.cards();
+        for (id, t) in terms {
+            if t.exit_code().is_some() {
+                continue;
+            }
+            let Some(waits) = t.waits() else { continue };
+            // the setup page's install terminals are not cards; an agent whose hooks report needs no guess
+            if cards.iter().any(|c| c.id == id && !c.hooked && c.idle != waits) {
+                board.ask(&id, &[], false, Some(waits), "quiet");
+            }
+        }
+    }
+}
+
+/// a file the card's agent named in its output (path:line), read only from inside the card's worktree or folder
+pub async fn file_view(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
+        return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
+    };
+    let Some(root) = card.worktree.or(card.folder) else {
+        return fail(StatusCode::BAD_REQUEST, "This terminal has no folder.").into_response();
+    };
+    let rel = q.get("path").cloned().unwrap_or_default();
+    match read_inside(std::path::Path::new(&root), &rel) {
+        Ok(text) => Json(json!({"path": rel, "text": text})).into_response(),
+        Err(e) => fail(StatusCode::NOT_FOUND, e).into_response(),
+    }
+}
+
+/// a file name that may hold keys: .env files, ssh keys, certificates
+fn secret_name(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default().to_lowercase();
+    name.starts_with(".env") || name.starts_with("id_") || ["pem", "key", "p12", "pfx"].iter().any(|e| name.ends_with(&format!(".{e}")))
+}
+
+/// one changed file before and after, for the side by side view: the base and the branch, or for a session the last
+/// commit and the folder
+pub async fn diff_file(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    let Some(c) = app.board.cards().into_iter().find(|c| c.id == id) else {
+        return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
+    };
+    let path = q.get("path").cloned().unwrap_or_default();
+    if path.is_empty() || path.starts_with('/') || path.split('/').any(|s| s == "..") || path.contains('\0') {
+        return fail(StatusCode::BAD_REQUEST, "Give a path inside the project.").into_response();
+    }
+    if secret_name(&path) {
+        return fail(StatusCode::FORBIDDEN, format!("{path} may hold keys, so hi.ai does not show it.")).into_response();
+    }
+    // a file missing on one side is empty there: it was added or removed
+    let show = |dir: &str, rev: &str, p: &str| work::git(std::path::Path::new(dir), &["show", &format!("{rev}:{p}")]).unwrap_or_default();
+    let r = tokio::task::spawn_blocking(move || match (&c.repo, &c.base, &c.branch, &c.folder) {
+        (Some(repo), Some(base), Some(br), _) => Ok((show(repo, base, &path), show(repo, br, &path))),
+        (_, _, _, Some(f)) => Ok((show(f, "HEAD", &path), read_inside(std::path::Path::new(f), &path).unwrap_or_default())),
+        _ => Err("This card has no folder.".to_string()),
+    })
+    .await;
+    match r {
+        Ok(Ok((old, new))) if old.len() + new.len() > 4_000_000 => fail(StatusCode::PAYLOAD_TOO_LARGE, "This file is too big to show side by side; the full diff has it.").into_response(),
+        Ok(Ok((old, new))) => Json(json!({"old": old, "new": new})).into_response(),
+        Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+fn read_inside(root: &std::path::Path, rel: &str) -> Result<String, String> {
+    let root = root.canonicalize().map_err(|_| "The folder of this terminal is gone.".to_string())?;
+    // an absolute path replaces the root in join; the check below still keeps it inside
+    let p = root.join(rel).canonicalize().map_err(|_| format!("{rel} is not in {}.", root.display()))?;
+    if !p.starts_with(&root) {
+        return Err(format!("{rel} is outside the folder of this terminal."));
+    }
+    if secret_name(&p.to_string_lossy()) {
+        return Err(format!("{rel} may hold keys, so hi.ai does not show it."));
+    }
+    let meta = fs::metadata(&p).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > 2_000_000 {
+        return Err(format!("{rel} is not a file up to 2 MB."));
+    }
+    String::from_utf8(fs::read(&p).map_err(|e| e.to_string())?).map_err(|_| format!("{rel} is not text."))
+}
+
+/// the program's own name, which the person knows: "claude", "agy", "hermes"
+fn exe_of(cmd: &[String]) -> String {
+    cmd.first().map(|c| c.rsplit('/').next().unwrap_or(c).to_string()).unwrap_or_default()
+}
+
+pub async fn state(State(app): State<Arc<App>>) -> Response {
+    let cfg = match agent::Config::load(&app.files.config) {
+        Ok(c) => c,
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    let mut agents = vec![];
+    for a in &cfg.agents {
+        for m in &a.models {
+            let key = format!("{}/{}", a.name, m.name);
+            let why = cfg.resolve_interactive(&key).err();
+            agents.push(json!({"key": key, "ok": why.is_none(), "why": why, "exe": exe_of(a.interactive.as_deref().unwrap_or(&a.command))}));
+        }
+    }
+    // installed agents from hi.ai's directory that agents.json does not cover yet
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for c in crate::catalog::all() {
+        let covered = agents.iter().any(|a| a["exe"] == c.bin);
+        if !covered && c.group != crate::catalog::Group::Shell && crate::setup::on_path(c.bin, &path).is_some() {
+            agents.push(json!({"key": format!("cli/{}", c.bin), "ok": true, "why": null, "exe": c.bin, "name": c.name}));
+        }
+    }
+    if cfg.agent("shell").is_none() {
+        let sh = cfg.resolve_interactive(agent::SHELL).map(|s| s.command).unwrap_or_default();
+        agents.push(json!({"key": agent::SHELL, "ok": true, "why": null, "exe": exe_of(&sh)}));
+    }
+    let cards: Vec<Value> = app
+        .board
+        .cards()
+        .iter()
+        .map(|c| {
+            let why = cfg.resolve_interactive(&c.agent).err();
+            let live = app.board.term(&c.id).is_some_and(|t| t.exit_code().is_none());
+            let has_term = app.board.term(&c.id).is_some();
+            let mut v = serde_json::to_value(c).unwrap_or(Value::Null);
+            v["why_not"] = json!(why);
+            v["live"] = json!(live);
+            v["has_term"] = json!(has_term);
+            v
+        })
+        .collect();
+    Json(json!({"cards": cards, "agents": agents, "config": app.files.config.display().to_string(),
+        "terminals": term::is_loopback(&app.board.addr), "notice": app.board.notice}))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct NewReq {
+    #[serde(default)]
+    task: String,
+    agent: String,
+    folder: Option<String>,
+    /// open a terminal to work in, with no task
+    #[serde(default)]
+    session: bool,
+}
+
+pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<NewReq>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let task = req.task.trim();
+    if (task.is_empty() && !req.session) || task.chars().count() > MAX_TASK_CHARS {
+        return fail(StatusCode::BAD_REQUEST, format!("The task must be 1 to {MAX_TASK_CHARS} characters.")).into_response();
+    }
+    let cfg = match agent::Config::load(&app.files.config) {
+        Ok(c) => c,
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    // an agent without a terminal command is allowed: the card says why it cannot start
+    if let Err(e) = cfg.resolve(&req.agent).or_else(|e| cfg.resolve_interactive(&req.agent).map_err(|_| e)) {
+        return fail(StatusCode::BAD_REQUEST, e).into_response();
+    }
+    let folder = req.folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
+    if let Some(f) = &folder {
+        if !std::path::Path::new(f).is_dir() {
+            return fail(StatusCode::BAD_REQUEST, format!("The folder '{f}' does not exist.")).into_response();
+        }
+    }
+    let card = app.board.add(task, &req.agent, folder, req.session);
+    // a session opens at once: that is what the person clicked for
+    if req.session {
+        if let Err((code, e)) = start(&app, &card.id) {
+            return (code, e).into_response();
+        }
+    }
+    Json(card).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct MoveReq {
+    column: Column,
+}
+
+pub async fn move_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<MoveReq>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    if req.column == Column::Running {
+        return fail(StatusCode::BAD_REQUEST, "A card gets to Running only with Start.").into_response();
+    }
+    let r = app.board.edit(|cards| match cards.iter_mut().find(|c| c.id == id) {
+        None => Err(fail(StatusCode::NOT_FOUND, "No such card.")),
+        Some(c) if c.column == Column::Running => Err(fail(StatusCode::CONFLICT, "Stop the card first.")),
+        Some(c) => {
+            c.column = req.column;
+            Ok(())
+        }
+    });
+    r.map_or_else(|e| e.into_response(), |_| StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn delete_card(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else { return fail(StatusCode::NOT_FOUND, "No such card.").into_response() };
+    if card.column == Column::Running {
+        return fail(StatusCode::CONFLICT, "Stop the card first.").into_response();
+    }
+    if let (Some(repo), Some(branch), Some(path)) = (&card.repo, &card.branch, &card.worktree) {
+        let lose = !work::merged(repo, branch) || work::worktree_dirty(path);
+        if lose && !q.contains_key("force") {
+            return (StatusCode::CONFLICT, Json(json!({"error": "This card has work that is not merged. Removing it deletes that work.", "unmerged": true}))).into_response();
+        }
+        // a card must stay removable even when its branch is already gone
+        let _ = work::drop_tree(repo, path, branch, lose);
+    }
+    app.board.edit(|cards| cards.retain(|c| c.id != id));
+    app.board.terms.lock().unwrap().remove(&id);
+    app.board.tokens.lock().unwrap().remove(&id);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// what the agent changed, against the commit its worktree started from
+pub async fn diff(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    if !term::is_loopback(&app.board.addr) {
+        return fail(StatusCode::FORBIDDEN, "Terminals only run when hi.ai listens on this computer alone.").into_response();
+    }
+    let Some(c) = app.board.cards().into_iter().find(|c| c.id == id) else { return fail(StatusCode::NOT_FOUND, "No such card.").into_response() };
+    let (Some(repo), Some(base), Some(branch)) = (c.repo, c.base, c.branch) else { return fail(StatusCode::NOT_FOUND, "This card has no branch.").into_response() };
+    match tokio::task::spawn_blocking(move || work::diff(&repo, &base, &branch)).await {
+        Ok(Ok(d)) => {
+            let files: Vec<Value> = d.files.iter().map(|f| json!({"path": f.path, "add": f.add, "del": f.del})).collect();
+            Json(json!({"files": files, "diff": d.text, "truncated": d.truncated})).into_response()
+        }
+        Ok(Err(e)) => fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+/// merges the card's branch into the person's checkout, then removes the worktree and the branch
+pub async fn merge_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let Some(c) = app.board.cards().into_iter().find(|c| c.id == id) else { return fail(StatusCode::NOT_FOUND, "No such card.").into_response() };
+    if c.column != Column::Review {
+        return fail(StatusCode::CONFLICT, "Only a card in Review can be merged.").into_response();
+    }
+    let (Some(repo), Some(branch), Some(path)) = (c.repo, c.branch, c.worktree) else { return fail(StatusCode::BAD_REQUEST, "This card has no branch to merge.").into_response() };
+    let b = app.board.clone();
+    let r = tokio::task::spawn_blocking(move || -> Result<(), (StatusCode, String)> {
+        let _one = b.git_lock.lock().unwrap();
+        if work::worktree_dirty(&path) {
+            return Err((StatusCode::CONFLICT, "The agent's work is not saved as a commit yet, so it cannot be merged.".into()));
+        }
+        match work::merge(&repo, &branch) {
+            Ok(()) => work::drop_tree(&repo, &path, &branch, false).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Merged, but the cleanup failed: {e}"))),
+            Err(work::MergeErr::Dirty) => Err((StatusCode::CONFLICT, "Your checkout has uncommitted changes. Commit or stash them, then merge again.".into())),
+            Err(work::MergeErr::Conflict(f)) => Err((StatusCode::CONFLICT, format!("The merge was stopped and undone. These files clash with your checkout: {}.", f.join(", ")))),
+            Err(work::MergeErr::Other(e)) => Err((StatusCode::INTERNAL_SERVER_ERROR, e)),
+        }
+    })
+    .await;
+    match r {
+        Ok(Ok(())) => {
+            app.board.edit(|cards| {
+                for c in cards.iter_mut().filter(|c| c.id == id) {
+                    (c.column, c.worktree, c.branch, c.note) = (Column::Done, None, None, Some("Merged into your checkout.".into()));
+                }
+            });
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(Err((code, msg))) => {
+            app.board.edit(|cards| cards.iter_mut().filter(|c| c.id == id).for_each(|c| c.note = Some(msg.clone())));
+            fail(code, msg).into_response()
+        }
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+/// an agent's hook posts here; the secret in the address stands in for the Origin check
+pub async fn hook(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, body: String) -> Response {
+    let ok = q.get("t").is_some_and(|t| app.board.tokens.lock().unwrap().get(&id) == Some(t));
+    if !ok {
+        return fail(StatusCode::FORBIDDEN, "Wrong hook address.").into_response();
+    }
+    let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let event = v["hook_event_name"].as_str().unwrap_or("");
+    if let Some(p) = v["transcript_path"].as_str().and_then(session::allowed) {
+        let p = p.display().to_string();
+        app.board.edit(|cards| cards.iter_mut().filter(|c| c.id == id && c.transcript.as_deref() != Some(&p)).for_each(|c| c.transcript = Some(p.clone())));
+    }
+    // a permission prompt or a question waits for the person as much as a finished turn
+    let qs = questions_from(&v);
+    app.board.ask(&id, &qs, clears(event), Some(event == "Stop" || !qs.is_empty()), "hook");
+    StatusCode::NO_CONTENT.into_response()
+}
+
+impl Board {
+    /// adds the questions an agent opened (once each), after clearing the old ones when the agent went on
+    fn ask(&self, id: &str, qs: &[Question], clear: bool, idle: Option<bool>, by: &str) {
+        let mut tell = None;
+        self.edit(|cards| {
+            for c in cards.iter_mut().filter(|c| c.id == id) {
+                if clear {
+                    c.questions.clear();
+                }
+                c.hooked |= by == "hook";
+                if let Some(i) = idle {
+                    if i && !c.idle {
+                        tell = Some(c.clone());
+                    }
+                    c.idle = i;
+                    c.wait_by = i.then(|| by.to_string());
+                }
+                for q in qs {
+                    if c.questions.iter().any(|o| o.same(q)) {
+                        continue;
+                    }
+                    let id = format!("q{}", self.next_question.fetch_add(1, Ordering::Relaxed));
+                    c.questions.push(Question { id, ..q.clone() });
+                }
+            }
+        });
+        if let Some(c) = tell {
+            notice(&c, self.term(&c.id).map(|t| t.exe.clone()));
+        }
+    }
+}
+
+// shortcut: Claude Code asks whether to trust a new repo before any hook runs, so the prompt is found by its words in the output; update them when the agent changes its wording
+const TRUST_WORDS: &str = "Yes, I trust this folder";
+const TRUST_WATCH: Duration = Duration::from_secs(30);
+
+/// the output as plain text: escape sequences out and cursor moves as spaces, so words split by colour codes or column jumps still match
+fn plain(b: &[u8]) -> String {
+    let s = String::from_utf8_lossy(b);
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\x1b' {
+            out.push(c);
+            continue;
+        }
+        // CSI runs to a final byte in @..~, OSC (a title) to BEL or ESC \, ESC ( B and the like are three characters
+        match it.next() {
+            Some('[') => {
+                // a TUI may draw the space between two words as a jump to a column (G) or forward (C)
+                if it.find(|c| ('@'..='~').contains(c)).is_some_and(|f| f == 'G' || f == 'C') {
+                    out.push(' ');
+                }
+            }
+            Some(']') => {
+                while let Some(c) = it.next() {
+                    if c == '\x07' || c == '\x1b' {
+                        it.next_if_eq(&'\\');
+                        break;
+                    }
+                }
+            }
+            Some(' '..='/') => {
+                it.next();
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn trust_question(folder: &str) -> Question {
+    Question {
+        id: String::new(),
+        kind: "permission".into(),
+        tool: "Trust this folder".into(),
+        detail: format!("The agent asks once per repo whether it may read, edit and run files in {folder}."),
+        // the prompt's cursor starts on "No, exit": down, then Enter (checked on Claude Code 2.1)
+        choices: vec![Choice { label: "Yes, trust it".into(), keys: Some("\x1b[B\r".into()) }, Choice { label: "No".into(), keys: Some("\x1b".into()) }],
+    }
+}
+
+/// turns the folder trust prompt into a question card, so a first card on a new repo does not sit there unseen
+async fn watch_trust(b: Arc<Board>, id: String, t: Arc<Term>, folder: String) {
+    let (old, mut rx) = t.attach();
+    let mut seen = old;
+    let end = tokio::time::Instant::now() + TRUST_WATCH;
+    loop {
+        if plain(&seen).split_whitespace().collect::<Vec<_>>().join(" ").contains(TRUST_WORDS) {
+            b.ask(&id, &[trust_question(&folder)], false, None, "");
+            return;
+        }
+        match tokio::time::timeout_at(end, rx.recv()).await {
+            Ok(Ok(Some(bytes))) => seen.extend_from_slice(&bytes),
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+            _ => return,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AnswerReq {
+    /// the id of the question the person saw
+    question: String,
+    choice: usize,
+}
+
+/// types the chosen answer into the agent's terminal and closes the question
+pub async fn answer(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<AnswerReq>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let Some(t) = app.board.term(&id) else { return fail(StatusCode::NOT_FOUND, "That card has no terminal.").into_response() };
+    // find, type and close under one lock: the list cannot change between the click and the keys
+    let r = app.board.edit(|cards| {
+        let c = cards.iter_mut().find(|c| c.id == id).ok_or_else(|| fail(StatusCode::NOT_FOUND, "No such card."))?;
+        let changed = || fail(StatusCode::CONFLICT, "That question changed. Look again.");
+        let i = c.questions.iter().position(|q| q.id == req.question).ok_or_else(changed)?;
+        let keys = c.questions[i].choices.get(req.choice).ok_or_else(changed)?.keys.clone();
+        let keys = keys.ok_or_else(|| fail(StatusCode::BAD_REQUEST, "Answer this one in the terminal."))?;
+        t.input(keys.as_bytes());
+        c.questions.remove(i);
+        Ok(())
+    });
+    r.map_or_else(|e: Reply| e.into_response(), |_| StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct FindingReq {
+    text: String,
+}
+
+pub async fn add_finding(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<FindingReq>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let text = req.text.trim();
+    if text.is_empty() || text.chars().count() > MAX_FINDING_CHARS {
+        return fail(StatusCode::BAD_REQUEST, format!("A finding must be 1 to {MAX_FINDING_CHARS} characters.")).into_response();
+    }
+    let r = app.board.edit(|cards| cards.iter_mut().find(|c| c.id == id).map(|c| c.findings.push(text.into())));
+    r.map_or_else(|| fail(StatusCode::NOT_FOUND, "No such card.").into_response(), |_| StatusCode::NO_CONTENT.into_response())
+}
+
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_REVIEW_FINDINGS: usize = 10;
+
+#[derive(Deserialize)]
+pub struct ReviewReq {
+    /// an agent key; empty picks the first agent that runs another program and whose usage allows it
+    #[serde(default)]
+    agent: String,
+}
+
+/// "Review in another agent": a second agent reads the card's change in structured mode and its findings join the
+/// card's list; merging stays the person's click
+pub async fn review(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<ReviewReq>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
+        return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
+    };
+    let cfg = match agent::Config::load(&app.files.config) {
+        Ok(c) => c,
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    let own = cfg.resolve_interactive(&card.agent).or_else(|_| cfg.resolve(&card.agent)).map(|s| exe_of(&s.command)).unwrap_or_default();
+    let (key, mut spec) = match pick_reviewer(&cfg, &req.agent, &own).await {
+        Ok(x) => x,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let c = card.clone();
+    let diff = match tokio::task::spawn_blocking(move || work_diff(&c)).await {
+        Ok(Ok(d)) => d,
+        Ok(Err(e)) => return fail(StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    if diff.trim().is_empty() {
+        return fail(StatusCode::CONFLICT, "There is nothing to review yet: no change against the base.").into_response();
+    }
+    // the reviewer may read the files around the change; the prompt tells it not to change any
+    spec.cwd = card.worktree.clone().or(card.folder.clone());
+    let who = exe_of(&spec.command);
+    let note = |b: &Board, id: &str, text: String| b.edit(|cs| cs.iter_mut().filter(|c| c.id == id).for_each(|c| c.note = Some(text.clone())));
+    note(&app.board, &id, format!("{who} reviews the change."));
+    let (a, prompt, w) = (app.clone(), review_prompt(&card.task, &diff), who.clone());
+    tokio::spawn(async move {
+        let said = match agent::run(&spec, &prompt, &format!("review {id}"), REVIEW_TIMEOUT, &a.files.log).await {
+            Ok(out) => {
+                let found = findings_of(&crate::stream::digest(&out).text);
+                let n = found.len();
+                a.board.edit(|cs| cs.iter_mut().filter(|c| c.id == id).for_each(|c| c.findings.extend(found.iter().map(|f| format!("{w}: {f}")))));
+                if n == 0 {
+                    format!("{w} found nothing to fix.")
+                } else {
+                    format!("{w} found {n} things to look at.")
+                }
+            }
+            Err(e) => format!("The review by {w} failed: {e}"),
+        };
+        note(&a.board, &id, said);
+    });
+    (StatusCode::ACCEPTED, Json(json!({"reviewer": key, "exe": who}))).into_response()
+}
+
+/// the asked agent, or the first in agents.json that runs another program than the card and whose usage allows a call
+async fn pick_reviewer(cfg: &agent::Config, wanted: &str, own: &str) -> Result<(String, agent::Spec), String> {
+    let keys: Vec<String> = if wanted.is_empty() { cfg.agents.iter().flat_map(|a| a.models.iter().map(move |m| format!("{}/{}", a.name, m.name))).collect() } else { vec![wanted.to_string()] };
+    for k in keys {
+        let spec = match cfg.resolve(&k) {
+            Ok(s) => s,
+            Err(e) if !wanted.is_empty() => return Err(e),
+            Err(_) => continue,
+        };
+        let exe = exe_of(&spec.command);
+        // the same program reviewing its own work tends to agree with itself
+        if exe == own {
+            if !wanted.is_empty() {
+                return Err(format!("{k} runs {exe}, like the card's agent. Pick an agent that runs another program."));
+            }
+            continue;
+        }
+        if let Some(cmd) = cfg.agent(&spec.agent).and_then(|a| a.usage.as_ref()).filter(|c| !c.is_empty()) {
+            if let Some((line, agent::Level::Stop)) = agent::usage_of(cmd).await {
+                if !wanted.is_empty() {
+                    return Err(format!("The usage of {k} says STOP ({line})."));
+                }
+                continue;
+            }
+        }
+        return Ok((k, spec));
+    }
+    Err(format!("No other agent can review: every agent in agents.json runs {own} or its usage says STOP."))
+}
+
+/// the card's work: its branch against its base, or for a session in a git folder what is not committed yet
+fn work_diff(c: &Card) -> Result<String, String> {
+    match (&c.repo, &c.base, &c.branch, &c.folder) {
+        (Some(r), Some(b), Some(br), _) => work::diff(r, b, br).map(|d| d.text),
+        (_, _, _, Some(f)) => work::diff_head(f),
+        _ => Err("This card has no folder, so there is no change to review.".into()),
+    }
+}
+
+fn review_prompt(task: &str, diff: &str) -> String {
+    let task = if task.trim().is_empty() { "(a terminal session, no task written down)" } else { task.trim() };
+    format!(
+        "Review this change before it is merged. Do not change any file.\n\nThe task was: {task}\n\n\
+         Look for bugs, missing cases, security holes, and anything the task asked for that is not done. Read the files \
+         around the change when you need to.\n\nAnswer with a list, one finding per line, each line starting with \"- \". \
+         Name file:line where you can. Most serious first, at most {MAX_REVIEW_FINDINGS}. If nothing needs fixing, answer \
+         with the single line: - Nothing to fix.\n\nThe diff:\n```diff\n{diff}\n```"
+    )
+}
+
+/// the "- " lines of a review answer (numbered and "* " lines too), without "Nothing to fix"
+fn findings_of(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let rest = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).or_else(|| {
+                let (n, r) = l.split_once(". ")?;
+                (!n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).then_some(r)
+            })?;
+            Some(rest.trim())
+        })
+        .filter(|f| !f.is_empty() && !f.to_lowercase().starts_with("nothing to fix"))
+        .take(MAX_REVIEW_FINDINGS)
+        .map(|f| f.chars().take(MAX_FINDING_CHARS - 40).collect())
+        .collect()
+}
+
+pub async fn start_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    match start(&app, &id) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(r) => r.into_response(),
+    }
+}
+
+/// 32 hex characters from the system's random source
+/// pictures and long pastes for the agents; the page puts the saved path into the task or the terminal
+pub const MAX_FILE_BYTES: usize = 25 << 20;
+
+pub fn files_dir(app: &App) -> PathBuf {
+    app.files.log.with_file_name("files")
+}
+
+/// keeps letters, digits, dot, dash and underscore, never a leading dot, at most the last 60 characters (the extension stays)
+fn safe_name(name: &str) -> String {
+    let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
+    let s = s.trim_start_matches(['.', '-']);
+    let n = s.chars().count();
+    let s: String = s.chars().skip(n.saturating_sub(60)).collect();
+    if s.is_empty() {
+        "file".into()
+    } else {
+        s
+    }
+}
+
+pub async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>, body: axum::body::Bytes) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    if body.is_empty() {
+        return fail(StatusCode::BAD_REQUEST, "The file is empty.").into_response();
+    }
+    let dir = files_dir(&app);
+    let tag = match token() {
+        Ok(t) => t[..8].to_string(),
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    let path = dir.join(format!("{tag}-{}", safe_name(q.get("name").map_or("file", |s| s.as_str()))));
+    if let Err(e) = fs::create_dir_all(&dir).and_then(|_| fs::write(&path, &body)) {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be saved: {e}")).into_response();
+    }
+    Json(json!({"path": path.display().to_string(), "bytes": body.len()})).into_response()
+}
+
+pub(crate) fn token() -> Result<String, String> {
+    use std::io::Read;
+    let mut b = [0u8; 16];
+    fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| format!("No random token: {e}"))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// the --settings value that makes a Claude Code session report its questions to `hi-ai hook`
+fn claude_hooks(plugins_off: &Value) -> String {
+    let exe = crate::desktop::exe().map_or("hi-ai".into(), |p| p.display().to_string());
+    let h = json!([{"type": "command", "command": format!("'{}' hook", exe.replace('\'', "'\\''")), "timeout": 5}]);
+    let on = |m: Option<&str>| match m {
+        Some(m) => json!([{"matcher": m, "hooks": h}]),
+        None => json!([{"hooks": h}]),
+    };
+    let mut v = json!({"hooks": {
+        "PermissionRequest": on(None),
+        "PreToolUse": on(Some("AskUserQuestion")),
+        "PostToolUse": on(None),
+        "PostToolUseFailure": on(None),
+        "PermissionDenied": on(None),
+        "UserPromptSubmit": on(None),
+        "Stop": on(None),
+    }});
+    // the Canvas switches: these plugins stay off in this session only; the person's own settings do not change
+    if plugins_off.as_object().is_some_and(|o| !o.is_empty()) {
+        v["enabledPlugins"] = plugins_off.clone();
+    }
+    v.to_string()
+}
+
+impl Board {
+    /// Checks "not running" and sets Running in one step, so two starts cannot both pass. Returns the card as it was.
+    fn claim(&self, id: &str) -> Result<Card, Reply> {
+        self.edit(|cards| match cards.iter_mut().find(|c| c.id == id) {
+            None => Err(fail(StatusCode::NOT_FOUND, "No such card.")),
+            Some(c) if c.column == Column::Running => Err(fail(StatusCode::CONFLICT, "The card is already running.")),
+            Some(c) => {
+                let before = c.clone();
+                (c.column, c.exit, c.note, c.idle) = (Column::Running, None, None, false);
+                c.questions.clear();
+                Ok(before)
+            }
+        })
+    }
+}
+
+/// puts the card in Running and opens its terminal; when that fails the card goes back with the reason
+fn start(app: &Arc<App>, id: &str) -> Result<(), Reply> {
+    let card = app.board.claim(id)?;
+    start_claimed(app, &card).inspect_err(|(_, e)| {
+        let why = e["error"].as_str().unwrap_or("The card could not start.").to_string();
+        app.board.edit(|cards| {
+            for c in cards.iter_mut().filter(|c| c.id == card.id) {
+                (c.column, c.note) = (card.column, Some(why.clone()));
+            }
+        });
+    })
+}
+
+fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
+    let id = card.id.as_str();
+    let cfg = agent::Config::load(&app.files.config).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let spec = cfg.resolve_interactive(&card.agent).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
+    let folder = card.folder.clone().or(spec.cwd.clone());
+    // Run again goes back into the same worktree; a first start makes one when the folder is a git repo
+    let (mut fresh, mut cwd, mut tree) = (false, folder.clone(), None);
+    match (&card.worktree, &card.repo, &card.branch, &card.base) {
+        (Some(p), Some(_), Some(_), Some(_)) if std::path::Path::new(p).is_dir() => cwd = Some(work::cwd_in(p, folder.as_deref())),
+        _ if card.session => {}
+        _ => {
+            if let Some(t) = folder.as_deref().map(|f| work::make_tree(f, &card.id)).transpose().map_err(|e| fail(StatusCode::BAD_REQUEST, e))?.flatten() {
+                (fresh, cwd) = (true, Some(t.cwd.clone()));
+                tree = Some(t);
+            }
+        }
+    }
+    let wt = tree.as_ref().map(|t| t.path.clone()).or(card.worktree.clone());
+    let tok = token().map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let hook = format!("http://{}/board/{}/hook?t={tok}", app.board.addr, card.id);
+    let mut command = spec.command.clone();
+    if spec.hooks.as_deref() == Some("claude") {
+        // the agent may read the pictures and pastes without asking; --settings right after ends the folder list
+        let files = files_dir(app);
+        let _ = fs::create_dir_all(&files);
+        let (deny, plugins_off) = crate::canvas::flags(&crate::canvas::load_off());
+        let mut extra = vec!["--add-dir".to_string(), files.display().to_string()];
+        // tools and servers switched off on the Canvas; --settings right after ends this list too
+        if !deny.is_empty() {
+            extra.push("--disallowedTools".to_string());
+            extra.extend(deny);
+        }
+        extra.extend(["--settings".to_string(), claude_hooks(&plugins_off)]);
+        if let Some(b) = tree.as_ref().map(|t| t.branch.as_str()).or(card.branch.as_deref()) {
+            extra.extend(["--append-system-prompt".to_string(), worktree_note(b)]);
+        }
+        command.splice(1..1, extra);
+    }
+    // a session has no task: a flag that would take it (hermes chat -q) goes too, or the program stops at once
+    if spec.task_arg && card.task.trim().is_empty() && command.last().is_some_and(|a| a.starts_with('-')) {
+        command.pop();
+    }
+    if spec.task_arg && !card.task.trim().is_empty() {
+        let task = card.task.trim();
+        // a leading space keeps a task like "-v fails" from reading as a flag, in every option parser
+        command.push(if task.starts_with('-') { format!(" {task}") } else { task.to_string() });
+    }
+    let b = app.board.clone();
+    let (cid, task, done) = (card.id.clone(), card.task.clone(), if card.session { Column::Done } else { Column::Review });
+    let exit_wt = wt.clone();
+    // the card is already Running (claimed), so a process that ends at once still lands in Review
+    app.board.edit(|cards| {
+        for c in cards.iter_mut().filter(|c| c.id == id) {
+            if let Some(t) = &tree {
+                (c.worktree, c.branch, c.repo, c.base, c.head) = (Some(t.path.clone()), Some(t.branch.clone()), Some(t.repo.clone()), Some(t.base.clone()), None);
+            }
+        }
+    });
+    app.board.tokens.lock().unwrap().insert(id.into(), tok);
+    let t = Term::spawn_env(&command, cwd.as_deref(), &[("HI_AI_HOOK", hook)], term::RING_CAP, move |code| {
+        // the agent's work becomes a commit on its branch, so Review has something to diff
+        let (head, note) = match &exit_wt {
+            Some(p) => match work::commit_all(p, &task) {
+                Ok(h) => (Some(h), None),
+                Err(e) => (None, Some(format!("The agent's work could not be saved as a commit: {e}"))),
+            },
+            None => (None, None),
+        };
+        b.edit(|cards| {
+            for c in cards.iter_mut().filter(|c| c.id == cid) {
+                (c.column, c.exit, c.note, c.idle) = (done, Some(code), note.clone(), false);
+                c.questions.clear();
+                if head.is_some() {
+                    c.head = head.clone();
+                }
+            }
+        });
+    });
+    let t = match t {
+        Ok(t) => t,
+        Err(e) => {
+            app.board.edit(|cards| {
+                for c in cards.iter_mut().filter(|c| c.id == id) {
+                    if fresh {
+                        (c.worktree, c.branch, c.repo, c.base) = (None, None, None, None);
+                    }
+                }
+            });
+            if let (true, Some(t)) = (fresh, &tree) {
+                let _ = work::drop_tree(&t.repo, &t.path, &t.branch, true);
+            }
+            return Err(fail(StatusCode::BAD_REQUEST, e));
+        }
+    };
+    app.board.terms.lock().unwrap().insert(id.into(), t.clone());
+    if !card.task.trim().is_empty() {
+        t.arm();
+    }
+    if spec.hooks.as_deref() == Some("claude") {
+        tokio::spawn(watch_trust(app.board.clone(), id.into(), t.clone(), card.repo.clone().or(tree.as_ref().map(|t| t.repo.clone())).or(cwd.clone()).unwrap_or_default()));
+    }
+    if !spec.task_arg && !card.task.trim().is_empty() {
+        tokio::spawn(type_task(t, card.task.clone()));
+    }
+    Ok(())
+}
+
+/// told to an agent in a worktree, so its own rules (merge yourself, push) do not bypass the review on the board
+fn worktree_note(branch: &str) -> String {
+    format!("You work in your own git worktree on the branch {branch}, made by hi.ai. Commit there if you like. Do not switch branches, merge or push: the person reviews your changes on the hi.ai board and merges them.")
+}
+
+/// types the task into the agent once it has started
+async fn type_task(t: Arc<Term>, task: String) {
+    let (_, mut rx) = t.attach();
+    let end = tokio::time::Instant::now() + TYPE_LIMIT;
+    // first output, then quiet
+    let mut wait = TYPE_LIMIT;
+    while let Ok(Ok(Some(_))) = tokio::time::timeout(wait.min(end - tokio::time::Instant::now()), rx.recv()).await {
+        wait = QUIET;
+    }
+    if t.exit_code().is_some() {
+        return;
+    }
+    paste(&t, &task).await;
+}
+
+/// types a prompt into a running agent and presses Enter
+async fn paste(t: &Term, text: &str) {
+    let text = text.trim();
+    // a pasted block, so a line break does not send half of the prompt
+    if text.contains('\n') {
+        t.input(format!("\x1b[200~{text}\x1b[201~").as_bytes());
+    } else {
+        t.input(text.as_bytes());
+    }
+    // Enter apart from the text, or some agents read it as part of a paste
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    t.input(b"\r");
+}
+
+#[derive(Deserialize)]
+pub struct SendReq {
+    text: String,
+}
+
+/// the workspace's Send: the prompt goes into a running terminal as if typed, and Enter
+pub async fn send(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<SendReq>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    if req.text.trim().is_empty() || req.text.chars().count() > MAX_TASK_CHARS {
+        return fail(StatusCode::BAD_REQUEST, format!("The prompt must be 1 to {MAX_TASK_CHARS} characters.")).into_response();
+    }
+    match app.board.term(&id).filter(|t| t.exit_code().is_none()) {
+        Some(t) => {
+            paste(&t, &req.text).await;
+            StatusCode::NO_CONTENT.into_response()
+        }
+        None => fail(StatusCode::CONFLICT, "That terminal has ended. Open a new one.").into_response(),
+    }
+}
+
+/// what the card's agent session spent, turn by turn, when its agent reports a transcript
+pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
+        return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
+    };
+    let Some(p) = card.transcript.as_deref().and_then(session::allowed) else {
+        return Json(json!({"none": "This agent has not reported a session file yet. Claude Code reports it with its first prompt; other agents do not report one."})).into_response();
+    };
+    if !p.is_file() {
+        return Json(json!({"none": "The session has not written its first turn yet."})).into_response();
+    }
+    match tokio::task::spawn_blocking(move || session::read(&p)).await {
+        Ok(Ok(s)) => Json(s).into_response(),
+        Ok(Err(e)) => fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "The session could not be read.").into_response(),
+    }
+}
+
+pub async fn stop_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    match app.board.term(&id) {
+        Some(t) => {
+            t.stop().await;
+            StatusCode::NO_CONTENT.into_response()
+        }
+        None => fail(StatusCode::NOT_FOUND, "That card has no terminal.").into_response(),
+    }
+}
+
+pub async fn ws(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, watch: Option<axum::Extension<crate::phone::WatchOnly>>, up: WebSocketUpgrade) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let watch = watch.is_some();
+    match app.board.term(&id) {
+        Some(t) => up.on_upgrade(move |s| pump(s, t, watch)),
+        None => fail(StatusCode::NOT_FOUND, "That card has no terminal.").into_response(),
+    }
+}
+
+/// buffer first, then live output; keys and resizes come back as JSON text, unless the other end only watches
+async fn pump(mut s: WebSocket, t: Arc<Term>, watch: bool) {
+    let (old, mut rx) = t.attach();
+    if s.send(Message::Binary(old.into())).await.is_err() {
+        return;
+    }
+    if let Some(code) = t.exit_code() {
+        let _ = s.send(Message::Text(json!({"exit": code}).to_string().into())).await;
+        return;
+    }
+    loop {
+        tokio::select! {
+            msg = s.recv() => match msg {
+                Some(Ok(Message::Text(_))) if watch => {}
+                Some(Ok(Message::Text(m))) => {
+                    let v: Value = serde_json::from_str(m.as_str()).unwrap_or(Value::Null);
+                    if let Some(i) = v["input"].as_str() {
+                        t.input(i.as_bytes());
+                    } else if let (Some(c), Some(r)) = (v["resize"][0].as_u64(), v["resize"][1].as_u64()) {
+                        t.resize(c.min(1000) as u16, r.min(1000) as u16);
+                    }
+                }
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                _ => {}
+            },
+            out = rx.recv() => match out {
+                Ok(Some(bytes)) => {
+                    if s.send(Message::Binary(bytes.into())).await.is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => {
+                    let _ = s.send(Message::Text(json!({"exit": t.exit_code()}).to_string().into())).await;
+                    return;
+                }
+                // too slow to follow: close, and the page reconnects and gets the whole buffer again
+                Err(_) => return,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cards_survive_a_restart_and_a_dead_terminal_means_review() {
+        let dir = agent::tests::tmp("board");
+        let path = dir.join("state/board.json");
+        let b = Board::load(path.clone(), "127.0.0.1:1");
+        assert!(b.cards().is_empty());
+        let c = b.add("Write a haiku", "tool/small", Some("/tmp".into()), false);
+        let c2 = b.add("Second", "tool/plain", None, false);
+        assert_eq!((c.id.as_str(), c2.id.as_str()), ("c1", "c2"));
+        b.edit(|cs| {
+            cs[0].findings.push("Looks fine".into());
+            cs[0].column = Column::Running;
+            cs[1].column = Column::ContextReady;
+        });
+        let b2 = Board::load(path, "127.0.0.1:1");
+        let cards = b2.cards();
+        assert_eq!(cards.len(), 2);
+        assert_eq!((cards[0].task.as_str(), cards[0].findings.clone(), cards[0].folder.as_deref()), ("Write a haiku", vec!["Looks fine".to_string()], Some("/tmp")));
+        assert_eq!((cards[0].column, cards[1].column), (Column::Review, Column::ContextReady));
+        assert_eq!(b2.add("Third", "tool/small", None, false).id, "c3");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn hooks_make_questions_only_for_permissions_and_the_question_tool() {
+        let perm = questions_from(&json!({"hook_event_name": "PermissionRequest", "tool_name": "Edit", "tool_input": {"file_path": "/p/a.rs", "old_string": "x"}}));
+        assert_eq!((perm.len(), perm[0].kind.as_str(), perm[0].detail.as_str()), (1, "permission", "/p/a.rs"));
+        let ask = questions_from(&json!({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {"questions": [
+            {"question": "Which one?", "header": "Pick", "options": [{"label": "Red"}, {"label": "Blue"}]}]}}));
+        assert_eq!((ask[0].kind.as_str(), ask[0].detail.as_str(), ask[0].choices.len(), ask[0].choices[0].keys.clone()), ("question", "Which one?", 2, None));
+        // the question tool's permission event, idle and done are not questions
+        for v in [
+            json!({"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": {}}),
+            json!({"hook_event_name": "Notification", "notification_type": "idle_prompt"}),
+            json!({"hook_event_name": "Stop"}),
+            json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}),
+        ] {
+            assert!(questions_from(&v).is_empty(), "{v}");
+        }
+        assert!(clears("PostToolUse") && clears("Stop") && !clears("PermissionRequest"));
+        let s: Value = serde_json::from_str(&claude_hooks(&Value::Null)).unwrap();
+        assert_eq!(s["hooks"]["PreToolUse"][0]["matcher"], "AskUserQuestion");
+        assert!(s["hooks"]["PermissionRequest"][0]["hooks"][0]["command"].as_str().unwrap().ends_with("' hook"));
+        assert!(s.get("enabledPlugins").is_none(), "no switch, no plugin change");
+        let s: Value = serde_json::from_str(&claude_hooks(&json!({"kit@market": false}))).unwrap();
+        assert_eq!(s["enabledPlugins"]["kit@market"], false);
+    }
+
+    #[test]
+    fn a_board_file_that_does_not_parse_is_kept_and_never_overwritten() {
+        let dir = agent::tests::tmp("badboard");
+        let path = dir.join("board.json");
+        fs::write(&path, "{ not json").unwrap();
+        let b = Board::load(path.clone(), "127.0.0.1:1");
+        assert!(b.cards().is_empty() && b.notice.is_some());
+        b.add("New", "tool/small", None, false);
+        let kept: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("board.json.bad-")).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read_to_string(dir.join(&kept[0])).unwrap(), "{ not json");
+        assert!(Board::load(path, "127.0.0.1:1").notice.is_none(), "the new file is fine");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_second_claim_on_a_running_card_is_a_conflict() {
+        let dir = agent::tests::tmp("claim");
+        let b = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        let id = b.add("Go", "tool/small", None, false).id;
+        assert_eq!(b.claim(&id).unwrap().column, Column::Backlog);
+        assert_eq!(b.cards()[0].column, Column::Running);
+        assert_eq!(b.claim(&id).err().map(|e| e.0), Some(StatusCode::CONFLICT));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_card_that_was_running_keeps_a_new_file_the_agent_made() {
+        let r = work::tests::repo("crash");
+        let rs = r.display().to_string();
+        let t = work::make_tree(&rs, "c1").unwrap().unwrap();
+        // the agent made one new file and never committed
+        fs::write(std::path::Path::new(&t.path).join("new.txt"), "x\n").unwrap();
+        assert!(work::worktree_dirty(&t.path));
+        let path = r.join(".hi-ai/board.json");
+        let b = Board::load(path.clone(), "127.0.0.1:1");
+        let c = b.add("Make a file", "tool/small", Some(rs.clone()), false);
+        b.edit(|cs| {
+            cs[0].column = Column::Running;
+            (cs[0].worktree, cs[0].branch, cs[0].repo, cs[0].base) = (Some(t.path.clone()), Some(t.branch.clone()), Some(rs.clone()), Some(t.base.clone()));
+        });
+        let b2 = Board::load(path, "127.0.0.1:1");
+        let c = b2.cards().into_iter().find(|x| x.id == c.id).unwrap();
+        assert_eq!(c.column, Column::Review);
+        assert!(c.head.is_some() && !work::worktree_dirty(&t.path));
+        assert_eq!(work::git(&r, &["show", &format!("{}:new.txt", t.branch)]).unwrap(), "x\n");
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn a_review_answer_becomes_a_list_and_nothing_to_fix_none() {
+        let said = "Here is what I found:\n- src/a.rs:3 divides by zero when n is 0\n2. No test for the empty list\n* The README still names the old flag\n\nThanks.";
+        assert_eq!(findings_of(said), ["src/a.rs:3 divides by zero when n is 0", "No test for the empty list", "The README still names the old flag"]);
+        assert!(findings_of("- Nothing to fix.").is_empty());
+        assert_eq!(findings_of(&"- x\n".repeat(30)).len(), MAX_REVIEW_FINDINGS);
+        let p = review_prompt("", "+fn a() {}");
+        assert!(p.contains("Do not change any file") && p.contains("+fn a() {}") && p.contains("no task written down"));
+    }
+
+    #[test]
+    fn a_file_link_reads_only_inside_the_folder_and_never_key_files() {
+        let dir = agent::tests::tmp("fileview");
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/a.rs"), "fn main() {}\n").unwrap();
+        fs::write(dir.join(".env"), "KEY=1").unwrap();
+        assert_eq!(read_inside(&dir, "src/a.rs").unwrap(), "fn main() {}\n");
+        assert_eq!(read_inside(&dir, &dir.join("src/a.rs").display().to_string()).unwrap(), "fn main() {}\n");
+        assert!(read_inside(&dir, "../../../etc/passwd").is_err());
+        assert!(read_inside(&dir, "/etc/passwd").is_err());
+        assert!(read_inside(&dir, ".env").unwrap_err().contains("keys"));
+        assert!(read_inside(&dir, "src").is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_stop_hook_marks_a_card_idle_and_the_next_event_clears_it() {
+        let dir = agent::tests::tmp("idle");
+        let b = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        let id = b.add("Go", "tool/small", None, false).id;
+        b.ask(&id, &[], clears("Stop"), Some(true), "hook");
+        let c = &b.cards()[0];
+        assert!(c.idle && c.hooked && c.wait_by.as_deref() == Some("hook"), "the light says where it came from");
+        b.ask(&id, &[], clears("UserPromptSubmit"), Some(false), "hook");
+        let c = &b.cards()[0];
+        assert!(!c.idle && c.wait_by.is_none() && c.hooked);
+        let s: Value = serde_json::from_str(&claude_hooks(&Value::Null)).unwrap();
+        assert!(s["hooks"]["UserPromptSubmit"].is_array(), "a typed prompt must reach the board to clear idle");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_worktree_agent_is_told_to_leave_merging_to_the_board() {
+        let n = worktree_note("hi-ai/c3");
+        assert!(n.contains("branch hi-ai/c3") && n.contains("Do not switch branches, merge or push"));
+    }
+
+    #[test]
+    fn plain_text_drops_escape_sequences() {
+        assert_eq!(plain(b"Yes,\x1b[6GI\x1b[8Gtrust\x1b[1Cthis"), "Yes, I trust this");
+        assert_eq!(plain(b"\x1b]0;title\x07\x1b[1m\x1b[38;2;1;2;3mYes, I\x1b[0m trust this folder\x1b(B\x1b]2;t\x1b\\"), "Yes, I trust this folder");
+    }
+
+    #[tokio::test]
+    async fn the_folder_trust_prompt_becomes_a_question_card() {
+        let dir = agent::tests::tmp("trust");
+        let b = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let id = b.add("Go", "tool/small", None, false).id;
+        let sh = dir.join("agent.sh");
+        crate::write_script(&sh, "#!/bin/sh\nprintf ' \\033[1m> No, exit\\033[0m\\n   Yes,\\033[9GI\\033[11G\\033[36mtrust\\033[17Gthis folder\\033[0m\\n'\nsleep 3\n");
+        let t = Term::spawn(&[sh.display().to_string()], None, 4096, |_| {}).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), watch_trust(b.clone(), id.clone(), t.clone(), "/r".into())).await.unwrap();
+        let q = &b.cards()[0].questions;
+        assert_eq!((q.len(), q[0].tool.as_str()), (1, "Trust this folder"));
+        assert_eq!(q[0].choices[0].keys.as_deref(), Some("\x1b[B\r"));
+        t.stop().await;
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn columns_use_plain_names_in_the_file() {
+        assert_eq!(serde_json::to_string(&Column::ContextReady).unwrap(), "\"context_ready\"");
+    }
+}

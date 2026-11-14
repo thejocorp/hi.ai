@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai canvas</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+:root{--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:1500px;margin:0 auto;padding:24px 24px 48px}
+a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.hero{font-size:40px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
+.hero .empty{display:block;font-size:20px;font-weight:500;color:var(--text)}
+.hero small{font-size:16px;font-weight:400;color:var(--dim)}
+.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}
+button,label.btn{font:inherit;font-size:14px;color:var(--text);background:var(--bg);border:1px solid var(--accent);border-radius:10px;padding:7px 13px;cursor:pointer;transition:background-color .15s ease}
+button:hover,label.btn:hover{background:var(--line)}
+button:focus-visible,label.btn:focus-within,input:focus-visible,a:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+.note{color:var(--dim);font-size:13px;margin-top:12px}
+.err{color:var(--live)}
+.rl{list-style:none;margin:12px 0 0;padding:0}
+.rl li{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:baseline;padding:12px 0;border-top:1px solid var(--line)}
+.rl b{font-weight:500}
+.rl .str{font:12px/1 var(--mono);color:var(--dim)}
+.rl .state{margin-left:auto;font:12px/1 var(--mono);color:var(--dim)}
+.rl .state.on{color:var(--text)}
+.rl p{flex:1 1 100%;margin:0;color:var(--dim);font-size:14px}
+pre.diff{margin:10px 0 0;padding:10px 12px;max-height:340px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;font:12.5px/1.5 var(--mono);white-space:pre}
+pre.diff .add{color:var(--text);background:color-mix(in srgb,var(--blue) 22%,transparent);display:block}
+pre.diff .del{color:var(--text);background:color-mix(in srgb,var(--red) 30%,transparent);display:block}
+[hidden]{display:none!important}
+
+.cv{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(360px,1fr);gap:16px;align-items:start}
+@media (max-width:1100px){.cv{grid-template-columns:1fr}}
+#detail{position:sticky;top:calc(var(--bar,66px) + 12px);max-height:calc(100vh - var(--bar,66px) - 60px);overflow:auto}
+
+/* the graph: every part linked to the session start; width of the bar is its weight */
+svg{display:block;width:100%;height:auto}
+.node{cursor:pointer;outline:none}
+.node rect.box{fill:var(--bg);stroke:var(--accent);stroke-width:1.5}
+.node.fixed rect.box{stroke:var(--line)}
+.node.off rect.box{stroke:var(--line);stroke-dasharray:6 5}
+.node.off{opacity:.55}
+.node.sel rect.box{stroke:var(--text);stroke-width:2.5}
+.node:focus-visible rect.box{stroke:var(--text);stroke-width:3}
+.node rect.w{fill:var(--accent)}.node.fixed rect.w{fill:var(--dim)}.node.off rect.w{fill:var(--line)}
+.node text{fill:var(--text);font-size:14px}.node .t2{fill:var(--dim);font-size:13px}
+.edge{fill:none;stroke:var(--accent);stroke-width:1.2}.edge.off{stroke:var(--line);stroke-dasharray:4 4}
+.start text{fill:var(--text);font-size:14px}.start .t2{fill:var(--dim);font-size:13px}
+.start rect{fill:var(--bg);stroke:var(--live);stroke-width:2}
+
+/* the open part */
+.dh{display:flex;gap:12px;align-items:flex-start}
+.dh h3{margin:0;font:500 18px/1.3 var(--mono);overflow-wrap:anywhere}
+.dh .tk{margin-left:auto;font:13px var(--mono);color:var(--dim);white-space:nowrap}
+.what{margin:10px 0 0;font-size:15px;line-height:1.55}
+.src{margin-top:10px;font:12px/1.5 var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.src a{color:var(--accent)}
+.sw{display:flex;align-items:center;gap:10px;margin-top:14px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.sw .t{flex:1;font-size:14px;color:var(--dim)}
+.sw button[aria-pressed=true]{border-color:var(--accent)}
+.sw button[aria-pressed=false]{border-color:var(--live)}
+.find{width:100%;margin-top:14px;font:13px var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.items{list-style:none;margin:8px 0 0;padding:0}
+.items li{display:grid;grid-template-columns:1fr max-content max-content;gap:2px 12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.items .n{font:500 13px/1.4 var(--mono);overflow-wrap:anywhere}
+.items .n i{font-style:normal;font-weight:400;color:var(--accent);margin-left:8px;font-size:12px}
+.items .k{font:12px var(--mono);color:var(--dim);text-align:right}
+.items .d{grid-column:1/-1;color:var(--dim);font-size:13px;line-height:1.4}
+.items button{font:12px var(--mono);padding:3px 9px}
+.items li.off .n{text-decoration:line-through;color:var(--dim)}
+.items button[aria-pressed=false]{border-color:var(--live)}
+.more{font-size:13px;color:var(--dim);margin-top:8px}
+.hy{list-style:none;margin:10px 0 0;padding:0}
+.hy li{padding:9px 0;border-top:1px solid var(--line)}
+.hy .n{font:500 13px var(--mono)}.hy .o{font:12px var(--mono);color:var(--dim);margin-left:8px}
+.hy .p{font-size:13px;line-height:1.45;margin-top:3px}.hy .f{font:11px var(--mono);color:var(--dim);overflow-wrap:anywhere;margin-top:2px}
+.hyc{display:flex;gap:18px;flex-wrap:wrap;font-variant-numeric:tabular-nums}.hyc b{font-size:22px;display:block}
+#rulesfor{overflow-wrap:anywhere}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="ri">session</span><span class="rp">.</span><span class="ri">start</span><span class="rp">(</span><span class="ri">parts</span><span class="rp">.</span><span class="ri">filter</span><span class="rp">(|</span><span class="ri">p</span><span class="rp">|</span> <span class="ri">p</span><span class="rp">.</span><span class="ri">needed</span><span class="rp">()))</span><span class="rp">?;</span></code></p>
+<p class="purpose">Everything your agent loads before you type, as a graph. Click a part to see what is inside, where it comes from and why it loads. Switch off what a job does not need: the next Claude Code terminal hi.ai opens starts without it.</p>
+
+  <section class="card" aria-live="polite">
+    <h2>The next terminal starts with</h2>
+    <div class="hero" id="hero">…</div>
+    <div class="sub" id="sub"></div>
+    <div class="bar">
+      <button id="reset" type="button">Switch everything on</button>
+      <button id="save" type="button">Save as a recipe</button>
+      <label class="btn">Load a recipe<input id="load" type="file" accept=".canvas,application/json"></label>
+      <span class="sub" id="msg" role="status"></span>
+    </div>
+  </section>
+
+  <div class="cv">
+    <section class="card">
+      <h2>Parts, measured in your last session</h2>
+      <div id="stage"></div>
+      <p class="note">Click a part, or press Enter on it, to open it. Dashed parts are off. Grey parts have no switch: they are your own files or the agent itself.</p>
+    </section>
+    <section class="card" id="detail" aria-live="polite">
+      <p class="sub">Click a part in the graph to see what it is.</p>
+    </section>
+  </div>
+
+  <section class="card" id="layers" aria-live="polite">
+    <h2>Where a rule lives</h2>
+    <p class="sub">The same rule is strong or weak depending on where it is written.</p>
+    <ul class="rl" id="layerlist"></ul>
+  </section>
+
+  <section class="card" id="rules">
+    <h2>Rules for this project</h2>
+    <p class="sub" id="rulesfor"></p>
+    <ul class="rl" id="rulelist"></ul>
+    <div id="rulechange" hidden>
+      <p class="sub" id="rulefile"></p>
+      <pre class="diff" id="rulediff"></pre>
+      <p class="note" id="rulenote"></p>
+      <div class="bar"><button type="button" id="ruleyes">Yes, write it</button><button type="button" id="ruleno">Cancel</button></div>
+    </div>
+    <p class="sub" id="rulemsg" role="status"></p>
+  </section>
+
+  <section class="card" id="hygiene" aria-live="polite">
+    <h2>Rules and skills check</h2>
+    <p class="sub">An agent reads its rules files in full every session and picks a skill by its description alone. Rules files stay under 150 lines; a description says when to use the skill ("Use when ..."); SKILL.md stays under 300 lines with fixed steps in scripts/.</p>
+    <div class="hyc" id="hycount"></div>
+    <input class="find" id="hyfind" type="search" placeholder="Find a skill, plugin or problem" aria-label="Find in the check">
+    <ul class="hy" id="hylist"></ul>
+    <p class="more" id="hymore"></p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const num = n => Number(n).toLocaleString('en-US');
+const NS = 'http://www.w3.org/2000/svg';
+const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let data = null, off = new Set(), sel = null;
+
+// what each kind of part is and why the agent loads it, in plain words
+const ABOUT = {
+  'Core tools': 'The tools built into Claude Code. Each definition goes with every request, so the agent knows what it can do: Bash runs commands, Read, Edit and Write work on files, Agent starts helpers, Skill loads a skill, ToolSearch fetches tools that are listed by name only. You can leave out single tools a job never needs. A coding job needs Bash, Read, Edit and Write.',
+  agent: 'Claude Code\'s own instructions: how it works, its safety rules, its tone, and the helpers and tools it lists by name. It loads in every session and has no switch.',
+  plugin: 'A plugin you installed. It brings skills (listed by name and one line; the full skill loads only when used), helpers, commands and sometimes tool servers. Switched off here, hi.ai starts Claude Code without it; your own settings stay as they are.',
+  server: 'A tool server (MCP). Its tools are listed so the agent can call them. Switched off here, hi.ai tells Claude Code not to load its tools.',
+  skills: 'Your own skills, commands and helpers in your agent folder. Each one is listed by name and one line; the full text loads only when used. Remove one by moving it out of that folder.',
+  rules: 'Your instructions file. It loads in full in every session. Shorter rules cost less on every turn: edit the file to change it.',
+  memory: 'The index of your agent\'s memory: one line per memory. It loads in full in every session.',
+  hooks: 'Text that start hooks add at the beginning of each session, from your agent\'s settings and plugins.',
+  rest: 'Reminders and message wrapping the agent adds. The session log does not name them one by one.',
+};
+const CODING = new Set(['Bash', 'Read', 'Edit', 'Write', 'Skill', 'ToolSearch']);
+const about = i => i.name === 'Core tools' ? ABOUT['Core tools'] : i.kind === 'agent' && !i.list.length ? ABOUT.rest : ABOUT[i.kind] || '';
+const savedIn = i => i.switch && off.has(i.switch) ? i.tokens : i.list.filter(e => e.switch && off.has(e.switch)).reduce((n, e) => n + e.tokens, 0);
+
+function summary() {
+  const saved = data.items.reduce((n, i) => n + savedIn(i), 0);
+  $('hero').replaceChildren(num(data.total - saved) + ' ', h('small', '', 'tokens before you type'));
+  $('sub').textContent = off.size
+    ? num(saved) + ' less than the ' + num(data.total) + ' your last session loaded, with ' + off.size + ' switch' + (off.size === 1 ? '' : 'es') + ' off. This applies to Claude Code terminals hi.ai opens; other agents start as they are.'
+    : 'Nothing is switched off: ' + num(data.total) + ' tokens, as your last session measured.';
+  return [data.total - saved, saved];
+}
+
+async function save() {
+  const r = await fetch('/switches', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({off: [...off]})});
+  const d = await r.json().catch(() => ({}));
+  $('msg').className = r.ok ? 'sub' : 'sub err';
+  $('msg').textContent = r.ok ? 'Saved. The next Claude Code terminal starts with these switches.' : (d.error || 'Not saved.');
+}
+function flip(key) { off.has(key) ? off.delete(key) : off.add(key); draw(); detail(); save(); }
+
+function draw() {
+  const [now, saved] = summary();
+  // mid-resize the stage can measure a few pixels: never draw boxes narrower than a phone; the SVG scales anyway
+  const W = Math.max($('stage').clientWidth || 700, 300), wide = W >= 640, gap = 12, pad = 8;
+  const max = Math.max(...data.items.map(i => i.tokens), 1);
+  const ht = i => 52 + Math.round(30 * Math.sqrt(i.tokens / max));
+  const svg = document.createElementNS(NS, 'svg'), edges = document.createElementNS(NS, 'g'), nodes = document.createElementNS(NS, 'g');
+  svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', 'Parts of the start load, linked to the session start');
+  const mk = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const txt = (x, y, s, cls) => { const t = mk('text', {x, y, class: cls || ''}); t.textContent = s; return t; };
+  let H, sx, sy, sw = wide ? 190 : W - 2 * pad, sh = 70;
+  const pos = [];
+  if (wide) {
+    const nw = Math.min(250, (W - sw - 60) / 2), y = [0, 0];
+    data.items.forEach((i, k) => { const c = k % 2; pos.push({i, x: c ? W - nw : 0, y: y[c], w: nw, h: ht(i), c}); y[c] += ht(i) + gap; });
+    H = Math.max(y[0], y[1]) - gap; sx = (W - sw) / 2; sy = H / 2 - sh / 2;
+  } else {
+    let yy = 0;
+    data.items.forEach(i => { pos.push({i, x: pad + 12, y: yy, w: W - 2 * pad - 12, h: ht(i), c: -1}); yy += ht(i) + gap; });
+    sx = pad; sy = yy + 8; H = sy + sh;
+  }
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  for (const p of pos) {
+    const less = savedIn(p.i), whole = p.i.switch && off.has(p.i.switch), cy = p.y + p.h / 2;
+    let d;
+    if (p.c === 0) d = 'M' + (p.x + p.w) + ',' + cy + ' C' + (sx - 24) + ',' + cy + ' ' + (sx - 24) + ',' + (sy + sh / 2) + ' ' + sx + ',' + (sy + sh / 2);
+    else if (p.c === 1) d = 'M' + p.x + ',' + cy + ' C' + (sx + sw + 24) + ',' + cy + ' ' + (sx + sw + 24) + ',' + (sy + sh / 2) + ' ' + (sx + sw) + ',' + (sy + sh / 2);
+    else d = 'M' + p.x + ',' + cy + ' H' + (pad + 4) + ' V' + (sy + sh / 2) + ' H' + sx;
+    edges.append(mk('path', {d, class: 'edge' + (whole ? ' off' : '')}));
+    const g = mk('g', {class: 'node' + (whole ? ' off' : '') + (p.i.fixed && !p.i.list.some(e => e.switch) ? ' fixed' : '') + (sel === p.i.id ? ' sel' : ''), tabindex: 0, role: 'button',
+      'aria-label': p.i.name + ', ' + num(p.i.tokens) + ' tokens' + (whole ? ', off' : less ? ', ' + num(less) + ' less' : '') + '. Open'});
+    const chars = Math.floor((p.w - 24) / 7.6), name = p.i.name.length > chars ? p.i.name.slice(0, chars - 1) + '…' : p.i.name;
+    const state = whole ? 'off' : less ? '−' + num(less) : p.i.list.length ? p.i.list.length + ' inside' : '';
+    const tt = mk('title', {}); tt.textContent = p.i.name;
+    g.append(tt, mk('rect', {class: 'box', x: p.x, y: p.y, width: p.w, height: p.h, rx: 10}),
+      txt(p.x + 12, p.y + 22, name), txt(p.x + 12, p.y + 41, num(p.i.tokens) + ' tokens' + (state ? ' · ' + state : ''), 't2'),
+      mk('rect', {class: 'w', x: p.x + 12, y: p.y + p.h - 11, width: Math.max(2, (p.w - 24) * p.i.tokens / max), height: 4, rx: 2}));
+    g.onclick = () => open(p.i.id);
+    g.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(p.i.id); } };
+    nodes.append(g);
+  }
+  const s = mk('g', {class: 'start'});
+  s.append(mk('rect', {x: sx, y: sy, width: sw, height: sh, rx: 10}), txt(sx + 12, sy + 27, 'Session start'), txt(sx + 12, sy + 50, num(now) + ' tokens' + (saved ? ', −' + num(saved) : ''), 't2'));
+  s.querySelector('text').setAttribute('style', 'font-weight:600');
+  svg.append(edges, nodes, s);
+  const had = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute('aria-label');
+  $('stage').replaceChildren(svg);
+  if (had) [...svg.querySelectorAll('.node')].find(n => n.getAttribute('aria-label').split(',')[0] === had.split(',')[0])?.focus();
+}
+
+function open(id) { sel = id; draw(); detail(); if (innerWidth < 1100) $('detail').scrollIntoView({behavior: 'smooth', block: 'start'}); }
+
+function detail() {
+  const i = data.items.find(x => x.id === sel), box = $('detail');
+  if (!i) return;
+  box.replaceChildren();
+  const head = h('div', 'dh'); head.append(h('h3', '', i.name), h('span', 'tk', num(i.tokens) + ' tokens'));
+  box.append(head, h('p', 'what', about(i)));
+  const src = h('div', 'src'), url = (i.source.match(/https?:\/\/\S+/) || [])[0];
+  if (url) { const a = h('a', '', url); a.href = url; a.target = '_blank'; a.rel = 'noopener'; src.append('source: ', a, i.source.replace(url, '')); }
+  else src.append('source: ' + (i.source || 'unknown'));
+  if (i.from && i.from !== i.source) src.append(h('br'), 'holds: ' + i.from);
+  box.append(src);
+  if (i.switch) {
+    const on = !off.has(i.switch), sw = h('div', 'sw'), b = h('button', '', on ? 'On' : 'Off');
+    b.type = 'button'; b.setAttribute('aria-pressed', String(on)); b.onclick = () => flip(i.switch);
+    sw.append(h('span', 't', on ? 'Loads in the next terminal. Switch it off to save ' + num(i.tokens) + ' tokens per session.' : 'Left out of the next terminal: ' + num(i.tokens) + ' tokens saved.'), b);
+    box.append(sw);
+  }
+  if (!i.list.length) return;
+  const f = h('input', 'find'); f.type = 'search'; f.placeholder = 'Find among ' + i.list.length + ' inside'; f.setAttribute('aria-label', 'Find inside ' + i.name);
+  const ul = h('ul', 'items'), more = h('p', 'more');
+  const fill = () => {
+    const q = f.value.trim().toLowerCase(), list = i.list.filter(e => !q || (e.name + ' ' + e.desc).toLowerCase().includes(q));
+    ul.replaceChildren();
+    for (const e of list.slice(0, 150)) {
+      const li = h('li', e.switch && off.has(e.switch) ? 'off' : ''), n = h('span', 'n', e.name);
+      if (i.name === 'Core tools' && CODING.has(e.name)) n.append(h('i', '', 'needed for coding'));
+      li.append(n, h('span', 'k', num(e.tokens)));
+      if (e.switch && !(i.switch && off.has(i.switch))) {
+        const on = !off.has(e.switch), b = h('button', '', on ? 'On' : 'Off'); b.type = 'button'; b.setAttribute('aria-pressed', String(on));
+        b.setAttribute('aria-label', (on ? 'Switch off ' : 'Switch on ') + e.name); b.onclick = () => flip(e.switch); li.append(b);
+      } else li.append(h('span'));
+      if (e.desc) li.append(h('span', 'd', e.desc));
+      ul.append(li);
+    }
+    more.textContent = list.length > 150 ? 'Showing 150 of ' + list.length + '. Type to find the rest.' : '';
+  };
+  f.oninput = fill; fill();
+  box.append(f, ul, more);
+}
+
+$('save').onclick = async () => {
+  const doc = await (await fetch('/canvas.json?off=' + [...off].map(encodeURIComponent).join(','))).json();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({...doc, hi_ai_off: [...off]}, null, 2)], {type: 'application/json'}));
+  a.download = 'hi-ai-recipe.canvas'; a.click(); URL.revokeObjectURL(a.href);
+  $('msg').className = 'sub'; $('msg').textContent = 'Saved hi-ai-recipe.canvas with ' + off.size + ' switch' + (off.size === 1 ? '' : 'es') + ' off.';
+};
+// a recipe holds its switches; parts that are not in this setup are named and skipped
+$('load').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  let doc;
+  try { doc = JSON.parse(await f.text()); if (!Array.isArray(doc.nodes)) throw 0; }
+  catch { $('msg').className = 'sub err'; $('msg').textContent = 'That file is not a recipe.'; return; }
+  const known = new Set(data.items.flatMap(i => [i.switch, ...i.list.map(e => e.switch)]).filter(Boolean));
+  const want = Array.isArray(doc.hi_ai_off) ? doc.hi_ai_off.filter(s => typeof s === 'string') : [];
+  off = new Set(want.filter(s => known.has(s)));
+  const missing = want.filter(s => !known.has(s));
+  draw(); detail(); await save();
+  $('msg').textContent += ' Loaded ' + f.name + '.' + (missing.length ? ' Not in your setup: ' + missing.join(', ') + '.' : '');
+};
+$('reset').onclick = () => { off = new Set(); draw(); detail(); save(); };
+addEventListener('resize', () => data && draw());
+
+// the check of rules and skills: only what needs work, rules first, then by owner
+// S62: the four layers, each row filled in as its data arrives
+const LAYERS = {hooks: null, skills: null, mem: null, trees: null};
+function layer(k, text) {
+  LAYERS[k] = text;
+  const row = (name, str, n, why) => { const li = h('li'); li.append(h('b', '', name), h('span', 'str', str), h('span', 'state', n ?? '…'), h('p', '', why)); return li; };
+  $('layerlist').replaceChildren(
+    row('Hooks', 'enforced', LAYERS.hooks, 'The agent or git runs them every time, whatever the agent decides. Switch them below.'),
+    row('Skills', 'on demand', LAYERS.skills, 'Loaded only when a task fits the description: a way to do something, not a rule.'),
+    row('Memory files', 'advisory', LAYERS.mem, 'CLAUDE.md, AGENTS.md and the like are read every session, but the agent may skip a line. A hard ban belongs in a hook; the check below names any in the wrong place.'),
+    row('Worktrees', 'isolation', LAYERS.trees, 'Each agent works in its own copy of the project, so one cannot break another one\'s work. Add one under Projects.'));
+}
+layer('hooks', null);
+fetch('/projects.json').then(r => r.json()).then(d => layer('trees', d.current ? Math.max(0, (d.worktrees || []).length - 1) + ' for this project' : 'no project picked')).catch(() => layer('trees', 'unknown'));
+fetch('/hygiene.json').then(r => r.json()).then(all => {
+  const files = all.filter(c => c.kind === 'rules'), wrong = files.filter(c => c.problems.some(p => p.includes('only advice the agent may skip'))).length;
+  layer('skills', num(all.filter(c => c.kind === 'skill').length) + ' found');
+  layer('mem', files.length + (files.length === 1 ? ' file' : ' files') + (wrong ? ', ' + wrong + ' with a ban in the wrong place' : ''));
+  const bad = all.filter(c => c.problems.length), skills = all.filter(c => c.kind === 'skill');
+  const stat = (n, t) => { const d = h('div'); d.append(h('b', '', num(n)), t); return d; };
+  $('hycount').replaceChildren(stat(skills.length, 'skills checked'), stat(skills.filter(c => c.problems.length).length, 'skills need work'),
+    stat(all.filter(c => c.kind === 'rules').length, 'rules files'), stat(all.filter(c => c.kind === 'rules' && c.problems.length).length, 'rules files too long'));
+  bad.sort((a, b) => (a.kind === 'rules' ? 0 : 1) - (b.kind === 'rules' ? 0 : 1) || a.owner.localeCompare(b.owner) || a.name.localeCompare(b.name));
+  const fill = () => {
+    const q = $('hyfind').value.trim().toLowerCase(), list = bad.filter(c => !q || (c.name + ' ' + c.owner + ' ' + c.problems.join(' ')).toLowerCase().includes(q));
+    $('hylist').replaceChildren(...list.slice(0, 120).map(c => {
+      const li = h('li'), top = h('div'); top.append(h('span', 'n', c.name), h('span', 'o', (c.kind === 'rules' ? 'rules · ' : '') + c.owner + ' · ' + c.lines + ' lines'));
+      li.append(top, ...c.problems.map(p => h('div', 'p', p)), h('div', 'f', c.path)); return li;
+    }));
+    $('hymore').textContent = list.length > 120 ? 'Showing 120 of ' + list.length + '. Type to find the rest.' : list.length ? '' : 'Nothing here needs work.';
+  };
+  $('hyfind').oninput = fill; fill();
+}).catch(() => { $('hycount').textContent = 'The check could not run.'; });
+
+Promise.all([fetch('/canvas-parts.json').then(r => r.json()), fetch('/switches.json').then(r => r.json()).catch(() => ({off: []}))])
+  .then(([d, s]) => {
+    if (!d || !d.items.length) throw 0;
+    data = d; off = new Set(s.off || []);
+    sel = (new URLSearchParams(location.search).get('part')) || d.items[0].id;
+    draw(); detail();
+  })
+  .catch(() => { $('hero').replaceChildren(h('span', 'empty', 'No start load found yet. Start one agent session, then reload.')); });
+
+// rules for the project the menu points at (S62): the exact change shows first, the file is written after a yes
+const RULES = {pending: null};
+function lineDiff(a, b) {
+  const x = a == null ? [] : a.replace(/\n$/, '').split('\n'), y = b == null ? [] : b.replace(/\n$/, '').split('\n');
+  const L = Array.from({length: x.length + 1}, () => new Array(y.length + 1).fill(0));
+  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = []; let i = 0, j = 0;
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) { out.push(['', '  ' + x[i]]); i++; j++; }
+    else if (i < x.length && (j === y.length || L[i + 1][j] >= L[i][j + 1])) out.push(['del', '- ' + x[i++]]);
+    else out.push(['add', '+ ' + y[j++]]);
+  }
+  return out;
+}
+const rpost = (u, b) => fetch(u, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(b)}).then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'That did not work.'); return d; });
+async function loadRules() {
+  const d = await fetch('/rules.json').then(r => r.json()).catch(() => ({rules: []}));
+  layer('hooks', d.folder ? d.rules.filter(r => r.on).length + ' of ' + d.rules.length + ' on here' : 'no project picked');
+  $('rulesfor').textContent = d.folder ? 'Written into ' + d.folder + '. Each rule shows its file before anything is written. A hook is enforced: the agent or git runs it every time. A line in CLAUDE.md is only advice the agent may skip.' + (d.not_ignored ? ' Git would commit this file here; add .claude/settings.local.json to .gitignore if it should stay on this computer.' : '') : 'Pick a project in the menu; its rules are written into its folder.';
+  $('rulelist').replaceChildren(...d.rules.map(r => {
+    const li = document.createElement('li'), b = document.createElement('button');
+    li.append(Object.assign(document.createElement('b'), {textContent: r.name}), Object.assign(document.createElement('span'), {className: 'str', textContent: r.strength + ', ' + r.agent}), Object.assign(document.createElement('span'), {className: 'state' + (r.on ? ' on' : ''), textContent: r.on ? 'on' : 'off'}), b, Object.assign(document.createElement('p'), {textContent: r.why}));
+    b.type = 'button'; b.textContent = r.on ? 'Switch off' : 'Switch on';
+    b.onclick = () => showRule(r.id, !r.on);
+    return li;
+  }));
+}
+async function showRule(id, on) {
+  $('rulemsg').textContent = ''; $('rulemsg').className = 'sub';
+  try {
+    const d = await rpost('/rules/preview', {rule: id, on});
+    RULES.pending = {rule: id, on, seen: d.before};
+    $('rulefile').textContent = (d.before == null ? 'New file ' : 'Change to ') + d.file + (d.after == null ? ' (it goes, as before the rule)' : '') + ':';
+    $('rulediff').replaceChildren(...lineDiff(d.before, d.after).map(([k, t]) => Object.assign(document.createElement('span'), {className: k, textContent: t + '\n'})));
+    $('rulenote').textContent = d.note; $('rulechange').hidden = false; $('ruleyes').focus();
+  } catch (e) { $('rulemsg').textContent = e.message; $('rulemsg').className = 'sub err'; }
+}
+$('ruleno').onclick = () => { RULES.pending = null; $('rulechange').hidden = true; };
+$('ruleyes').onclick = async () => {
+  const p = RULES.pending; if (!p) return;
+  $('ruleyes').disabled = true;
+  try { const d = await rpost('/rules/write', p); $('rulechange').hidden = true; RULES.pending = null; $('rulemsg').textContent = (p.on ? 'On. ' : 'Off. ') + d.note; await loadRules(); }
+  catch (e) { $('rulemsg').textContent = e.message; $('rulemsg').className = 'sub err'; }
+  $('ruleyes').disabled = false;
+};
+loadRules();
+</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

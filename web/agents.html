@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai agents</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+:root{--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:28px}
+.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.note{color:var(--dim);font-size:13px;margin-top:14px}
+.err{color:var(--warn)}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
+td.n,th.n{text-align:right}
+.use{color:var(--dim);font-size:14px}
+@media (max-width:640px){
+  table,tbody,tr,td{display:block}thead{display:none}
+  tr{padding:10px 0;border-bottom:1px solid var(--line)}
+  td{border:0;padding:2px 0;text-align:left!important}
+  td[data-k]::before{content:attr(data-k) ": ";color:var(--dim)}
+}
+.logo{display:block;width:371px;max-width:100%;height:auto}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="ri">agents</span><span class="rp">.</span><span class="ri">get</span><span class="rp">(</span><span class="rp">"</span><span class="rs">coder</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">model</span><span class="rp">(</span><span class="rt">Size</span><span class="rp">:</span><span class="rp">:</span><span class="rt">Small</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="purpose">Your agents: how fast they answer, what a call costs and what their usage line says.</p>
+  <section class="card">
+    <h2>Your agents</h2>
+    <div class="wrap"><table>
+      <thead><tr><th>Agent</th><th>Model</th><th class="n">Calls</th><th class="n">Seconds per call</th><th class="n">Tokens per call</th><th class="n">Cost per call</th><th>Last usage</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+    <p class="sub" id="msg" role="status">Loading.</p>
+    <p class="note">Seconds and tokens are the median of the last 20 calls in the call log. Cost needs prices in the config. The usage line is read before a graph run that uses the agent.</p>
+  </section>
+  <section class="card" id="directory">
+    <h2>Every command line agent</h2>
+    <p class="sub">The coding agents you can run in a hi.ai terminal, with what each one is best at and how it takes a prompt. Install them on <a href="/setup#agentdir">Setup</a>; an installed one gets its own open button in the Cockpit.</p>
+    <div id="dirbox"><p class="sub">Loading.</p></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const dash = '–';
+const cell = (tr, text, k, cls) => { const td = document.createElement('td'); td.textContent = text; if (k) td.dataset.k = k; if (cls) td.className = cls; tr.append(td); };
+(async () => {
+  try {
+    const d = await (await fetch('/agents.json')).json();
+    if (d.error) { $('msg').className = 'sub err'; $('msg').textContent = d.error; return; }
+    const tb = $('rows');
+    for (const r of d.rows) {
+      const tr = document.createElement('tr');
+      cell(tr, r.agent);
+      cell(tr, r.model);
+      cell(tr, r.calls, 'Calls', 'n');
+      cell(tr, r.secs == null ? dash : r.secs.toFixed(1), 'Seconds per call', 'n');
+      cell(tr, r.tokens == null ? dash : Math.round(r.tokens).toLocaleString('en-US'), 'Tokens per call', 'n');
+      cell(tr, r.cost == null ? dash : '$' + r.cost.toFixed(4), 'Cost per call', 'n');
+      cell(tr, r.usage || dash, 'Last usage', 'use');
+      tb.append(tr);
+    }
+    $('msg').replaceChildren(...(d.rows.length ? [] : ['No agents yet. List them in ', Object.assign(document.createElement('code'), { textContent: d.config }), '.']));
+  } catch { $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?'; }
+})();
+</script>
+<script src="/catalog.js"></script>
+<script>agentDirectory(document.getElementById('dirbox'));</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

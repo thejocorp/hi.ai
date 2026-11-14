@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+:root {
+  --bg: #03203D; --panel: #0A2D4E; --line: #1B4468; --text: #F2F6FA; --dim: #9DB4C9;
+  --accent: #639CC5; --live: #EB2F33;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 15px/1.45 ui-sans-serif, system-ui, sans-serif;
+  display: grid; grid-template-rows: auto 1fr; overflow: hidden;
+}
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; padding: 14px 20px 10px; border-bottom: 1px solid var(--line); }
+header a { white-space: nowrap; }
+h1 { margin: 0; font-size: 24px; letter-spacing: .01em; }
+h1 b { color: var(--accent); }
+.tag { color: var(--dim); }
+#brain { margin-left: auto; font-size: 12px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; color: var(--dim); }
+main { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); min-height: 0; }
+.stage { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 14px 20px; gap: 10px; }
+#cost { margin: 0; font-size: 13px; color: var(--dim); }
+.stage > * { flex: none; }
+.stage .sig { margin: 0 0 4px; }
+/* the app frame pads the body for its bars; the page still fills the window exactly */
+body { box-sizing: border-box; grid-template-columns: minmax(0, 1fr); }
+form { display: flex; gap: 10px; }
+textarea {
+  flex: 1; resize: none; height: 3.1em; background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font: inherit;
+}
+textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button { background: var(--bg); color: var(--text); border: 1px solid var(--live); border-radius: 10px; padding: 0 24px; font: 600 15px/1 ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+button:hover { background: var(--line); }
+button:disabled { opacity: .45; cursor: default; }
+.stage > #graph { width: 100%; flex: 1 1 0; min-height: 220px; }
+#status { color: var(--dim); min-height: 1.45em; margin: 0; }
+
+.node rect { fill: var(--panel); stroke: var(--c); stroke-width: 1.5; }
+.node.done rect { fill: color-mix(in srgb, var(--c) 16%, var(--panel)); }
+.node.active rect { stroke: var(--live); stroke-width: 3; animation: glow 1.2s ease-in-out infinite; }
+@keyframes glow { 0%, 100% { filter: drop-shadow(0 0 12px var(--live)); } 50% { filter: drop-shadow(0 0 2px var(--live)); } }
+.node .label { fill: var(--text); font-size: 20px; font-weight: 650; text-anchor: middle; }
+.node .kind { fill: var(--dim); font-size: 13px; text-anchor: middle; }
+.node .round { fill: var(--c); font-size: 14px; font-weight: 700; text-anchor: end; }
+.edge { fill: none; stroke: var(--line); stroke-width: 2; marker-end: url(#arrow); }
+.edge.pass { stroke: color-mix(in srgb, var(--pass) 45%, var(--line)); }
+.edge.retry { stroke: color-mix(in srgb, var(--retry) 45%, var(--line)); }
+.edge.hot { stroke: var(--c); stroke-width: 3; stroke-dasharray: 9 6; animation: flow .5s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -15; } }
+.elabel { fill: var(--dim); font-size: 14px; text-anchor: middle; }
+
+.log { border-left: 1px solid var(--line); overflow-y: auto; padding: 14px 18px; min-height: 0; }
+.log h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+#task { margin: 0 0 14px; }
+.step { border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: 8px; background: var(--panel); margin-bottom: 8px; }
+.step summary { display: flex; gap: 8px; align-items: baseline; padding: 7px 10px; cursor: pointer; }
+.step summary span { color: var(--dim); font-size: 13px; margin-left: auto; }
+.step pre { margin: 0; padding: 0 10px 10px; white-space: pre-wrap; word-break: break-word; font: 13.5px/1.45 ui-monospace, monospace; max-height: 16em; overflow-y: auto; }
+.step.pending { padding: 7px 10px; color: var(--dim); border-style: dashed; border-left-style: solid; }
+.empty { color: var(--dim); }
+.warn { color: var(--retry); }
+
+@media (max-width: 900px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(280px, 56%) minmax(0, 1fr); }
+  .log { border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+.logo{display:block;width:371px;max-width:100%;height:auto}
+a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+  <section class="stage">
+    <p class="sig"><code><span class="ri">graph</span><span class="rp">.</span><span class="ri">run</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your prompt</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">watch</span><span class="rp">(</span><span class="rp">)</span><span class="rp">.</span><span class="rk">await</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="purpose">Watch one prompt go through several steps, such as a builder, a critic and a gate, and see what each step adds.</p>
+    <form>
+      <textarea id="task-in" aria-label="Task" placeholder="What should the graph work on?"></textarea>
+      <button id="run">Run</button>
+    </form>
+    <p id="cost"></p>
+    <svg id="graph" role="img" aria-label="The prompt graph"></svg>
+    <p id="status" aria-live="polite"></p>
+  </section>
+  <section class="log" aria-label="Steps">
+    <h2>Task</h2>
+    <p id="task" class="empty">No run yet.</p>
+    <div id="usage"></div>
+    <h2>Steps</h2>
+    <div id="steps"></div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const NS = 'http://www.w3.org/2000/svg';
+const COLORS = ['#639CC5'];  // the look: Stone Blue nodes, Scarlet Red only while running
+const VERB = { llm: 'thinking', gate: 'checking the score', out: 'collecting the answer' };
+const W = 85, H = 38;  // half the size of a node box
+let G, byId = {}, seen = '';
+
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  parent.appendChild(e);
+  return e;
+}
+const edgesOf = n => n.kind === 'gate' ? [[n.pass, 'pass'], [n.fail, 'retry']] : n.kind === 'fan' ? n.fan.map(m => [m, '']) : [[n.next, '']];
+const isBack = (a, b) => b.x < a.x && Math.abs(b.y - a.y) < 1;
+const arcTop = a => a.y - H - 110;  // not "top": that name is taken by window.top
+
+function route(a, b) {
+  if (isBack(a, b)) return `M${a.x},${a.y - H} C${a.x},${arcTop(a)} ${b.x},${arcTop(a)} ${b.x},${b.y - H - 4}`;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const t = Math.min(dx ? W / Math.abs(dx) : Infinity, dy ? H / Math.abs(dy) : Infinity);
+  const pad = 4 / Math.hypot(dx, dy);
+  return `M${a.x + dx * t},${a.y + dy * t} L${b.x - dx * (t + pad)},${b.y - dy * (t + pad)}`;
+}
+function labelAt(a, b) {
+  if (isBack(a, b)) return [(a.x + b.x) / 2, 0.25 * (a.y - H) + 0.75 * arcTop(a) - 8];
+  return a.y === b.y ? [(a.x + b.x) / 2, a.y - 10] : [(a.x + b.x) / 2 + 28, (a.y + b.y) / 2 + 5];
+}
+
+// Fit the view to the nodes (and the retry arcs above them), so any graph fills the pane.
+function fit(svg) {
+  const xs = G.nodes.map(n => n.x), ys = G.nodes.map(n => n.y);
+  const arcs = G.nodes.flatMap(a => edgesOf(a).filter(([to]) => byId[to] && isBack(a, byId[to])).map(() => arcTop(a) + 20));
+  const x0 = Math.min(...xs) - W - 12, x1 = Math.max(...xs) + W + 12;
+  const y0 = Math.min(...ys.map(y => y - H), ...arcs) - 24, y1 = Math.max(...ys) + H + 12;
+  svg.setAttribute('viewBox', `${x0} ${y0} ${x1 - x0} ${y1 - y0}`);
+}
+
+function draw() {
+  const svg = $('#graph');
+  const m = el('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto' }, el('defs', {}, svg));
+  el('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#639CC5', 'fill-opacity': .6 }, m);
+  G.nodes.forEach((n, i) => { n.color = COLORS[i % COLORS.length]; byId[n.id] = n; });
+  for (const a of G.nodes) for (const [to, kind] of edgesOf(a)) {
+    const b = byId[to];
+    if (!b) continue;  // "end"
+    el('path', { d: route(a, b), class: 'edge ' + kind, id: `e-${a.id}-${to}`, style: `--c:${a.color}` }, svg);
+    if (kind) { const [x, y] = labelAt(a, b); el('text', { x, y, class: 'elabel' }, svg).textContent = kind; }
+  }
+  for (const n of G.nodes) {
+    const g = el('g', { class: 'node', id: 'n-' + n.id, transform: `translate(${n.x},${n.y})`, style: `--c:${n.color}` }, svg);
+    el('rect', { x: -W, y: -H, width: 2 * W, height: 2 * H, rx: 14 }, g);
+    el('text', { class: 'label', y: -3 }, g).textContent = n.label;
+    el('text', { class: 'kind', y: 19 }, g).textContent =
+      n.kind === 'gate' ? `needs a score of ${n.min}` : n.kind === 'out' ? 'the result' : n.kind === 'fan' ? `runs ${n.fan.length} side by side` : n.agent ? 'runs ' + n.agent : 'asks the model';
+    el('text', { class: 'round', x: W - 10, y: -H + 18 }, g);
+  }
+  fit(svg);
+}
+
+function render(s) {
+  const key = [s.steps.length, s.running, s.outcome, s.active, s.task, (s.usage || []).length].join('|');
+  if (key === seen) return;
+  seen = key;
+  const count = {};
+  for (const st of s.steps) count[st.node] = (count[st.node] || 0) + 1;
+  for (const n of G.nodes) {
+    const g = $('#n-' + n.id);
+    g.classList.toggle('done', !!count[n.id]);
+    g.classList.toggle('active', s.active === n.id);
+    g.querySelector('.round').textContent = count[n.id] > 1 ? '×' + count[n.id] : '';
+  }
+  document.querySelectorAll('.edge.hot').forEach(e => e.classList.remove('hot'));
+  const last = s.steps[s.steps.length - 1];
+  if (s.running && last) document.getElementById(`e-${last.node}-${last.next}`)?.classList.add('hot');
+
+  const rounds = s.steps.filter(st => byId[st.node]?.kind === 'gate').length;
+  const secs = s.steps.reduce((t, st) => t + st.secs, 0);
+  const active = byId[s.active];
+  $('#status').textContent =
+    s.running ? `${active ? active.label : 'The graph'} is ${active ? VERB[active.kind] : 'starting'}…`
+    : s.outcome === 'done' ? (rounds ? `Done in ${rounds} ${rounds === 1 ? 'round' : 'rounds'}, ${secs.toFixed(1)} s.` : `Done in ${secs.toFixed(1)} s.`)
+    : s.outcome || 'Type a task and press Run.';
+  $('#run').disabled = s.running;
+  $('#task').textContent = s.task || 'No run yet.';
+  $('#task').classList.toggle('empty', !s.task);
+
+  const use = $('#usage');
+  use.replaceChildren(...(s.usage || []).map(u => {
+    const p = document.createElement('p');
+    p.className = u.level === 'ok' ? 'empty' : 'warn';
+    p.textContent = `Usage of ${u.agent}: ${u.line}${u.level === 'slow' ? ' (slow down: running anyway)' : u.level === 'stop' ? ' (stop: not started)' : ''}`;
+    return p;
+  }));
+  const list = $('#steps');
+  list.replaceChildren();
+  s.steps.forEach((st, i) => {
+    const n = byId[st.node];
+    const d = document.createElement('details');
+    d.className = 'step';
+    d.style.setProperty('--c', n.color);
+    d.open = i === s.steps.length - 1 || n.kind === 'out';
+    const sum = document.createElement('summary');
+    const name = document.createElement('b');
+    name.textContent = n.label;
+    const meta = document.createElement('span');
+    // what the agent's answer said about itself: tokens, tools, refused tool calls (one shape for every agent, stream.rs)
+    const fmt = v => Number(v).toLocaleString('en-US');
+    const used = [st.tokens_in != null && fmt(st.tokens_in) + ' in', st.tokens_out != null && fmt(st.tokens_out) + ' out', st.tools?.length && 'tools: ' + st.tools.join(', '), st.asks?.length && 'refused: ' + st.asks.join(', ')].filter(Boolean);
+    meta.textContent = `${st.agent ? st.agent + ' · ' : ''}round ${st.round} · ${st.secs.toFixed(1)} s` + used.map(x => ' · ' + x).join('');
+    const pre = document.createElement('pre');
+    pre.textContent = st.text;
+    sum.append(name, meta);
+    d.append(sum, pre);
+    list.append(d);
+  });
+  if (s.running && active) {
+    const p = document.createElement('div');
+    p.className = 'step pending';
+    p.style.setProperty('--c', 'var(--live)');
+    p.textContent = `${active.label} is ${VERB[active.kind]}…`;
+    list.append(p);
+  }
+  list.lastElementChild?.scrollIntoView({ block: 'end' });
+}
+
+// Polls all the time, so a run started anywhere (another tab, curl) shows here too.
+let lost = false;
+async function poll() {
+  let wait = 2000;
+  try {
+    const s = await (await fetch('/state')).json();
+    if (lost) return location.reload();  // the server came back, maybe with a new page
+    render(s);
+    if (s.running) wait = 500;
+  } catch {
+    $('#status').textContent = 'hi.ai is not reachable. Is the server running?';
+    lost = true;
+    wait = 3000;
+  }
+  setTimeout(poll, wait);
+}
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const task = $('#task-in').value.trim();
+  if (!task) return;
+  const r = await fetch('/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ task }) });
+  if (!r.ok) { $('#status').textContent = await r.text(); return; }
+  seen = '';
+};
+$('#task-in').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); }
+};
+
+(async () => {
+  const r = await (await fetch('/graph')).json();
+  G = r.graph;
+  draw();
+  poll();
+  // what a run costs, shown before it starts
+  const c = await (await fetch('/graph/cost.json')).json().catch(() => null);
+  if (c) {
+    const n = x => Number(x).toLocaleString('en-US');
+    $('#cost').textContent = 'One pass: ' + c.calls + ' model calls' + (c.agents ? ', ' + c.agents + ' of them CLI agents' : '') + (c.side_by_side ? ', up to ' + c.side_by_side + ' side by side' : '') + '. The prompt templates alone are about ' + n(c.template_tokens) + ' tokens; every answer passed on makes the next prompt longer.' + (c.claude_start ? ' Each Claude Code node starts a fresh session that loads ' + n(c.claude_start) + ' tokens first (Start load, with your switches).' : '') + (c.loops ? ' A gate can send the run back, up to ' + c.max_steps + ' steps.' : '');
+  }
+})();
+</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+# cargo deny check (tools/ci runs it when cargo-deny is installed): every dependency must allow shipping hi.ai as
+# MIT OR Apache-2.0. Keys from cargo-deny's deny.template.toml; a new licence fails until it is added here.
+[licenses]
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "BSL-1.0", "CDLA-Permissive-2.0", "Unlicense"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+# crates.io only
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+# Known on 14 Nov 2026: zbus 6 took these three crates in as modules, so their zbus 5 versions are marked
+# unmaintained (not a security hole). They come only through ksni 0.3.7, the tray icon, whose newest release still
+# uses zbus 5. Drop these lines when ksni moves to zbus 6 or the S65 window replaces the tray.
+[advisories]
+ignore = [
+  { id = "RUSTSEC-2026-0370", reason = "zvariant, through ksni 0.3.7 (zbus 5); unmaintained only" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names, through ksni 0.3.7 (zbus 5); unmaintained only" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, through ksni 0.3.7 (zbus 5); unmaintained only" },
+]

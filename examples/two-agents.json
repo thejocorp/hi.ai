@@ -1,0 +1,23 @@
+{
+  "start": "draft",
+  "max_steps": 4,
+  "nodes": [
+    {
+      "id": "draft", "label": "Draft", "kind": "llm", "x": 130, "y": 200,
+      "agent": "coder/small",
+      "prompt": "Task: {task}\n\nAnswer in at most three short sentences.",
+      "next": "review"
+    },
+    {
+      "id": "review", "label": "Review", "kind": "llm", "x": 380, "y": 200,
+      "agent": "helper/default",
+      "prompt": "Task: {task}\n\nDraft:\n{draft}\n\nName one flaw in one short sentence, then give the better answer in at most three short sentences.",
+      "next": "answer"
+    },
+    {
+      "id": "answer", "label": "Answer", "kind": "out", "x": 630, "y": 200,
+      "prompt": "{review}",
+      "next": "end"
+    }
+  ]
+}

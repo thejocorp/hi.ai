@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai reports</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+:root{color-scheme:dark;--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:28px}
+.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.err{color:var(--warn)}
+textarea{width:100%;min-height:150px;resize:vertical;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:14px/1.4 ui-monospace,monospace}
+textarea:focus-visible,button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
+button,label.pick{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px;display:inline-flex;align-items:center}
+button.go{border-color:var(--live)}
+button.go:focus-visible{outline-color:var(--live)}
+button:hover,label.pick:hover{border-color:var(--accent)}button.go:hover{border-color:var(--live)}
+button:disabled{opacity:.5;cursor:default}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 ui-monospace,monospace;color:var(--dim);max-height:200px;overflow:auto}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
+.m{display:inline-block;border:1px solid currentColor;border-radius:999px;padding:1px 10px;font-size:13px;white-space:nowrap}
+.supported{color:var(--ok)}.partly{color:var(--accent)}.contradicted{color:var(--warn)}.not_checked{color:var(--dim)}
+.totals{display:flex;gap:10px;flex-wrap:wrap}
+details{margin-top:6px;color:var(--dim);font-size:14px}summary{cursor:pointer}
+details p{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;color:var(--text)}
+.why{color:var(--dim);font-size:14px;margin-top:4px}
+.url{white-space:nowrap;font-size:14px}
+.logo{display:block;width:371px;max-width:100%;height:auto}
+ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+@media (max-width:700px){
+  table,tbody,tr,td{display:block}thead{display:none}
+  tr{padding:12px 0;border-bottom:1px solid var(--line)}
+  td{border:0;padding:3px 0}
+}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="ri">report</span><span class="rp">.</span><span class="ri">claims</span><span class="rp">(</span><span class="rp">)</span><span class="rp">.</span><span class="ri">check</span><span class="rp">(</span><span class="rp">&amp;</span><span class="ri">sources</span><span class="rp">,</span> <span class="rp">"</span><span class="rs">every claim</span><span class="rp">"</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="purpose">Check a report: hi.ai looks up each source it cites and marks whether the source really says it.</p>
+  <section class="card">
+    <h2>Check a report</h2>
+    <textarea id="text" aria-label="Report" placeholder="Paste a report with links or numbered sources."></textarea>
+    <div class="btns">
+      <button class="go" id="go">Check</button>
+      <label class="pick">Pick a file<input type="file" id="file" accept=".md,.txt,.markdown,text/*"></label>
+      <span class="sub" id="msg" role="status"></span>
+    </div>
+    <p class="sub">hi.ai fetches each cited source once, keeps a copy, finds the passage, and your agent marks each claim. Claims with no source are listed as not checked.</p>
+  </section>
+  <section class="card" id="prog" hidden>
+    <h2>Progress</h2>
+    <pre id="lines" role="log" aria-live="polite"></pre>
+  </section>
+  <section class="card" id="res" hidden>
+    <h2>Result</h2>
+    <div class="totals" id="totals"></div>
+    <p class="sub err" id="note"></p>
+    <div class="wrap"><table>
+      <thead><tr><th>Mark</th><th>Claim</th><th>Source</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+  <section class="card">
+    <h2>Earlier checks</h2>
+    <ul class="old" id="old"></ul>
+    <p class="sub" id="none" hidden>No checks yet.</p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const WORD = { supported: 'Supported', partly: 'Partly', contradicted: 'Contradicted', not_checked: 'Not checked' };
+const FAIL = { http_error: 'could not be read', too_big: 'too big', refused: 'refused', timeout: 'timed out', error: 'could not be read', not_text: 'not a text page' };
+let timer = null, current = null;
+const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : null;
+function link(href, text, cls) { const u = safeUrl(href); if (!u) return el('span', text, cls); const a = el('a', text, cls); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
+function render(r) {
+  $('res').hidden = false;
+  $('totals').replaceChildren(...Object.keys(WORD).map(k => el('span', WORD[k] + ' ' + (r.totals[k] || 0), 'm ' + k)));
+  $('note').textContent = r.note || '';
+  const rows = $('rows'); rows.replaceChildren();
+  for (const c of r.claims) {
+    const tr = document.createElement('tr');
+    const m = document.createElement('td'); m.append(el('span', c.mark === 'not_checked' && !(c.urls || []).length ? 'Not checked (no source)' : WORD[c.mark], 'm ' + c.mark)); tr.append(m);
+    const t = document.createElement('td'); t.append(el('div', c.text));
+    if (c.why) t.append(el('div', c.why, 'why'));
+    if (c.passage) { const d = el('details'); d.append(el('summary', 'Passage'), el('p', c.passage)); t.append(d); }
+    tr.append(t);
+    const s = document.createElement('td');
+    if (c.source) {
+      const host = (() => { try { return new URL(c.source).host; } catch { return c.source; } })();
+      const a = link(c.source, host, 'url'); a.title = c.source; s.append(a);
+      if (c.source_status && c.source_status !== 'ok') s.append(el('div', 'Source ' + (FAIL[c.source_status] || c.source_status), 'why err'));
+      if (c.copy) { const d = el('div', null, 'why'); d.append(link('/reports/' + r.id + '/files/' + c.copy, 'Kept copy')); s.append(d); }
+    }
+    tr.append(s); rows.append(tr);
+  }
+}
+async function poll(id) {
+  try {
+    const j = await (await fetch('/reports/' + id + '/state.json')).json();
+    $('prog').hidden = !(j.lines || []).length;
+    $('lines').textContent = (j.lines || []).join('\n');
+    if (j.done) {
+      clearInterval(timer); $('go').disabled = false;
+      if (j.error) { $('msg').className = 'sub err'; $('msg').textContent = j.error; } else { $('msg').textContent = ''; }
+      if (j.result) render(j.result);
+      loadList();
+    }
+  } catch { clearInterval(timer); $('go').disabled = false; $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable.'; }
+}
+function watch(id) { current = id; clearInterval(timer); poll(id); timer = setInterval(() => poll(id), 1000); }
+$('go').onclick = async () => {
+  const text = $('text').value;
+  $('msg').className = 'sub'; $('msg').textContent = '';
+  if (!text.trim()) { $('msg').className = 'sub err'; $('msg').textContent = 'Paste a report or pick a file first.'; return; }
+  $('go').disabled = true; $('res').hidden = true;
+  try {
+    const r = await fetch('/reports/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const j = await r.json();
+    if (!r.ok) { $('msg').className = 'sub err'; $('msg').textContent = j.error || 'The check failed.'; $('go').disabled = false; return; }
+    location.hash = j.id; watch(j.id);
+  } catch { $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable.'; $('go').disabled = false; }
+};
+$('file').onchange = async e => { const f = e.target.files[0]; if (f) $('text').value = await f.text(); };
+async function loadList() {
+  try {
+    const l = await (await fetch('/reports.json')).json() || [];
+    $('none').hidden = l.length > 0;
+    $('old').replaceChildren(...l.map(x => {
+      const li = document.createElement('li');
+      const a = el('a', (x.time || x.id).replace('T', ' ').replace('Z', ' UTC'), null); a.href = '#' + x.id; a.onclick = () => { $('prog').hidden = true; watch(x.id); };
+      const t = x.totals || {};
+      li.append(a, el('span', '  ' + x.claims + ' claims: ' + t.supported + ' supported, ' + t.partly + ' partly, ' + t.contradicted + ' contradicted, ' + t.not_checked + ' not checked', 'sub'));
+      return li;
+    }));
+  } catch {}
+}
+loadList();
+if (location.hash.length > 1) watch(location.hash.slice(1));
+</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

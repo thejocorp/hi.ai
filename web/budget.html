@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai start load</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+:root{--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:28px}h1 b{color:var(--live)}
+.tag{color:var(--dim)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.hero{font-size:44px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
+.hero small{font-size:18px;font-weight:400;color:var(--dim)}
+.hero .empty{display:block;font-size:20px;font-weight:500;color:var(--text)}
+.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.split{display:flex;gap:28px;flex-wrap:wrap;margin-top:14px}
+.split div{font-size:14px;color:var(--dim)}.split b{display:block;font-size:22px;color:var(--text);font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-weight:500;color:var(--dim);font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:0 8px 8px 0}
+td{padding:7px 8px 7px 0;border-top:1px solid var(--line);vertical-align:middle}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.bar{width:34%}
+.track{height:10px;border-radius:4px;background:color-mix(in srgb,var(--line) 55%,transparent)}
+.fill{height:100%;border-radius:4px;background:var(--accent);min-width:2px}
+tr.agent .fill{background:var(--dim)}
+.from{display:block;color:var(--dim);font-size:12px;overflow-wrap:anywhere}
+#conflicts td{vertical-align:top;line-height:1.35}#conflicts td:first-child{width:64%}#conflicts .from{margin-top:8px}#conflicts tr td:first-child br+.from{margin-top:12px}
+#hist{position:relative;height:190px;display:flex;align-items:flex-end;gap:2px;border-bottom:1px solid var(--line)}
+#hist div{flex:1;background:var(--accent);border-radius:4px 4px 0 0;min-height:2px;cursor:default}
+#hist div:hover,#hist div:focus{background:var(--text);outline:none}
+#hist div.here{background:var(--ok)}
+.axis{display:flex;justify-content:space-between;color:var(--dim);font-size:12px;margin-top:6px}
+#tip{position:fixed;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;display:none;z-index:2}
+.note{color:var(--dim);font-size:13px;margin-top:14px}
+.err{color:var(--warn)}
+@media (max-width:640px){.hero{font-size:34px}td.bar{display:none}}
+.logo{display:block;width:371px;max-width:100%;height:auto}
+a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="ri">session</span><span class="rp">.</span><span class="ri">start_load</span><span class="rp">(</span><span class="rp">)</span><span class="rp">.</span><span class="ri">count</span><span class="rp">(</span><span class="rp">"</span><span class="rs">tokens</span><span class="rp">"</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="purpose">How much your agent reads before you type a word, and where it comes from.</p>
+
+  <section class="card" aria-live="polite">
+    <h2>Start load of your last session</h2>
+    <div class="hero" id="hero">…</div>
+    <div class="sub" id="sub"></div>
+    <div class="split" id="split"></div>
+  </section>
+
+  <section class="card">
+    <h2>What it is made of</h2>
+    <table>
+      <thead><tr><th>Part</th><th class="n">Items</th><th class="bar"></th><th class="n">Tokens</th><th class="n">Share</th></tr></thead>
+      <tbody id="parts"></tbody>
+    </table>
+    <p class="note" id="how"></p>
+    <p class="note" id="filenote">Your files are estimated at about 4 characters per token. Skills show a range: when the list is long, the agent keeps the description of only some skills and lists the rest by name, so the real cost lies between the two numbers. The total is measured: it is the real size of the first model call, read from the session log. The agent itself is what is left: its own instructions and tool definitions, plus anything hooks add at start.</p>
+  </section>
+
+  <section class="card">
+    <h2>How your sessions ran, last 30 days</h2>
+    <div class="split" id="calls">…</div>
+    <p class="note" id="used"></p>
+    <p class="note">Every call sends the whole conversation again, so each step of a long session costs more than the one before. Helper sessions are not counted here.</p>
+  </section>
+
+  <section class="card">
+    <h2>Start load of the last sessions <span id="hcount"></span></h2>
+    <div id="hist" role="list"></div>
+    <div class="axis"><span id="oldest"></span><span>blue: this project</span><span id="newest"></span></div>
+  </section>
+  <section class="card">
+    <h2>Rules that disagree <span id="ccount"></span></h2>
+    <table>
+      <thead><tr><th>The two places</th><th>The question</th></tr></thead>
+      <tbody id="conflicts"></tbody>
+    </table>
+    <p class="note" id="cnote"></p>
+  </section>
+</main>
+<div id="tip" role="tooltip"></div>
+<script>
+const $ = id => document.getElementById(id);
+const num = n => Number(n).toLocaleString('en-US');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const day = t => t ? new Date(t).toLocaleString('en-GB', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}) : '';
+
+function draw(r) {
+  const s = r.latest, log = r.source === 'session log';
+  if (!s) {
+    $('hero').innerHTML = '<span class="empty">No session log yet for this project.</span>';
+    $('sub').textContent = 'Start one session of ' + r.agent + ' in ' + r.project + ', then reload.';
+  } else {
+    $('hero').innerHTML = num(s.start) + ' <small>tokens</small>';
+    const old = Date.now() - new Date(s.when) > 2 * 864e5;
+    $('sub').innerHTML = esc('Measured from the ' + r.agent + ' session of ' + day(s.when) + ' in ' + r.project + '.') +
+      (old ? ' <span style="color:var(--warn)">That session is older than your files now: start a new one there for a fresh number.</span>' : '');
+    const range = (a, b) => a === b ? num(a) : num(a) + ' to ' + num(b);
+    const sum = (k, f) => r.parts.filter(f).reduce((n, p) => n + p[k], 0);
+    const mine = p => p.kind !== 'agent', its = p => p.kind === 'agent';
+    const listed = r.parts.filter(p => p.skills), skills = listed.reduce((n, p) => n + p.skills[0], 0), hidden = listed.reduce((n, p) => n + p.skills[1], 0);
+    const left = Math.max(r.rest, 0), leftMax = Math.max(s.start - s.first_message - r.known_min, 0);
+    $('split').innerHTML = '<div><b>' + range(sum('min', mine), sum('tokens', mine)) + '</b>your setup' + (log ? '' : ' (estimated)') + '</div>' +
+      '<div><b>' + range(sum('tokens', its) + left, sum('tokens', its) + leftMax) + '</b>the agent itself</div>' +
+      '<div><b>' + num(s.first_message) + '</b>your first message</div>' +
+      (skills ? '<div><b>' + num(hidden) + ' of ' + num(skills) + '</b>skills listed by name only</div>' : '');
+  }
+  $('filenote').hidden = log;
+  const rate = r.chars_per_token;
+  $('how').textContent = !log
+    ? 'This session log does not store the start prompt (older agent version), so the parts are estimated from your files.'
+    : rate
+    ? 'Read from the session log: every part below is the text the agent really sent. The log also keeps the whole first call, so each part is counted at the rate this session really had: ' + rate.toFixed(2) + ' characters per token. Tool definitions may pack more characters per token than plain text, so the core tools row may be a little high and the others a little low.'
+    : 'Read from the session log: every part below is the text the agent really sent, counted at about 4 characters per token. Only the core tool definitions are not stored, so they are what is left of the measured total.';
+  const total = s ? s.start : r.known;
+  const rows = r.parts.map(p => ({...p}));
+  if (s && r.rest > 0) rows.push(log
+    ? (rate
+      ? {name: 'Built-in reminders and message wrapping', kind: 'agent', min: r.rest, tokens: r.rest, items: '', from: 'what the agent adds around the parts above: date, folder, model and mode notes'}
+      : {name: 'Core tools and the rest', kind: 'agent', min: r.rest, tokens: r.rest, items: '', from: 'the log does not store the core tool definitions: this is the measured total minus every part above'})
+    : {name: 'The agent itself', kind: 'agent', min: r.rest, tokens: s.start - s.first_message - r.known_min, items: '', from: 'its own instructions and tool definitions, plus hook output'});
+  const max = Math.max(...rows.map(p => p.tokens), 1);
+  $('parts').innerHTML = rows.map(p => {
+    const unknown = p.kind === 'servers';
+    return '<tr class="' + p.kind + '"><td>' + esc(p.name) + '<span class="from">' + esc(p.from) + '</span></td>' +
+      '<td class="n">' + esc(p.items) + '</td>' +
+      '<td class="bar">' + (unknown ? '' : '<div class="track"><div class="fill" style="width:' + (100 * p.tokens / max) + '%"></div></div>') + '</td>' +
+      '<td class="n">' + (unknown ? 'unknown' : (p.min !== undefined && p.min !== p.tokens ? num(p.min) + ' to ' + num(p.tokens) : num(p.tokens))) + '</td>' +
+      '<td class="n">' + (unknown ? '' : Math.round(100 * p.tokens / total) + ' %') + '</td></tr>';
+  }).join('');
+
+  const list = r.sessions.slice().reverse(), top = Math.max(...list.map(x => x.start), 1);
+  const here = r.latest ? r.latest.project : '';
+  $('hcount').textContent = '(' + list.length + ', highest ' + num(top) + ' tokens)';
+  $('hist').innerHTML = list.map((x, i) => '<div tabindex="0" role="listitem" data-i="' + i + '" class="' + (x.project === here ? 'here' : '') +
+    '" style="height:' + (100 * x.start / top) + '%" aria-label="' + esc(day(x.when) + ', ' + num(x.start) + ' tokens') + '"></div>').join('');
+  $('oldest').textContent = list.length ? day(list[0].when) : '';
+  $('newest').textContent = list.length ? day(list[list.length - 1].when) : '';
+  const tip = $('tip');
+  const show = (el, x, y) => {
+    const v = list[el.dataset.i];
+    tip.innerHTML = '<b>' + num(v.start) + '</b> tokens<br>' + esc(day(v.when)) + '<br><span class="tag">' + esc(v.project) + '</span>';
+    tip.style.display = 'block';
+    tip.style.left = Math.min(x + 12, innerWidth - tip.offsetWidth - 8) + 'px';
+    tip.style.top = (y - tip.offsetHeight - 12) + 'px';
+  };
+  $('hist').onmousemove = e => e.target.dataset.i ? show(e.target, e.clientX, e.clientY) : (tip.style.display = 'none');
+  $('hist').onmouseleave = () => tip.style.display = 'none';
+  $('hist').onfocusin = e => { const b = e.target.getBoundingClientRect(); show(e.target, b.left, b.top); };
+  $('hist').onfocusout = () => tip.style.display = 'none';
+}
+
+fetch('/calls.json').then(r => r.json()).then(c => {
+  if (!c) return Promise.reject('no data');
+  const box = (n, label) => '<div><b>' + n + '</b>' + label + '</div>';
+  $('calls').innerHTML = box(num(c.sessions), 'sessions') + box(num(c.calls), 'model calls') +
+    box(num(c.median), 'tokens per call (median)') + box(c.above_150k + ' %', 'of calls above 150,000');
+  $('used').textContent = c.used.length
+    ? 'Skills the agent used: ' + c.used.map(([s, n]) => s + (n > 1 ? ' (' + n + ')' : '')).join(', ') + '. That is ' + c.used.length + ' of ' + num(c.listed) + ' listed skills.'
+    : 'The agent used none of its ' + num(c.listed) + ' listed skills.';
+}).catch(() => { $('calls').textContent = 'Could not read the session logs.'; });
+
+fetch('/conflicts.json').then(r => r.json()).then(c => {
+  if (!c) return Promise.reject();
+  const place = p => '<span class="from"><b>' + esc(p.file) + (p.line ? ':' + p.line : '') + '</b>' + (p.date ? ' (' + esc(p.date) + ')' : '') + '</span>' + esc(p.text);
+  $('conflicts').innerHTML = c.conflicts.map(k =>
+    '<tr><td>' + place(k.a) + (k.b ? '<br>' + place(k.b) : '') + '</td><td>' + esc(k.question) + '</td></tr>').join('');
+  $('ccount').textContent = c.conflicts.length ? '(' + c.conflicts.length + ')' : '';
+  $('cnote').textContent = c.conflicts.length
+    ? 'Read from ' + c.files + ' rule files. Strongest first' + (c.total > c.conflicts.length ? ', ' + c.total + ' found, the best ' + c.conflicts.length + ' shown' : '') + '. Nothing was changed.'
+    : 'No rules disagree in the ' + c.files + ' files read.';
+}).catch(() => { $('cnote').textContent = 'Could not read the rule files.'; });
+
+fetch('/budget.json').then(r => r.json()).then(r => r ? draw(r) : Promise.reject('no data'))
+  .catch(e => { $('hero').innerHTML = '<span class="err">Could not read the setup: ' + esc(e) + '</span>'; });
+</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

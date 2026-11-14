@@ -1,0 +1,3 @@
+#!/bin/sh
+# guard G11: no private word or key reaches a commit (tools/leak-guard). Turn on with: git config core.hooksPath .githooks
+exec "$(git rev-parse --show-toplevel)/tools/leak-guard"

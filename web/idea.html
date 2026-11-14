@@ -1,0 +1,817 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai workspace</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<link rel="stylesheet" href="/vendor/xterm.css">
+<style>
+:root{--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:1640px;margin:0 auto;padding:24px 24px 48px}
+a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-top:16px}
+.ws>div>.card:first-child{margin-top:0}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.err{color:var(--live)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+button{font:inherit;font-size:14px;color:var(--text);background:var(--bg);border:1px solid var(--accent);border-radius:10px;padding:7px 13px;cursor:pointer;transition:background-color .15s ease,border-color .15s ease}
+button:hover{background:var(--line)}
+button:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+button.main{border-color:var(--live)}
+textarea{width:100%;min-height:92px;resize:vertical;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+[hidden]{display:none!important}
+
+/* two columns: the terminal and its tokens on the left, the prompt on the right */
+.ws{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr);gap:16px;align-items:start}
+@media (max-width:1180px){.ws{grid-template-columns:minmax(0,1fr)}}
+
+/* terminal tabs */
+.tabs{display:flex;gap:4px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line);margin:-4px -18px 0;padding:0 14px;min-height:40px}
+.tab{display:flex;align-items:center;gap:8px;font:13px/1 var(--mono);color:var(--dim);background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:10px 8px 9px}
+.tab:hover{background:none;color:var(--text)}
+.tab[aria-selected=true]{color:var(--text);border-bottom-color:var(--accent)}
+.tab i{width:7px;height:7px;border-radius:50%;background:var(--line);flex:none}
+.tab.live i{background:var(--live)}
+.tabs>.sub{margin:0;font:12px var(--mono)}
+.open{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:12px 0 0}
+.open .lbl{font:12px/1 var(--mono);color:var(--dim);margin-right:4px}
+.open button{font:13px/1 var(--mono);padding:7px 11px}
+.where{font:12px/1.4 var(--mono);color:var(--dim);margin-top:10px;overflow-wrap:anywhere}
+.panes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px;margin-top:12px}
+.panes[hidden]{display:none}
+.pane{border:1px solid var(--line);border-radius:10px;background:var(--bg);display:flex;flex-direction:column;min-width:0}
+.pane.focused{border-color:var(--accent)}
+.phead{display:flex;align-items:center;gap:8px;padding:4px 8px;border-bottom:1px solid var(--line);font:12px var(--mono);color:var(--dim);min-width:0}
+.pinfo{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pinfo b{color:var(--text);font-weight:500}
+.ctx{position:relative;width:64px;height:6px;border-radius:3px;background:var(--line);flex:none}
+.ctx i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}.ctx i.over{background:var(--live)}
+.ctx::after{content:"";position:absolute;left:var(--mark,40%);top:-3px;bottom:-3px;width:1px;background:var(--text)}
+.mark{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:4px}.mark input{width:3.6em;font:12px var(--mono);color:var(--text);background:transparent;border:1px solid var(--line);border-radius:6px;padding:2px 4px}
+.ctx[hidden],.pct[hidden]{display:none}.pct{flex:none;min-width:3em;text-align:right}
+.phead input{width:84px;min-width:0;font:12px var(--mono);color:var(--text);background:transparent;border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+.phead button{font:12px var(--mono);padding:0 8px;min-height:22px}
+.pterm{height:min(56vh,520px);padding:6px;overflow:hidden}.pterm>.sub{margin:40px 12px;text-align:center}
+#empty{height:min(56vh,520px);margin-top:12px;border:1px dashed var(--line);border-radius:10px;display:grid;place-items:center;text-align:center;color:var(--dim);padding:20px}
+#empty b{display:block;color:var(--text);font-weight:500;margin-bottom:6px}
+
+/* what the agent waits for: a permission or a question, answered here or in the terminal */
+.ask{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px;padding:10px 12px;border:1px solid var(--live);border-radius:10px;font-size:14px}
+.ask b{font:500 13px var(--mono)}
+.slices{list-style:none;margin:12px 0 0;padding:0;counter-reset:s}
+.slices li{border-top:1px solid var(--line);padding:10px 0;display:grid;gap:6px;counter-increment:s}
+.slices .top{display:flex;gap:8px;align-items:center}
+.slices .top::before{content:counter(s);font:500 12px var(--mono);color:var(--dim);min-width:16px}
+.slices input{width:100%;min-width:0;font:inherit;font-size:14px;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:8px;padding:5px 8px}
+.slices input.mono{font:13px var(--mono)}
+.slices .st{font:12px var(--mono);white-space:nowrap;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
+.slices .st.passed{border-color:var(--ok);color:var(--ok)}.slices .st.failed{border-color:var(--live);color:var(--text)}
+.slices .acts{display:flex;gap:6px;flex-wrap:wrap}.slices .acts button{font-size:13px;padding:4px 10px}
+.slices .strike{border:1px solid var(--live);border-radius:10px;padding:8px 10px;font-size:14px;display:grid;gap:6px}
+#lout{max-height:240px;overflow:auto;font:12px var(--mono);white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;margin-top:10px}
+.pane.waits{border-color:var(--live)}.pane.waits .pinfo{color:var(--text)}
+#fileview{width:min(1100px,96vw);height:min(82vh,900px);padding:0;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text)}
+#fileview::backdrop{background:rgba(1,12,24,.7)}
+.fvhead{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font:13px var(--mono)}.fvhead b{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:500}
+#fvbody{overflow:auto;height:calc(100% - 46px);font:13px/1.45 var(--mono);padding:6px 0}#fvbody>.sub{padding:12px}
+.ln{display:block;white-space:pre;padding-right:12px}.ln::before{content:attr(data-n);display:inline-block;width:6ch;margin-right:2ch;text-align:right;color:var(--dim)}.ln.hit{background:var(--line)}
+.macros{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.macros[hidden]{display:none}
+.macros input{flex:1 1 180px;min-width:0;font:14px var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+#review:empty{display:none}#review{margin-top:10px;font-size:14px}#review ul{margin:6px 0 0;padding-left:18px}#review li{margin:3px 0;line-height:1.45}
+#pcheck:empty{display:none}
+#pcheck{margin:8px 0 4px;font-size:14px}#pcheck b{font:500 12px var(--mono);color:var(--dim);letter-spacing:.06em;text-transform:uppercase}
+#pcheck ul{margin:6px 0 0;padding-left:18px}#pcheck li{margin:3px 0;line-height:1.45}#pcheck a{color:var(--accent);font-size:12px;margin-left:6px}
+.tips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}.tips:empty{display:none}
+.tips .tl{font:12px var(--mono);color:var(--dim);margin-right:4px}
+.tips button{font:12px var(--mono);padding:3px 9px;border-color:var(--line);max-width:100%;overflow-wrap:anywhere;text-align:left}
+.tips button:hover{border-color:var(--accent)}
+.ask span{flex:1 1 260px;color:var(--dim)}
+.ask button{font-size:13px;padding:5px 11px}
+
+/* tokens of the session */
+.hero{font-size:38px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums}
+.hero small{font-size:15px;font-weight:400;color:var(--dim)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-left:auto}
+.seg button{border:0;border-radius:0;font:12px/1 var(--mono);padding:6px 10px;color:var(--dim);background:none}
+.seg button[aria-pressed=true]{background:var(--line);color:var(--text)}
+.thead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.thead h2{margin:0}
+#chart{display:block;width:100%;height:90px;margin-top:14px}
+#chart rect{fill:var(--accent)}
+#chart rect.shrank{fill:var(--live)}
+.rows{display:grid;grid-template-columns:minmax(110px,max-content) 1fr max-content;gap:6px 12px;align-items:center;margin-top:8px;font-size:14px}
+.rows .b{height:6px;border-radius:3px;background:var(--accent);min-width:2px}
+.rows .n{font:13px var(--mono);color:var(--text);text-align:right}
+.rows .d{grid-column:1/-1;margin:-4px 0 4px;font:12px/1.4 var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:14px}
+@media (max-width:720px){.two{grid-template-columns:1fr}}
+h3{margin:0 0 4px;font:500 12px/1.4 var(--mono);color:var(--dim);letter-spacing:.06em;text-transform:uppercase}
+.tip{margin-top:14px;padding:10px 12px;border-left:2px solid var(--live);background:color-mix(in srgb,var(--live) 7%,var(--bg));border-radius:6px;font-size:14px}
+.tip p{margin:0}.tip p+p{margin-top:6px}
+
+/* the context graph: the prompt at the root, every part a switch with its weight */
+.tree{list-style:none;margin:12px 0 0;padding:0 0 0 14px;border-left:1px solid var(--line)}
+.tree li{position:relative;margin:6px 0}
+.tree li::before{content:"";position:absolute;left:-14px;top:20px;width:12px;border-top:1px solid var(--line)}
+.tree .grp{font:500 12px/1.4 var(--mono);color:var(--dim);letter-spacing:.06em;text-transform:uppercase;margin:12px 0 2px}
+.tree .grp::before{display:none}
+.node{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:10px;padding:8px 10px 9px;background:var(--bg)}
+.node[aria-pressed=true]{border-color:var(--accent)}
+.node[aria-pressed=false]{opacity:.55}
+.node[aria-pressed=false] .nm{text-decoration:line-through;text-decoration-color:var(--dim)}
+.node .top{display:flex;gap:10px;align-items:baseline}
+.node .nm{font:500 13px/1.4 var(--mono);overflow-wrap:anywhere}
+.node .tk{margin-left:auto;font:12px var(--mono);color:var(--dim);white-space:nowrap}
+.node .ds{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--dim);font-size:13px;line-height:1.4;margin-top:3px}
+.node .w{display:block;height:3px;border-radius:2px;background:var(--accent);margin-top:7px;min-width:2px}
+.node.note .w{background:var(--text)}
+.root{display:flex;gap:10px;align-items:baseline;font:500 13px var(--mono)}
+.root .tk{margin-left:auto;color:var(--dim);font-weight:400}
+label.sub{display:block;margin-top:16px}
+details{margin-top:10px}
+summary{cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font:13px/1.5 var(--mono);color:var(--dim);max-height:220px;overflow:auto}
+.hist{list-style:none;margin:8px 0 0;padding:0}
+.hist li{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+.hist li span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+.hist button{font:12px var(--mono);padding:4px 9px}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="rk">let</span> <span class="ri">answer</span> <span class="rp">=</span> <span class="ri">agent</span><span class="rp">.</span><span class="ri">send</span><span class="rp">(</span><span class="ri">idea</span><span class="rp">.</span><span class="ri">with</span><span class="rp">(</span><span class="ri">brain</span><span class="rp">,</span> <span class="ri">skills</span><span class="rp">,</span> <span class="ri">code</span><span class="rp">))</span><span class="rp">.</span><span class="rk">await</span><span class="rp">?;</span></code></p>
+<p class="purpose">Open your agent in a terminal here. Write an idea; hi.ai turns it into a prompt with the notes, skills and code that matter, and sends it in. Watch what every turn costs.</p>
+
+<div class="ws">
+  <div>
+    <section class="card" aria-label="Terminals">
+      <div class="tabs" role="tablist" id="tabs" aria-label="Open terminals"></div>
+      <div class="open" id="open"><span class="lbl">open</span></div>
+      <div class="where" id="where"></div>
+      <div id="asks" aria-live="polite"></div>
+      <div id="empty"><div><b>No terminal open yet</b>Pick an agent above. It starts in the project folder, as if you opened it in your own terminal.</div></div>
+      <div class="panes" id="panes" hidden></div>
+      <div class="macros" id="macros" hidden aria-label="Actions for the agent in the focused pane"></div>
+      <div id="review" aria-live="polite"></div>
+      <div class="bar"><span class="sub" id="termmsg" role="status"></span><span style="margin-left:auto"></span><label class="mark" title="Your context target. The bar turns red past it. Answers get worse gradually as the context fills, at a different pace per model; there is no fixed point where they break. Many people compact or start fresh around 40 %.">Mark <input id="mark" type="number" min="10" max="95" step="5" inputmode="numeric"> %</label><button id="split" type="button" title="Show another terminal side by side">Split</button><button id="stop" type="button" hidden>Stop</button><a id="toboard" href="/board" hidden>Open on the board</a></div>
+      <div class="tips" id="tips" aria-label="Commands for this agent"></div>
+    </section>
+
+    <section class="card" id="tok" aria-label="Tokens of the session">
+      <div class="thead"><h2>Tokens of the session</h2>
+        <div class="seg" role="group" aria-label="Which session"><button type="button" id="srcterm" aria-pressed="true">This terminal</button><button type="button" id="srcnew" aria-pressed="false">Newest on this computer</button></div></div>
+      <div id="tokbody"></div>
+    </section>
+  </div>
+
+  <div>
+    <section class="card">
+      <h2>Your idea</h2>
+      <form id="form">
+        <textarea id="idea" aria-label="Your idea" maxlength="4000" placeholder="What should the agent do? Your own words are fine."></textarea>
+        <div class="bar"><button id="go" class="main" type="submit">Write the prompt</button><button id="speak" type="button" hidden>Speak</button><span class="sub" id="msg" role="status"></span></div>
+      </form>
+    </section>
+
+    <section class="card" id="loop" aria-labelledby="loophead">
+      <h2 id="loophead">Plan, slice, verify</h2>
+      <p class="sub">Big work in small slices. Ask for a plan first and have a second agent check it. Then send one slice at a time; it is done when its check command exits 0. After two failed checks, start a fresh session instead of a third try.</p>
+      <div class="bar"><button id="lplan" type="button">Ask for a plan</button><button id="laudit" type="button">Check the plan with another agent</button><button id="ladd" type="button">Add a slice</button></div>
+      <details id="lpastebox"><summary class="sub">Paste the plan table the agent wrote</summary>
+        <textarea id="lpaste" rows="5" maxlength="20000" aria-label="Plan table in Markdown" placeholder="| Goal | Files Touched | Verification Command |"></textarea>
+        <div class="bar"><button id="lpasteok" type="button">Add these slices</button></div>
+      </details>
+      <ol class="slices" id="lrows"></ol>
+      <pre id="lout" hidden aria-label="Output of the last check"></pre>
+      <p class="sub" id="lmsg" role="status"></p>
+    </section>
+
+    <section class="card" id="result" hidden aria-live="polite">
+      <h2>The prompt and its context</h2>
+      <div class="hero" id="hero"></div>
+      <div class="sub" id="heroSub"></div>
+      <ul class="tree" id="tree" aria-label="Context graph: click a part to leave it out"></ul>
+      <label class="sub" for="full">The prompt. Fill in anything in [brackets] and change what you like.</label>
+      <textarea id="full" rows="10" maxlength="16000"></textarea>
+      <div id="pcheck" aria-live="polite"></div>
+      <details><summary class="sub">The context block hi.ai adds below it</summary><pre id="ctx"></pre></details>
+      <div class="bar"><button id="send" class="main" type="button">Send</button><button id="copy" type="button">Copy</button><button id="card" type="button">Make a card</button><span class="sub" id="sendmsg" role="status"></span></div>
+    </section>
+
+    <section class="card" id="histcard" hidden>
+      <h2>Prompts you sent or copied</h2>
+      <ul class="hist" id="hist"></ul>
+    </section>
+  </div>
+</div>
+</main>
+<dialog id="fileview" aria-labelledby="fvtitle"><div class="fvhead"><b id="fvtitle"></b><button type="button" id="fvclose">Close</button></div><div id="fvbody"></div></dialog>
+<script src="/voice.js"></script>
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
+<script src="/vendor/addon-search.js"></script>
+<script src="/vendor/addon-webgl.js"></script>
+<script>
+// first run: no agents.json yet, so Setup asks its one question first, unless the person chose to look around
+fetch('/first.json').then(r => r.json()).then(j => { let look = false; try { look = sessionStorage.getItem('hi.ai.look') === '1'; } catch { /* private window */ } if (j.first && !look) location.replace('/setup'); }).catch(() => {});
+const $ = id => document.getElementById(id);
+const num = n => Number(n || 0).toLocaleString('en-US');
+const post = (u, b) => fetch(u, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(b || {})});
+const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// per-browser conveniences only: the open tab, the token source, the last prompts
+// where the waits light comes from: the agent's own hook is sure, a quiet terminal is a guess
+const waitWhy = c => c.wait_by === 'hook' ? 'Its Stop or permission hook said it waits for you.' : 'A guess: it worked, then printed nothing for 3 s. Agents without hooks get this one.';
+// the context mark: the person's own target, 40 % unless they set another
+const mark = () => { const m = Number(store.get('hi.ai.ws.mark')); return m >= 10 && m <= 95 ? m : 40; };
+function showMark() { $('mark').value = mark(); document.documentElement.style.setProperty('--mark', mark() + '%'); }
+const store = {get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }};
+
+let project = null, agents = [], cards = [], active = store.get('hi.ai.ws.tab'), data = null;
+showMark();
+$('mark').onchange = () => { const m = Math.round(Number($('mark').value)); if (m >= 10 && m <= 95) store.set('hi.ai.ws.mark', m); showMark(); panes.forEach(paneContext); };
+
+// ---- terminals: every terminal is a card the server owns, so this page and the board show the same ones ----
+const exeOf = key => (agents.find(a => a.key === key) || {}).exe || key.split('/')[0];
+const label = c => exeOf(c.agent) + (c.folder ? ' · ' + c.folder.split('/').filter(Boolean).pop() : '');
+const live = () => cards.filter(c => c.has_term && (c.live || c.id === active));
+
+async function refresh() {
+  try {
+    const b = await (await fetch('/board.json')).json();
+    if (b.error) throw new Error(b.error);
+    agents = b.agents || []; cards = b.cards || [];
+    if (!b.terminals) $('termmsg').textContent = 'Terminals only run when hi.ai listens on this computer alone.';
+  } catch (x) { $('termmsg').className = 'sub err'; $('termmsg').textContent = 'hi.ai is not reachable: ' + x.message; return; }
+  drawOpen(); drawTabs(); drawAsks(); drawReview(); sendLabel();
+  if (!restored) { restored = true; restorePanes(); }
+  for (const p of panes) { if (p.id && !cards.some(c => c.id === p.id && c.has_term)) paneShow(p, null); else drawPaneHead(p); }
+  if (active && !cards.some(c => c.id === active && c.has_term)) active = cur() ? cur().id : null;
+  if (active && !panes.some(p => p.id === active)) show(active);
+  else if (!active && !(cur() && cur().id) && live().length) show(live()[0].id);
+  else if (!panes.length) show(null);
+}
+
+function drawOpen() {
+  const box = $('open'); box.replaceChildren(h('span', 'lbl', 'open'));
+  // one button per program, its default model first; other models of the same program get their own button
+  const usable = agents.filter(a => a.ok).sort((x, y) => y.key.endsWith('/default') - x.key.endsWith('/default'));
+  const seen = new Set();
+  for (const a of usable) {
+    const b = h('button', '', a.exe + (seen.has(a.exe) ? ' · ' + a.key.split('/')[1] : '')); b.type = 'button';
+    b.title = 'Open ' + a.exe + ' (' + a.key + ')' + (project ? ' in ' + project.folder : '');
+    b.onclick = () => openTerm(a.key);
+    seen.add(a.exe); box.append(b);
+  }
+  if (!usable.length) box.append(h('span', 'sub', 'No agent has a terminal command yet. Add one on the Setup page.'));
+  $('where').textContent = project ? 'opens in ' + project.folder + ' (project ' + project.name + ')' : 'Pick a project in the title bar, so terminals open in its folder.';
+}
+
+function drawTabs() {
+  const box = $('tabs'); box.replaceChildren();
+  for (const c of live()) {
+    const t = h('button', 'tab' + (c.live ? ' live' : '')); t.type = 'button'; t.setAttribute('role', 'tab');
+    t.setAttribute('aria-selected', c.id === active ? 'true' : 'false');
+    t.append(h('i'), document.createTextNode(label(c)));
+    if (c.idle) { const w = h('span', '', 'waits for you'); w.title = waitWhy(c); t.append(w); }
+    if (c.questions && c.questions.length) t.append(h('span', 'err', c.questions.length + ' asks'));
+    t.onclick = () => show(c.id);
+    box.append(t);
+  }
+  if (!box.children.length) box.append(h('span', 'sub', 'no terminal open'));
+}
+
+function drawAsks() {
+  const box = $('asks'), c = cards.find(c => c.id === active && c.live); box.replaceChildren();
+  for (const q of (c && c.questions) || []) {
+    const d = h('div', 'ask'); d.append(h('b', '', q.tool), h('span', '', q.detail));
+    q.choices.filter(x => x.keys).forEach(x => {
+      const b = h('button', '', x.label); b.type = 'button';
+      b.onclick = async () => { b.disabled = true; await post('/board/' + c.id + '/answer', {question: q.id, choice: q.choices.indexOf(x)}); refresh(); focusTerm(); };
+      d.append(b);
+    });
+    if (!q.choices.some(x => x.keys)) d.append(h('span', '', 'Answer it in the terminal.'));
+    box.append(d);
+  }
+}
+
+async function openTerm(key, task, folder) {
+  $('termmsg').className = 'sub'; $('termmsg').textContent = 'Opening ' + exeOf(key) + '.';
+  const r = await post('/board/new', {agent: key, folder: folder || (project ? project.folder : ''), session: true, task: task || ''});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { $('termmsg').className = 'sub err'; $('termmsg').textContent = d.error || 'It did not open.'; return null; }
+  $('termmsg').textContent = '';
+  active = d.id;
+  await refresh();
+  if (!panes.some(p => p.id === d.id)) show(d.id);
+  return d.id;
+}
+
+let panes = [], fp = 0, restored = false;
+// the open agent's own commands from hi.ai's directory: plan mode, resume, its rules file, commands inside the session; a click copies one
+let catalog = [];
+fetch('/catalog.json').then(r => r.json()).then(d => { catalog = d.agents || []; const c = cards.find(c => c.id === active); if (c) { drawTips(c); drawMacros(c); } }).catch(() => {});
+function drawTips(c) {
+  const box = $('tips'); box.replaceChildren();
+  const e = c && catalog.find(x => x.bin === exeOf(c.agent));
+  if (!e) return;
+  const chips = [['plan first', e.plan], ['resume', e.resume], ['rules file', e.rules], ...(e.tips || []).map(t => ['', t])].filter(x => x[1]);
+  if (!chips.length) return;
+  box.append(h('span', 'tl', e.name + ':'));
+  for (const [what, cmd] of chips) {
+    const b = h('button', '', (what ? what + ': ' : '') + cmd); b.type = 'button'; b.title = 'Copy ' + cmd;
+    b.onclick = async () => { try { await navigator.clipboard.writeText(cmd); $('termmsg').className = 'sub'; $('termmsg').textContent = 'Copied: ' + cmd; } catch { $('termmsg').textContent = cmd; } };
+    box.append(b);
+  }
+}
+// ---- panes: each shows one terminal card with its own xterm and socket; tabs and open buttons fill the focused pane ----
+const MAX_PANES = 4;
+const cur = () => panes[fp];
+const focusTerm = () => { const p = cur(); if (p && p.term) p.term.focus(); };
+const savePanes = () => store.set('hi.ai.ws.panes', panes.map(p => p.id));
+function addPane() {
+  const el = h('div', 'pane'), head = h('div', 'phead'), info = h('span', 'pinfo'), ctx = h('span', 'ctx'), pct = h('span', 'pct'), box = h('div', 'pterm');
+  const find = h('input'); find.type = 'search'; find.placeholder = 'Find'; find.setAttribute('aria-label', 'Find in this terminal');
+  const close = h('button', '', 'Close'); close.type = 'button'; close.title = 'Close this pane. The agent keeps running; its tab stays.';
+  ctx.append(h('i')); ctx.title = 'Context in use. The line is your mark, set next to Split.';
+  head.append(info, ctx, pct, find, close); el.append(head, box);
+  const p = {id: null, term: null, fit: null, search: null, sock: null, seq: 0, el, info, ctx, pct, box};
+  el.addEventListener('pointerdown', () => { if (cur() !== p) focusPane(p); });
+  find.onkeydown = e => { if (e.key === 'Enter' && p.search && find.value) { e.preventDefault(); p.search[e.shiftKey ? 'findPrevious' : 'findNext'](find.value); } };
+  close.onclick = e => { e.stopPropagation(); removePane(p); };
+  panes.push(p); $('panes').append(el);
+  new ResizeObserver(() => { if (p.fit) try { p.fit.fit(); } catch {} }).observe(box);
+  return p;
+}
+function removePane(p) {
+  if (panes.length < 2) return;
+  p.seq++; if (p.sock) p.sock.close(); if (p.term) p.term.dispose();
+  p.el.remove(); panes.splice(panes.indexOf(p), 1); fp = Math.min(fp, panes.length - 1);
+  savePanes(); focusPane(cur());
+}
+function focusPane(p) {
+  fp = panes.indexOf(p); active = p.id; store.set('hi.ai.ws.tab', active);
+  panes.forEach(x => x.el.classList.toggle('focused', x === p && panes.length > 1));
+  const c = cards.find(c => c.id === active);
+  $('stop').hidden = !(c && c.live); $('toboard').hidden = !c; $('split').disabled = panes.length >= MAX_PANES;
+  drawTabs(); drawAsks(); drawTips(c); drawMacros(c); drawReview(); sendLabel(); lastTok = ''; loadTokens();
+}
+// the action bar: each button types the command of the agent in the focused pane, as checked in catalog.rs
+function drawMacros(c) {
+  const box = $('macros'), e = c && c.live && catalog.find(x => x.bin === exeOf(c.agent)), k = e && e.keys;
+  box.replaceChildren(); box.hidden = !e;
+  if (!e) return;
+  const btn = (text, title, fn) => { const b = h('button', '', text); b.type = 'button'; b.title = title + (k && k.checked ? ' Checked in ' + k.checked + '.' : ''); b.onclick = fn; box.append(b); };
+  if (k) {
+    btn('Plan', 'Types ' + k.plan.trim() + ' into the terminal. Write the task after it.', () => keyIn(c, k.plan));
+    btn('Compact', 'Runs ' + k.compact + ': the agent sums up the conversation to free context.', () => sendIn(c, k.compact));
+    btn('Context', 'Runs ' + k.context + ': what fills the context now.', () => sendIn(c, k.context));
+  }
+  const q = h('input'); q.type = 'text'; q.placeholder = 'Side question'; q.setAttribute('aria-label', 'Side question');
+  const ask = () => { const t = q.value.trim(); if (!t) return; q.value = ''; if (k) sendIn(c, k.side + t); else sideRun(c, t); };
+  q.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ask(); } };
+  box.append(q);
+  btn('Ask', k ? 'Asks with ' + k.side.trim() + '. The answer stays out of the main conversation.' : 'Opens a second ' + e.name + ' in the same folder with the question, so this session stays clean.', ask);
+  if (k) btn('Interrupt', 'Stops the turn that runs now. The session stays open.', () => { if (!k.interrupt_ask || confirm(k.interrupt_ask)) keyIn(c, k.interrupt); });
+  if (c.folder) btn('Review in another agent', 'Sends what changed in this folder to an agent that runs another program. Its findings show below; nothing is merged.', async () => {
+    const r = await post('/board/' + c.id + '/review', {agent: ''}), d = await r.json().catch(() => ({}));
+    if (r.ok) say(d.exe + ' reviews the change. Its findings show below.'); else say(d.error || 'The review did not start.', true);
+    refresh();
+  });
+}
+// the focused card's review: what the reviewer said and the findings, newest last
+function drawReview() {
+  const box = $('review'), c = cur() && cards.find(x => x.id === cur().id);
+  box.replaceChildren();
+  if (!c || !(c.note || c.findings.length)) return;
+  if (c.note) box.append(h('p', 'sub', c.note));
+  if (c.findings.length) { const ul = h('ul'); c.findings.forEach(f => ul.append(h('li', '', f))); box.append(ul); }
+}
+const paneOf = c => panes.find(p => p.id === c.id);
+const say = (t, bad) => { $('termmsg').className = 'sub' + (bad ? ' err' : ''); $('termmsg').textContent = t; };
+function keyIn(c, text) {
+  const p = paneOf(c);
+  if (!p || !p.sock || p.sock.readyState !== 1) { say('The terminal is not connected.', true); return; }
+  p.sock.send(JSON.stringify({input: text})); p.term.focus();
+}
+async function sendIn(c, text) {
+  const r = await post('/board/' + c.id + '/send', {text});
+  if (r.ok) say('Sent: ' + text); else say((await r.json().catch(() => ({}))).error || 'It was not sent.', true);
+  const p = paneOf(c); if (p && p.term) p.term.focus();
+}
+// shortcut: an agent without a side question command gets a second session with the question, not a headless run; a one-shot card would make a worktree per question
+async function sideRun(c, text) {
+  if (panes.length < MAX_PANES) focusPane(addPane());
+  await openTerm(c.agent, text, c.folder || '');
+}
+function drawPaneHead(p) {
+  const c = cards.find(c => c.id === p.id);
+  p.info.replaceChildren();
+  if (!c) { p.info.textContent = 'empty pane'; p.ctx.hidden = p.pct.hidden = true; return; }
+  const where = c.worktree ? 'worktree ' + (c.branch || c.worktree.split('/').pop()) : c.branch ? 'branch ' + c.branch : '';
+  p.info.append(h('b', '', exeOf(c.agent)), document.createTextNode([c.folder ? c.folder.split('/').filter(Boolean).pop() : '', where, c.live ? (c.idle ? 'waits for you (' + (c.wait_by === 'hook' ? 'hook' : 'quiet 3 s') + ')' : '') : 'ended'].filter(Boolean).map(x => ' · ' + x).join('')));
+  p.info.title = [c.agent, c.folder, c.worktree].filter(Boolean).join('\n');
+  p.el.classList.toggle('waits', !!(c.live && c.idle));
+}
+// a path with a line number in the output, like src/auth/jwt.rs:42 or ./web/idea.html:120:5; groups: before, link, path, line
+const FILE_LINK = /(^|[\s'"`(\[<])(((?:\.{1,2}\/|\/)?[\w@+.\-]+(?:\/[\w@+.\-]+)*\.[A-Za-z][A-Za-z0-9]{0,9}):(\d+)(?::\d+)?)/g;
+// shortcut: a link is found per screen row, so a path wrapped onto the next row or after wide characters is missed or shifted
+function fileLinks(p, t) {
+  t.registerLinkProvider({provideLinks: (y, done) => {
+    const row = t.buffer.active.getLine(y - 1), text = row ? row.translateToString(true) : '', out = [];
+    for (const m of text.matchAll(FILE_LINK)) {
+      const x = m.index + m[1].length + 1;
+      out.push({text: m[2], range: {start: {x, y}, end: {x: x + m[2].length - 1, y}}, activate: () => openFile(p.id, m[3], +m[4])});
+    }
+    done(out.length ? out : undefined);
+  }});
+}
+async function openFile(id, path, line) {
+  const box = $('fvbody'); $('fvtitle').textContent = path + ':' + line; box.replaceChildren(h('p', 'sub', 'Reading.'));
+  if (!$('fileview').open) $('fileview').showModal();
+  const r = await fetch('/board/' + id + '/file?path=' + encodeURIComponent(path)).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {error: 'hi.ai is not reachable.'};
+  if (!r || !r.ok) { box.replaceChildren(h('p', 'sub err', d.error || 'The file could not be read.')); return; }
+  const lines = d.text.replace(/\n$/, '').split('\n'), from = Math.max(1, line - 1500), hit = [];
+  box.replaceChildren(...lines.slice(from - 1, line + 1500).map((l, i) => { const e = h('span', 'ln' + (from + i === line ? ' hit' : ''), l); e.dataset.n = from + i; if (from + i === line) hit.push(e); return e; }));
+  if (hit[0]) hit[0].scrollIntoView({block: 'center'}); else box.prepend(h('p', 'sub err', 'The file has only ' + lines.length + ' lines.'));
+}
+$('fvclose').onclick = () => $('fileview').close();
+$('fileview').addEventListener('close', focusTerm);
+// shortcut: Claude Code's window is taken as 200k tokens (1M when the agent key names 1m); other agents show no bar until their sessions can be read
+async function paneContext(p) {
+  const c = cards.find(c => c.id === p.id);
+  if (!c) return;
+  let s = null;
+  try { s = await (await fetch('/board/' + c.id + '/session.json')).json(); } catch {}
+  const used = s && !s.none && !s.error ? s.context_now : 0;
+  p.ctx.hidden = p.pct.hidden = !used;
+  if (!used) return;
+  const share = used / (/1m/i.test(c.agent) ? 1e6 : 2e5);
+  p.ctx.firstChild.style.width = Math.min(100, share * 100).toFixed(1) + '%';
+  p.ctx.firstChild.className = share > mark() / 100 ? 'over' : '';
+  p.pct.textContent = Math.round(share * 100) + ' %';
+  p.pct.title = num(used) + ' tokens in context';
+}
+function paneShow(p, id) {
+  p.seq++; if (p.sock) { p.sock.close(); p.sock = null; } if (p.term) { p.term.dispose(); p.term = null; p.fit = p.search = null; }
+  const c = cards.find(c => c.id === id);
+  p.id = c ? id : null; drawPaneHead(p); savePanes();
+  $('empty').hidden = panes.some(x => x.id); $('panes').hidden = !$('empty').hidden;
+  if (!c) { p.box.replaceChildren(h('p', 'sub', 'Pick a tab or open an agent; it shows in this pane.')); return; }
+  p.box.replaceChildren();
+  const t = new Terminal({fontSize: 13, lineHeight: 1.15, fontFamily: '"Noto Sans Mono","DejaVu Sans Mono",ui-monospace,monospace', cursorBlink: true, scrollback: 8000, allowProposedApi: true, theme: {background: '#03203D', foreground: '#E9F1F7', cursor: '#EB2F33', cursorAccent: '#03203D', selectionBackground: '#295273'}});
+  p.fit = new FitAddon.FitAddon(); t.loadAddon(p.fit);
+  p.search = new SearchAddon.SearchAddon(); t.loadAddon(p.search);
+  t.open(p.box); fileLinks(p, t);
+  // the GPU renderer when the browser has WebGL2; the plain renderer otherwise, or after the GPU drops the context
+  try { const gl = new WebglAddon.WebglAddon(); gl.onContextLoss(() => gl.dispose()); t.loadAddon(gl); } catch {}
+  p.fit.fit(); p.term = t;
+  t.onData(d => { if (p.sock && p.sock.readyState === 1) p.sock.send(JSON.stringify({input: d})); });
+  t.onResize(({cols, rows}) => { if (p.sock && p.sock.readyState === 1) p.sock.send(JSON.stringify({resize: [cols, rows]})); });
+  t.textarea && t.textarea.addEventListener('focus', () => { if (cur() !== p) focusPane(p); });
+  paneConnect(p, id, p.seq); paneContext(p);
+}
+function paneConnect(p, id, mine) {
+  if (mine !== p.seq) return;
+  const s = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/term/' + id + '/ws');
+  p.sock = s; s.binaryType = 'arraybuffer'; let ended = false;
+  s.onopen = () => { p.term.reset(); s.send(JSON.stringify({resize: [p.term.cols, p.term.rows]})); };
+  s.onmessage = e => {
+    if (typeof e.data === 'string') { ended = true; if (cur() === p) { $('termmsg').textContent = 'This terminal has ended.'; $('stop').hidden = true; } return; }
+    p.term.write(new Uint8Array(e.data));
+  };
+  // a dropped link comes back and replays the whole buffer; the agent keeps running on the server
+  s.onclose = () => { if (mine === p.seq && !ended) setTimeout(() => paneConnect(p, id, mine), 1000); };
+}
+// a tab or a new terminal goes to the focused pane; a card already in another pane is focused there instead
+function show(id) {
+  if (!panes.length) addPane();
+  const there = id && panes.find(p => p.id === id);
+  if (there) { focusPane(there); return; }
+  paneShow(cur(), id); focusPane(cur());
+}
+function restorePanes() {
+  const ids = (store.get('hi.ai.ws.panes') || []).filter(id => cards.some(c => c.id === id && c.has_term)).slice(0, MAX_PANES);
+  for (const id of ids) paneShow(addPane(), id);
+  const at = panes.findIndex(p => p.id === active);
+  if (panes.length) focusPane(panes[at < 0 ? 0 : at]);
+}
+$('split').onclick = () => {
+  if (panes.length >= MAX_PANES) return;
+  const p = addPane(), next = live().find(c => !panes.some(x => x.id === c.id));
+  paneShow(p, next ? next.id : null); focusPane(p);
+};
+$('stop').onclick = async () => { $('stop').disabled = true; await post('/board/' + active + '/stop'); $('stop').disabled = false; refresh(); };
+
+// ---- tokens: the agent's own transcript, turn by turn ----
+let src = store.get('hi.ai.ws.src') === 'new' ? 'new' : 'term', lastTok = '';
+const setSrc = s => { src = s; store.set('hi.ai.ws.src', s); $('srcterm').setAttribute('aria-pressed', s === 'term'); $('srcnew').setAttribute('aria-pressed', s === 'new'); lastTok = ''; loadTokens(); };
+$('srcterm').onclick = () => setSrc('term'); $('srcnew').onclick = () => setSrc('new');
+async function loadTokens() {
+  const url = src === 'new' ? '/session.json' : active ? '/board/' + active + '/session.json' : null;
+  if (!url) { $('tokbody').replaceChildren(h('p', 'sub', 'Open Claude Code in a terminal above, or pick the newest session on this computer.')); return; }
+  try {
+    const t = await (await fetch(url)).text();
+    if (t === lastTok) return; lastTok = t;
+    const s = JSON.parse(t);
+    if (s.none || s.error) { $('tokbody').replaceChildren(h('p', 'sub', s.none || s.error)); return; }
+    drawTokens(s);
+  } catch {}
+}
+const KIND = {'start load': 'start load', "the agent's own reply": "the agent's replies", 'your message': 'your messages', 'after compaction': 'after a compaction'};
+function rows(list, max) {
+  const g = h('div', 'rows');
+  for (const r of list) {
+    const b = h('div', 'b'); b.style.width = Math.max(1, 100 * r.tokens / max) + '%';
+    g.append(h('span', '', r.label), b, h('span', 'n', num(r.tokens)));
+    if (r.detail) g.append(h('span', 'd', r.detail));
+  }
+  return g;
+}
+// what to change, from where the tokens went
+function tips(s) {
+  const all = s.by_kind.reduce((a, k) => a + k[1], 0) || 1, part = n => (s.by_kind.find(k => k[0] === n) || [n, 0])[1] / all, pct = n => Math.round(100 * part(n)) + '%';
+  const out = [];
+  if (part('start load') > 0.35) out.push('The start load is ' + pct('start load') + ' of it. Switch off what this job does not need under Skills & Hooks; the next terminal starts without it.');
+  if (part('Bash') > 0.25) out.push('Command output is ' + pct('Bash') + '. Ask the agent to cut it (head, tail, grep) and to ask the code graph before it reads whole files.');
+  if (part('Read') > 0.25) out.push('Whole files read are ' + pct('Read') + '. Point the prompt at the exact files and lines, or use the code graph.');
+  if (s.context_now > 150000) out.push('The context holds ' + num(s.context_now) + ' tokens, and every turn reads it again. Start a fresh session for a new topic.');
+  return out;
+}
+function drawTokens(s) {
+  const body = $('tokbody'); body.replaceChildren();
+  const hero = h('div', 'hero'); hero.append(num(s.context_now) + ' ', h('small', '', 'tokens in the context now'));
+  body.append(hero, h('div', 'sub', s.turns.length + (s.turns.length === 1 ? ' turn' : ' turns') + ' · peak ' + num(s.peak) + ' · written by the agent ' + num(s.output) + ' · read again from the cache ' + num(s.cache_read) + ' · new to the cache ' + num(s.cache_new)));
+  // one bar per turn: how big the context was when the agent answered; red where it shrank
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), turns = s.turns.slice(-120), max = Math.max(...turns.map(t => t.context), 1), w = 100 / Math.max(turns.length, 40);
+  svg.setAttribute('id', 'chart'); svg.setAttribute('viewBox', '0 0 100 40'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Context size per turn, from ' + num(turns[0] ? turns[0].context : 0) + ' to ' + num(s.context_now) + ' tokens');
+  turns.forEach((t, i) => {
+    const r = document.createElementNS(NS, 'rect'), ht = 40 * t.context / max, tt = document.createElementNS(NS, 'title');
+    r.setAttribute('x', i * w + w * .1); r.setAttribute('width', w * .8); r.setAttribute('y', 40 - ht); r.setAttribute('height', ht);
+    if (t.shrank) r.setAttribute('class', 'shrank');
+    tt.textContent = 'Turn ' + t.n + ': ' + num(t.context) + ' tokens'; r.append(tt); svg.append(r);
+  });
+  body.append(svg);
+  const two = h('div', 'two'), a = h('div'), b = h('div');
+  const kinds = s.by_kind.map(([k, n]) => ({label: KIND[k] || k, tokens: n}));
+  a.append(h('h3', '', 'What filled it'), rows(kinds.slice(0, 9), Math.max(...kinds.map(k => k.tokens), 1)));
+  b.append(h('h3', '', 'Biggest single pieces'), rows(s.biggest.slice(0, 6).map(x => ({label: x.what === "the agent's own reply" ? 'a reply' : x.what, detail: x.detail, tokens: x.tokens})), Math.max(...s.biggest.map(x => x.tokens), 1)));
+  two.append(a, b); body.append(two);
+  const t = tips(s);
+  if (t.length) { const box = h('div', 'tip'); t.forEach(x => box.append(h('p', '', x))); body.append(box); }
+}
+
+// ---- the prompt: the idea becomes a prompt plus a context graph whose parts switch on and off ----
+const GROUPS = [['note', 'Brain notes'], ['code', 'Code graph'], ['skill', 'Skills'], ['repo', 'Repos']];
+function drawTree() {
+  const ul = $('tree'); ul.replaceChildren();
+  const max = Math.max(...data.nodes.map(n => n.tokens), 1);
+  const root = h('li', 'root'); root.append(h('span', '', 'prompt'), h('span', 'tk', num(est($('full').value)) + ' tokens'));
+  ul.append(root);
+  for (const [kind, name] of GROUPS) {
+    const list = data.nodes.filter(n => n.kind === kind || (kind === 'code' && n.kind === 'graph'));
+    if (!list.length) continue;
+    ul.append(h('li', 'grp', name));
+    for (const n of list) {
+      const li = h('li'), b = h('button', 'node ' + kind); b.type = 'button';
+      b.setAttribute('aria-pressed', n.on ? 'true' : 'false');
+      const top = h('span', 'top'); top.append(h('span', 'nm', n.name), h('span', 'tk', num(n.tokens) + ' tokens'));
+      b.append(top, h('span', 'ds', (n.desc || '').slice(0, 220)));
+      const w = h('span', 'w'); w.style.width = Math.max(1, 100 * n.tokens / max) + '%'; b.append(w);
+      b.title = n.desc + '\n\n' + (n.on ? 'Click to leave it out. ' : 'Click to add it. ') + n.path;
+      b.onclick = () => { n.on = !n.on; drawTree(); assemble(); };
+      li.append(b); ul.append(li);
+    }
+  }
+}
+const target = () => cards.find(c => c.id === active && c.live);
+// the block under the prompt: only the parts that are on, in the words the target agent understands
+function contextBlock() {
+  if (!data) return '';
+  const on = k => data.nodes.filter(n => n.on && n.kind === k), L = [];
+  const t = target(), exe = t ? exeOf(t.agent) : ((agents.find(a => a.ok) || {}).exe || '');
+  if (project) L.push('Project folder: ' + project.folder);
+  const notes = on('note');
+  if (notes.length) { L.push('', 'Brain notes (shared memory). `hi-ai brain overview <path>` is the short read, `hi-ai brain read <path>` the full note, `hi-ai brain find <words>` searches. Start with:'); notes.forEach(n => L.push('- ' + n.name + ': ' + n.desc.split('. ')[0].slice(0, 220))); }
+  // graph prompting: the topology of the code the idea touches, as typed edges, before any file is read
+  on('graph').forEach(n => L.push('', '[Dependency subgraph from the code graph]', ...n.why, '`hi-ai code graph <words> --repo ' + n.path + '` gives the subgraph for other words.'));
+  on('code').forEach(n => L.push('', 'Code graph: this repo is indexed. Run `hi-ai code where <name> --repo ' + n.path + '` to see where a function or type is defined and used, before you search or read whole files.'));
+  const sk = on('skill');
+  if (sk.length) {
+    if (exe === 'claude') L.push('', 'Skills that help here (use them by name): ' + sk.map(n => n.name).join(', ') + '.');
+    else { L.push('', 'Skills that help here; read a file when its step needs it:'); sk.forEach(n => L.push('- ' + n.name + ': ' + n.path)); }
+  }
+  const rp = on('repo');
+  if (rp.length) { L.push('', 'Repos to look at:'); rp.forEach(n => L.push('- ' + n.name + ' (' + n.path + '): ' + n.desc.slice(0, 160))); }
+  return L.length ? '## Context from hi.ai\n' + L.join('\n') : '';
+}
+// shortcut: about 3.5 characters per token for English prompts; the Start load tab measures the real rate
+const est = s => Math.ceil(s.length / 3.5);
+function assemble() {
+  const ctx = contextBlock(); $('ctx').textContent = ctx || '(nothing switched on)';
+  const p = est($('full').value), c = est(ctx), used = data.nodes.filter(n => n.on).length;
+  $('hero').replaceChildren(num(p + c) + ' ', h('small', '', 'tokens to send'));
+  $('heroSub').textContent = 'The prompt is about ' + num(p) + ' tokens, the context block about ' + num(c) + ' (' + used + ' of ' + data.nodes.length + ' parts on). The agent reads deeper notes and files only when a step needs them.' + (data.source === 'canned' ? ' No prompt writer is set, so the prompt is your idea as typed.' : '');
+}
+const fullText = () => [$('full').value.trim(), contextBlock()].filter(Boolean).join('\n\n');
+function sendLabel() {
+  const t = target(), first = agents.find(a => a.ok && a.key.endsWith('/default') && a.key !== 'shell/default') || agents.find(a => a.ok);
+  $('send').textContent = t ? 'Send to ' + label(t) : 'Open ' + (first ? first.exe : 'an agent') + ' and send';
+  if (data) assemble();
+}
+$('full').addEventListener('input', () => { if (data) { drawTree(); assemble(); } promptCheck(); });
+// advice from the prompting course on the prompt as it stands; a link opens the course at the spot that teaches it
+let pcTimer = 0, pcSeq = 0;
+function promptCheck() {
+  clearTimeout(pcTimer);
+  pcTimer = setTimeout(async () => {
+    const mine = ++pcSeq;
+    const d = await (await post('/prompt/check', {text: $('full').value})).json().catch(() => null);
+    if (mine !== pcSeq || !d) return;
+    const box = $('pcheck'); box.replaceChildren();
+    if (!d.findings.length) return;
+    const ul = h('ul');
+    for (const f of d.findings) { const li = h('li', '', f.say), a = h('a', '', 'why'); a.href = d.source + '?t=' + f.at; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = 'The course at ' + Math.floor(f.at / 60) + ':' + String(f.at % 60).padStart(2, '0'); li.append(a); ul.append(li); }
+    box.append(h('b', '', 'Prompt check'), ul);
+  }, 350);
+}
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const idea = $('idea').value.trim();
+  if (!idea) return;
+  $('go').disabled = true; $('msg').className = 'sub'; $('msg').textContent = 'Searching your brain, skills and repos, then writing the prompt. Seconds with a cloud model.';
+  try {
+    const r = await post('/idea.json', {idea, folder: project ? project.folder : ''});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Something went wrong.');
+    d.nodes.forEach(n => n.on = true);
+    data = d; $('msg').textContent = ''; $('result').hidden = false;
+    $('full').value = d.prompt; drawTree(); assemble(); sendLabel(); promptCheck();
+  } catch (x) { $('msg').className = 'sub err'; $('msg').textContent = x.message; }
+  $('go').disabled = false;
+};
+
+function remember(text, how) {
+  const list = (store.get('hi.ai.ws.hist') || []).filter(x => x.text !== text);
+  list.unshift({text, how, at: Date.now()}); store.set('hi.ai.ws.hist', list.slice(0, 20)); drawHist();
+}
+function drawHist() {
+  const list = store.get('hi.ai.ws.hist') || [];
+  $('histcard').hidden = !list.length; const ul = $('hist'); ul.replaceChildren();
+  for (const x of list) {
+    const li = h('li'), c = h('button', '', 'Copy'), s = h('button', '', 'Edit'); c.type = s.type = 'button';
+    c.onclick = () => copy(x.text, c);
+    s.onclick = () => { $('full').value = x.text; data = {nodes: [], prompt: x.text, source: ''}; $('result').hidden = false; drawTree(); assemble(); promptCheck(); $('full').focus(); };
+    li.append(h('span', '', x.text.split('\n').find(l => l.trim() && !l.startsWith('#')) || x.text), c, s); ul.append(li);
+  }
+}
+async function copy(text, btn) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const t = h('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
+  const was = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = was; }, 1400);
+}
+$('copy').onclick = () => { const t = fullText(); if (!t) return; copy(t, $('copy')); remember(t, 'copied'); };
+// sends to the open terminal, or opens the default agent with the text as its first prompt; returns what happened
+async function deliver(text) {
+  const t = target();
+  if (t) {
+    const r = await post('/board/' + t.id + '/send', {text});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'It was not sent.');
+    focusTerm();
+    return 'Sent to ' + label(t) + '.';
+  }
+  const a = agents.find(a => a.ok && a.key.endsWith('/default') && a.key !== 'shell/default') || agents.find(a => a.ok);
+  if (!a) throw new Error('No agent can open a terminal yet.');
+  if (!await openTerm(a.key, text)) throw new Error($('termmsg').textContent);
+  return 'Opened ' + a.exe + ' with the prompt.';
+}
+$('send').onclick = async () => {
+  const text = fullText(); if (!text) return;
+  $('send').disabled = true; $('sendmsg').className = 'sub'; $('sendmsg').textContent = '';
+  try { $('sendmsg').textContent = await deliver(text); remember(text, 'sent'); }
+  catch (x) { $('sendmsg').className = 'sub err'; $('sendmsg').textContent = x.message; }
+  $('send').disabled = false;
+};
+
+// loop engineering: the ledger lives in hi.ai per project; hi.ai runs each check itself and counts failed checks
+let ledger = [], strikes = 2;
+const lastOut = {};
+const lfolder = () => project ? project.folder : '';
+const lmsg = (t, bad) => { $('lmsg').className = 'sub' + (bad ? ' err' : ''); $('lmsg').textContent = t; };
+const cell = c => String(c || '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+const tableOf = rows => ['| Goal | Files Touched | Verification Command | Status |', '|---|---|---|---|', ...rows.map(r => '| ' + [r.goal, r.files, r.verify ? '`' + r.verify + '`' : '', r.status || 'open'].map(cell).join(' | ') + ' |')].join('\n');
+function parseTable(text) {
+  const out = [];
+  for (const line of text.split('\n').map(l => l.trim()).filter(l => l.startsWith('|'))) {
+    const c = line.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(x => x.trim().replace(/\\\|/g, '|'));
+    if (!c[0] || /^goal$/i.test(c[0]) || c.every(x => /^:?-{2,}:?$/.test(x))) continue;
+    out.push({goal: c[0], files: (c[1] || '').replace(/`/g, ''), verify: (c[2] || '').replace(/^`+|`+$/g, ''), status: 'open', fails: 0});
+  }
+  return out;
+}
+const newId = () => Math.max(Date.now(), ...ledger.map(r => r.id + 1));
+async function loadLedger() {
+  try { const d = await (await fetch('/ledger.json?folder=' + encodeURIComponent(lfolder()))).json(); ledger = d.rows || []; strikes = d.strikes || 2; } catch { ledger = []; }
+  drawLedger();
+}
+async function saveLedger() {
+  const r = await post('/ledger', {folder: lfolder(), rows: ledger});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { lmsg(d.error || 'The ledger was not saved.', true); return false; }
+  ledger = d.rows; return true;
+}
+const planPrompt = () => 'Plan only. Do not change any file yet.\n\nGoal: ' + ($('idea').value.trim() || '[the change you want]') + '\n\nRead what you need. Then answer with one Markdown table with the columns Goal | Files Touched | Verification Command. One row per slice small enough for one pull request, in the order to do them. Each verification command must exit 0 only when its slice works (a test, a build or a script), run from the project folder.';
+const auditPrompt = () => 'Check this plan before any code is written. Do not change any file.\n\nLook for missing steps, slices too big for one pull request, files the plan forgot, and verification commands that would pass while the work is wrong. Answer with the table as you would fix it (same columns), then at most five lines on why.\n\n' + tableOf(ledger);
+const slicePrompt = r => 'Do only this slice, then stop.\n\nGoal: ' + r.goal + (r.files ? '\nFiles: ' + r.files : '') + (r.verify ? '\nCheck: `' + r.verify + '` must exit 0 when you are done. Run it and fix the work until it does.' : '') + '\n\nDo not start the next slice. Say what you changed in three lines.';
+const freshPrompt = r => 'Fresh start on one slice. The last ' + r.fails + ' tries failed their check.\n\nGoal: ' + r.goal + (r.files ? '\nFiles: ' + r.files : '') + '\nCheck: `' + r.verify + '` must exit 0.\n\nThe end of the last check output:\n```\n' + (lastOut[r.id] || '(run the check again to include its output)') + '\n```\n\nRead the files first. Say in two sentences why it failed. Then fix it with the smallest change and run the check.';
+const STATES = {open: 'not checked', running: 'checking', passed: 'check passed', failed: 'check failed'};
+function drawLedger() {
+  const ol = $('lrows'); ol.replaceChildren();
+  $('laudit').disabled = !ledger.length;
+  for (const r of ledger) {
+    const li = h('li'), top = h('div', 'top');
+    const goal = h('input'); goal.value = r.goal; goal.setAttribute('aria-label', 'Goal of this slice');
+    const st = h('span', 'st ' + (r.status || 'open'), (STATES[r.status] || STATES.open) + (r.status === 'failed' && r.fails > 1 ? ' ×' + r.fails : ''));
+    top.append(goal, st);
+    const files = h('input'); files.value = r.files; files.placeholder = 'Files it touches'; files.setAttribute('aria-label', 'Files this slice touches');
+    const verify = h('input', 'mono'); verify.value = r.verify; verify.placeholder = 'Check command, for example cargo test'; verify.setAttribute('aria-label', 'Check command that exits 0 when the slice works');
+    for (const [el, k] of [[goal, 'goal'], [files, 'files'], [verify, 'verify']]) el.onchange = async () => { r[k] = el.value.trim(); if (k === 'verify') { r.status = 'open'; r.fails = 0; } await saveLedger(); drawLedger(); };
+    const acts = h('div', 'acts'), send = h('button', '', 'Send this slice'), run = h('button', '', 'Run the check'), del = h('button', '', 'Remove');
+    send.type = run.type = del.type = 'button'; run.disabled = !r.verify || r.status === 'running';
+    send.onclick = async () => { try { lmsg(await deliver(slicePrompt(r))); } catch (x) { lmsg(x.message, true); } };
+    run.onclick = () => runCheck(r);
+    del.onclick = async () => { ledger = ledger.filter(x => x.id !== r.id); await saveLedger(); drawLedger(); };
+    acts.append(send, run, del);
+    li.append(top, files, verify, acts);
+    if (r.fails >= strikes) {
+      const box = h('div', 'strike'), row = h('div', 'acts'), c = h('button', '', 'Copy a fresh-start prompt'), o = h('button', '', 'Open a fresh session with it'); c.type = o.type = 'button';
+      row.append(c, o);
+      box.append(h('div', '', 'This slice failed its check ' + r.fails + ' times. A third try in the same session rarely helps: the context is full of the wrong path. Start a fresh session with a sharper prompt.'), row);
+      c.onclick = () => copy(freshPrompt(r), c);
+      o.onclick = async () => { const t = target(), a = agents.find(a => a.ok && t && a.key === t.agent) || agents.find(a => a.ok && a.key.endsWith('/default') && a.key !== 'shell/default'); if (a) await openTerm(a.key, freshPrompt(r)); };
+      li.append(box);
+    }
+    ol.append(li);
+  }
+}
+const plain = s => s.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\r/g, '');
+async function runCheck(r) {
+  const res = await post('/ledger/verify', {folder: lfolder(), id: r.id});
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) { lmsg(d.error || 'The check did not start.', true); return; }
+  r.status = 'running'; drawLedger(); lmsg('Running: ' + r.verify);
+  const out = $('lout'); out.hidden = false; out.textContent = '';
+  const dec = new TextDecoder(); let text = '';
+  const s = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/term/' + d.term + '/ws');
+  s.binaryType = 'arraybuffer';
+  s.onmessage = async e => {
+    if (typeof e.data !== 'string') { text = (text + plain(dec.decode(new Uint8Array(e.data), {stream: true}))).slice(-20000); out.textContent = text; out.scrollTop = out.scrollHeight; return; }
+    const code = JSON.parse(e.data).exit; s.close(); out.hidden = !text.trim();
+    lastOut[r.id] = text.trimEnd().split('\n').slice(-25).join('\n');
+    await loadLedger();
+    lmsg(code === 0 ? 'Check passed: ' + r.goal : 'Check failed with code ' + code + ': ' + r.goal, code !== 0);
+  };
+}
+$('lplan').onclick = async () => { try { lmsg(await deliver(planPrompt()) + ' Paste its table below when it answers.'); $('lpastebox').open = true; } catch (x) { lmsg(x.message, true); } };
+$('laudit').onclick = async () => {
+  const t = target(), cur = t ? exeOf(t.agent) : '';
+  const a = agents.find(a => a.ok && a.exe !== cur && a.key !== 'shell/default');
+  if (!a) { await copy(auditPrompt(), $('laudit')); lmsg('Only one agent can open here. The check prompt is copied: paste it into another tool.'); return; }
+  if (await openTerm(a.key, auditPrompt())) lmsg('Opened ' + a.exe + ' with the plan. Paste its fixed table below if you take it.');
+};
+$('ladd').onclick = async () => { ledger.push({id: newId(), goal: 'New slice', files: '', verify: '', status: 'open', fails: 0}); if (await saveLedger()) drawLedger(); };
+$('lpasteok').onclick = async () => {
+  const rows = parseTable($('lpaste').value);
+  if (!rows.length) { lmsg('No table rows found. Paste lines that start with |.', true); return; }
+  let id = newId(); rows.forEach(r => r.id = id++);
+  ledger = ledger.concat(rows);
+  if (await saveLedger()) { $('lpaste').value = ''; $('lpastebox').open = false; drawLedger(); lmsg(rows.length + ' slices added.'); }
+};
+// a card runs the prompt in its own copy of the repo; you review and merge its changes on the board
+$('card').onclick = () => {
+  const repo = data && data.nodes.find(n => n.on && n.kind === 'repo');
+  location.href = '/board#new=' + encodeURIComponent(JSON.stringify({task: fullText(), folder: project ? project.folder : repo ? repo.path : ''}));
+};
+
+// voice: Speak or hold F8 (web/voice.js)
+hiVoice($('speak'), $('idea'), $('msg'));
+
+setSrc(src);
+fetch('/projects.json').then(r => r.ok ? r.json() : null).then(d => { project = d && d.here || null; }).catch(() => {}).finally(() => { refresh(); drawHist(); loadLedger(); });
+let ticks = 0;
+setInterval(() => { if (!document.hidden) { refresh(); loadTokens(); if (++ticks % 3 === 0) panes.forEach(paneContext); } }, 4000);
+</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

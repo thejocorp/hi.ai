@@ -1,0 +1,67 @@
+#!/bin/sh
+# tools/package: builds the release binary and makes dist/hi-ai-<version>-linux-<arch>.tar.gz and dist/SHA256SUMS.
+# The archive holds hi-ai, install.sh, README.md, the licence files, docs/LICENCES.md and THIRD-PARTY-LICENSES.txt
+# (the licence texts of every crate in the binary). The leak guard checks every file before the archive is made.
+# Needs cargo, jq, tar and sha256sum. CARGO_BUILD_JOBS=2 keeps the build light.
+set -eu
+cd "$(dirname "$0")/.."
+root=$(pwd)
+ver=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+name=hi-ai-$ver-linux-$(uname -m)
+target=${CARGO_TARGET_DIR:-$root/target}
+command -v jq >/dev/null || { echo "package: needs jq"; exit 1; }
+
+# no build machine path in the binary: panic messages carry source paths, so map the cargo home and this folder to neutral names
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+CARGO_ENCODED_RUSTFLAGS=$(printf -- '--remap-path-prefix=%s=/cargo\037--remap-path-prefix=%s=/hi-ai' "$cargo_home" "$root")
+export CARGO_ENCODED_RUSTFLAGS
+cargo build --release --locked
+bin=$target/release/hi-ai
+if grep -q -a -F "$HOME/" "$bin"; then echo "package: the binary still holds $HOME, stopped"; exit 1; fi
+
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+d=$stage/$name
+mkdir "$d"
+cp "$bin" tools/install.sh README.md LICENSE-MIT LICENSE-APACHE docs/LICENCES.md "$d/"
+chmod 755 "$d/hi-ai" "$d/install.sh"
+
+# every crate built for this system, with its licence files; a text that repeats is printed once
+seen=$stage/seen
+: > "$seen"
+host=$(rustc -vV | sed -n 's/^host: //p')
+{
+  echo "Licences of the parts inside the hi-ai binary, from each crate's own files."
+  echo "hi.ai itself: MIT OR Apache-2.0, see LICENSE-MIT and LICENSE-APACHE."
+  for f in web/vendor/LICENSE-*; do echo; echo "== $(basename "$f") (web/vendor, served by hi.ai)"; cat "$f"; done
+  cargo metadata --format-version 1 --locked --filter-platform "$host" |
+    jq -r '(.resolve.nodes | map(.id)) as $ids | .packages[] | select(.source != null) | select(.id as $i | $ids | index($i))
+           | [.name, .version, (.license // "see its licence file"), (.manifest_path | sub("/Cargo.toml$"; ""))] | @tsv' |
+    sort |
+    while IFS="$(printf '\t')" read -r crate cver lic dir; do
+      echo
+      echo "== $crate $cver ($lic)"
+      found=0
+      for f in "$dir"/LICEN[CS]E* "$dir"/LICEN[CS]ES/* "$dir"/COPYING* "$dir"/NOTICE* "$dir"/COPYRIGHT*; do
+        [ -f "$f" ] || continue
+        found=1
+        h=$(sha256sum < "$f" | cut -c1-16)
+        same=$(sed -n "s/^$h //p" "$seen" | head -n 1)
+        if [ -n "$same" ]; then
+          echo "$(basename "$f"): the same text as $same"
+        else
+          echo "$h $crate $cver $(basename "$f")" >> "$seen"
+          echo "--- $(basename "$f")"
+          cat "$f"
+        fi
+      done
+      [ "$found" = 1 ] || echo "(the crate ships no licence file; its licence is $lic)"
+    done
+} > "$d/THIRD-PARTY-LICENSES.txt"
+
+tools/leak-guard --dir "$d"
+mkdir -p dist
+# owner 0: the archive carries no user name of the build machine
+tar -C "$stage" --owner=0 --group=0 --numeric-owner --sort=name -czf "dist/$name.tar.gz" "$name"
+(cd dist && sha256sum "$name.tar.gz" > SHA256SUMS)
+echo "package: dist/$name.tar.gz ($(du -h "dist/$name.tar.gz" | cut -f1)), sum in dist/SHA256SUMS"

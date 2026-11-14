@@ -1,0 +1,129 @@
+#!/bin/sh
+# leak-guard (guard G11): blocks a commit that would publish a private word or something that looks like a key.
+# Private words: one per line (# for comments) in $HIAI_PRIVATE, default ~/.config/hi.ai/private-words,
+# kept outside the repo. Matches are case blind substrings. It never prints the word or the key it found,
+# only the file names, so a blocked commit on a shared screen leaks nothing either.
+#   leak-guard          check the staged changes (the pre-commit hook runs this)
+#   leak-guard --all    check every tracked file
+#   leak-guard --dir D  check every file under D, binaries too (tools/package runs it on the package)
+#   leak-guard --history  every commit of every branch, its message, names and the branch names;
+#                       prints counts with the word's line number in the list, never the word
+#   leak-guard --test   self-check in a throwaway repo
+# shortcut: a few well known key shapes only; add gitleaks (MIT) when the repo gets outside contributors.
+set -u
+WORDS=${HIAI_PRIVATE:-${XDG_CONFIG_HOME:-$HOME/.config}/hi.ai/private-words}
+KEYS='-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}'
+
+added() {  # what the commit would add, one "file: line" each
+  if [ "${1:-}" = --all ]; then git grep -I -h -e '' -- . >/dev/null 2>&1 || return 0; git grep -I -e '' -- . | sed 's/:/: /'; return; fi
+  git diff --cached --no-color -U0 --diff-filter=ACMR | awk '/^\+\+\+ /{f=substr($0,7); next} /^\+/{print f": "substr($0,2)}'
+}
+
+words() {  # the private words without comments and blank lines, into the file $1; false when there are none
+  [ -s "$WORDS" ] && grep -v -e '^#' -e '^[[:space:]]*$' "$WORDS" > "$1" && [ -s "$1" ]
+}
+
+check() {
+  out=$(added "$@") || exit 2
+  bad=0
+  k=$(printf '%s\n' "$out" | grep -E -e "$KEYS" | cut -d: -f1 | sort -u | tr '\n' ' ')
+  [ -n "$k" ] && { echo "leak-guard: blocked, something that looks like a key in: $k"; bad=1; }
+  pat=$(mktemp)
+  if words "$pat"; then
+    w=$(printf '%s\n' "$out" | grep -i -F -f "$pat" | cut -d: -f1 | sort -u | tr '\n' ' ')
+    [ -n "$w" ] && { echo "leak-guard: blocked, a private word in: $w"; bad=1; }
+  else
+    echo "leak-guard: no private words in $WORDS, only key shapes are checked"
+  fi
+  rm -f "$pat"
+  [ "$bad" = 0 ] && echo "leak-guard: clean"
+  exit "$bad"
+}
+
+check_dir() {
+  [ -d "$1" ] || { echo "leak-guard: no folder $1"; exit 2; }
+  bad=0
+  k=$(grep -r -l -a -E -e "$KEYS" "$1" | tr '\n' ' ')
+  [ -n "$k" ] && { echo "leak-guard: blocked, something that looks like a key in: $k"; bad=1; }
+  pat=$(mktemp)
+  if words "$pat"; then
+    w=$(grep -r -l -a -i -F -f "$pat" "$1" | tr '\n' ' ')
+    [ -n "$w" ] && { echo "leak-guard: blocked, a private word in: $w"; bad=1; }
+  else
+    echo "leak-guard: no private words in $WORDS, only key shapes are checked"
+  fi
+  rm -f "$pat"
+  [ "$bad" = 0 ] && echo "leak-guard: clean"
+  exit "$bad"
+}
+
+history() {
+  pat=$(mktemp); out=$(mktemp)
+  words "$pat" || { echo "leak-guard: no private words in $WORDS"; rm -f "$pat" "$out"; exit 2; }
+  # shortcut: every commit id goes on one git grep command line; split it into chunks past a few thousand commits
+  revs=$(git rev-list --all)
+  mask() { if printf '%s' "$1" | grep -q -i -F -f "$pat"; then echo "(a path with a private word)"; else echo "$1"; fi; }
+  n=0
+  while IFS= read -r w; do
+    n=$((n + 1))
+    # shellcheck disable=SC2086
+    git grep -I -i -F -c -e "$w" $revs -- 2>/dev/null | while IFS=: read -r c p k; do
+      echo "word $n|$(echo "$c" | cut -c1-8)|$(mask "$p")|$k"
+    done
+    for c in $revs; do
+      k=$(git log -1 --format='%an%n%ae%n%cn%n%ce' "$c" | grep -c -i -F -e "$w")
+      [ "$k" -gt 0 ] && echo "word $n|$(echo "$c" | cut -c1-8)|(author or committer)|$k"
+      k=$(git log -1 --format='%B' "$c" | grep -c -i -F -e "$w")
+      [ "$k" -gt 0 ] && echo "word $n|$(echo "$c" | cut -c1-8)|(commit message)|$k"
+    done
+    k=$(git for-each-ref --format='%(refname)' | grep -c -i -F -e "$w")
+    [ "$k" -gt 0 ] && echo "word $n|-|(branch or tag names)|$k"
+  done < "$pat" > "$out"
+  # shellcheck disable=SC2086
+  git grep -I -E -c -e "$KEYS" $revs -- 2>/dev/null | while IFS=: read -r c p k; do
+    echo "key shape|$(echo "$c" | cut -c1-8)|$(mask "$p")|$k"
+  done >> "$out"
+  if [ -s "$out" ]; then
+    echo "what|commit|where|lines"
+    cat "$out"
+    echo
+    echo "summary: what|commits|places"
+    awk -F'|' '!sc[$1 FS $2]++ {nc[$1]++} !sp[$1 FS $3]++ {np[$1]++} END {for (w in nc) print w "|" nc[w] "|" np[w]}' "$out" | sort
+    echo "leak-guard: history has hits; removing them needs a history rewrite"
+    bad=1
+  else
+    echo "leak-guard: history clean, $(echo "$revs" | wc -l) commits"
+    bad=0
+  fi
+  rm -f "$pat" "$out"
+  exit "$bad"
+}
+
+selftest() {
+  self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+  t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+  fail() { echo "leak-guard test FAILED: $1"; exit 1; }
+  cd "$t" && git init -q . && printf 'secrethost\n# a comment\n\n10.9.8.\n' > "$t/words" || fail "setup"
+  export HIAI_PRIVATE="$t/words"
+  echo 'hello world' > a.txt && git add a.txt && "$self" >/dev/null || fail "a clean file was blocked"
+  echo 'ssh to SecretHost now' > b.txt && git add b.txt && "$self" >/dev/null && fail "a private word passed"
+  "$self" | grep -q -i secrethost && fail "the private word was printed"
+  git rm -q --cached b.txt
+  echo 'gateway 10.9.8.1' > c.txt && git add c.txt && "$self" >/dev/null && fail "a private address passed"
+  git rm -q --cached c.txt
+  printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > d.txt && git add d.txt && "$self" >/dev/null && fail "a key passed"
+  git rm -q --cached d.txt
+  "$self" --all >/dev/null || fail "--all blocked a clean tree"
+  mkdir p q && printf 'x SECRETHOST y\000' > p/bin && echo fine > q/f || fail "dir setup"
+  "$self" --dir q >/dev/null || fail "--dir blocked a clean folder"
+  "$self" --dir p >/dev/null && fail "--dir passed a private word in a binary"
+  g() { git -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
+  g commit -q -m clean && "$self" --history >/dev/null || fail "--history blocked a clean history"
+  echo 'ssh to SecretHost now' > e.txt && git add e.txt && g commit -q -m add && git rm -q e.txt && g commit -q -m gone || fail "history setup"
+  "$self" --history >/dev/null && fail "a private word in an old commit passed"
+  "$self" --history | grep -q -i secrethost && fail "--history printed the private word"
+  "$self" --history | grep -q '^word 1|' || fail "--history did not name the word by its number"
+  echo "leak-guard test: ok"
+}
+
+case "${1:-}" in --test) selftest ;; --history) history ;; --dir) check_dir "${2:-}" ;; *) check "$@" ;; esac

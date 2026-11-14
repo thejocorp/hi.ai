@@ -1,0 +1,393 @@
+//! OpenViking as the brain's server. When HI_AI_VIKING (its address) and HI_AI_VIKING_KEY are set,
+//! `brain ls|find|overview|read` ask it over HTTP; otherwise they read the local vault.
+//! OpenViking (AGPL-3.0) runs unmodified as its own service. hi.ai only speaks its documented HTTP API.
+//! The vault stays the truth: `brain sync` copies it there, agents never write to OpenViking.
+
+use crate::{
+    brain::{self, front_matter, safe},
+    budget::thousands,
+    proposal::hash,
+};
+use reqwest::Method;
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, fs, path::Path, time::Duration};
+
+/// where the vault lives inside OpenViking
+const ROOT: &str = "viking://resources/brain";
+/// the tag that carries a note's content hash, so a sync sends only changed notes
+const TAG: &str = "vault";
+
+pub struct Viking {
+    url: String,
+    key: String,
+    http: reqwest::Client,
+}
+
+/// HI_AI_VIKING and HI_AI_VIKING_KEY win; without them `~/.config/hi.ai/viking.json` gives the address, the file
+/// that holds the key, and the command that starts a local server: {"url": "...", "key_file": "...", "start": [...]}
+pub fn from_env() -> Option<Viking> {
+    let get = |k| std::env::var(k).ok().filter(|v: &String| !v.trim().is_empty());
+    if let Some(url) = get("HI_AI_VIKING") {
+        return Viking::new(&url, &get("HI_AI_VIKING_KEY")?);
+    }
+    let f = file()?;
+    let key = fs::read_to_string(crate::projects::expand(f["key_file"].as_str()?)).ok()?;
+    Viking::new(f["url"].as_str()?, key.trim())
+}
+
+fn file() -> Option<Value> {
+    serde_json::from_slice(&fs::read(crate::agent::config_dir().join("viking.json")).ok()?).ok()
+}
+
+/// starts the local server named in viking.json when it does not answer; hi.ai does not wait for it
+pub async fn start_if_down() {
+    let (Some(v), Some(cmd)) = (from_env(), file().and_then(|f| f["start"].as_array().cloned())) else { return };
+    let cmd: Vec<String> = cmd.iter().filter_map(|c| c.as_str().map(|c| crate::projects::expand(c).display().to_string())).collect();
+    if cmd.is_empty() || v.healthy().await {
+        return;
+    }
+    match std::process::Command::new(&cmd[0]).args(&cmd[1..]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+        Ok(mut c) => {
+            // the start command returns once the servers run on their own; reap it so no zombie stays
+            tokio::task::spawn_blocking(move || c.wait());
+            eprintln!("hi.ai: started OpenViking with {}", cmd[0]);
+        }
+        Err(e) => eprintln!("hi.ai: OpenViking start failed: {e}"),
+    }
+}
+
+fn uri(path: &str) -> String {
+    format!("{ROOT}/{path}")
+}
+
+fn rel(uri: &str) -> &str {
+    uri.strip_prefix(ROOT).unwrap_or(uri).trim_matches('/')
+}
+
+/// a folder hit comes back as its hidden summary file; name the folder instead
+fn hit_path(uri: &str) -> String {
+    let p = rel(uri);
+    for side in [".abstract.md", ".overview.md"] {
+        if let Some(d) = p.strip_suffix(side).filter(|d| d.is_empty() || d.ends_with('/')) {
+            return if d.is_empty() { "/".into() } else { d.to_string() };
+        }
+    }
+    p.to_string()
+}
+
+fn first_line(v: &Value) -> String {
+    v.as_str().unwrap_or("").lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("---")).unwrap_or("").trim_start_matches('#').trim().to_string()
+}
+
+impl Viking {
+    pub fn new(url: &str, key: &str) -> Option<Viking> {
+        // a write waits until OpenViking has summed up and indexed the note, so its hash tag is there for the next sync
+        let http = reqwest::Client::builder().timeout(Duration::from_secs(300)).build().ok()?;
+        Some(Viking { url: url.trim().trim_end_matches('/').to_string(), key: key.trim().to_string(), http })
+    }
+
+    async fn call(&self, method: Method, path: &str, query: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
+        let url = reqwest::Url::parse_with_params(&format!("{}{path}", self.url), query).map_err(|_| "HI_AI_VIKING is not a valid address.".to_string())?;
+        let mut req = self.http.request(method, url).bearer_auth(&self.key);
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        let resp = req.send().await.map_err(|e| format!("OpenViking did not answer: {e}"))?;
+        let code = resp.status();
+        let v: Value = resp.json().await.map_err(|_| format!("OpenViking answered {code} without JSON."))?;
+        if v["status"] == "ok" {
+            Ok(v["result"].clone())
+        } else {
+            Err(format!("OpenViking: {} {}", v["error"]["code"].as_str().unwrap_or(code.as_str()), v["error"]["message"].as_str().unwrap_or("")))
+        }
+    }
+
+    pub async fn healthy(&self) -> bool {
+        let Ok(url) = reqwest::Url::parse(&format!("{}/health", self.url)) else { return false };
+        self.http.get(url).timeout(Duration::from_secs(3)).send().await.is_ok_and(|r| r.status().is_success())
+    }
+
+    async fn read(&self, path: &str) -> Result<String, String> {
+        let r = self.call(Method::GET, "/api/v1/content/read", &[("uri", &uri(path))], None).await?;
+        r.as_str().map(String::from).ok_or_else(|| format!("no note '{path}' in OpenViking. Try: hi-ai brain ls"))
+    }
+
+    /// every entry under a folder: (vault path, is a folder, the entry as sent)
+    async fn tree(&self, folder: &str, tags: bool) -> Result<Vec<(String, bool, Value)>, String> {
+        let q = [
+            ("uri", uri(folder)),
+            ("recursive", "true".into()),
+            ("output", "original".into()),
+            ("include_abstract", "true".into()),
+            ("include_tags", tags.to_string()),
+            ("node_limit", "10000".into()),
+        ];
+        let q: Vec<(&str, &str)> = q.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let list = self.call(Method::GET, "/api/v1/fs/ls", &q, None).await?;
+        Ok(list.as_array().into_iter().flatten().map(|e| (rel(e["uri"].as_str().unwrap_or("")).to_string(), e["isDir"] == true, e.clone())).collect())
+    }
+}
+
+/// One `hi-ai brain` command answered by OpenViking. Same output shape and the same read log as the local vault.
+pub async fn run(v: &Viking, args: &[String], logfile: &Path) -> Result<String, String> {
+    let cmd = args.first().map_or("help", String::as_str);
+    let arg = args[1.min(args.len())..].join(" ");
+    match cmd {
+        "ls" => {
+            let folder = if arg.is_empty() { String::new() } else { safe(&arg)? };
+            let mut out = String::new();
+            for (p, dir, e) in v.tree(&folder, false).await? {
+                if dir {
+                    out += &format!("{p}/  {}\n", first_line(&e["abstract"]));
+                } else if p.ends_with(".md") {
+                    out += &format!("{p}  (tokens L2 about {})\n", thousands(e["size"].as_u64().unwrap_or(0).div_ceil(4)));
+                }
+            }
+            if out.is_empty() {
+                return Err(format!("nothing under '{folder}'"));
+            }
+            brain::log(logfile, "ls", &folder, "L0");
+            Ok(format!("{out}(served by OpenViking: folders show its one line; hi-ai brain overview <note> for a note's own)\n"))
+        }
+        "find" if !arg.is_empty() => {
+            let r = v.call(Method::POST, "/api/v1/search/find", &[], Some(json!({"query": arg, "target_uri": uri(""), "limit": 8}))).await?;
+            brain::log(logfile, "find", &arg, "L0+L1");
+            let mut seen = vec![];
+            let mut out = String::new();
+            for h in r["resources"].as_array().into_iter().flatten() {
+                let p = hit_path(h["uri"].as_str().unwrap_or(""));
+                if !seen.contains(&p) {
+                    out += &format!("{p}  {}\n", first_line(&h["abstract"]));
+                    seen.push(p);
+                }
+            }
+            Ok(if out.is_empty() { "no note matches\n".into() } else { out })
+        }
+        "overview" => {
+            let p = safe(&arg)?;
+            if p.is_empty() || !p.ends_with(".md") {
+                let (u, path) = (uri(&p), if p.is_empty() { "/".to_string() } else { format!("{p}/") });
+                let q = [("uri", u.as_str())];
+                let line = v.call(Method::GET, "/api/v1/content/abstract", &q, None).await?;
+                let over = v.call(Method::GET, "/api/v1/content/overview", &q, None).await.unwrap_or_default();
+                brain::log(logfile, "overview", &path, "L1");
+                return Ok(format!("{path}\nL0: {}\nL1: {}\n(folder summary written by OpenViking)\n", first_line(&line), over.as_str().unwrap_or("").trim()));
+            }
+            let n = brain::parse(&p, &v.read(&p).await?, (std::time::UNIX_EPOCH, 0));
+            brain::log(logfile, "overview", &p, "L1");
+            Ok(format!("{p}\nL0: {}\nL1: {}\n(full text: {} tokens, hi-ai brain read {p})\n", n.line, n.overview, thousands(n.t2())))
+        }
+        "read" => {
+            let p = safe(&arg)?;
+            let text = v.read(&p).await?;
+            brain::log(logfile, "read", &p, "L2");
+            Ok(format!("{}\n", front_matter(&text).2.trim()))
+        }
+        "sync" => sync(v, &brain::vault_path()).await,
+        _ => brain::run(&brain::Index::new(brain::vault_path()), args, logfile),
+    }
+}
+
+/// Copies the vault into OpenViking: only notes whose hash changed are sent, notes gone from the vault are removed.
+/// Running it twice sends nothing the second time.
+/// one note into OpenViking, tagged with its hash like sync does; never deletes anything, so a process that runs
+/// on another vault (a test, a second checkout) cannot empty the index
+pub async fn put(v: &Viking, root: &Path, p: &str) -> Result<(), String> {
+    let text = fs::read_to_string(root.join(p)).map_err(|e| format!("{p}: {e}"))?;
+    let h = hash(text.as_bytes());
+    v.call(Method::POST, "/api/v1/content/write", &[], Some(json!({"uri": uri(p), "content": text, "mode": "replace", "tags": [format!("{TAG}={h}")], "tag_mode": "replace", "wait": true})))
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("{p}: {e}"))
+}
+
+pub async fn sync(v: &Viking, root: &Path) -> Result<String, String> {
+    if !root.is_dir() {
+        return Err(format!("no vault at {}", root.display()));
+    }
+    let tagged = |e: &Value| e["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).find_map(|t| t.strip_prefix(&format!("{TAG}=")).map(String::from));
+    let remote: BTreeMap<String, Option<String>> = match v.tree("", true).await {
+        Ok(t) => t.into_iter().filter(|(p, dir, _)| !dir && p.ends_with(".md")).map(|(p, _, e)| (p, tagged(&e))).collect(),
+        Err(e) if e.starts_with("OpenViking: NOT_FOUND") => BTreeMap::new(),
+        Err(e) => return Err(e),
+    };
+    let local = brain::Index::new(root.to_path_buf());
+    let (mut sent, mut same, mut removed) = (0, 0, 0);
+    for p in local.notes.keys() {
+        let text = fs::read_to_string(root.join(p)).map_err(|e| format!("{p}: {e}"))?;
+        let h = hash(text.as_bytes());
+        if remote.get(p).is_some_and(|t| t.as_deref() == Some(h.as_str())) {
+            same += 1;
+            continue;
+        }
+        v.call(Method::POST, "/api/v1/content/write", &[], Some(json!({"uri": uri(p), "content": text, "mode": "replace", "tags": [format!("{TAG}={h}")], "tag_mode": "replace", "wait": true})))
+            .await
+            .map_err(|e| format!("{p}: {e}"))?;
+        sent += 1;
+    }
+    for p in remote.keys().filter(|p| !local.notes.contains_key(*p)) {
+        v.call(Method::DELETE, "/api/v1/fs", &[("uri", &uri(p))], None).await.map_err(|e| format!("{p}: {e}"))?;
+        removed += 1;
+    }
+    Ok(format!("{sent} sent, {same} unchanged, {removed} removed.\n"))
+}
+
+/// `hi-ai brain ...`: OpenViking when it is set up, the local vault otherwise.
+pub async fn cli(args: &[String]) -> i32 {
+    let cmd = args.first().map_or("", String::as_str);
+    let v = match from_env() {
+        Some(v) if ["ls", "find", "overview", "read", "sync"].contains(&cmd) => v,
+        _ if cmd == "sync" => {
+            eprintln!("Set HI_AI_VIKING (the OpenViking address) and HI_AI_VIKING_KEY first.");
+            return 1;
+        }
+        _ => return brain::cli(args),
+    };
+    match run(&v, args, &brain::log_path()).await {
+        Ok(s) => {
+            print!("{s}");
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+    };
+
+    type Seen = Arc<Mutex<Vec<String>>>;
+
+    /// a fake OpenViking on loopback: `answer(method, path with query, body)` gives the JSON result; every request is recorded with its headers
+    fn fake(answer: impl Fn(&str, &str, &Value) -> Value + Send + 'static) -> (String, Seen) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let seen: Seen = Arc::default();
+        let s2 = seen.clone();
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut buf = vec![];
+                let mut tmp = [0u8; 8192];
+                let (head, body) = loop {
+                    let n = c.read(&mut tmp).unwrap_or(0);
+                    buf.extend_from_slice(&tmp[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    if let Some((h, b)) = text.split_once("\r\n\r\n") {
+                        let len = h.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0))).unwrap_or(0);
+                        if b.len() >= len || n == 0 {
+                            break (h.to_string(), b.to_string());
+                        }
+                    } else if n == 0 {
+                        break (text, String::new());
+                    }
+                };
+                let mut first = head.split_whitespace();
+                let (m, p) = (first.next().unwrap_or("").to_string(), first.next().unwrap_or("").to_string());
+                s2.lock().unwrap().push(format!("{head}\n\n{body}"));
+                let out = json!({"status": "ok", "result": answer(&m, &p, &serde_json::from_str(&body).unwrap_or(Value::Null))}).to_string();
+                let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
+            }
+        });
+        (url, seen)
+    }
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("hiai-viking-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[tokio::test]
+    async fn reads_go_to_openviking_with_the_key_and_are_logged() {
+        let note = "---\nline: Film stage camera\noverview: How the camera moves on the film stage.\n---\n# Film stage\n\nLong text.";
+        let (url, seen) = fake(move |_, p, _| {
+            if p.starts_with("/api/v1/search/find") {
+                json!({"resources": [{"uri": format!("{ROOT}/studio/film.md"), "abstract": "The film stage camera.\nmore"}, {"uri": format!("{ROOT}/studio/.abstract.md"), "abstract": "Studio notes."}, {"uri": format!("{ROOT}/studio/.overview.md"), "abstract": "# studio\nStudio notes."}]})
+            } else if p.starts_with("/api/v1/content/read") {
+                json!(note)
+            } else if p.starts_with("/api/v1/fs/ls") {
+                json!([{"uri": format!("{ROOT}/studio/"), "isDir": true, "abstract": "Studio notes."}, {"uri": format!("{ROOT}/studio/film.md"), "isDir": false, "size": 400}])
+            } else {
+                Value::Null
+            }
+        });
+        let v = Viking::new(&url, "k3y").unwrap();
+        let log = tmp("read").join("reads.jsonl");
+        assert_eq!(run(&v, &args("find film stage camera"), &log).await.unwrap(), "studio/film.md  The film stage camera.\nstudio/  Studio notes.\n");
+        let o = run(&v, &args("overview studio/film.md"), &log).await.unwrap();
+        assert!(o.contains("L0: Film stage camera\nL1: How the camera moves on the film stage."), "{o}");
+        assert_eq!(run(&v, &args("read studio/film.md"), &log).await.unwrap(), "# Film stage\n\nLong text.\n");
+        let ls = run(&v, &args("ls"), &log).await.unwrap();
+        assert!(ls.starts_with("studio/  Studio notes.\nstudio/film.md  (tokens L2 about 100)\n"), "{ls}");
+        assert!(run(&v, &args("read ../etc/passwd"), &log).await.is_err());
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 4, "the refused path never reached the server");
+        assert!(seen.iter().all(|r| r.contains("authorization: Bearer k3y") || r.contains("Authorization: Bearer k3y")));
+        assert!(seen[1].contains("uri=viking%3A%2F%2Fresources%2Fbrain%2Fstudio%2Ffilm.md"), "{}", seen[1]);
+        let tiers: Vec<String> = fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["tier"].as_str().unwrap().to_string()).collect();
+        assert_eq!(tiers, ["L0+L1", "L1", "L2", "L0"]);
+    }
+
+    #[tokio::test]
+    async fn put_writes_one_note_and_never_deletes() {
+        let root = tmp("put");
+        fs::create_dir_all(root.join("research")).unwrap();
+        fs::write(root.join("research/a.md"), "---\nline: A\n---\nText.").unwrap();
+        let (url, seen) = fake(|_, _, _| Value::Null);
+        put(&Viking::new(&url, "k").unwrap(), &root, "research/a.md").await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].starts_with("POST /api/v1/content/write") && seen[0].contains("research/a.md"), "{}", seen[0]);
+        assert!(!seen.iter().any(|r| r.starts_with("DELETE")));
+    }
+
+    #[tokio::test]
+    async fn sync_sends_only_changed_notes_and_removes_gone_ones() {
+        // the fake keeps files and tags like the server does
+        let store: Arc<Mutex<BTreeMap<String, String>>> = Arc::default();
+        store.lock().unwrap().insert(format!("{ROOT}/gone.md"), "vault=old".into());
+        let s2 = store.clone();
+        let (url, seen) = fake(move |m, p, b| {
+            let mut s = s2.lock().unwrap();
+            match (m, p.split('?').next().unwrap_or("")) {
+                ("GET", "/api/v1/fs/ls") => json!(s.iter().map(|(u, t)| json!({"uri": u, "isDir": false, "size": 1, "tags": [t]})).collect::<Vec<_>>()),
+                ("POST", "/api/v1/content/write") => {
+                    s.insert(b["uri"].as_str().unwrap().to_string(), b["tags"][0].as_str().unwrap().to_string());
+                    json!({})
+                }
+                ("DELETE", "/api/v1/fs") => {
+                    s.retain(|u, _| !p.contains(&u.replace(':', "%3A").replace('/', "%2F")));
+                    json!({})
+                }
+                _ => Value::Null,
+            }
+        });
+        let root = tmp("sync");
+        fs::create_dir_all(root.join("ops")).unwrap();
+        fs::write(root.join("a.md"), "# A\n").unwrap();
+        fs::write(root.join("ops/b.md"), "# B\n").unwrap();
+        let v = Viking::new(&url, "k").unwrap();
+        assert!(sync(&v, &root).await.unwrap().starts_with("2 sent, 0 unchanged, 1 removed"));
+        assert!(sync(&v, &root).await.unwrap().starts_with("0 sent, 2 unchanged, 0 removed"));
+        fs::write(root.join("a.md"), "# A changed\n").unwrap();
+        assert!(sync(&v, &root).await.unwrap().starts_with("1 sent, 1 unchanged, 0 removed"));
+        let keys: Vec<String> = store.lock().unwrap().keys().cloned().collect();
+        assert_eq!(keys, [format!("{ROOT}/a.md"), format!("{ROOT}/ops/b.md")]);
+        let writes: Vec<String> = seen.lock().unwrap().iter().filter(|r| r.starts_with("POST")).cloned().collect();
+        assert_eq!(writes.len(), 3);
+        assert!(writes[2].contains("# A changed") && writes[2].contains(&format!("vault={}", hash(b"# A changed\n"))));
+    }
+}

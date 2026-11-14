@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai brain</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+:root{color-scheme:dark;--bg:#03203D;--panel:#0A2D4E;--line:#1B4468;--text:#F2F6FA;--dim:#9DB4C9;--accent:#639CC5;--live:#EB2F33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:28px}
+.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.note{color:var(--dim);font-size:13px;margin-top:14px}
+.err{color:var(--warn)}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
+td.n,th.n{text-align:right}
+.use{color:var(--dim);font-size:14px}
+.mark{color:var(--warn);font-size:13px}
+code{font:13px ui-monospace,monospace;color:var(--dim);word-break:break-all}
+.big{font-size:22px;font-variant-numeric:tabular-nums}
+@media (max-width:640px){
+  table,tbody,tr,td{display:block}thead{display:none}
+  tr{padding:10px 0;border-bottom:1px solid var(--line)}
+  td{border:0;padding:2px 0;text-align:left!important}
+  td[data-k]::before{content:attr(data-k) ": ";color:var(--dim)}
+}
+.prop{border-top:1px solid var(--line);padding:14px 0}.prop:first-of-type{border-top:0;padding-top:0}
+.prop h3{margin:0;font-size:16px}
+.diff{margin:10px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:13px/1.4 ui-monospace,monospace;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.diff .a{color:var(--ok)}.diff .d{color:var(--warn)}.diff .c{color:var(--dim)}
+.btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px}
+button.yes{border-color:var(--live)}
+button:hover,button:focus-visible{border-color:var(--accent)}button.yes:hover,button.yes:focus-visible{border-color:var(--live);outline:2px solid var(--live);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+.logo{display:block;width:371px;max-width:100%;height:auto}
+form.find{display:flex;gap:10px;margin-top:4px}
+form.find input{flex:1;min-width:0;font:15px/1.4 inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-height:40px}
+form.find input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+form.find button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px}
+form.find button:hover{border-color:var(--accent)}
+form.find button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+ol.hits{list-style:none;margin:6px 0 0;padding:0;counter-reset:hit}
+ol.hits li{display:grid;grid-template-columns:28px minmax(140px,240px) 1fr;gap:4px 14px;padding:10px 0;border-top:1px solid var(--line);counter-increment:hit}
+ol.hits li:first-child{border-top:0}
+ol.hits li::before{content:counter(hit);font:500 13px/1.5 var(--mono);color:var(--accent)}
+ol.hits b{font:500 14px/1.5 var(--mono);color:var(--text);overflow-wrap:anywhere}
+ol.hits span{color:var(--dim);font-size:14px;line-height:1.5}
+@media (max-width:640px){ol.hits li{grid-template-columns:28px 1fr}ol.hits span{grid-column:2}}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><span class="ri">brain</span><span class="rp">.</span><span class="ri">notes</span><span class="rp">(</span><span class="rp">)</span><span class="rp">.</span><span class="ri">find</span><span class="rp">(</span><span class="rp">"</span><span class="rs">what you know</span><span class="rp">"</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="purpose">Your notes, which agents can read. An agent can only propose a change; nothing is saved without your yes.</p>
+  <section class="card">
+    <h2>Vault</h2>
+    <div id="vault"><code id="path"></code></div>
+    <p class="sub" id="git"></p>
+    <p class="sub" id="backend"></p>
+    <p class="sub" id="msg" role="status">Loading.</p>
+  </section>
+  <section class="card" id="search">
+    <h2>Ask the brain</h2>
+    <form id="findform" class="find">
+      <input id="fq" maxlength="300" placeholder="A topic, a decision, a question" aria-label="Search the notes" autocomplete="off">
+      <button type="submit">Search</button>
+    </form>
+    <p class="sub" id="fby"></p>
+    <ol class="hits" id="hits"></ol>
+  </section>
+  <section class="card" id="props" hidden>
+    <h2>Proposals</h2>
+    <div id="plist"></div>
+    <p class="note">Agents propose, you decide. Nothing reaches the vault without a yes. A yes writes the note and commits it.</p>
+  </section>
+  <section class="card" id="saving" hidden>
+    <h2>Saving</h2>
+    <div class="big" id="big"></div>
+    <p class="sub" id="small"></p>
+  </section>
+  <section class="card">
+    <h2>Notes</h2>
+    <div class="wrap"><table>
+      <thead><tr><th>Note</th><th>One line</th><th class="n">L0</th><th class="n">L1</th><th class="n">L2</th><th>Tiers</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+    <p class="note">Tokens per tier: L0 the one line, L1 the overview, L2 the full text. Derived means the one line or the overview was cut from the text, so the note still needs a written one.</p>
+  </section>
+  <section class="card">
+    <h2>Recent reads</h2>
+    <div class="wrap"><table>
+      <thead><tr><th>When</th><th>Command</th><th>Path</th><th>Tier</th></tr></thead>
+      <tbody id="reads"></tbody>
+    </table></div>
+    <p class="sub" id="none" hidden>No reads yet. Agents read with <code>hi-ai brain help</code>.</p>
+  </section>
+</main>
+<script>
+// ask the brain: the same search an agent runs; it shows the retrieval step of RAG at work
+document.getElementById('findform').onsubmit = async e => {
+  e.preventDefault();
+  const q = document.getElementById('fq').value.trim(), by = document.getElementById('fby'), hits = document.getElementById('hits');
+  if (!q) return;
+  by.textContent = 'Searching.'; hits.replaceChildren();
+  try {
+    const r = await fetch('/brain/find?q=' + encodeURIComponent(q)); const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'The search failed.');
+    const rows = d.text.split('\n').map(l => l.match(/^(\S+\.md)\s{2,}(.*)$/)).filter(Boolean);
+    by.textContent = (d.by === 'meaning' ? 'Search by meaning through OpenViking: notes match even when they use other words.' : 'Word search in the vault. The brain server adds search by meaning.') + ' ' + (rows.length ? 'An agent would now read the one line of each match, then open only the notes it needs.' : 'No note matches.');
+    hits.replaceChildren(...rows.slice(0, 8).map(m => { const li = document.createElement('li'); const b = document.createElement('b'); b.textContent = m[1]; const sp = document.createElement('span'); sp.textContent = m[2]; li.append(b, sp); return li; }));
+  } catch (x) { by.textContent = x.message; }
+};
+
+const $ = id => document.getElementById(id);
+const num = n => Math.round(n).toLocaleString('en-US');
+const cell = (tr, text, k, cls) => { const td = document.createElement('td'); td.textContent = text; if (k) td.dataset.k = k; if (cls) td.className = cls; tr.append(td); };
+const ago = t => { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+async function answer(id, yes, msg, btns) {
+  btns.forEach(b => b.disabled = true);
+  try {
+    const r = await fetch('/brain/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, yes }) });
+    const j = await r.json();
+    if (!r.ok) { msg.className = 'sub err'; msg.textContent = j.error || 'The answer failed.'; btns.forEach(b => b.disabled = false); return; }
+    location.reload();
+  } catch { msg.className = 'sub err'; msg.textContent = 'hi.ai is not reachable.'; btns.forEach(b => b.disabled = false); }
+}
+function proposals(list) {
+  $('props').hidden = list.length === 0;
+  for (const p of list) {
+    const box = el('div', null, 'prop');
+    box.append(el('h3', p.why));
+    box.append(el('p', p.path + '  |  ' + p.kind + '  |  ' + (p.agent || 'an agent') + '  |  ' + ago(p.t), 'sub'));
+    if (p.stale) box.append(el('p', 'This note changed after the proposal, so a yes is refused. Answer No and ask for a new one.', 'sub err'));
+    if (p.drops_tiers) box.append(el('p', 'This change drops the note\'s one line and overview. Answer No unless that is meant.', 'sub err'));
+    const d = el('div', null, 'diff');
+    for (const [c, l] of p.diff) d.append(el('div', (c === '+' ? '+ ' : c === '-' ? '- ' : '  ') + l, c === '+' ? 'a' : c === '-' ? 'd' : 'c'));
+    box.append(d);
+    const msg = el('p', '', 'sub'); msg.setAttribute('role', 'status');
+    const yes = el('button', 'Yes, apply', 'yes'), no = el('button', 'No');
+    yes.disabled = p.stale;
+    yes.onclick = () => answer(p.id, true, msg, [yes, no]);
+    no.onclick = () => answer(p.id, false, msg, [yes, no]);
+    const row = el('div', null, 'btns'); row.append(yes, no);
+    box.append(row, msg);
+    $('plist').append(box);
+  }
+}
+(async () => {
+  try {
+    const d = await (await fetch('/brain.json')).json();
+    proposals(d.proposals || []);
+    $('path').textContent = d.vault;
+    if (!d.exists) { $('msg').className = 'sub err'; $('msg').replaceChildren('No vault yet. Start one in a terminal with: ', Object.assign(document.createElement('code'), { textContent: 'git init ' + d.vault }), '. Or set HI_AI_VAULT to a folder of Markdown notes you already have and restart hi.ai.'); }
+    else { $('msg').textContent = d.notes.length ? '' : 'No notes yet. Add Markdown files to the vault, or let an agent propose one with hi-ai brain propose. It waits here for your yes.'; }
+    const b = d.backend || {};
+    $('backend').textContent = b.name === 'OpenViking'
+      ? 'Agents read your notes through OpenViking, an open source search server on this computer, with short summaries and meaning search. ' + (b.up ? 'It answers.' : 'It does not answer right now, so ls, find, overview and read fail. Check its service.') + ' A yes also sends the note there.'
+      : 'Agents read your notes straight from the vault folder on this computer. OpenViking, an open source search server for notes, can serve them instead, with short summaries and better search. It is not set up yet: the Setup page shows how.';
+    if (b.name === 'OpenViking' && !b.up) $('backend').className = 'sub err';
+    $('git').textContent = !d.exists ? '' : d.git ? 'Git repo. Last commit: ' + (d.commit || 'none yet') : 'Not a git repo. Run git init in the vault so every change is kept.';
+    if (d.full > 0) {
+      // an agent scans every one line, then opens the overview of the one or two notes it needs
+      const lines = d.notes.reduce((a, n) => a + n.t0, 0);
+      const pct = Math.round(100 * (1 - lines / d.full));
+      $('big').textContent = pct + '% fewer tokens to find the right note';
+      $('small').textContent = 'Every one line: ' + num(lines) + ' tokens. Every full text: ' + num(d.full) + ' tokens. Then an overview costs about ' + num(Math.round((d.short - lines) / d.notes.length)) + ' tokens a note.';
+      $('saving').hidden = false;
+    }
+    for (const n of d.notes) {
+      const tr = document.createElement('tr');
+      cell(tr, n.path); cell(tr, n.line);
+      cell(tr, num(n.t0), 'L0', 'n'); cell(tr, num(n.t1), 'L1', 'n'); cell(tr, num(n.t2), 'L2', 'n');
+      const m = document.createElement('td'); m.dataset.k = 'Tiers'; m.className = n.derived ? 'mark' : 'use'; m.textContent = n.derived ? 'derived' : 'written'; tr.append(m);
+      $('rows').append(tr);
+    }
+    for (const r of d.reads) {
+      const tr = document.createElement('tr');
+      cell(tr, ago(r.t)); cell(tr, r.cmd); cell(tr, r.path || '.'); cell(tr, r.tier);
+      $('reads').append(tr);
+    }
+    $('none').hidden = d.reads.length > 0;
+  } catch { $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?'; }
+})();
+</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>
