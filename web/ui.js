@@ -105,3 +105,56 @@ window.hiaiAsk = (text, o = {}) => new Promise(res => {
   d.addEventListener('cancel', e => { e.preventDefault(); done(false); });
   document.body.append(d); d.showModal(); (o.danger ? no : yes).focus();
 });
+
+// An enhance button at a field where the person writes prose for a model or an agent. A click sends the text and the area
+// (what the text is for) to the writer set up in Setup; the field then holds the better text and the button undoes it.
+// Mark a field in the page with data-enhance="area", or call hiaiEnhance(field, 'area') for a field a script makes: the
+// call returns the wrapper to put where the field went. Areas live in src/idea.rs. Not for names, folders, addresses or numbers.
+(() => {
+  const SPARK = '<path d="M8 1.6l1.5 4.9 4.9 1.5-4.9 1.5L8 14.4l-1.5-4.9L1.6 8l4.9-1.5z"/>';
+  const UNDO = '<path d="M5.6 3.4L2.6 6.5l3 3.1"/><path d="M2.6 6.5h6.2a3.5 3.5 0 0 1 0 7H5.6"/>';
+  const svg = d => '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+  let on;
+  const state = () => on || (on = fetch('/enhance.json').then(r => r.ok ? r.json() : { on: false }).then(d => !!d.on).catch(() => false));
+  window.hiaiEnhance = (field, area) => {
+    if (field.dataset.enhanced) return field.parentNode;
+    field.dataset.enhanced = '1';
+    const wrap = Object.assign(document.createElement('span'), { className: 'enh' });
+    const btn = Object.assign(document.createElement('button'), { type: 'button', className: 'enhbtn' });
+    const err = Object.assign(document.createElement('small'), { className: 'enherr', role: 'status' });
+    if (field.parentNode) field.replaceWith(wrap);
+    wrap.append(field, btn, err);
+    let before = null, after = null, allowed = false, busy = false, quiet = false;
+    const draw = () => {
+      const undo = before !== null && field.value === after;
+      const title = busy ? 'Working on the text' : !allowed ? 'No writing model is set up. Set one up in Setup.' : undo ? 'Undo the enhancement' : 'Enhance this text';
+      btn.innerHTML = svg(undo ? UNDO : SPARK);
+      btn.title = title; btn.setAttribute('aria-label', busy ? title : !allowed ? 'Enhance this text. Not available: set up a writing model in Setup.' : title);
+      btn.setAttribute('aria-disabled', busy || !allowed ? 'true' : 'false');
+      btn.setAttribute('aria-busy', busy ? 'true' : 'false');
+      btn.classList.toggle('busy', busy); btn.classList.toggle('undo', undo);
+    };
+    draw();
+    state().then(v => { allowed = v; draw(); });
+    field.addEventListener('input', () => { if (quiet) return; before = null; err.textContent = ''; draw(); });
+    const put = v => { quiet = true; field.value = v; for (const t of ['input', 'change']) field.dispatchEvent(new Event(t, { bubbles: true })); quiet = false; };
+    btn.onclick = async () => {
+      if (busy || !allowed) return;
+      err.textContent = '';
+      if (before !== null && field.value === after) { put(before); before = null; draw(); field.focus(); return; }
+      const text = field.value.trim();
+      if (!text) { err.textContent = 'Write something first.'; return; }
+      busy = true; draw();
+      try {
+        const r = await fetch('/enhance.json', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ area, text }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || typeof d.text !== 'string') throw new Error(d.error || 'The text was not improved.');
+        if (field.maxLength > 0 && d.text.length > field.maxLength) throw new Error('The better text is longer than this field allows.');
+        before = field.value; after = d.text; put(d.text);
+      } catch (e) { err.textContent = e.message; }
+      busy = false; draw();
+    };
+    return wrap;
+  };
+  document.querySelectorAll('[data-enhance]').forEach(f => window.hiaiEnhance(f, f.dataset.enhance));
+})();

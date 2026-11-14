@@ -4,10 +4,12 @@
 (() => {
   const el = document.createElement('section');
   el.id = 'drawer'; el.className = 'drawer'; el.hidden = true; el.setAttribute('aria-label', 'Terminal');
-  el.innerHTML = '<div class="dhead"><b>Terminal</b><span class="state" role="status"></span><button type="button" class="dclose">Close</button></div><div class="dterm"></div>';
+  el.innerHTML = '<div class="dhead"><b>Terminal</b><span class="state" role="status"></span><span class="dtools"></span><button type="button" class="dclose">Close</button></div><div class="dterm"></div>';
   document.body.append(el);
   const btn = document.querySelector('header.top .termbtn'), title = el.querySelector('b'), state = el.querySelector('.state'), box = el.querySelector('.dterm');
-  let term = null, fit = null, sock = null, id = null, seq = 0, ended = false, onEnd = null;
+  let term = null, fit = null, sock = null, id = null, seq = 0, ended = false, onEnd = null, folder = '';
+  const say = m => { state.textContent = m; };
+  el.querySelector('.dtools').append(...hiaiTermTools(() => term, () => ({ agent: 'shell', folder }), say));
   const load = (tag, attrs) => new Promise((ok, no) => document.head.append(Object.assign(document.createElement(tag), attrs, { onload: ok, onerror: no })));
   async function xterm() {
     if (!document.querySelector('link[href="/vendor/xterm.css"]')) load('link', { rel: 'stylesheet', href: '/vendor/xterm.css' });
@@ -25,7 +27,7 @@
     if (sock) { sock.close(); sock = null; }
     if (!term) {
       term = new Terminal({ fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme() });
-      fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(box);
+      fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(box); hiaiTermKeys(term, say);
       term.onData(d => { if (!term.quiet && sock && sock.readyState === 1) sock.send(JSON.stringify({ input: d })); });
       term.onResize(({ cols, rows }) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({ resize: [cols, rows] })); });
       new ResizeObserver(fitNow).observe(box);
@@ -51,7 +53,7 @@
     const [p, b] = await Promise.all(['/projects.json', '/board.json'].map(u => fetch(u).then(r => r.json()).catch(() => ({}))));
     let last = null; try { last = JSON.parse(sessionStorage.getItem('hi.ai.drawer')); } catch { /* private window */ }
     if (last && (b.cards || []).some(c => c.id === last.id && c.live)) return attach(last.name, last.id);
-    const r = await fetch('/board/new', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: 'shell/default', folder: (p.here && p.here.folder) || '', session: true, task: '' }) });
+    const r = await fetch('/board/new', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: 'shell/default', folder: folder = (p.here && p.here.folder) || '', session: true, task: '' }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { title.textContent = 'Terminal'; show(true); state.textContent = j.error || 'The terminal did not start.'; return; }
     const name = 'shell' + (p.here ? ' in ' + p.here.name : '');

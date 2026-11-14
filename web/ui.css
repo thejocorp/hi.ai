@@ -212,3 +212,22 @@ dialog.ask button{font:inherit;color:var(--text);background:var(--bg);border:1px
 dialog.ask button.danger{border-color:var(--live);color:var(--live)}
 dialog.ask button:hover{background:var(--line)}
 dialog.ask button:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+#termtools,.dtools{display:inline-flex;gap:6px}
+button.tbtn,.phead button.tbtn,.drawer .dhead button.tbtn{display:inline-grid;place-items:center;flex:none;width:24px;height:22px;padding:0;color:var(--dim);background:none;border:1px solid var(--line);border-radius:6px;cursor:pointer}
+button.tbtn:hover{color:var(--text);border-color:var(--accent)}
+button.tbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* the enhance button at a text field (ui.js): a small icon in the field's top right corner, in the app's own colours */
+.enh{position:relative;display:block;min-width:0;flex:1 1 auto}
+html .enh>:is(textarea,input){width:100%;padding-right:38px;box-sizing:border-box}
+.enhbtn{position:absolute;top:6px;right:6px;display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--dim);cursor:pointer;transition:color .15s ease,border-color .15s ease,background-color .15s ease}
+.enhbtn:hover{color:var(--text);border-color:var(--line);background:var(--panel)}
+.enhbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.enhbtn.undo{color:var(--text);border-color:var(--line)}
+.enhbtn[aria-disabled=true]{opacity:.45;cursor:default}
+.enhbtn.busy{cursor:progress}
+.enhbtn.busy svg{animation:enhpulse 1s ease-in-out infinite}
+@keyframes enhpulse{50%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.enhbtn.busy svg{animation:none}}
+.enherr{display:block;color:var(--live);font-size:13px;margin-top:4px}
+.enherr:empty{display:none}

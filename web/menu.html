@@ -3,7 +3,36 @@
    answers the questions in that old text (colours, cursor place) a second time, and sent on they land in the agent as
    typed text. The feed writes that first message with term.quiet set; a page's onData sends nothing while it is set.
    shortcut: a key pressed in those milliseconds is dropped too, tell answers from keys if someone loses one */
-window.hiaiTermFeed = term => { let old = true; return bytes => { if (!old || !bytes.length) { old = false; return term.write(bytes); } old = false; term.quiet = true; term.write(bytes, () => { term.quiet = false; }); }; };</script>
+window.hiaiTermFeed = term => { let old = true; return bytes => { if (!old || !bytes.length) { old = false; return term.write(bytes); } old = false; term.quiet = true; term.write(bytes, () => { term.quiet = false; }); }; };
+/* Copy and Export for a terminal (S76). hiaiTermText reads the finished screen text from the terminal's own buffer,
+   scrollback included; a wrapped row joins the row before it. hiaiTermKeys gives Ctrl+Shift+C (copy the selection) and
+   leaves Ctrl+Shift+V to the browser's paste, so Ctrl+C still reaches the running program. hiaiTermTools returns the
+   two icon buttons; term is a function because a pane swaps its terminal. say shows what happened.
+   shortcut: an alternate screen (an editor) shows its own rows, not the scrollback behind it, add the normal buffer when someone asks */
+window.hiaiCopy = async text => { try { await navigator.clipboard.writeText(text); } catch { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); } };
+window.hiaiTermText = term => { const b = term.buffer.active; let out = ''; for (let i = 0; i < b.length; i++) out += b.getLine(i).translateToString(true) + (i + 1 < b.length && b.getLine(i + 1).isWrapped ? '' : '\n'); return out.replace(/\s+$/, ''); };
+window.hiaiTermCopy = (term, say) => { const sel = term.getSelection(), text = sel || hiaiTermText(term); if (!text) { say('Nothing to copy yet.'); return; } hiaiCopy(text); say(sel ? 'Copied the selection.' : 'Copied the whole terminal, ' + text.split('\n').length + ' lines.'); };
+window.hiaiTermKeys = (term, say) => term.attachCustomKeyEventHandler(e => {
+  if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return true;
+  if (e.code === 'KeyC') { if (e.type === 'keydown') { e.preventDefault(); hiaiTermCopy(term, say); } return false; }
+  return e.code !== 'KeyV';
+});
+/* the person's own clock, not world time: "2026-11-14 22:28" */
+window.hiaiLocalTime = () => new Date().toLocaleString('sv-SE').slice(0, 16);
+window.hiaiTermMarkdown = (text, meta) => {
+  const [agent, model] = (meta.agent || 'terminal').split('/'), fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map(r => r.length + 1)));
+  return '# ' + agent + ' session\n\n- Agent: ' + agent + '\n' + (model && model !== 'default' ? '- Model: ' + model + '\n' : '') + (meta.folder ? '- Folder: ' + meta.folder + '\n' : '') + '- Date: ' + hiaiLocalTime() + '\n\n## Terminal\n\n' + fence + 'text\n' + text + '\n' + fence + '\n';
+};
+window.hiaiTermTools = (term, meta, say) => {
+  const svg = d => '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+  const btn = (name, tip, d, run) => { const b = Object.assign(document.createElement('button'), { type: 'button', className: 'tbtn', title: tip, innerHTML: svg(d) }); b.setAttribute('aria-label', name); b.onclick = e => { e.stopPropagation(); const t = term(); if (t) run(t); }; return b; };
+  return [
+    btn('Copy', 'Copy the selected text, or the whole terminal when nothing is selected.', '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/>', t => hiaiTermCopy(t, say)),
+    btn('Export as Markdown', 'Save the whole terminal as a Markdown file.', '<path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 13.5h11"/>', t => {
+      const a = Object.assign(document.createElement('a'), { download: ((meta().agent || 'terminal').split('/')[0] + '-' + hiaiLocalTime().replace(/[ :]/g, '-')) + '.md', href: URL.createObjectURL(new Blob([hiaiTermMarkdown(hiaiTermText(t), meta())], { type: 'text/markdown' })) });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); say('Saved ' + a.download + '.');
+    })];
+};</script>
 <div class="rail">
 <div class="switch" role="group" aria-label="Project and worktree"><a class="manage" href="/projects" title="Add a project, rename one or remove one.">Add or manage</a></div>
 <nav aria-label="Pages"><span class="group"><span class="rk">mod</span> work</span><a href="/idea" title="Your agents in terminals, with the prompt box, voice and the action bar.">Cockpit</a><a href="/board" title="Tasks, each in its own worktree. Review the change, then merge it.">Plan &amp; Board</a><a href="/" title="Send one prompt through steps such as a builder, a critic and a gate.">Graph Canvas</a><a href="/research" title="Research a question, check a pasted report, or check an answer from a web AI.">Research</a><span class="group"><span class="rk">mod</span> harness</span><a href="/brain" title="Your notes, the map of your code, and what an agent reads before you type.">Brain &amp; Context</a><a href="/canvas" title="What your agent loads at start, part by part. Switch off what a job does not need.">Skills &amp; Hooks</a><span class="group"><span class="rk">mod</span> system</span><a href="/agents" title="Your agents: how fast they answer, what a call costs, what their usage line says.">CLI Agents</a><a href="/setup" title="Install agents, sign in, connect models.">Setup</a></nav>

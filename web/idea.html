@@ -179,7 +179,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;padding:10px 12px
     <section class="card">
       <h2>Your idea</h2>
       <form id="form">
-        <textarea id="idea" aria-label="Your idea" maxlength="4000" placeholder="What should the agent do? Your own words are fine."></textarea>
+        <textarea id="idea" data-enhance="agent-task" aria-label="Your idea" maxlength="4000" placeholder="What should the agent do? Your own words are fine."></textarea>
         <div class="bar"><button id="go" class="main" type="submit">Write the prompt</button><button id="speak" type="button" hidden>Speak</button><span class="sub" id="msg" role="status"></span></div>
       </form>
     </section>
@@ -203,7 +203,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;padding:10px 12px
       <div class="sub" id="heroSub"></div>
       <ul class="tree" id="tree" aria-label="Context graph: click a part to leave it out"></ul>
       <label class="sub" for="full">The prompt. Fill in anything in [brackets] and change what you like.</label>
-      <textarea id="full" rows="10" maxlength="16000"></textarea>
+      <textarea id="full" data-enhance="full-prompt" rows="10" maxlength="16000"></textarea>
       <div id="pcheck" aria-live="polite"></div>
       <details><summary class="sub">The context block hi.ai adds below it</summary><pre id="ctx"></pre></details>
       <div class="bar"><button id="send" class="main" type="button">Send</button><button id="copy" type="button">Copy</button><button id="card" type="button">Make a card</button><span class="sub" id="sendmsg" role="status"></span></div>
@@ -370,7 +370,7 @@ function addPane() {
   const find = h('input'); find.type = 'search'; find.placeholder = 'Find'; find.setAttribute('aria-label', 'Find in this terminal');
   const close = h('button', '', 'Close'); close.type = 'button'; close.title = 'Close this pane. The agent keeps running; its tab stays.';
   ctx.append(h('i')); ctx.title = 'Context in use. The line is your mark, set next to Split.';
-  head.append(info, ctx, pct, find, close); el.append(head, box);
+  head.append(info, ctx, pct, find, ...hiaiTermTools(() => p.term, () => cards.find(c => c.id === p.id) || {}, t => { $('termmsg').className = 'sub'; $('termmsg').textContent = t; }), close); el.append(head, box);
   const p = {id: null, term: null, fit: null, search: null, sock: null, seq: 0, el, info, ctx, pct, box};
   el.addEventListener('pointerdown', () => { if (cur() !== p) focusPane(p); });
   find.onkeydown = e => { if (e.key === 'Enter' && p.search && find.value) { e.preventDefault(); p.search[e.shiftKey ? 'findPrevious' : 'findNext'](find.value); } };
@@ -443,7 +443,7 @@ function drawMacros(c) {
   const q = h('input'); q.type = 'text'; q.placeholder = 'Side question'; q.setAttribute('aria-label', 'Side question');
   const ask = () => { const t = q.value.trim(); if (!t) return; q.value = ''; if (side) sendIn(c, side + t); else sideRun(c, t); };
   q.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ask(); } };
-  box.append(q);
+  box.append(hiaiEnhance(q, 'side-question'));
   btn('Ask', side ? 'Asks with ' + side.trim() + '. The answer stays out of the main conversation.' : 'Opens a second ' + e.name + ' in the same folder with the question, so this session stays clean.', ask);
   if (k) btn('Interrupt', 'Stops the turn that runs now. The session stays open.', async () => { if (!k.interrupt_ask || await hiaiAsk(k.interrupt_ask, {yes: 'Interrupt', no: 'Keep going'})) [...k.interrupt].forEach((key, i) => setTimeout(() => keyIn(c, key), i * 400)); });
   if (c.folder) btn('Lesson for AGENTS.md', 'Asks the agent: what one line in AGENTS.md would have prevented the mistake it made today? You see the line and decide whether it goes in.', () => lessonAsk(c));
@@ -547,7 +547,7 @@ function paneShow(p, id, closed) {
   t.open(p.box); fileLinks(p, t);
   // the GPU renderer when the browser has WebGL2; the plain renderer otherwise, or after the GPU drops the context
   try { const gl = new WebglAddon.WebglAddon(); gl.onContextLoss(() => gl.dispose()); t.loadAddon(gl); } catch {}
-  p.fit.fit(); p.term = t;
+  p.fit.fit(); p.term = t; hiaiTermKeys(t, m => { $('termmsg').textContent = m; });
   t.onData(d => { if (!t.quiet && p.sock && p.sock.readyState === 1) p.sock.send(JSON.stringify({input: d})); });
   t.onResize(({cols, rows}) => { if (p.sock && p.sock.readyState === 1) p.sock.send(JSON.stringify({resize: [cols, rows]})); });
   t.textarea && t.textarea.addEventListener('focus', () => { if (cur() !== p) focusPane(p); });
@@ -824,10 +824,10 @@ function drawLedger() {
     const li = h('li'), top = h('div', 'top');
     const goal = h('input'); goal.value = r.goal; goal.setAttribute('aria-label', 'Goal of this slice');
     const st = h('span', 'st ' + (r.status || 'open'), (STATES[r.status] || STATES.open) + (r.status === 'failed' && r.fails > 1 ? ' ×' + r.fails : ''));
-    top.append(goal, st);
+    top.append(hiaiEnhance(goal, 'slice-goal'), st);
     const files = h('input'); files.value = r.files; files.placeholder = 'Files it touches'; files.setAttribute('aria-label', 'Files this slice touches');
     const verify = h('input', 'mono'); verify.value = r.verify; verify.placeholder = 'Check command, for example cargo test'; verify.setAttribute('aria-label', 'Check command that exits 0 when the slice works');
-    for (const [el, k] of [[goal, 'goal'], [files, 'files'], [verify, 'verify']]) el.onchange = async () => { r[k] = el.value.trim(); if (k === 'verify') { r.status = 'open'; r.fails = 0; } await saveLedger(); drawLedger(); };
+    for (const [el, k] of [[goal, 'goal'], [files, 'files'], [verify, 'verify']]) el.onchange = async () => { r[k] = el.value.trim(); if (k === 'verify') { r.status = 'open'; r.fails = 0; } await saveLedger(); if (k !== 'goal') drawLedger(); };
     const acts = h('div', 'acts'), send = h('button', '', 'Send this slice'), run = h('button', '', 'Run the check'), del = h('button', '', 'Remove');
     send.type = run.type = del.type = 'button'; run.disabled = !r.verify || r.status === 'running';
     send.onclick = async () => { try { lmsg(await deliver(slicePrompt(r))); } catch (x) { lmsg(x.message, true); } };

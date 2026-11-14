@@ -865,6 +865,46 @@ async fn idea_json(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): J
 }
 
 #[derive(Deserialize)]
+struct EnhanceReq {
+    area: String,
+    text: String,
+}
+
+/// the longest text a field sends to the enhancer: the biggest field is the full prompt
+const MAX_ENHANCE_CHARS: usize = 20_000;
+
+/// whether the enhance buttons can work: a writer is set up, or this is a dry run
+async fn enhance_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    Json(json!({"on": matches!(app.brain, Brain::Dry(_)) || idea::enhance_on(&app.files)})).into_response()
+}
+
+/// the improved text of a field's text; the text is not stored or logged here
+async fn enhance_text(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<EnhanceReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    let text = req.text.trim();
+    if text.is_empty() || text.chars().count() > MAX_ENHANCE_CHARS {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("The text must be 1 to {MAX_ENHANCE_CHARS} characters.")}))).into_response();
+    }
+    if idea::enhance_system(&req.area).is_none() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "This field has no enhancer."}))).into_response();
+    }
+    // shortcut: --dry answers with the text behind a fixed label so pictures and tests need no model; real answers need a writer
+    if matches!(app.brain, Brain::Dry(_)) {
+        return Json(json!({"text": format!("Improved: {text}")})).into_response();
+    }
+    match idea::enhance(&req.area, text, &app.files).await {
+        Ok(Some(t)) => Json(json!({"text": t})).into_response(),
+        Ok(None) => (StatusCode::CONFLICT, Json(json!({"error": "No writing model is set up. Set one up in Setup."}))).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
 struct RunReq {
     task: String,
 }
@@ -913,6 +953,7 @@ fn routes(app: Arc<App>) -> Router {
         .route("/run", post(start))
         .route("/idea", get(|| async { page(IDEA_PAGE, "/idea") }))
         .route("/idea.json", post(idea_json))
+        .route("/enhance.json", get(enhance_state).post(enhance_text))
         .route("/voice.json", get(|| async { Json(voice::status()) }))
         .route("/voice/options.json", get(voice::options_route))
         .route("/voice/choose", post(voice::choose))

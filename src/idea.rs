@@ -420,6 +420,49 @@ pub async fn ask_json(system: &str, prompt: &str, files: &Files) -> Result<Optio
     }
 }
 
+/// what each text field is for, by the area the page names; the writer is told this and the rules below, nothing else
+const AREAS: [(&str, &str); 10] = [
+    ("agent-task", "a task the person will give to a coding agent that works on its own in their project"),
+    ("graph-task", "the task for a prompt graph: a chain of steps (builder, critic, gate) that each improve one prompt"),
+    ("research", "a research question that agents will answer with searches and sources"),
+    ("web-question", "a question the person will paste into a web AI site and read the answer of"),
+    ("board-task", "a task for a card on a board; an agent in a terminal will take it up"),
+    ("side-question", "a short side question put to a coding agent that is in the middle of other work"),
+    ("slice-goal", "the goal of one small slice of a plan: one outcome that a command can check"),
+    ("agent-reply", "a short reply typed to a coding agent that waits for the person in its terminal"),
+    ("full-prompt", "a finished prompt for a coding agent, which the person edited and will send"),
+    ("sample-tasks", "sample tasks, one per line, that test whether an agent would load a skill"),
+];
+
+/// the system message of the text enhancer for an area; None for an area that does not exist
+pub fn enhance_system(area: &str) -> Option<String> {
+    let what = AREAS.iter().find(|(a, _)| *a == area)?.1;
+    Some(format!(
+        "You improve the writing of one text in hi.ai. The text is {what}.\n\
+Make it clearer and more exact for that use: say the outcome first, drop filler, fix grammar, keep it short. \
+Keep the person's meaning, their language and every fact, name, path and number they gave. Add nothing they did not say: \
+no new feature, no invented detail; where a choice is open, leave it open. Keep their line breaks where they carry meaning. \
+Plain English if they wrote English. No preface, no comment, no emojis. \
+Answer only with this JSON: {{\"text\": \"the improved text\"}}"
+    ))
+}
+
+/// The improved text, from the writer the person set up for the idea box. Nothing of the text is stored or logged here
+/// (the agent call logs no prompt text). None when no writer is set.
+pub async fn enhance(area: &str, text: &str, files: &Files) -> Result<Option<String>, String> {
+    let system = enhance_system(area).ok_or("This field has no enhancer.")?;
+    let Some(v) = ask_json(&system, &format!("The text to improve:\n{text}"), files).await? else { return Ok(None) };
+    match v["text"].as_str().map(str::trim) {
+        Some(t) if !t.is_empty() => Ok(Some(t.to_string())),
+        _ => Err("The writer did not send an improved text.".into()),
+    }
+}
+
+/// whether the enhance button can work: a writer is set up
+pub fn enhance_on(files: &Files) -> bool {
+    writer(files).is_some()
+}
+
 /// the nodes of the result: prompt, plan, and the chosen skills and repos with their cost
 // --dry stops only the paid brain of a graph run; the idea box always asks the person's own CLI agent
 pub async fn run(idea: &str, folder: Option<&str>, files: &Files) -> Result<Value, String> {
@@ -469,6 +512,54 @@ pub async fn run(idea: &str, folder: Option<&str>, files: &Files) -> Result<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// the writer the person set up improves the text; with none set the answer is None, and the text is not kept anywhere
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_enhancer_asks_the_set_up_writer_and_is_none_without_one() {
+        if std::env::var_os("HI_AI_AGENT").is_some() {
+            return;
+        }
+        let d = tmp("enhance");
+        fs::create_dir_all(&d).unwrap();
+        let files = Files { config: d.join("agents.json"), log: d.join("log.jsonl") };
+        assert_eq!(enhance("research", "why is the sky blue", &files).await.unwrap(), None);
+        assert!(!enhance_on(&files));
+        fs::write(&files.config, r#"{"idea": "w/m", "agents": [{"name": "w", "command": ["echo", "{\"text\": \"Why is the sky blue?\"}"], "models": [{"name": "m"}]}]}"#).unwrap();
+        assert!(enhance_on(&files));
+        assert_eq!(enhance("research", "why is the sky blue", &files).await.unwrap().as_deref(), Some("Why is the sky blue?"));
+        assert!(enhance("a-folder", "x", &files).await.is_err());
+        let log = fs::read_to_string(&files.log).unwrap_or_default();
+        assert!(!log.contains("sky blue"), "the text is not logged");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn every_text_area_has_its_own_short_instruction_with_the_keep_rules() {
+        let mut seen = HashSet::new();
+        for (a, _) in AREAS {
+            let s = enhance_system(a).unwrap();
+            assert!(s.contains("Keep the person's meaning") && s.contains("Add nothing") && s.contains("{\"text\""), "{a}");
+            assert!(seen.insert(s), "{a} repeats another area");
+        }
+        assert!(enhance_system("name-of-a-folder").is_none());
+    }
+
+    /// every field a page marks for the enhancer names an area the server knows
+    #[test]
+    fn the_pages_name_only_areas_the_server_knows() {
+        let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let mut found = 0;
+        for f in fs::read_dir(&web).unwrap().flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "html")) {
+            let t = fs::read_to_string(&f).unwrap();
+            let marks = t.split("data-enhance=\"").skip(1).map(|r| r.split('"').next().unwrap()).chain(t.split("hiaiEnhance(").skip(1).filter_map(|r| r.split(')').next()?.rsplit('\'').nth(1)));
+            for a in marks {
+                assert!(enhance_system(a).is_some(), "{f:?} uses the area {a}");
+                found += 1;
+            }
+        }
+        assert!(found >= 10, "{found}");
+    }
 
     fn skill(dir: &Path, name: &str, desc: &str) {
         fs::create_dir_all(dir.join("skills").join(name)).unwrap();

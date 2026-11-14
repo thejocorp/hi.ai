@@ -323,6 +323,20 @@ mod tests {
         }
     }
 
+    /// S76: every terminal page gets the Copy and Export icons and the Ctrl+Shift+C key from the one shared helper
+    #[test]
+    fn every_terminal_has_copy_and_export_and_keeps_ctrl_c_for_the_program() {
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let text = |f: &str| std::fs::read_to_string(web.join(f)).unwrap_or_default();
+        let menu = text("menu.html");
+        assert!(menu.contains("window.hiaiTermTools =") && menu.contains("window.hiaiTermText =") && menu.contains("window.hiaiCopy ="));
+        assert!(menu.contains("e.code === 'KeyC'") && menu.contains("return false") && !menu.contains("KeyC' && !e.shiftKey"), "only Ctrl+Shift+C is taken");
+        for f in ["idea.html", "board.html", "drawer.js"] {
+            let t = text(f);
+            assert!(t.contains("hiaiTermTools(") && t.contains("hiaiTermKeys("), "{f} lacks the icons or the keys");
+        }
+    }
+
     #[test]
     fn only_the_parent_session_is_left_out() {
         for k in ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_ENTRYPOINT"] {

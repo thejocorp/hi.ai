@@ -452,7 +452,7 @@ function skTest(s, li) {
       } catch (x) { out.replaceChildren(h('p', 'more', x.message)); }
       go.disabled = false;
     };
-    box.append(ta, go, out); li.append(box); ta.focus();
+    box.append(hiaiEnhance(ta, 'sample-tasks'), go, out); li.append(box); ta.focus();
   };
   return b;
 }

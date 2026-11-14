@@ -83,7 +83,7 @@ a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
     <p class="sig"><code><span class="ri">graph</span><span class="rp">.</span><span class="ri">run</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your prompt</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">watch</span><span class="rp">(</span><span class="rp">)</span><span class="rp">.</span><span class="rk">await</span><span class="rp">?</span><span class="rp">;</span></code></p>
 <p class="purpose">Watch one prompt go through several steps, such as a builder, a critic and a gate, and see what each step adds.</p>
     <form>
-      <textarea id="task-in" aria-label="Task" placeholder="What should the graph work on?"></textarea>
+      <textarea id="task-in" data-enhance="graph-task" aria-label="Task" placeholder="What should the graph work on?"></textarea>
       <button id="run">Run</button>
     </form>
     <p id="cost"></p>

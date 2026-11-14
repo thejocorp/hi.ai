@@ -101,7 +101,7 @@ button.main{border-color:var(--live)}
     <h2>New task</h2>
     <form id="form">
       <label for="task">Task</label>
-      <textarea id="task" required maxlength="4000"></textarea>
+      <textarea id="task" data-enhance="board-task" required maxlength="4000"></textarea>
       <div class="attach"><button type="button" id="addfile">Add picture or file</button><input type="file" id="pick" multiple hidden><span class="sub">Or paste or drop it in the task. Long pasted text is saved as a .txt file.</span></div>
       <div class="row">
         <div><label for="agent">Agent and model</label><select id="agent"></select></div>
@@ -117,9 +117,9 @@ button.main{border-color:var(--live)}
   <div class="cols" id="cols"></div>
 
   <section class="card" id="termbox" hidden>
-    <div id="termhead"><h2 id="termtitle">Terminal</h2><button id="termclose" type="button">Close terminal</button><button id="termfile" type="button">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
+    <div id="termhead"><h2 id="termtitle">Terminal</h2><button id="termclose" type="button">Close terminal</button><span id="termtools"></span><button id="termfile" type="button">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
     <div id="term"></div>
-    <form id="reply" autocomplete="off"><input id="replytext" aria-label="Reply to the agent" placeholder="Type to the agent, then Send" enterkeyhint="send"><button type="submit">Send</button><div id="keys" aria-label="Keys for the terminal"></div></form>
+    <form id="reply" autocomplete="off"><input id="replytext" data-enhance="agent-reply" aria-label="Reply to the agent" placeholder="Type to the agent, then Send" enterkeyhint="send"><button type="submit">Send</button><div id="keys" aria-label="Keys for the terminal"></div></form>
   </section>
 
   <section class="card" id="phonebox" hidden>
@@ -286,13 +286,15 @@ async function load(force) {
 }
 
 // the terminal: the server keeps the agent and its output, the page only looks at it
-let term = null, fit = null, sock = null, seq = 0;
+let term = null, fit = null, sock = null, seq = 0, termCard = null;
+const sayTerm = m => { $('termstate').textContent = m; };
+$('termtools').append(...hiaiTermTools(() => term, () => termCard || {}, sayTerm));
 function showTerm(c) {
   hideTerm();
-  open = c.id; const mine = ++seq;
+  open = c.id; termCard = c; const mine = ++seq;
   $('termbox').hidden = false; $('termtitle').textContent = 'Terminal: ' + (c.task || c.agent + ' session').slice(0, 60);
   term = new Terminal({fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme()});
-  fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); fit.fit();
+  fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); fit.fit(); hiaiTermKeys(term, sayTerm);
   term.onData(d => { if (!term.quiet && sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); });
   term.onResize(({cols, rows}) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({resize: [cols, rows]})); });
   connect(c.id, mine); load(true); $('termbox').scrollIntoView({behavior: 'smooth', block: 'nearest'});

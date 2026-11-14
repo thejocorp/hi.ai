@@ -61,7 +61,7 @@ code{font:13px/1.4 ui-monospace,monospace;color:var(--dim);word-break:break-word
     <h2>Ask in your browser</h2>
     <p class="sub lead">hi.ai opens your question on the site in your own browser, where you are already signed in. Copy the answer there, paste it below, and hi.ai saves it and checks its sources.</p>
     <div class="btns"><label class="sub" for="site">Site</label><select id="site"></select></div>
-    <textarea id="prompt" aria-label="Prompt" maxlength="20000" placeholder="Type or paste a question."></textarea>
+    <textarea id="prompt" data-enhance="web-question" aria-label="Prompt" maxlength="20000" placeholder="Type or paste a question."></textarea>
     <div class="btns"><button class="go" id="ask" type="button">Ask in your browser</button><span class="sub" id="askmsg" role="status"></span></div>
     <label class="step" for="answer">Then paste the answer here</label>
     <textarea id="answer" placeholder="Paste the whole answer, with its sources."></textarea>
