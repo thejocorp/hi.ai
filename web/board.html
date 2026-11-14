@@ -231,7 +231,7 @@ function card(c) {
   if (c.column === 'done') bar.append(act('Back to review', () => post('/board/' + c.id + '/move', {column: 'review'})));
   if (c.column !== 'running') bar.append(act('Remove', async () => {
     try { await post('/board/' + c.id + '/delete'); } catch (e) {
-      if (!e.unmerged || !confirm('This card has work that is not merged. Remove it and lose that work?')) throw e;
+      if (!e.unmerged || !await hiaiAsk('This card has work that is not merged. Remove it and lose that work?', {yes: 'Remove and lose it', no: 'Keep it', danger: true})) throw e;
       await post('/board/' + c.id + '/delete?force=1');
     }
   }));

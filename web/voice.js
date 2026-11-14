@@ -49,7 +49,7 @@
   async function ready(ui) {
     if (voice.ready) return true;
     say(ui, 'Pick how speech becomes text first, under Setup, Voice.');
-    if (confirm('No voice engine is set up yet. Open Setup to pick one? Each option shows its download size and memory use first.')) location.href = '/setup#voice';
+    if (await hiaiAsk('No voice engine is set up yet. Open Setup to pick one? Each option shows its download size and memory use first.', {yes: 'Open Setup', no: 'Not now'})) location.href = '/setup#voice';
     return false;
   }
   async function speak(ui) {

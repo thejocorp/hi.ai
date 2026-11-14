@@ -22,6 +22,7 @@ input{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(-
 ul.rows{list-style:none;margin:0;padding:0}
 ul.rows li{display:grid;grid-template-columns:8px minmax(120px,220px) 1fr auto;gap:2px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 ul.rows li:first-child{border-top:0}
+ul.rows li.sub{display:block}
 ul.rows .mark{width:8px;height:8px;border-radius:50%;background:var(--line)}
 ul.rows li.cur .mark{background:var(--live)}
 ul.rows b{font:500 14px/20px var(--mono,monospace);overflow-wrap:anywhere}
@@ -79,11 +80,12 @@ function count(folder) {
   return mine.length ? mine.length + ' task' + (mine.length === 1 ? '' : 's') + (run ? ', ' + run + ' running' : '') : 'no tasks yet';
 }
 function show(d) {
+  if (window.hiaiSwitch) hiaiSwitch(d);
   $('list').replaceChildren(...d.projects.map(p => {
     const li = el('li', null, p.id === d.current ? 'cur' : ''); li.append(el('i', null, 'mark'), el('b', p.name), el('span', tilde(p.folder) + ' · ' + count(p.folder), 'what'));
     const act = el('span', null, 'act');
     if (p.id === d.current) act.append(el('span', 'open now', 'here')); else act.append(btn('Switch to it', async () => { show(await post('/projects/current', { id: p.id })); }));
-    act.append(btn('Remove', async () => { if (confirm('Remove ' + p.name + ' from the list? Its folder and its tasks stay.')) show(await post('/projects/remove', { id: p.id })); }));
+    act.append(btn('Remove', async () => { if (await hiaiAsk('Remove ' + p.name + ' from the list? Its folder and its tasks stay.', {yes: 'Remove', no: 'Keep it', danger: true})) show(await post('/projects/remove', { id: p.id })); }));
     li.append(act); return li;
   }));
   if (!d.projects.length) $('list').append(el('li', 'No project yet. Create one below, or add a code folder from this computer.', 'sub'));

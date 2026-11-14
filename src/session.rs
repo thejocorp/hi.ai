@@ -53,6 +53,12 @@ pub struct Session {
     /// set when the numbers per turn are estimated, not the agent's own
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated: Option<String>,
+    /// the model of the last answer, as the agent itself recorded it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// that model runs on this computer
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
 }
 
 fn chars(v: &Value) -> usize {
@@ -183,6 +189,8 @@ pub fn from_hermes(v: &Value) -> Session {
     }
     let mut s = from_lines(Path::new(v["id"].as_str().unwrap_or("hermes")), out.into_iter());
     (s.fresh, s.output, s.cache_read, s.cache_new) = (n("input_tokens"), n("output_tokens"), n("cache_read_tokens"), n("cache_write_tokens"));
+    s.model = v["model"].as_str().filter(|m| !m.is_empty()).map(String::from);
+    s.local = v["billing_base_url"].as_str().is_some_and(crate::board::on_this_computer);
     s.estimated = Some(
         "Hermes keeps exact totals per session but not the size of each turn: each turn is estimated from its length, plus an even share of what Hermes counted beyond the text (its tool list)."
             .into(),
@@ -195,12 +203,15 @@ pub fn from_hermes(v: &Value) -> Session {
 /// `hermes sessions export --session-id` gives it even while it runs (its filtered export and its list leave open
 /// sessions out). The record counts only when it was written after `since` (the pane's start) in `folder`, since a
 /// tty number is used again by later terminals.
-pub fn hermes(program: &str, tty: &Path, folder: &Path, since: i64) -> Result<Option<Session>, String> {
+/// A pane on a profile (`hermes -p`) keeps both in that profile's home; without one, Hermes uses its sticky default.
+pub fn hermes(program: &str, profile: Option<&str>, tty: &Path, folder: &Path, since: i64) -> Result<Option<Session>, String> {
     use std::{
         sync::{Mutex, OnceLock},
         time::{Duration, Instant},
     };
-    let home = std::env::var_os("HERMES_HOME").map(PathBuf::from).unwrap_or_else(|| crate::budget::home_dir().join(".hermes"));
+    let root = hermes_root();
+    let profile = profile.map(String::from).unwrap_or_else(|| hermes_profiles(&root).1);
+    let home = if profile == "default" { root } else { root.join("profiles").join(&profile) };
     let Some(id) = hermes_id(&home, tty, folder, since) else {
         return Ok(None);
     };
@@ -212,13 +223,41 @@ pub fn hermes(program: &str, tty: &Path, folder: &Path, since: i64) -> Result<Op
         return Ok(s.clone());
     }
     let mut c = std::process::Command::new(program);
-    c.args(["sessions", "export", "--format", "jsonl", "--session-id", &id, "-"]);
+    c.args(["-p", &profile, "sessions", "export", "--format", "jsonl", "--session-id", &id, "-"]);
     c.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let out = crate::setup::output_within(c, 20).ok_or("Hermes did not export its session within 20 s.")?;
     let v = String::from_utf8_lossy(&out.stdout).lines().find_map(|l| serde_json::from_str::<Value>(l).ok());
     let s = v.filter(|v| v["message_count"].as_u64().unwrap_or(0) > 0).map(|v| from_hermes(&v));
     cache.lock().unwrap().insert(id, (Instant::now(), s.clone()));
     Ok(s)
+}
+
+/// Hermes's own folder: $HERMES_HOME, else ~/.hermes
+// shortcut: a HERMES_HOME that is itself a profile's folder is taken as the root; upgrade when hi.ai runs under one
+pub fn hermes_root() -> PathBuf {
+    std::env::var_os("HERMES_HOME").map(PathBuf::from).unwrap_or_else(|| crate::budget::home_dir().join(".hermes"))
+}
+
+/// Hermes's profiles as `hermes profile list` shows them, and the one it uses when none is named (its sticky default):
+/// "default", then each folder in <root>/profiles with a valid name, one of Hermes's identity files and no mark in
+/// profiles/.deleted. The rules are those of Hermes Agent 0.23's hermes_constants.py, read on 14 Nov 2026.
+pub fn hermes_profiles(root: &Path) -> (Vec<String>, String) {
+    const MARKS: [&str; 6] = ["config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db"];
+    // Hermes's ^[a-z0-9][a-z0-9_-]{0,63}$
+    let valid = |n: &str| n.len() <= 64 && n.chars().enumerate().all(|(i, c)| c.is_ascii_lowercase() || c.is_ascii_digit() || (i > 0 && (c == '_' || c == '-')));
+    let dir = root.join("profiles");
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n != "default" && !n.is_empty() && valid(n) && !dir.join(".deleted").join(n).exists())
+        .filter(|n| MARKS.iter().any(|m| dir.join(n).join(m).is_file() || dir.join(n).join(m).is_symlink()))
+        .collect();
+    names.sort();
+    names.insert(0, "default".into());
+    let sticky = fs::read_to_string(root.join("active_profile")).ok().map(|s| s.trim().to_string()).filter(|s| names.contains(s));
+    (names, sticky.unwrap_or_else(|| "default".into()))
 }
 
 /// the session named in Hermes's record for this terminal, when it was written after `since` in `folder`
@@ -284,6 +323,10 @@ fn from_lines(path: &Path, lines: impl Iterator<Item = Value>) -> Session {
                 let get = |k: &str| u[k].as_u64().unwrap_or(0);
                 if id.is_empty() || u.is_null() {
                     continue;
+                }
+                // Claude Code marks its own made-up answers "<synthetic>"
+                if let Some(x) = m["model"].as_str().filter(|x| !x.is_empty() && !x.starts_with('<')) {
+                    s.model = Some(x.to_string());
                 }
                 if !seen.insert(id) {
                     // the same answer in several lines: the last one has the final output count
@@ -395,6 +438,35 @@ pub fn newest() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_model_is_the_one_the_agent_recorded_and_profiles_are_listed_as_hermes_does() {
+        // Claude Code: the last real answer's model; its own "<synthetic>" lines do not count
+        let answer = |id: &str, model: &str| json!({"type": "assistant", "message": {"id": id, "model": model, "content": [], "usage": {"input_tokens": 10}}});
+        let s = from_lines(Path::new("t"), [answer("m1", "model-b"), answer("m2", "model-a"), answer("m3", "<synthetic>")].into_iter());
+        assert_eq!((s.model.as_deref(), s.local), (Some("model-a"), false));
+        // Hermes: its session's model and the address it was billed at
+        let h = |base: &str| from_hermes(&json!({"id": "h", "model": "model-a", "billing_base_url": base, "messages": []}));
+        assert!(h("http://127.0.0.1:8080/v1").local && h("http://[::1]:8080/v1").local && h("http://localhost:1/v1").local);
+        assert!(!h("https://api.example.com/v1").local && !h("http://10.0.0.2:8080/v1").local && !h("").local);
+        assert_eq!(h("").model.as_deref(), Some("model-a"));
+        // profiles: a marked folder counts; one without Hermes's files, a deleted one and a bad name do not
+        let root = std::env::temp_dir().join(format!("hi-ai-hermes-profiles-{}", std::process::id()));
+        let p = root.join("profiles");
+        for n in ["worker", "a-b_2", "ghost", "old", "Bad", ".deleted/old"] {
+            fs::create_dir_all(p.join(n)).unwrap();
+        }
+        for f in ["worker/config.yaml", "a-b_2/state.db", "old/config.yaml", "Bad/config.yaml"] {
+            fs::write(p.join(f), "").unwrap();
+        }
+        assert_eq!(hermes_profiles(&root), (vec!["default".to_string(), "a-b_2".into(), "worker".into()], "default".into()));
+        fs::write(root.join("active_profile"), "worker\n").unwrap();
+        assert_eq!(hermes_profiles(&root).1, "worker", "the sticky default");
+        fs::write(root.join("active_profile"), "old").unwrap();
+        assert_eq!(hermes_profiles(&root).1, "default", "a deleted profile is not the sticky one");
+        assert_eq!(hermes_profiles(&root.join("none")), (vec!["default".to_string()], "default".into()));
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn turns_split_their_growth_over_what_came_in() {

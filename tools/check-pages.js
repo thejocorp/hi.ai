@@ -10,6 +10,12 @@ for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.html'))) {
     try { new Function(m[1]); } catch (e) { bad++; console.log(`check-pages: ${f}: ${e.message}`); }
   }
 }
+// The window (Tauri) swaps confirm() for one that answers with a Promise, always yes; alert() and prompt() have no
+// page look. Pages ask through hiaiAsk (web/ui.js) and say things in the page.
+const native = /(^|[^.\w$])(confirm|alert|prompt)\s*\(/;
+for (const f of fs.readdirSync(dir).filter(f => /\.(html|js)$/.test(f))) {
+  fs.readFileSync(path.join(dir, f), 'utf8').split('\n').forEach((l, i) => { if (native.test(l.replace(/'[^']*'|"[^"]*"/g, "''"))) { bad++; console.log(`check-pages: ${f}:${i + 1}: use hiaiAsk, not confirm( alert( prompt(`); } });
+}
 // and hi.ai's own script files (vendor/ is third party, minified)
 for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.js'))) {
   n++;

@@ -27,8 +27,10 @@
 
   // the project and worktree every page works in, in the card on top of the menu (S72); the board and Cockpit follow it
   const sw = document.querySelector('header.top .switch');
-  if (sw) fetch('/projects.json').then(r => r.ok ? r.json() : null).then(d => {
+  // draw is also called by the projects page after an add, switch or remove, so the rail never shows a stale list
+  const draw = d => {
     if (!d) return;
+    sw.querySelectorAll('label').forEach(l => l.remove());
     const opt = (v, t) => Object.assign(document.createElement('option'), { value: v, textContent: t });
     const pick = (label, sel) => { const l = document.createElement('label'); l.append(Object.assign(document.createElement('span'), { textContent: label }), sel); sw.insertBefore(l, sw.querySelector('.manage')); };
     const set = body => fetch('/projects/current', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(() => location.reload());
@@ -44,7 +46,8 @@
       ws.onchange = () => set({ id: d.current, folder: ws.value });
       pick('worktree', ws);
     }
-  }).catch(() => {});
+  };
+  if (sw) { window.hiaiSwitch = draw; fetch('/projects.json').then(r => r.ok ? r.json() : null).then(draw).catch(() => {}); }
 })();
 
 // Live badges in the menu (S72), from real data only: terminals that run and wait, the focused pane's context,
@@ -88,3 +91,17 @@ if (location.pathname !== '/setup') fetch('/setup/connections.json').then(r => r
 // the guide on every page, with its switch in the title bar, and the terminal drawer
 document.head.append(Object.assign(document.createElement('script'), { src: '/guide.js', defer: true }));
 document.head.append(Object.assign(document.createElement('script'), { src: '/drawer.js', defer: true }));
+
+// One yes or no question for every page. The window's own native question answers with a Promise, which always reads
+// as yes, so pages never use it; tools/check-pages.js fails on it. Resolves true or false.
+// Escape is no; a destroying question (o.danger) starts on No and gives Yes the red accent.
+window.hiaiAsk = (text, o = {}) => new Promise(res => {
+  const d = document.createElement('dialog'), mk = (t, fn, cls) => Object.assign(document.createElement('button'), { type: 'button', textContent: t, className: cls || '', onclick: fn });
+  const back = document.activeElement, done = v => { d.close(); d.remove(); if (back && back.focus) back.focus(); res(v); };
+  const no = mk(o.no || 'No', () => done(false)), yes = mk(o.yes || 'Yes', () => done(true), o.danger ? 'danger' : '');
+  d.className = 'ask'; d.setAttribute('aria-label', text);
+  d.append(Object.assign(document.createElement('p'), { textContent: text }), Object.assign(document.createElement('div'), { className: 'askbar' }));
+  d.lastChild.append(yes, no);
+  d.addEventListener('cancel', e => { e.preventDefault(); done(false); });
+  document.body.append(d); d.showModal(); (o.danger ? no : yes).focus();
+});

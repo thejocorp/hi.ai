@@ -202,3 +202,13 @@ main .guide.short{padding-top:12px;padding-bottom:12px}
 /* a new install with no model yet */
 main .firstrun{margin:0 0 18px;padding:10px 14px;border:1px solid var(--live);border-radius:10px;color:var(--text);font-size:15px}
 main .firstrun a{color:var(--text);font-weight:500;text-decoration-color:var(--live);text-underline-offset:3px}
+
+/* the shared yes or no question (web/ui.js hiaiAsk) */
+dialog.ask{width:min(420px,calc(100vw - 32px));box-sizing:border-box;padding:20px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:14px;font:15px/1.45 var(--mono)}
+dialog.ask::backdrop{background:color-mix(in srgb,var(--ground) 72%,transparent)}
+dialog.ask p{margin:0 0 16px;overflow-wrap:anywhere}
+dialog.ask .askbar{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}
+dialog.ask button{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--accent);border-radius:10px;padding:6px 14px;cursor:pointer}
+dialog.ask button.danger{border-color:var(--live);color:var(--live)}
+dialog.ask button:hover{background:var(--line)}
+dialog.ask button:focus-visible{outline:2px solid var(--text);outline-offset:2px}

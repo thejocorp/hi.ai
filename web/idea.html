@@ -237,7 +237,7 @@ const mark = () => { const m = Number(store.get('hi.ai.ws.mark')); return m >= 1
 function showMark() { $('mark').value = mark(); document.documentElement.style.setProperty('--mark', mark() + '%'); }
 const store = {get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }};
 
-let project = null, agents = [], models = [], cards = [], active = store.get('hi.ai.ws.tab'), data = null;
+let project = null, agents = [], models = [], profiles = [], sticky = '', cards = [], active = store.get('hi.ai.ws.tab'), data = null;
 showMark();
 $('mark').onchange = () => { const m = Math.round(Number($('mark').value)); if (m >= 10 && m <= 95) store.set('hi.ai.ws.mark', m); showMark(); panes.forEach(paneContext); };
 
@@ -250,7 +250,7 @@ async function refresh() {
   try {
     const b = await (await fetch('/board.json')).json();
     if (b.error) throw new Error(b.error);
-    agents = b.agents || []; models = b.models || []; cards = b.cards || [];
+    agents = b.agents || []; models = b.models || []; cards = b.cards || []; profiles = b.profiles || []; sticky = b.sticky_profile || '';
     if (!b.terminals) $('termmsg').textContent = 'Terminals only run when hi.ai listens on this computer alone.';
   } catch (x) { $('termmsg').className = 'sub err'; $('termmsg').textContent = 'hi.ai is not reachable: ' + x.message; return; }
   drawOpen(); drawTabs(); drawAsks(); drawReview(); sendLabel();
@@ -258,7 +258,7 @@ async function refresh() {
   for (const p of panes) { if (p.id && !cards.some(c => c.id === p.id && c.has_term)) paneShow(p, null); else drawPaneHead(p); }
   if (active && !cards.some(c => c.id === active && c.has_term)) active = cur() ? cur().id : null;
   if (active && !panes.some(p => p.id === active)) show(active);
-  else if (!active && !(cur() && cur().id) && live().length) show(live()[0].id);
+  else if (!active && !shut && !(cur() && cur().id) && live().length) show(live()[0].id);
   else if (!panes.length) show(null);
 }
 
@@ -269,19 +269,32 @@ function drawOpen() {
   const seen = new Set();
   for (const a of usable) {
     const b = h('button', '', a.exe + (seen.has(a.exe) ? ' · ' + a.key.split('/')[1] : '')); b.type = 'button';
-    b.title = 'Open ' + a.exe + ' (' + a.key + ')' + (project ? ' in ' + project.folder : '');
+    b.title = 'Open ' + a.exe + ' (' + a.key + ')' + (project ? ' in ' + project.folder : '') + (models.length && !a.steer ? '. It runs on its own settings, not on the model picked here.' : '');
     b.onclick = () => openTerm(a.key);
     seen.add(a.exe); box.append(b);
   }
   if (!usable.length) box.append(h('span', 'sub', 'No agent has a terminal command yet. Add one on the Setup page.'));
-  // S64: a new terminal can run on one of Setup's model servers instead of the agent's own sign-in
-  if (models.length && usable.length) {
+  // S64: a new terminal can run on one of Setup's model servers instead of the agent's own sign-in; only the agents
+  // hi.ai can steer get the pick, so the picker names them and lists the model ids the servers get
+  const steered = [...new Set(usable.filter(a => a.steer).map(a => a.exe))];
+  if (models.length && steered.length) {
     const was = $('panemodel') ? $('panemodel').value : store.get('hi.ai.ws.model') || '';
-    const sel = h('select'); sel.id = 'panemodel'; sel.setAttribute('aria-label', 'Model for a new terminal');
-    sel.append(Object.assign(h('option', '', 'own sign-in'), {value: ''}), ...models.map(m => Object.assign(h('option', '', m), {value: m})));
-    sel.value = models.includes(was) ? was : '';
+    const sel = h('select'); sel.id = 'panemodel'; sel.setAttribute('aria-label', 'Model for a new ' + steered.join(' or ') + ' terminal');
+    sel.title = 'For ' + steered.join(' and ') + '. Other agents run on their own settings.';
+    sel.append(Object.assign(h('option', '', 'own sign-in'), {value: ''}), ...models.map(m => Object.assign(h('option', '', m.id + (m.local ? ' · local' : '')), {value: m.key})));
+    sel.value = models.some(m => m.key === was) ? was : '';
     sel.onchange = () => store.set('hi.ai.ws.model', sel.value);
     box.append(h('span', 'lbl', 'model'), sel);
+  }
+  // several Hermes profiles: the person picks the one a new hermes terminal runs as
+  if (profiles.length > 1 && usable.some(a => a.exe === 'hermes')) {
+    const was = $('paneprofile') ? $('paneprofile').value : store.get('hi.ai.ws.profile') || '';
+    const sel = h('select'); sel.id = 'paneprofile'; sel.setAttribute('aria-label', 'Hermes profile for a new hermes terminal');
+    sel.title = 'The Hermes profile a new hermes terminal runs as. Hermes uses ' + sticky + ' when none is named.';
+    sel.append(...profiles.map(p => Object.assign(h('option', '', p), {value: p})));
+    sel.value = profiles.includes(was) ? was : sticky;
+    sel.onchange = () => store.set('hi.ai.ws.profile', sel.value);
+    box.append(h('span', 'lbl', 'profile'), sel);
   }
   $('where').textContent = project ? 'opens in ' + project.folder + ' (project ' + project.name + ')' : 'Pick a project in the title bar, so terminals open in its folder.';
 }
@@ -316,8 +329,10 @@ function drawAsks() {
 
 async function openTerm(key, task, folder) {
   $('termmsg').className = 'sub'; $('termmsg').textContent = 'Opening ' + exeOf(key) + '.';
-  const model = $('panemodel') && !key.startsWith('shell') ? $('panemodel').value : '';
-  const r = await post('/board/new', {agent: key, folder: folder || (project ? project.folder : ''), session: true, task: task || '', model});
+  const a = agents.find(x => x.key === key) || {};
+  const model = $('panemodel') && a.steer ? $('panemodel').value : '';
+  const profile = $('paneprofile') && a.exe === 'hermes' ? $('paneprofile').value : '';
+  const r = await post('/board/new', {agent: key, folder: folder || (project ? project.folder : ''), session: true, task: task || '', model, profile});
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { $('termmsg').className = 'sub err'; $('termmsg').textContent = d.error || 'It did not open.'; return null; }
   $('termmsg').textContent = '';
@@ -327,7 +342,8 @@ async function openTerm(key, task, folder) {
   return d.id;
 }
 
-let panes = [], fp = 0, restored = false;
+// shut: the person closed the last pane, so a running terminal does not come back into it by itself
+let panes = [], fp = 0, restored = false, shut = false;
 // the open agent's own commands from hi.ai's directory: plan mode, resume, its rules file, commands inside the session; a click copies one
 let catalog = [];
 fetch('/catalog.json').then(r => r.json()).then(d => { catalog = d.agents || []; const c = cards.find(c => c.id === active); if (c) { drawTips(c); drawMacros(c); } }).catch(() => {});
@@ -364,7 +380,8 @@ function addPane() {
   return p;
 }
 function removePane(p) {
-  if (panes.length < 2) return;
+  // the last pane empties instead of going: its agent keeps running and its tab stays, so a tab brings it back
+  if (panes.length < 2) { shut = true; paneShow(p, null, cards.find(c => c.id === p.id)); focusPane(p); return; }
   p.seq++; if (p.sock) p.sock.close(); if (p.term) p.term.dispose();
   p.el.remove(); panes.splice(panes.indexOf(p), 1); fp = Math.min(fp, panes.length - 1);
   savePanes(); focusPane(cur());
@@ -428,7 +445,7 @@ function drawMacros(c) {
   q.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ask(); } };
   box.append(q);
   btn('Ask', side ? 'Asks with ' + side.trim() + '. The answer stays out of the main conversation.' : 'Opens a second ' + e.name + ' in the same folder with the question, so this session stays clean.', ask);
-  if (k) btn('Interrupt', 'Stops the turn that runs now. The session stays open.', () => { if (!k.interrupt_ask || confirm(k.interrupt_ask)) [...k.interrupt].forEach((key, i) => setTimeout(() => keyIn(c, key), i * 400)); });
+  if (k) btn('Interrupt', 'Stops the turn that runs now. The session stays open.', async () => { if (!k.interrupt_ask || await hiaiAsk(k.interrupt_ask, {yes: 'Interrupt', no: 'Keep going'})) [...k.interrupt].forEach((key, i) => setTimeout(() => keyIn(c, key), i * 400)); });
   if (c.folder) btn('Lesson for AGENTS.md', 'Asks the agent: what one line in AGENTS.md would have prevented the mistake it made today? You see the line and decide whether it goes in.', () => lessonAsk(c));
   if (c.folder) btn('Review in another agent', 'Sends what changed in this folder to an agent that runs another program. Its findings show below; nothing is merged.', async () => {
     const r = await post('/board/' + c.id + '/review', {agent: ''}), d = await r.json().catch(() => ({}));
@@ -466,8 +483,11 @@ function drawPaneHead(p) {
   p.info.replaceChildren();
   if (!c) { p.info.textContent = 'empty pane'; p.ctx.hidden = p.pct.hidden = true; return; }
   const where = c.worktree ? 'worktree ' + (c.branch || c.worktree.split('/').pop()) : c.branch ? 'branch ' + c.branch : '';
-  p.info.append(h('b', '', exeOf(c.agent)), document.createTextNode([c.model ? 'on ' + c.model : '', c.folder ? c.folder.split('/').filter(Boolean).pop() : '', where, c.live ? (c.idle ? 'waits for you (' + (c.wait_by === 'hook' ? 'hook' : 'quiet 3 s') + ')' : '') : 'ended'].filter(Boolean).map(x => ' · ' + x).join('')));
-  p.info.title = [c.agent, c.folder, c.worktree].filter(Boolean).join('\n');
+  // the model the agent itself recorded for its last answer; before that, the one hi.ai started it with
+  const m = p.seen || {model: c.runs, local: c.local};
+  const model = m.model ? 'on ' + m.model + (m.local ? ' (local)' : '') : '';
+  p.info.append(h('b', '', exeOf(c.agent)), document.createTextNode([model, c.profile ? 'profile ' + c.profile : '', c.folder ? c.folder.split('/').filter(Boolean).pop() : '', where, c.live ? (c.idle ? 'waits for you (' + (c.wait_by === 'hook' ? 'hook' : 'quiet 3 s') + ')' : '') : 'ended'].filter(Boolean).map(x => ' · ' + x).join('')));
+  p.info.title = [c.agent, model && (p.seen ? 'model as the agent recorded it' : 'model hi.ai started it with'), c.folder, c.worktree].filter(Boolean).join('\n');
   p.el.classList.toggle('waits', !!(c.live && c.idle));
 }
 // a path with a line number in the output, like src/auth/jwt.rs:42 or ./web/idea.html:120:5; groups: before, link, path, line
@@ -501,6 +521,7 @@ async function paneContext(p) {
   if (!c) return;
   let s = null;
   try { s = await (await fetch('/board/' + c.id + '/session.json')).json(); } catch {}
+  if (s && s.model && p.id === c.id && !(p.seen && p.seen.model === s.model && p.seen.local === !!s.local)) { p.seen = {model: s.model, local: !!s.local}; drawPaneHead(p); }
   const used = s && !s.none && !s.error && exeOf(c.agent) === 'claude' ? s.context_now : 0;
   p.ctx.hidden = p.pct.hidden = !used;
   if (!used) return;
@@ -510,12 +531,15 @@ async function paneContext(p) {
   p.pct.textContent = Math.round(share * 100) + ' %';
   p.pct.title = num(used) + ' tokens in context';
 }
-function paneShow(p, id) {
+// closed: the card whose pane the person closed; its agent keeps running
+function paneShow(p, id, closed) {
   p.seq++; if (p.sock) { p.sock.close(); p.sock = null; } if (p.term) { p.term.dispose(); p.term = null; p.fit = p.search = null; }
   const c = cards.find(c => c.id === id);
-  p.id = c ? id : null; drawPaneHead(p); savePanes();
-  $('empty').hidden = panes.some(x => x.id); $('panes').hidden = !$('empty').hidden;
-  if (!c) { p.box.replaceChildren(h('p', 'sub', 'Pick a tab or open an agent; it shows in this pane.')); return; }
+  p.id = c ? id : null; p.seen = null; drawPaneHead(p); savePanes();
+  // "no terminal open yet" only while none runs; a closed pane stays and says how to get its terminal back
+  const none = !panes.some(x => x.id) && !live().length;
+  $('empty').hidden = !none; $('panes').hidden = none;
+  if (!c) { p.box.replaceChildren(h('p', 'sub', closed && closed.live ? 'Closed. ' + label(closed) + ' keeps running: pick its tab above to show it here again.' : 'Pick a tab or open an agent; it shows in this pane.')); return; }
   p.box.replaceChildren();
   const t = new Terminal({fontSize: 13, lineHeight: 1.15, fontFamily: '"Noto Sans Mono","DejaVu Sans Mono",ui-monospace,monospace', cursorBlink: true, scrollback: 8000, allowProposedApi: true, theme: hiaiTermTheme()});
   p.fit = new FitAddon.FitAddon(); t.loadAddon(p.fit);
@@ -544,6 +568,7 @@ function paneConnect(p, id, mine) {
 }
 // a tab or a new terminal goes to the focused pane; a card already in another pane is focused there instead
 function show(id) {
+  shut = false;
   if (!panes.length) addPane();
   const there = id && panes.find(p => p.id === id);
   if (there) { focusPane(there); return; }

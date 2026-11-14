@@ -96,6 +96,9 @@ pub struct Card {
     /// S64: one of Setup's model servers ("server/model") this pane runs on instead of the agent's own sign-in
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// the Hermes profile this pane runs as (`hermes -p`), picked when the person has several
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -320,6 +323,7 @@ impl Board {
                 session,
                 transcript: None,
                 model: None,
+                profile: None,
             };
             cards.push(c.clone());
             c
@@ -474,7 +478,7 @@ fn read_inside(root: &std::path::Path, rel: &str) -> Result<String, String> {
 // shortcut: only Claude Code's variables are checked against a real agent; others read OPENAI_* in their own ways
 pub(crate) fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &str) -> Result<Vec<(&'static str, String)>, String> {
     let spec = cfg.resolve(key)?;
-    let arg = |f: &str| spec.command.iter().position(|a| a == f).and_then(|i| spec.command.get(i + 1)).cloned();
+    let arg = |f: &str| flag(&spec.command, f);
     let base = arg("--endpoint").filter(|_| spec.command.get(1).is_some_and(|a| a == "ask")).ok_or_else(|| format!("{key} is not one of Setup's model servers."))?;
     let id = arg("--model").unwrap_or_default();
     let token = match arg("--key-in").or_else(|| arg("--key-file")) {
@@ -518,11 +522,65 @@ pub(crate) fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &st
                 ("ANTHROPIC_API_KEY", String::new()),
                 ("CLAUDE_CODE_USE_BEDROCK", String::new()),
                 ("CLAUDE_CODE_USE_VERTEX", String::new()),
+                // the claude.ai connectors need the claude.ai sign-in for the answers too, so Claude Code keeps them off
+                // here and warns that another key "takes precedence"; this switch is its own way to leave them off
+                // quietly (it still loads them for a person who set CLAUDE_CODE_I_ACCEPT_CROSS_ORG_DATA_RISK)
+                ("ENABLE_CLAUDEAI_MCP_SERVERS", "false".into()),
             ])
             .collect()
     } else {
         vec![("OPENAI_BASE_URL", base), ("OPENAI_API_KEY", token)]
     })
+}
+
+/// the value after `f` in a command line
+fn flag(cmd: &[String], f: &str) -> Option<String> {
+    cmd.iter().position(|a| a == f).and_then(|i| cmd.get(i + 1)).cloned()
+}
+
+/// a model server on this computer: its address is a loopback one
+// shortcut: a server reached at this computer's network address counts as not local; upgrade when Setup offers one
+pub(crate) fn on_this_computer(url: &str) -> bool {
+    let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_string()));
+    host.is_some_and(|h| h == "localhost" || h.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()))
+}
+
+/// the agents hi.ai can put on one of Setup's model servers, each checked with a stand-in server on 14 Nov 2026:
+/// Claude Code through its ANTHROPIC_* variables, Hermes through `chat --provider openai -m` and the OPENAI_* ones.
+/// Any other agent reads its model from its own settings, so a picked model would only be a label.
+fn steers(spec: &agent::Spec) -> bool {
+    spec.hooks.as_deref() == Some("claude") || exe_of(&spec.command) == "hermes"
+}
+
+/// Hermes takes the profile before its subcommand and the model after `chat` (Hermes Agent 0.23, `hermes chat --help`):
+/// the person's pick replaces what the command names. `-q` stays last, since a task follows it.
+fn hermes_args(command: &mut Vec<String>, profile: Option<&str>, model: Option<&str>) {
+    let drop = |command: &mut Vec<String>, flags: &[&str]| {
+        while let Some(i) = command.iter().position(|a| flags.contains(&a.as_str())) {
+            command.drain(i..(i + 2).min(command.len()));
+        }
+    };
+    if let Some(p) = profile {
+        drop(command, &["-p", "--profile"]);
+        command.splice(1..1, ["-p".to_string(), p.to_string()]);
+    }
+    if let Some(id) = model {
+        drop(command, &["-m", "--model", "--provider"]);
+        let at = match command.iter().position(|a| a == "chat") {
+            Some(i) => i + 1,
+            None => {
+                command.push("chat".into());
+                command.len()
+            }
+        };
+        // shortcut: "openai" with OPENAI_BASE_URL set is Hermes's plain custom endpoint, unless the person's config.yaml
+        // defines a provider named openai; the pane head then shows the model Hermes reports, upgrade if that happens
+        let mut add = vec!["--provider".to_string(), "openai".to_string()];
+        if !id.is_empty() {
+            add.extend(["-m".to_string(), id.to_string()]);
+        }
+        command.splice(at..at, add);
+    }
 }
 
 /// measured with Claude Code 2.1.325 and a quarter of the window for answers: 32,768 leaves about 6,000 tokens of
@@ -740,8 +798,9 @@ pub async fn state(State(app): State<Arc<App>>) -> Response {
     for a in &cfg.agents {
         for m in &a.models {
             let key = format!("{}/{}", a.name, m.name);
-            let why = cfg.resolve_interactive(&key).err();
-            agents.push(json!({"key": key, "ok": why.is_none(), "why": why, "exe": exe_of(a.interactive.as_deref().unwrap_or(&a.command))}));
+            let spec = cfg.resolve_interactive(&key);
+            let steer = spec.as_ref().is_ok_and(steers);
+            agents.push(json!({"key": key, "ok": spec.is_ok(), "why": spec.err(), "exe": exe_of(a.interactive.as_deref().unwrap_or(&a.command)), "steer": steer}));
         }
     }
     // installed agents from hi.ai's directory that agents.json does not cover yet
@@ -749,36 +808,56 @@ pub async fn state(State(app): State<Arc<App>>) -> Response {
     for c in crate::catalog::all() {
         let covered = agents.iter().any(|a| a["exe"] == c.bin);
         if !covered && c.group != crate::catalog::Group::Shell && crate::setup::on_path(c.bin, &path).is_some() {
-            agents.push(json!({"key": format!("cli/{}", c.bin), "ok": true, "why": null, "exe": c.bin, "name": c.name}));
+            let key = format!("cli/{}", c.bin);
+            let steer = cfg.resolve_interactive(&key).is_ok_and(|s| steers(&s));
+            agents.push(json!({"key": key, "ok": true, "why": null, "exe": c.bin, "name": c.name, "steer": steer}));
         }
     }
     if cfg.agent("shell").is_none() {
         let sh = cfg.resolve_interactive(agent::SHELL).map(|s| s.command).unwrap_or_default();
         agents.push(json!({"key": agent::SHELL, "ok": true, "why": null, "exe": exe_of(&sh)}));
     }
+    // S64: Setup's model servers, for a pane's model picker: the model id the server gets, and whether it runs here
+    let models: Vec<Value> = cfg
+        .agents
+        .iter()
+        .filter(|a| a.command.get(1).is_some_and(|c| c == "ask"))
+        .filter_map(|a| flag(&a.command, "--endpoint").map(|base| (a, on_this_computer(&base))))
+        .flat_map(|(a, local)| a.models.iter().map(move |m| json!({"key": format!("{}/{}", a.name, m.name), "id": m.id.as_deref().unwrap_or(&m.name), "local": local})))
+        .collect();
     let cards: Vec<Value> = app
         .board
         .cards()
         .iter()
         .map(|c| {
-            let why = cfg.resolve_interactive(&c.agent).err();
+            let spec = cfg.resolve_interactive(&c.agent);
+            // the model the pane was started with, as far as hi.ai knows it: the picked server's, else its command's
+            let (runs, local) = match models.iter().find(|m| c.model.as_deref().is_some_and(|k| m["key"] == k)) {
+                Some(m) => (m["id"].clone(), m["local"].clone()),
+                None => (json!(spec.as_ref().ok().and_then(|s| flag(&s.command, "--model").or_else(|| flag(&s.command, "-m")))), json!(false)),
+            };
+            // a Hermes command that names its profile, for a card opened without a pick
+            let named = spec.as_ref().ok().filter(|s| exe_of(&s.command) == "hermes").and_then(|s| flag(&s.command, "-p").or_else(|| flag(&s.command, "--profile")));
             let live = app.board.term(&c.id).is_some_and(|t| t.exit_code().is_none());
             let has_term = app.board.term(&c.id).is_some();
             let mut v = serde_json::to_value(c).unwrap_or(Value::Null);
-            v["why_not"] = json!(why);
+            v["why_not"] = json!(spec.err());
             v["live"] = json!(live);
             v["has_term"] = json!(has_term);
+            (v["runs"], v["local"]) = (runs, local);
+            if c.profile.is_none() && named.is_some() {
+                v["profile"] = json!(named);
+            }
             v
         })
         .collect();
-    // S64: Setup's model servers, for a pane's model picker
-    let models: Vec<String> = cfg
-        .agents
-        .iter()
-        .filter(|a| a.command.get(1).is_some_and(|c| c == "ask") && a.command.iter().any(|c| c == "--endpoint"))
-        .flat_map(|a| a.models.iter().map(move |m| format!("{}/{}", a.name, m.name)))
-        .collect();
+    // Hermes's profiles, for a picker next to the model's when there are several
+    let (profiles, sticky) = match agents.iter().any(|a| a["exe"] == "hermes") {
+        true => session::hermes_profiles(&session::hermes_root()),
+        false => (vec![], String::new()),
+    };
     Json(json!({"cards": cards, "agents": agents, "models": models, "config": app.files.config.display().to_string(),
+        "profiles": if profiles.len() > 1 { profiles } else { vec![] }, "sticky_profile": sticky,
         "terminals": term::is_loopback(&app.board.addr), "notice": app.board.notice}))
     .into_response()
 }
@@ -795,6 +874,9 @@ pub struct NewReq {
     /// S64: run on one of Setup's model servers, "server/model"
     #[serde(default)]
     model: Option<String>,
+    /// a Hermes profile, one `hermes profile list` shows
+    #[serde(default)]
+    profile: Option<String>,
 }
 
 pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<NewReq>) -> Response {
@@ -820,16 +902,31 @@ pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req)
         }
     }
     let model = req.model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+    let spec = cfg.resolve_interactive(&req.agent).ok();
+    let exe = spec.as_ref().map_or(req.agent.clone(), |s| exe_of(&s.command));
     if let Some(m) = &model {
-        let claude = cfg.resolve_interactive(&req.agent).is_ok_and(|s| s.hooks.as_deref() == Some("claude"));
+        if !spec.as_ref().is_some_and(steers) {
+            return fail(StatusCode::BAD_REQUEST, format!("{exe} reads its model from its own settings, so hi.ai cannot put it on a model server. Open it on its own sign-in.")).into_response();
+        }
+        let claude = spec.as_ref().is_some_and(|s| s.hooks.as_deref() == Some("claude"));
         if let Err(e) = model_env(&cfg, m, claude, "") {
             return fail(StatusCode::BAD_REQUEST, e).into_response();
         }
     }
+    let profile = req.profile.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    if let Some(p) = &profile {
+        if exe != "hermes" || !session::hermes_profiles(&session::hermes_root()).0.contains(p) {
+            return fail(StatusCode::BAD_REQUEST, format!("Hermes has no profile '{p}'.")).into_response();
+        }
+    }
     let mut card = app.board.add(task, &req.agent, folder, req.session);
-    if model.is_some() {
-        app.board.edit(|cards| cards.iter_mut().filter(|c| c.id == card.id).for_each(|c| c.model.clone_from(&model)));
-        card.model = model;
+    if model.is_some() || profile.is_some() {
+        app.board.edit(|cards| {
+            for c in cards.iter_mut().filter(|c| c.id == card.id) {
+                (c.model, c.profile) = (model.clone(), profile.clone());
+            }
+        });
+        (card.model, card.profile) = (model, profile);
     }
     // a session opens at once: that is what the person clicked for
     if req.session {
@@ -1379,6 +1476,16 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
     let wt = tree.as_ref().map(|t| t.path.clone()).or(card.worktree.clone());
     let hook = format!("http://{}/board/{}/hook?t={tok}", app.board.addr, card.id);
     let mut command = spec.command.clone();
+    let server =
+        card.model.as_deref().and_then(|m| cfg.resolve(m).ok()).map(|s| (flag(&s.command, "--model").unwrap_or_default(), flag(&s.command, "--endpoint").is_some_and(|b| on_this_computer(&b))));
+    if exe_of(&command) == "hermes" {
+        hermes_args(&mut command, card.profile.as_deref(), server.as_ref().map(|s| s.0.as_str()));
+    }
+    // what Claude Code prints about the claude.ai connectors on a model server, said once in plain words
+    let note = server
+        .as_ref()
+        .filter(|_| spec.hooks.as_deref() == Some("claude"))
+        .map(|(id, local)| format!("Runs on {id}{}, not on your claude.ai sign-in, so your claude.ai connectors stay off in this terminal.", if *local { " on this computer" } else { "" }));
     // agy names its conversation only in its log: one log per terminal, so the token view finds it
     if exe_of(&command) == "agy" {
         let log = agy_log(app, id);
@@ -1417,6 +1524,9 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
     // the card is already Running (claimed), so a process that ends at once still lands in Review
     app.board.edit(|cards| {
         for c in cards.iter_mut().filter(|c| c.id == id) {
+            if note.is_some() {
+                c.note.clone_from(&note);
+            }
             if let Some(t) = &tree {
                 (c.worktree, c.branch, c.repo, c.base, c.head) = (Some(t.path.clone()), Some(t.branch.clone()), Some(t.repo.clone()), Some(t.base.clone()), None);
             }
@@ -1536,8 +1646,13 @@ pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, h
     let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
         return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
     };
-    let spec = agent::Config::load(&app.files.config).ok().and_then(|c| c.resolve_interactive(&card.agent).ok());
+    let cfg = agent::Config::load(&app.files.config).ok();
+    let spec = cfg.as_ref().and_then(|c| c.resolve_interactive(&card.agent).ok());
     let program = spec.as_ref().and_then(|s| s.command.first().cloned()).unwrap_or_default();
+    // a Hermes pane keeps its session in its profile's home: the picked one, else the one its command names
+    let profile = card.profile.clone().or_else(|| spec.as_ref().and_then(|s| flag(&s.command, "-p").or_else(|| flag(&s.command, "--profile"))));
+    // a pane on a model server on this computer: the model its agent reports runs here
+    let local = card.model.as_deref().and_then(|m| cfg.as_ref()?.resolve(m).ok()).and_then(|s| flag(&s.command, "--endpoint")).is_some_and(|b| on_this_computer(&b));
     let (log, folder) = (agy_log(&app, &card.id), card.worktree.clone().or(card.folder.clone()).unwrap_or_default());
     let tty = app.board.term(&card.id).and_then(|t| t.tty());
     // each agent keeps its session its own way: Claude Code reports a transcript, agy names it in its log, Hermes exports it
@@ -1546,7 +1661,7 @@ pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, h
             Some(p) => Ok(session::read_agy(&p)),
             None => Err("agy names its conversation after your first message."),
         },
-        "hermes" => match tty.map_or(Ok(None), |t| session::hermes(&program, &t, std::path::Path::new(&folder), card.created)) {
+        "hermes" => match tty.map_or(Ok(None), |t| session::hermes(&program, profile.as_deref(), &t, std::path::Path::new(&folder), card.created)) {
             Ok(Some(s)) => Ok(Ok(s)),
             Ok(None) => Err("Hermes names this terminal's session after its first answer (with its session.terminal_continue setting on, the default)."),
             Err(e) => Ok(Err(e)),
@@ -1559,7 +1674,10 @@ pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, h
     })
     .await;
     match got {
-        Ok(Ok(Ok(s))) => Json(s).into_response(),
+        Ok(Ok(Ok(mut s))) => {
+            s.local |= local;
+            Json(s).into_response()
+        }
         Ok(Err(none)) => Json(json!({"none": none})).into_response(),
         Ok(Ok(Err(e))) => fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
         Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "The session could not be read.").into_response(),
@@ -1717,6 +1835,7 @@ mod tests {
         assert_eq!((c["ANTHROPIC_BASE_URL"].as_str(), c["ANTHROPIC_AUTH_TOKEN"].as_str(), c["ANTHROPIC_MODEL"].as_str()), ("http://127.0.0.1:8664/relay/t0/big", "local", "q"));
         assert_eq!((c["CLAUDE_CODE_MAX_CONTEXT_TOKENS"].as_str(), c["CLAUDE_CODE_MAX_OUTPUT_TOKENS"].as_str()), ("32768", "8192"));
         assert_eq!(c["ANTHROPIC_API_KEY"], "", "the person's own key is taken out");
+        assert_eq!(c["ENABLE_CLAUDEAI_MCP_SERVERS"], "false", "the connectors that need the claude.ai sign-in stay off quietly");
         assert_eq!(env("gate/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "32768", "woken, then asked again");
         assert_eq!(env("listed/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "65536", "from the model list");
         assert_eq!(env("twins/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "32768", "the picked model's window, not the loaded one's or the list's");
@@ -1749,6 +1868,23 @@ mod tests {
         let mut plain = json!({"system": "a", "messages": [{"role": "user", "content": "hi"}]});
         assert!(!fold_system(&mut plain) && plain["system"] == "a");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn hermes_gets_the_picked_profile_and_model_and_other_agents_are_not_steered() {
+        let cmd = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let args = |c: &str, p: Option<&str>, m: Option<&str>| {
+            let mut c = cmd(c);
+            hermes_args(&mut c, p, m);
+            c.join(" ")
+        };
+        assert_eq!(args("hermes -p vampire chat -q", Some("worker"), Some("model-a")), "hermes -p worker chat --provider openai -m model-a -q");
+        assert_eq!(args("hermes --profile x chat -m model-b --provider minimax -q", None, Some("model-a")), "hermes --profile x chat --provider openai -m model-a -q");
+        assert_eq!(args("hermes", Some("default"), Some("model-a")), "hermes -p default chat --provider openai -m model-a");
+        assert_eq!(args("hermes -p vampire chat -q", None, None), "hermes -p vampire chat -q", "nothing picked, nothing changed");
+        let spec = |c: &str, hooks: Option<&str>| agent::Spec { agent: "a".into(), model: "m".into(), command: cmd(c), cwd: None, task_arg: false, hooks: hooks.map(String::from) };
+        assert!(steers(&spec("claude", Some("claude"))) && steers(&spec("/home/x/.local/bin/hermes chat -q", None)));
+        assert!(!steers(&spec("agy --model model-a", None)) && !steers(&spec("codex", None)) && !steers(&spec("bash", None)));
     }
 
     /// the real gate of this computer both ways round, each pick while the other model is loaded (a switch takes about
