@@ -284,18 +284,19 @@ function showTerm(c) {
   $('termbox').hidden = false; $('termtitle').textContent = 'Terminal: ' + (c.task || c.agent + ' session').slice(0, 60);
   term = new Terminal({fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme()});
   fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); fit.fit();
-  term.onData(d => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); });
+  term.onData(d => { if (!term.quiet && sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); });
   term.onResize(({cols, rows}) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({resize: [cols, rows]})); });
   connect(c.id, mine); load(true); $('termbox').scrollIntoView({behavior: 'smooth', block: 'nearest'});
 }
 function connect(id, mine) {
   if (mine !== seq) return;
   const s = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/term/' + id + '/ws');
-  sock = s; s.binaryType = 'arraybuffer'; let ended = false;
+  sock = s; s.binaryType = 'arraybuffer'; let ended = false; const feed = hiaiTermFeed(term);
   s.onopen = () => { $('termstate').textContent = ''; term.reset(); s.send(JSON.stringify({resize: [term.cols, term.rows]})); };
   s.onmessage = e => {
+    if (mine !== seq) return;
     if (typeof e.data === 'string') { ended = true; $('termstate').textContent = 'The agent has ended.'; load(true); return; }
-    term.write(new Uint8Array(e.data));
+    feed(new Uint8Array(e.data));
   };
   // a dropped link comes back and replays the whole buffer, the agent keeps running
   s.onclose = () => { if (mine === seq && !ended) { $('termstate').textContent = 'Reconnecting.'; setTimeout(() => connect(id, mine), 1000); } };

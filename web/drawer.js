@@ -26,7 +26,7 @@
     if (!term) {
       term = new Terminal({ fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme() });
       fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(box);
-      term.onData(d => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({ input: d })); });
+      term.onData(d => { if (!term.quiet && sock && sock.readyState === 1) sock.send(JSON.stringify({ input: d })); });
       term.onResize(({ cols, rows }) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({ resize: [cols, rows] })); });
       new ResizeObserver(fitNow).observe(box);
     }
@@ -36,10 +36,10 @@
   function connect(tid, mine) {
     if (mine !== seq) return;
     const s = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/term/' + tid + '/ws');
-    sock = s; s.binaryType = 'arraybuffer';
+    sock = s; s.binaryType = 'arraybuffer'; const feed = hiaiTermFeed(term);
     s.onopen = () => { state.textContent = ''; term.reset(); s.send(JSON.stringify({ resize: [term.cols, term.rows] })); };
     s.onmessage = e => {
-      if (typeof e.data !== 'string') { term.write(new Uint8Array(e.data)); return; }
+      if (typeof e.data !== 'string') { feed(new Uint8Array(e.data)); return; }
       ended = true; const code = JSON.parse(e.data).exit;
       state.textContent = code === 0 ? 'Finished.' : 'Ended with code ' + code + '.';
       if (onEnd) { const f = onEnd; onEnd = null; f(code); }

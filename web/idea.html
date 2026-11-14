@@ -420,16 +420,17 @@ function drawMacros(c) {
   if (!e) return;
   const btn = (text, title, fn) => { const b = h('button', '', text); b.type = 'button'; b.title = title + (k && k.checked ? ' Checked in ' + k.checked + '.' : ''); b.onclick = fn; box.append(b); };
   if (k) {
-    btn('Plan', 'Types ' + k.plan.trim() + ' into the terminal. Write the task after it.', () => keyIn(c, k.plan));
+    if (k.plan) btn('Plan', 'Types ' + k.plan.trim() + ' into the terminal. Write the task after it.', () => keyIn(c, k.plan));
     btn('Compact', 'Runs ' + k.compact + ': the agent sums up the conversation to free context.', () => sendIn(c, k.compact));
-    btn('Context', 'Runs ' + k.context + ': what fills the context now.', () => sendIn(c, k.context));
+    if (k.context) btn('Context', 'Runs ' + k.context + ': how many tokens the session holds now.', () => sendIn(c, k.context));
   }
+  const side = k && k.side;
   const q = h('input'); q.type = 'text'; q.placeholder = 'Side question'; q.setAttribute('aria-label', 'Side question');
-  const ask = () => { const t = q.value.trim(); if (!t) return; q.value = ''; if (k) sendIn(c, k.side + t); else sideRun(c, t); };
+  const ask = () => { const t = q.value.trim(); if (!t) return; q.value = ''; if (side) sendIn(c, side + t); else sideRun(c, t); };
   q.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ask(); } };
   box.append(q);
-  btn('Ask', k ? 'Asks with ' + k.side.trim() + '. The answer stays out of the main conversation.' : 'Opens a second ' + e.name + ' in the same folder with the question, so this session stays clean.', ask);
-  if (k) btn('Interrupt', 'Stops the turn that runs now. The session stays open.', () => { if (!k.interrupt_ask || confirm(k.interrupt_ask)) keyIn(c, k.interrupt); });
+  btn('Ask', side ? 'Asks with ' + side.trim() + '. The answer stays out of the main conversation.' : 'Opens a second ' + e.name + ' in the same folder with the question, so this session stays clean.', ask);
+  if (k) btn('Interrupt', 'Stops the turn that runs now. The session stays open.', () => { if (!k.interrupt_ask || confirm(k.interrupt_ask)) [...k.interrupt].forEach((key, i) => setTimeout(() => keyIn(c, key), i * 400)); });
   if (c.folder) btn('Lesson for AGENTS.md', 'Asks the agent: what one line in AGENTS.md would have prevented the mistake it made today? You see the line and decide whether it goes in.', () => lessonAsk(c));
   if (c.folder) btn('Review in another agent', 'Sends what changed in this folder to an agent that runs another program. Its findings show below; nothing is merged.', async () => {
     const r = await post('/board/' + c.id + '/review', {agent: ''}), d = await r.json().catch(() => ({}));
@@ -496,13 +497,13 @@ async function openFile(id, path, line) {
 }
 $('fvclose').onclick = () => $('fileview').close();
 $('fileview').addEventListener('close', focusTerm);
-// shortcut: Claude Code's window is taken as 200k tokens (1M when the agent key names 1m); other agents show no bar until their sessions can be read
+// shortcut: Claude Code's window is taken as 200k tokens (1M when the agent key names 1m); agy and Hermes show their tokens below the terminal but no bar, since hi.ai does not know their windows
 async function paneContext(p) {
   const c = cards.find(c => c.id === p.id);
   if (!c) return;
   let s = null;
   try { s = await (await fetch('/board/' + c.id + '/session.json')).json(); } catch {}
-  const used = s && !s.none && !s.error ? s.context_now : 0;
+  const used = s && !s.none && !s.error && exeOf(c.agent) === 'claude' ? s.context_now : 0;
   p.ctx.hidden = p.pct.hidden = !used;
   if (!used) return;
   const share = used / (/1m/i.test(c.agent) ? 1e6 : 2e5);
@@ -525,7 +526,7 @@ function paneShow(p, id) {
   // the GPU renderer when the browser has WebGL2; the plain renderer otherwise, or after the GPU drops the context
   try { const gl = new WebglAddon.WebglAddon(); gl.onContextLoss(() => gl.dispose()); t.loadAddon(gl); } catch {}
   p.fit.fit(); p.term = t;
-  t.onData(d => { if (p.sock && p.sock.readyState === 1) p.sock.send(JSON.stringify({input: d})); });
+  t.onData(d => { if (!t.quiet && p.sock && p.sock.readyState === 1) p.sock.send(JSON.stringify({input: d})); });
   t.onResize(({cols, rows}) => { if (p.sock && p.sock.readyState === 1) p.sock.send(JSON.stringify({resize: [cols, rows]})); });
   t.textarea && t.textarea.addEventListener('focus', () => { if (cur() !== p) focusPane(p); });
   paneConnect(p, id, p.seq); paneContext(p);
@@ -533,11 +534,12 @@ function paneShow(p, id) {
 function paneConnect(p, id, mine) {
   if (mine !== p.seq) return;
   const s = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/term/' + id + '/ws');
-  p.sock = s; s.binaryType = 'arraybuffer'; let ended = false;
+  p.sock = s; s.binaryType = 'arraybuffer'; let ended = false; const feed = hiaiTermFeed(p.term);
   s.onopen = () => { p.term.reset(); s.send(JSON.stringify({resize: [p.term.cols, p.term.rows]})); };
   s.onmessage = e => {
+    if (mine !== p.seq) return;
     if (typeof e.data === 'string') { ended = true; if (cur() === p) { $('termmsg').textContent = 'This terminal has ended.'; $('stop').hidden = true; } return; }
-    p.term.write(new Uint8Array(e.data));
+    feed(new Uint8Array(e.data));
   };
   // a dropped link comes back and replays the whole buffer; the agent keeps running on the server
   s.onclose = () => { if (mine === p.seq && !ended) setTimeout(() => paneConnect(p, id, mine), 1000); };
@@ -568,7 +570,7 @@ const setSrc = s => { src = s; store.set('hi.ai.ws.src', s); $('srcterm').setAtt
 $('srcterm').onclick = () => setSrc('term'); $('srcnew').onclick = () => setSrc('new');
 async function loadTokens() {
   const url = src === 'new' ? '/session.json' : active ? '/board/' + active + '/session.json' : null;
-  if (!url) { $('tokbody').replaceChildren(h('p', 'sub', 'Open Claude Code in a terminal above, or pick the newest session on this computer.')); return; }
+  if (!url) { $('tokbody').replaceChildren(h('p', 'sub', 'Open claude, agy or hermes in a terminal above, or pick the newest Claude Code session on this computer.')); return; }
   try {
     const t = await (await fetch(url)).text();
     if (t === lastTok) return; lastTok = t;
@@ -591,7 +593,9 @@ function rows(list, max) {
 function tips(s) {
   const all = s.by_kind.reduce((a, k) => a + k[1], 0) || 1, part = n => (s.by_kind.find(k => k[0] === n) || [n, 0])[1] / all, pct = n => Math.round(100 * part(n)) + '%';
   const out = [];
-  if (part('start load') > 0.35) out.push('The start load is ' + pct('start load') + ' of it. Switch off what this job does not need under Skills & Hooks; the next terminal starts without it.');
+  // Skills & Hooks shapes Claude Code's start; the newest session on this computer is always Claude Code's
+  const card = src === 'term' && cards.find(c => c.id === active), claude = !card || exeOf(card.agent) === 'claude';
+  if (part('start load') > 0.35) out.push('The start load is ' + pct('start load') + ' of it. ' + (claude ? 'Switch off what this job does not need under Skills & Hooks; the next terminal starts without it.' : 'Switch off the tools and skills this job does not need in the agent\'s own settings.'));
   if (part('Bash') > 0.25) out.push('Command output is ' + pct('Bash') + '. Ask the agent to cut it (head, tail, grep) and to ask the code graph before it reads whole files.');
   if (part('Read') > 0.25) out.push('Whole files read are ' + pct('Read') + '. Point the prompt at the exact files and lines, or use the code graph.');
   if (s.context_now > 150000) out.push('The context holds ' + num(s.context_now) + ' tokens, and every turn reads it again. Start a fresh session for a new topic.');
@@ -599,8 +603,9 @@ function tips(s) {
 }
 function drawTokens(s) {
   const body = $('tokbody'); body.replaceChildren();
-  const hero = h('div', 'hero'); hero.append(num(s.context_now) + ' ', h('small', '', 'tokens in the context now'));
+  const hero = h('div', 'hero'); hero.append((s.estimated ? 'about ' : '') + num(s.context_now) + ' ', h('small', '', 'tokens in the context now'));
   body.append(hero, h('div', 'sub', s.turns.length + (s.turns.length === 1 ? ' turn' : ' turns') + ' · peak ' + num(s.peak) + ' · written by the agent ' + num(s.output) + ' · read again from the cache ' + num(s.cache_read) + ' · new to the cache ' + num(s.cache_new)));
+  if (s.estimated) body.append(h('p', 'sub', s.estimated));
   // one bar per turn: how big the context was when the agent answered; red where it shrank
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), turns = s.turns.slice(-120), max = Math.max(...turns.map(t => t.context), 1), w = 100 / Math.max(turns.length, 40);
   svg.setAttribute('id', 'chart'); svg.setAttribute('viewBox', '0 0 100 40'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('role', 'img');

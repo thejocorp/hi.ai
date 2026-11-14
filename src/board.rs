@@ -1246,6 +1246,10 @@ pub fn files_dir(app: &App) -> PathBuf {
     app.files.log.with_file_name("files")
 }
 
+fn agy_log(app: &App, id: &str) -> PathBuf {
+    app.files.log.with_file_name("agy").join(format!("{id}.log"))
+}
+
 /// keeps letters, digits, dot, dash and underscore, never a leading dot, at most the last 60 characters (the extension stays)
 fn safe_name(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
@@ -1369,6 +1373,12 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
     let wt = tree.as_ref().map(|t| t.path.clone()).or(card.worktree.clone());
     let hook = format!("http://{}/board/{}/hook?t={tok}", app.board.addr, card.id);
     let mut command = spec.command.clone();
+    // agy names its conversation only in its log: one log per terminal, so the token view finds it
+    if exe_of(&command) == "agy" {
+        let log = agy_log(app, id);
+        let _ = fs::create_dir_all(log.parent().unwrap_or(&log));
+        command.splice(1..1, ["--log-file".to_string(), log.display().to_string()]);
+    }
     if spec.hooks.as_deref() == Some("claude") {
         // the agent may read the pictures and pastes without asking; --settings right after ends the folder list
         let files = files_dir(app);
@@ -1520,15 +1530,32 @@ pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, h
     let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
         return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
     };
-    let Some(p) = card.transcript.as_deref().and_then(session::allowed) else {
-        return Json(json!({"none": "This agent has not reported a session file yet. Claude Code reports it with its first prompt; other agents do not report one."})).into_response();
-    };
-    if !p.is_file() {
-        return Json(json!({"none": "The session has not written its first turn yet."})).into_response();
-    }
-    match tokio::task::spawn_blocking(move || session::read(&p)).await {
-        Ok(Ok(s)) => Json(s).into_response(),
-        Ok(Err(e)) => fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    let spec = agent::Config::load(&app.files.config).ok().and_then(|c| c.resolve_interactive(&card.agent).ok());
+    let program = spec.as_ref().and_then(|s| s.command.first().cloned()).unwrap_or_default();
+    let (log, folder) = (agy_log(&app, &card.id), card.worktree.clone().or(card.folder.clone()).unwrap_or_default());
+    let tty = app.board.term(&card.id).and_then(|t| t.tty());
+    // each agent keeps its session its own way: Claude Code reports a transcript, agy names it in its log, Hermes exports it
+    let got = tokio::task::spawn_blocking(move || match exe_of(std::slice::from_ref(&program)).as_str() {
+        "agy" => match session::agy_transcript(&log).filter(|p| p.is_file()) {
+            Some(p) => Ok(session::read_agy(&p)),
+            None => Err("agy names its conversation after your first message."),
+        },
+        "hermes" => match tty.map_or(Ok(None), |t| session::hermes(&program, &t, std::path::Path::new(&folder), card.created)) {
+            Ok(Some(s)) => Ok(Ok(s)),
+            Ok(None) => Err("Hermes names this terminal's session after its first answer (with its session.terminal_continue setting on, the default)."),
+            Err(e) => Ok(Err(e)),
+        },
+        _ => match card.transcript.as_deref().and_then(session::allowed) {
+            Some(p) if p.is_file() => Ok(session::read(&p)),
+            Some(_) => Err("The session has not written its first turn yet."),
+            None => Err("This agent has not reported a session file yet. Claude Code reports it with its first prompt."),
+        },
+    })
+    .await;
+    match got {
+        Ok(Ok(Ok(s))) => Json(s).into_response(),
+        Ok(Err(none)) => Json(json!({"none": none})).into_response(),
+        Ok(Ok(Err(e))) => fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
         Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "The session could not be read.").into_response(),
     }
 }

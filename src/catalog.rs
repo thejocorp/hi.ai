@@ -34,6 +34,9 @@ pub struct Cli {
     pub windows: Option<&'static str>,
     /// the prompt goes where <prompt> is
     pub oneshot: Option<&'static str>,
+    /// the interactive command that takes the first message as its last argument: the agent holds it until it is
+    /// ready (agy until its folder trust question is answered); typed into the terminal it can be lost
+    pub seed: Option<&'static str>,
     pub resume: Option<&'static str>,
     pub plan: Option<&'static str>,
     /// the project instruction file it reads
@@ -45,7 +48,7 @@ pub struct Cli {
 }
 
 const fn cli(bin: &'static str, name: &'static str, group: Group, maker: &'static str, licence: &'static str, repo: &'static str, best: &'static str) -> Cli {
-    Cli { bin, name, group, maker, licence, repo, best, linux: None, macos: None, windows: None, oneshot: None, resume: None, plan: None, rules: None, tips: &[], note: "" }
+    Cli { bin, name, group, maker, licence, repo, best, linux: None, macos: None, windows: None, oneshot: None, seed: None, resume: None, plan: None, rules: None, tips: &[], note: "" }
 }
 
 pub fn all() -> Vec<Cli> {
@@ -93,6 +96,7 @@ pub fn all() -> Vec<Cli> {
         },
         Cli {
             oneshot: Some("agy -p \"<prompt>\""),
+            seed: Some("agy -i"),
             resume: Some("agy --continue"),
             plan: Some("agy --mode plan"),
             rules: Some("AGENTS.md or GEMINI.md"),
@@ -174,6 +178,8 @@ pub fn all() -> Vec<Cli> {
             linux: Some("curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"),
             macos: Some("curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"),
             oneshot: Some("hermes chat --oneshot -q \"<prompt>\""),
+            // typed, the Enter is lost while Hermes starts its gateway (14 Nov)
+            seed: Some("hermes chat -q"),
             resume: Some("hermes --continue"),
             plan: Some("/plan in the session"),
             rules: Some("AGENTS.md"),
@@ -193,8 +199,11 @@ pub fn all() -> Vec<Cli> {
             macos: Some("brew install anomalyco/tap/opencode-v2"),
             windows: Some("npm i -g @opencode/cli@latest"),
             oneshot: Some("opencode run \"<prompt>\""),
+            // checked live 2.0.32, 14 Nov: --prompt sends the task as soon as the session is up
+            seed: Some("opencode --prompt"),
             resume: Some("opencode --continue"),
-            plan: Some("opencode --agent plan"),
+            // 2.0.32 has --agent only on `run`; in a session Shift+Tab switches the agent
+            plan: Some("opencode run --agent plan \"<prompt>\""),
             rules: Some("AGENTS.md"),
             ..cli(
                 "opencode",
@@ -408,17 +417,19 @@ pub const RETIRED: &[(&str, &str)] =
     &[("Kimi CLI (kimi-cli)", "archived; use Kimi Code CLI"), ("Amazon Q Developer CLI (q)", "replaced by Kiro CLI"), ("Mods (Charm)", "archived; Charm builds Crush now")];
 
 /// What the Workspace's action bar types into a running session. Checked 14 Nov 2026 against each tool itself:
-/// claude's built-in command list, hermes_cli/commands.py and its Ctrl+C handler, `agy changelog`. Agents not
-/// listed get no buttons until someone checks theirs.
+/// claude's built-in command list, hermes_cli/commands.py and its Ctrl+C handler, `agy changelog`, codex's slash
+/// command table at its release tag, gemini's and opencode's installed code. Agents not listed get no buttons until
+/// someone checks theirs; a command an agent lacks is None and its button stays off.
 #[derive(Serialize, Debug)]
 pub struct Keys {
     /// typed without Enter: the person writes the task after it
-    pub plan: &'static str,
+    pub plan: Option<&'static str>,
     pub compact: &'static str,
-    pub context: &'static str,
-    /// the side question command; the question follows it and stays out of the main conversation
-    pub side: &'static str,
-    /// the key that stops the turn that runs now
+    pub context: Option<&'static str>,
+    /// the side question command; the question follows it and stays out of the main conversation. None: the page
+    /// opens a second session with the question instead
+    pub side: Option<&'static str>,
+    /// the keys that stop the turn that runs now, one press per character
     pub interrupt: &'static str,
     /// asked before the interrupt key when it can also end the session
     pub interrupt_ask: Option<&'static str>,
@@ -428,7 +439,7 @@ pub struct Keys {
 }
 
 pub fn keys(bin: &str) -> Option<Keys> {
-    let (plan, context, side) = ("/plan ", "/context", "/btw ");
+    let (plan, context, side) = (Some("/plan "), Some("/context"), Some("/btw "));
     match bin {
         "claude" => Some(Keys {
             plan,
@@ -457,6 +468,46 @@ pub fn keys(bin: &str) -> Option<Keys> {
             interrupt: "\x03",
             interrupt_ask: Some("Ctrl+C stops hermes while it works. If it is idle, it closes the session (hermes -c brings it back). Send it?"),
             checked: "Hermes Agent 0.23.1, its command table hermes_cli/commands.py (/plan writes a plan file and runs nothing, /compress, /btw, /context), 14 Nov 2026",
+        }),
+        // codex has no /context; /status shows the session's token usage
+        "codex" => Some(Keys {
+            plan,
+            compact: "/compact",
+            context: Some("/status"),
+            side,
+            interrupt: "\x1b",
+            interrupt_ask: None,
+            checked: "Codex CLI 0.163.0, its slash command table codex-rs/tui/src/slash_command.rs at tag rust-v0.163.0 (/plan with text, /compact, /status with token usage, /btw with the question) and its Esc interrupt key, 14 Nov 2026",
+        }),
+        // gemini's /plan sends the text after it as the prompt; it has no side question command
+        "gemini" => Some(Keys {
+            plan,
+            compact: "/compress",
+            context: Some("/stats"),
+            side: None,
+            interrupt: "\x1b",
+            interrupt_ask: None,
+            checked: "Gemini CLI 0.64.0, its installed command definitions (/plan with a prompt, /compress, /stats) and its \"esc to cancel\" hint, 14 Nov 2026",
+        }),
+        // opencode: no /plan (Shift+Tab switches the agent) and no context command; one Esc only arms the interrupt
+        "opencode" => Some(Keys {
+            plan: None,
+            compact: "/compact",
+            context: None,
+            side,
+            interrupt: "\x1b\x1b",
+            interrupt_ask: None,
+            checked: "OpenCode 2.0.32, the command table in the installed program (/compact, /btw) and a live run: the first Esc shows \"esc again to interrupt\", a second one stops the turn, both in one write do not, 14 Nov 2026",
+        }),
+        // pi: no plan mode and no side question command; /session prints the session's token totals
+        "pi" => Some(Keys {
+            plan: None,
+            compact: "/compact",
+            context: Some("/session"),
+            side: None,
+            interrupt: "\x1b",
+            interrupt_ask: None,
+            checked: "Pi 1.3.0, its shipped docs slash-commands.md and keybindings.md (/compact, /session with token totals, app.interrupt is Esc), 14 Nov 2026",
         }),
         _ => None,
     }
@@ -522,14 +573,16 @@ pub fn report(path: &OsStr, f: crate::setup::Family) -> Value {
 mod tests {
     use super::*;
 
+    const CHECKED: [&str; 7] = ["claude", "agy", "hermes", "codex", "gemini", "opencode", "pi"];
+
     #[test]
     fn every_macro_says_where_it_was_checked() {
-        for bin in ["claude", "agy", "hermes"] {
+        for bin in CHECKED {
             let k = keys(bin).unwrap();
             assert!(k.checked.contains("2026") && k.checked.chars().any(|c| c.is_ascii_digit()) && k.checked.contains('.'), "{bin}: a version and a date");
         }
         // unchecked agents get no macros
-        assert!(keys("codex").is_none() && keys("gemini").is_none() && keys("opencode").is_none());
+        assert!(keys("qwen").is_none() && keys("crush").is_none() && keys("aider").is_none());
     }
 
     #[test]
@@ -567,12 +620,12 @@ mod tests {
 
     #[test]
     fn action_keys_belong_to_listed_agents_and_type_slash_commands() {
-        for bin in ["claude", "hermes", "agy"] {
+        for bin in CHECKED {
             let k = keys(bin).unwrap();
             assert!(find(bin).is_some(), "{bin} is not in the list");
-            assert!([k.plan, k.compact, k.context, k.side].iter().all(|c| c.starts_with('/')), "{bin}");
-            assert!(k.plan.ends_with(' ') && k.side.ends_with(' ') && !k.compact.ends_with(' '), "{bin}");
-            assert!(k.interrupt.len() == 1 && k.interrupt.as_bytes()[0] < 0x20, "{bin}");
+            assert!([Some(k.compact), k.plan, k.context, k.side].iter().flatten().all(|c| c.starts_with('/')), "{bin}");
+            assert!([k.plan, k.side].iter().flatten().all(|c| c.ends_with(' ')) && !k.compact.ends_with(' '), "{bin}");
+            assert!((1..=2).contains(&k.interrupt.len()) && k.interrupt.bytes().all(|b| b < 0x20), "{bin}");
         }
         assert!(keys("hermes").unwrap().interrupt_ask.is_some());
         assert!(keys("aider").is_none());

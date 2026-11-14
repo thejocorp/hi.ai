@@ -3,9 +3,9 @@
 //! over what came in between (tool results, the person's messages, reminders) by their size in characters.
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -36,7 +36,7 @@ pub struct Turn {
     pub added: Vec<Added>,
 }
 
-#[derive(Serialize, Debug, Default)]
+#[derive(Serialize, Debug, Default, Clone)]
 pub struct Session {
     pub path: String,
     pub turns: Vec<Turn>,
@@ -50,6 +50,9 @@ pub struct Session {
     pub by_kind: Vec<(String, u64)>,
     /// the biggest single pieces
     pub biggest: Vec<Added>,
+    /// set when the numbers per turn are estimated, not the agent's own
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated: Option<String>,
 }
 
 fn chars(v: &Value) -> usize {
@@ -74,7 +77,8 @@ fn short(s: &str, n: usize) -> String {
 
 /// the input of a tool call in a few words: a path, a command, a pattern; a home folder becomes ~
 fn hint(name: &str, input: &Value) -> String {
-    let pick = ["file_path", "command", "pattern", "url", "query", "description", "skill", "prompt"];
+    // Claude Code's names, then agy's
+    let pick = ["file_path", "command", "pattern", "url", "query", "description", "skill", "prompt", "Path", "CommandLine"];
     let s = pick.iter().find_map(|k| input[*k].as_str()).unwrap_or_default();
     let home = crate::budget::home_dir().display().to_string();
     let s = s.replace(&home, "~");
@@ -85,17 +89,144 @@ fn hint(name: &str, input: &Value) -> String {
     }
 }
 
-/// Reads the transcript; lines that do not parse are skipped, so a file still being written is fine.
-pub fn read(path: &Path) -> Result<Session, String> {
+/// the lines of a JSONL file that parse; a file still being written is fine
+fn lines(path: &Path) -> Result<impl Iterator<Item = Value>, String> {
     let f = fs::File::open(path).map_err(|e| format!("cannot read the session file: {e}"))?;
+    Ok(BufReader::new(f).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(&l).ok()))
+}
+
+/// Reads a Claude Code transcript.
+pub fn read(path: &Path) -> Result<Session, String> {
+    Ok(from_lines(path, lines(path)?))
+}
+
+/// agy's (Antigravity CLI's) own folder; a conversation's transcript is under brain/<id>
+fn agy_home() -> PathBuf {
+    crate::budget::home_dir().join(".gemini/antigravity-cli")
+}
+
+/// the transcript of the conversation an agy run talks in, named in its own log (hi.ai starts each agy terminal with
+/// --log-file): the last one, so a new conversation in the same run is followed
+pub fn agy_transcript(log: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(log).ok()?;
+    let (_, after) = text.rsplit_once("cascade_id:")?;
+    let id = after.get(..36)?;
+    id.chars().all(|c| c.is_ascii_hexdigit() || c == '-').then(|| agy_home().join("brain").join(id).join(".system_generated/logs/transcript_full.jsonl"))
+}
+
+/// one step of agy's transcript in Claude Code's shape, so one reader serves both: an answer carries its usage
+/// (input_tokens is the part not read from the cache), and the outputs after it belong to its calls in order
+fn agy_step(d: &Value, open: &mut VecDeque<String>) -> Option<Value> {
+    let step = d["step_index"].as_u64().unwrap_or(0);
+    match d["type"].as_str()? {
+        "USER_INPUT" => Some(json!({"type": "user", "message": {"content": d["content"]}})),
+        "PLANNER_RESPONSE" => {
+            open.clear();
+            let uses: Vec<Value> = d["tool_calls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .map(|(k, c)| {
+                    open.push_back(format!("{step}-{k}"));
+                    json!({"type": "tool_use", "id": format!("{step}-{k}"), "name": c["name"], "input": c["args"]})
+                })
+                .collect();
+            let usage = json!({"input_tokens": d["input_tokens"], "cache_read_input_tokens": d["cache_read_tokens"], "output_tokens": d["output_tokens"]});
+            Some(json!({"type": "assistant", "timestamp": d["created_at"], "message": {"id": format!("agy-{step}"), "content": uses, "usage": usage}}))
+        }
+        "GENERIC" => Some(json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": open.pop_front(), "content": d["content"]}]}})),
+        _ => None,
+    }
+}
+
+pub fn read_agy(path: &Path) -> Result<Session, String> {
+    let mut open = VecDeque::new();
+    Ok(from_lines(path, lines(path)?.filter_map(move |d| agy_step(&d, &mut open))))
+}
+
+/// a Hermes session as `hermes sessions export` writes it. Hermes keeps exact totals per session but not the prompt
+/// size of each call: each answer is sized from the text before it (4 characters a token), the totals are its own
+pub fn from_hermes(v: &Value) -> Session {
+    let args = |m: &Value| m["tool_calls"].as_array().into_iter().flatten().map(|c| chars(&c["function"]["arguments"])).sum::<usize>();
+    let mut seen = v["system_prompt"].as_str().map_or(0, |s| s.chars().count());
+    let mut out = vec![];
+    for (i, m) in v["messages"].as_array().into_iter().flatten().enumerate() {
+        let size = chars(&m["content"]) + args(m);
+        match m["role"].as_str().unwrap_or("") {
+            "user" => out.push(json!({"type": "user", "message": {"content": m["content"]}})),
+            "tool" => out.push(json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": m["content"]}]}})),
+            "assistant" => {
+                let uses: Vec<Value> = m["tool_calls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|c| {
+                        let input = c["function"]["arguments"].as_str().and_then(|a| serde_json::from_str::<Value>(a).ok()).unwrap_or_default();
+                        json!({"type": "tool_use", "id": c["id"], "name": c["function"]["name"], "input": input})
+                    })
+                    .collect();
+                out.push(json!({"type": "assistant", "message": {"id": format!("h{i}"), "content": uses, "usage": {"input_tokens": seen / 4, "output_tokens": size / 4}}}));
+            }
+            _ => {}
+        }
+        seen += size;
+    }
+    let mut s = from_lines(Path::new(v["id"].as_str().unwrap_or("hermes")), out.into_iter());
+    let n = |k: &str| v[k].as_u64().unwrap_or(0);
+    (s.fresh, s.output, s.cache_read, s.cache_new) = (n("input_tokens"), n("output_tokens"), n("cache_read_tokens"), n("cache_write_tokens"));
+    s.estimated = Some("Hermes keeps exact totals per session but not the size of each turn: the context and its parts are estimated from their length.".into());
+    s
+}
+
+/// the Hermes session in one terminal. Hermes writes a record per terminal, keyed by its tty
+/// (<HERMES_HOME>/terminal-sessions/tty-dev-pts-3, its "per-terminal continue"); the record names the session, and
+/// `hermes sessions export --session-id` gives it even while it runs (its filtered export and its list leave open
+/// sessions out). The record counts only when it was written after `since` (the pane's start) in `folder`, since a
+/// tty number is used again by later terminals.
+pub fn hermes(program: &str, tty: &Path, folder: &Path, since: i64) -> Result<Option<Session>, String> {
+    use std::{
+        sync::{Mutex, OnceLock},
+        time::{Duration, Instant},
+    };
+    let home = std::env::var_os("HERMES_HOME").map(PathBuf::from).unwrap_or_else(|| crate::budget::home_dir().join(".hermes"));
+    let Some(id) = hermes_id(&home, tty, folder, since) else {
+        return Ok(None);
+    };
+    type Seen = HashMap<String, (Instant, Option<Session>)>;
+    static CACHE: OnceLock<Mutex<Seen>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    // one export takes about a second; the page asks every 4 s
+    if let Some((_, s)) = cache.lock().unwrap().get(&id).filter(|(at, _)| at.elapsed() < Duration::from_secs(10)) {
+        return Ok(s.clone());
+    }
+    let mut c = std::process::Command::new(program);
+    c.args(["sessions", "export", "--format", "jsonl", "--session-id", &id, "-"]);
+    c.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let out = crate::setup::output_within(c, 20).ok_or("Hermes did not export its session within 20 s.")?;
+    let v = String::from_utf8_lossy(&out.stdout).lines().find_map(|l| serde_json::from_str::<Value>(l).ok());
+    let s = v.filter(|v| v["message_count"].as_u64().unwrap_or(0) > 0).map(|v| from_hermes(&v));
+    cache.lock().unwrap().insert(id, (Instant::now(), s.clone()));
+    Ok(s)
+}
+
+/// the session named in Hermes's record for this terminal, when it was written after `since` in `folder`
+fn hermes_id(home: &Path, tty: &Path, folder: &Path, since: i64) -> Option<String> {
+    let key: String = tty.to_string_lossy().trim_matches('/').chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).collect();
+    let note: Value = serde_json::from_str(&fs::read_to_string(home.join("terminal-sessions").join(format!("tty-{key}"))).ok()?).ok()?;
+    let same = |a: &Path, b: &Path| a == b || fs::canonicalize(a).ok().zip(fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b);
+    let fresh = note["ts"].as_f64().is_some_and(|t| t >= since as f64 - 5.0) && note["cwd"].as_str().is_some_and(|c| same(Path::new(c), folder));
+    note["session_id"].as_str().filter(|id| fresh && !id.is_empty() && !id.starts_with('-')).map(String::from)
+}
+
+fn from_lines(path: &Path, lines: impl Iterator<Item = Value>) -> Session {
     let mut s = Session { path: path.display().to_string(), ..Default::default() };
     // tool_use id -> (tool name, hint)
     let mut calls: HashMap<String, (String, String)> = HashMap::new();
     let mut pending: Vec<(String, String, usize)> = vec![];
     let mut seen: HashSet<String> = HashSet::new();
     let mut last_out = 0u64;
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
-        let Ok(d) = serde_json::from_str::<Value>(&line) else { continue };
+    for d in lines {
         if d["isSidechain"] == true {
             continue;
         }
@@ -214,7 +345,7 @@ pub fn read(path: &Path) -> Result<Session, String> {
     all.sort_by_key(|a| std::cmp::Reverse(a.tokens));
     all.truncate(8);
     s.biggest = all;
-    Ok(s)
+    s
 }
 
 /// where Claude Code keeps its transcripts
@@ -286,6 +417,56 @@ mod tests {
         assert!(s.turns[2].shrank, "a smaller context is a compaction");
         assert_eq!((s.context_now, s.peak), (301, 1210));
         assert_eq!(s.biggest[0].what, "Read");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn agy_and_hermes_sessions_read_like_claude_codes() {
+        let dir = std::env::temp_dir().join(format!("hi-ai-session-agy-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // agy: exact usage per answer; its tool outputs follow in the order of the calls
+        let step = |v: Value| v.to_string();
+        let f = dir.join("t.jsonl");
+        let lines = [
+            step(json!({"type": "USER_INPUT", "step_index": 0, "content": "fix it"})),
+            step(
+                json!({"type": "PLANNER_RESPONSE", "step_index": 1, "input_tokens": 1000, "cache_read_tokens": 0, "output_tokens": 50, "tool_calls": [{"name": "read_file", "args": {"Path": "/x/a.rs"}}, {"name": "run_command", "args": {"CommandLine": "cargo test"}}]}),
+            ),
+            step(json!({"type": "GENERIC", "step_index": 2, "content": "a".repeat(400)})),
+            step(json!({"type": "GENERIC", "step_index": 3, "content": "b".repeat(1200)})),
+            step(json!({"type": "PLANNER_RESPONSE", "step_index": 4, "input_tokens": 200, "cache_read_tokens": 1000, "output_tokens": 30, "tool_calls": []})),
+        ];
+        fs::write(&f, lines.join("\n")).unwrap();
+        let s = read_agy(&f).unwrap();
+        assert_eq!((s.turns.len(), s.context_now, s.fresh, s.cache_read, s.output), (2, 1200, 1200, 1000, 80));
+        let kind = |k: &str| s.by_kind.iter().find(|x| x.0 == k).map_or(0, |x| x.1);
+        assert_eq!((kind("the agent's own reply"), kind("read_file"), kind("run_command")), (50, 38, 113), "{:?}", s.by_kind);
+        assert_eq!(s.biggest[0].detail, "cargo test");
+        assert!(s.estimated.is_none());
+        // the conversation comes from agy's own log: the last one named, and only a real id
+        let log = dir.join("agy.log");
+        fs::write(&log, "x cascade_id:0d4a1c2e-1111-2222-3333-444455556666 y\nz cascade_id:f7011abd-2fec-4334-822d-afe4675e2a34 cascade_send").unwrap();
+        assert!(agy_transcript(&log).unwrap().ends_with("brain/f7011abd-2fec-4334-822d-afe4675e2a34/.system_generated/logs/transcript_full.jsonl"));
+        fs::write(&log, "cascade_id:../../../../etc/passwd/aaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+        assert!(agy_transcript(&log).is_none());
+        // Hermes: its exact totals, the turns sized from the text and marked as an estimate
+        let h = json!({"id": "local-1", "system_prompt": "s".repeat(4000), "input_tokens": 2600, "output_tokens": 40, "cache_read_tokens": 5, "cache_write_tokens": 7, "messages": [
+            {"role": "user", "content": "run echo"},
+            {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "function": {"name": "terminal", "arguments": "{\"command\": \"echo hi\"}"}}]},
+            {"role": "tool", "tool_call_id": "call_1", "tool_name": "terminal", "content": "x".repeat(800)},
+            {"role": "assistant", "content": "done"}]});
+        let s = from_hermes(&h);
+        assert_eq!((s.turns.len(), s.turns[0].context, s.fresh, s.output, s.cache_read, s.cache_new), (2, 1002, 2600, 40, 5, 7));
+        assert!(s.turns[1].context > s.turns[0].context && s.estimated.is_some());
+        assert_eq!((s.biggest[0].what.as_str(), s.biggest[0].detail.as_str()), ("terminal", "echo hi"));
+        // the terminal's record names the session, only when written after the pane started, in its folder
+        fs::create_dir_all(dir.join("terminal-sessions")).unwrap();
+        fs::write(dir.join("terminal-sessions/tty-dev-pts-7"), json!({"session_id": "local-abc", "cwd": dir, "ts": 1000.5}).to_string()).unwrap();
+        let tty = Path::new("/dev/pts/7");
+        assert_eq!(hermes_id(&dir, tty, &dir, 1000).as_deref(), Some("local-abc"));
+        assert_eq!(hermes_id(&dir, tty, &dir, 2000), None, "an older terminal on the same tty");
+        assert_eq!(hermes_id(&dir, tty, Path::new("/elsewhere"), 1000), None, "another folder");
+        assert_eq!(hermes_id(&dir, Path::new("/dev/pts/8"), &dir, 1000), None);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

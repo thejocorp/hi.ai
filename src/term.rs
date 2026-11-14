@@ -234,6 +234,15 @@ impl Term {
         (ring.bytes(), self.tx.subscribe())
     }
 
+    /// the terminal's device, such as /dev/pts/3: Hermes keys its per-terminal session record by it
+    // shortcut: unix only; on Windows Hermes keys it by WT_SESSION, add that when hi.ai runs Hermes there
+    pub fn tty(&self) -> Option<std::path::PathBuf> {
+        #[cfg(unix)]
+        return self.master.lock().unwrap().tty_name();
+        #[cfg(not(unix))]
+        None
+    }
+
     pub fn exit_code(&self) -> Option<i32> {
         *self.exit.lock().unwrap()
     }
@@ -298,6 +307,21 @@ pub fn is_loopback(addr: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// a page that joins a running terminal gets its old output first; fed straight into xterm.js, the answers to the
+    /// questions in it were typed into the agent on every page load (14 Nov: "]11;rgb:…" in the Hermes prompt)
+    #[test]
+    fn a_page_with_a_terminal_writes_the_old_output_without_answering_it() {
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let text = |f: &std::path::Path| std::fs::read_to_string(f).unwrap_or_default();
+        assert!(text(&web.join("menu.html")).contains("window.hiaiTermFeed ="));
+        let with_terminal: Vec<_> = std::fs::read_dir(&web).unwrap().flatten().map(|f| f.path()).filter(|f| text(f).contains("new Terminal(")).collect();
+        assert!(with_terminal.len() >= 3, "{with_terminal:?}");
+        for f in with_terminal {
+            let t = text(&f);
+            assert!(t.contains("hiaiTermFeed(") && t.contains(".quiet &&") && !t.contains("erm.write(new Uint8Array"), "{f:?} feeds a terminal without the guard");
+        }
+    }
 
     #[test]
     fn only_the_parent_session_is_left_out() {

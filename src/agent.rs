@@ -158,11 +158,12 @@ impl Config {
             }
             crate::setup::on_path(c.bin, &std::env::var_os("PATH").unwrap_or_default()).ok_or_else(|| format!("{} is not installed. Setup has its install command.", c.name))?;
             let hooks = (c.bin == "claude").then(|| "claude".to_string());
-            let command = match one.filter(|_| !interactive) {
+            let seed = c.seed.filter(|_| interactive);
+            let command = match one.filter(|_| !interactive).or(seed) {
                 Some(o) => o.split_whitespace().map(String::from).collect(),
                 None => vec![c.bin.into()],
             };
-            return Ok(Spec { agent: c.bin.into(), model: "default".into(), command, cwd: None, task_arg: false, hooks });
+            return Ok(Spec { agent: c.bin.into(), model: "default".into(), command, cwd: None, task_arg: seed.is_some(), hooks });
         }
         let known = |v: Vec<&str>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
         let (an, mn) = key.split_once('/').ok_or_else(|| format!("'{key}' must look like agent/model."))?;
@@ -459,6 +460,13 @@ pub mod tests {
         match c.resolve_interactive("cli/aider") {
             Ok(s) => assert_eq!(s.command, ["aider"]),
             Err(e) => assert!(e.contains("not installed"), "{e}"),
+        }
+        // agents that hold a first message given at start get the task that way, not typed
+        for (key, seed) in [("cli/hermes", ["hermes", "chat", "-q"].as_slice()), ("cli/agy", &["agy", "-i"]), ("cli/opencode", &["opencode", "--prompt"])] {
+            match c.resolve_interactive(key) {
+                Ok(s) => assert!(s.command == seed && s.task_arg, "{key}: {:?}", s.command),
+                Err(e) => assert!(e.contains("not installed"), "{e}"),
+            }
         }
     }
 
