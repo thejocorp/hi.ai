@@ -713,7 +713,7 @@ pub struct Ctx {
     pub root: PathBuf,
     pub allow_local: bool,
     pub log: PathBuf,
-    /// where finished research is kept as a note (Jo's rule, 14 Nov); None in tests, so they never write to it
+    /// where finished research is kept as a note; None in tests, so they never write to it
     pub vault: Option<PathBuf>,
 }
 

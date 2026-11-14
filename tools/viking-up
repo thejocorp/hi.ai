@@ -3,7 +3,8 @@
 #   tools/viking-up         start (hi.ai runs it by itself when ~/.config/hi.ai/viking.json names it in "start")
 #   tools/viking-up stop    stop both servers
 # Needs: uv tool install openviking, llama-cpp-python[server] in that tool's Python, the model file below,
-# ~/.openviking/ov.conf, the root key in ~/.config/api-keys/openviking and the MiniMax key in ~/.config/api-keys/minimax.
+# ~/.openviking/ov.conf, the root key in ~/.config/api-keys/openviking and, for every ${NAME_API_KEY} that ov.conf names
+# (the model that writes the summaries), the key in ~/.config/api-keys/name.
 # Both servers listen on 127.0.0.1 only. Logs: ~/.local/state/openviking/
 set -eu
 PY="$HOME/.local/share/uv/tools/openviking/bin/python"
@@ -22,7 +23,11 @@ if ! up http://127.0.0.1:1934/v1/models; then
     echo $! > "$LOG/embed.pid"
     i=0; until up http://127.0.0.1:1934/v1/models || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done
 fi
-# keys go to the server's environment only; ov.conf reads them as ${OPENVIKING_ROOT_KEY} and ${MINIMAX_API_KEY}
-OPENVIKING_ROOT_KEY="$(cat "$HOME/.config/api-keys/openviking")" MINIMAX_API_KEY="$(cat "$HOME/.config/api-keys/minimax")" \
+# keys go to the server's environment only (the embedding server above started without them); ov.conf reads them as
+# ${OPENVIKING_ROOT_KEY} and ${NAME_API_KEY}
+for v in $(grep -o '\${[A-Z0-9_]*_API_KEY}' "$HOME/.openviking/ov.conf" | tr -d '${}' | sort -u); do
+    export "$v=$(cat "$HOME/.config/api-keys/$(echo "${v%_API_KEY}" | tr 'A-Z' 'a-z')")"
+done
+OPENVIKING_ROOT_KEY="$(cat "$HOME/.config/api-keys/openviking")" \
     setsid nice -n 10 "$HOME/.local/bin/openviking-server" >> "$LOG/server.log" 2>&1 < /dev/null &
 echo $! > "$LOG/server.pid"

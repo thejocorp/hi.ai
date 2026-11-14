@@ -1,4 +1,4 @@
-//! The desktop part: `hi-ai open`, the tray icon and `hi-ai desktop install|remove`. Linux only.
+//! The desktop part: plain `hi-ai` and `hi-ai open`, the tray icon and `hi-ai desktop install|remove`. Linux only.
 //! Two icons: `{hi}` marks the shortcut that starts the app, `{ai}` marks the running app (window and tray).
 use crate::{agent::state_dir, budget::home_dir, ICON_AI, ICON_HI};
 use std::{
@@ -183,11 +183,7 @@ fn start_server() -> std::io::Result<()> {
     let log_dir = state_dir();
     std::fs::create_dir_all(&log_dir)?;
     let log = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join("server.log"))?;
-    let mut args = vec!["--tray"];
-    // main falls back to the dry brain without a key; saying it keeps the mode visible in the process list
-    if crate::api_key().is_none() {
-        args.push("--dry");
-    }
+    let args = ["--tray"];
     let mut c = detached({
         let mut c = Command::new(exe()?);
         c.args(args);
@@ -197,8 +193,9 @@ fn start_server() -> std::io::Result<()> {
 }
 
 /// The app window command: its own profile so the window class applies and the person's browser is never touched.
-fn window_cmd(browser: &Path, url: &str, profile: &Path) -> Command {
-    let mut c = Command::new(browser);
+fn window_cmd(browser: &[String], url: &str, profile: &Path) -> Command {
+    let mut c = Command::new(&browser[0]);
+    c.args(&browser[1..]);
     c.arg(format!("--app={url}")).arg("--class=hi-ai").arg(format!("--user-data-dir={}", profile.display()));
     c
 }
@@ -215,13 +212,34 @@ fn qt_window(url: &str) -> Option<Command> {
     })
 }
 
+/// the Tauri window program (desktop/window), next to this program first, then on PATH
+fn find_window(next_to: Option<&Path>, path: &[PathBuf]) -> Option<PathBuf> {
+    let name = if cfg!(windows) { "hi-ai-window.exe" } else { "hi-ai-window" };
+    next_to.into_iter().chain(path.iter().map(PathBuf::as_path)).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+/// The app window: the Tauri one when its program is found, else the Qt one; both take the address and the mode.
+fn app_window(url: &str, tauri: Option<PathBuf>, qt: impl FnOnce(&str) -> Option<Command>) -> Option<Command> {
+    match tauri {
+        Some(p) => {
+            let mut c = Command::new(p);
+            c.arg(url).arg(if crate::look::light() { "light" } else { "dark" });
+            Some(c)
+        }
+        None => qt(url),
+    }
+}
+
 fn open_window(url: &str) -> std::io::Result<()> {
-    // the Qt window carries its own name, so the taskbar shows {ai}; a Chromium app window is named after its host,
-    // and another app's launcher that claims that name puts its icon on hi.ai. The Qt window also hides into the tray.
-    if let Some(c) = qt_window(url) {
+    let exe_dir = exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    // an app window carries its own name, so the taskbar shows {ai}; a Chromium app window is named after its host,
+    // and another app's launcher that claims that name puts its icon on hi.ai. Both app windows also hide into the tray.
+    if let Some(c) = app_window(url, find_window(exe_dir.as_deref(), &path), qt_window) {
         return detached(c).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ());
     }
-    let c = match crate::setup::browser() {
+    // the person's default browser when it is of the Chromium family, else the plain address in whatever opens links
+    let c = match crate::browsers::current().0.ok() {
         Some(b) => {
             // shortcut: raising an open window needs wmctrl on X11; on Wayland or without it a second window opens, upgrade with a portal call
             let raised = Command::new("wmctrl").args(["-x", "-a", "hi-ai"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
@@ -230,7 +248,7 @@ fn open_window(url: &str) -> std::io::Result<()> {
             }
             let profile = data_home().join("hi.ai/window");
             std::fs::create_dir_all(&profile)?;
-            window_cmd(&b, url, &profile)
+            window_cmd(&b.argv, url, &profile)
         }
         None => {
             let mut c = Command::new("xdg-open");
@@ -239,6 +257,52 @@ fn open_window(url: &str) -> std::io::Result<()> {
         }
     };
     detached(c).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ())
+}
+
+/// A screen to open a window on. Linux needs a display server; macOS and Windows have one for a person who is logged in.
+pub fn has_screen() -> bool {
+    screen(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+}
+
+fn screen(set: impl Fn(&str) -> bool) -> bool {
+    !cfg!(target_os = "linux") || set("DISPLAY") || set("WAYLAND_DISPLAY")
+}
+
+/// the `hi.ai` name next to this program
+fn alias_path(exe: &Path) -> Option<PathBuf> {
+    exe.parent().map(|d| d.join(if cfg!(windows) { "hi.ai.cmd" } else { "hi.ai" }))
+}
+
+/// Adds `hi.ai` next to `hi-ai`: a link on Linux and macOS, a one line script on Windows (a link needs a privilege there).
+/// Returns the path when it exists afterwards; a file of another kind with that name stays and gives None.
+fn add_alias(exe: &Path) -> Option<PathBuf> {
+    let link = alias_path(exe)?;
+    if alias_is_ours(&link, exe) {
+        return Some(link);
+    }
+    if link.symlink_metadata().is_ok() {
+        return None;
+    }
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(exe.file_name()?, &link);
+    #[cfg(not(unix))]
+    let made = std::fs::write(&link, format!("@echo off\r\nREM {MARK}\r\n\"%~dp0{}\" %*\r\n", exe.file_name()?.to_string_lossy()));
+    made.ok().map(|_| link)
+}
+
+fn alias_is_ours(link: &Path, exe: &Path) -> bool {
+    #[cfg(unix)]
+    return std::fs::read_link(link).is_ok_and(|t| Some(t.as_os_str()) == exe.file_name());
+    #[cfg(not(unix))]
+    return {
+        let _ = exe;
+        is_ours(link)
+    };
+}
+
+fn remove_alias(exe: &Path) -> Option<PathBuf> {
+    let link = alias_path(exe)?;
+    (alias_is_ours(&link, exe) && std::fs::remove_file(&link).is_ok()).then_some(link)
 }
 
 pub fn open_cli() -> i32 {
@@ -362,7 +426,7 @@ const ICON_AI_SMALL: &str = include_str!("../web/icon-ai-small.svg");
 
 /// The Qt window listens on its own socket in the temp folder (QLocalServer, "hi-ai-window-<uid>"): when hi.ai
 /// stops, the window closes at once instead of noticing seconds later that the server is gone.
-/// shortcut: the Qt window runs on Linux only; on other systems there is nothing to tell until the S65 window
+/// shortcut: only the Qt window has this socket; the Tauri window notices a stopped server by itself within about 6 seconds, upgrade with a message to it
 pub fn close_window() {
     #[cfg(unix)]
     {
@@ -475,8 +539,9 @@ pub fn cli(args: &[String]) -> i32 {
                 }
             };
             match install(&data, &exe, dd.as_deref()) {
-                Ok(list) => {
+                Ok(mut list) => {
                     refresh(&data);
+                    list.extend(add_alias(&exe));
                     if let Some(d) = &dd {
                         // GNOME shows a desktop launcher only when it is marked trusted
                         quiet("gio", &["set".as_ref(), d.join("hi-ai.desktop").as_os_str(), "metadata::trusted".as_ref(), "true".as_ref()]);
@@ -490,7 +555,8 @@ pub fn cli(args: &[String]) -> i32 {
             }
         }
         Some("remove") => {
-            let gone = remove(&data, desktop_dir().as_deref());
+            let mut gone = remove(&data, desktop_dir().as_deref());
+            gone.extend(exe().ok().and_then(|e| remove_alias(&e)));
             refresh(&data);
             done(format!("removed {} files{}", gone.len(), gone.iter().map(|p| format!("\n  {}", p.display())).collect::<String>()))
         }
@@ -527,7 +593,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("hiai-desktop-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -586,6 +651,30 @@ mod tests {
         l.accept().unwrap().0.read_to_string(&mut got).unwrap();
         assert_eq!(got, "quit");
         assert!(!tell(&sock.with_file_name("none"), b"quit"), "no window: nothing to tell, no error");
+    }
+
+    #[test]
+    fn a_screen_is_a_display_server_on_linux() {
+        assert!(screen(|k| k == "DISPLAY") && screen(|k| k == "WAYLAND_DISPLAY"));
+        assert_eq!(screen(|_| false), !cfg!(target_os = "linux"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_hi_ai_name_is_a_link_that_remove_takes_away_and_never_a_foreign_file() {
+        let d = tmp("alias");
+        let exe = d.join("hi-ai");
+        std::fs::write(&exe, "x").unwrap();
+        let link = add_alias(&exe).unwrap();
+        assert_eq!(link, d.join("hi.ai"));
+        assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("hi-ai"));
+        assert_eq!(add_alias(&exe), Some(link.clone()), "a second install changes nothing");
+        assert_eq!(remove_alias(&exe), Some(link.clone()));
+        assert!(!link.exists() && exe.exists());
+        std::fs::write(&link, "someone else's").unwrap();
+        assert_eq!(add_alias(&exe), None);
+        assert_eq!(remove_alias(&exe), None);
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "someone else's");
     }
 
     #[test]
@@ -665,8 +754,31 @@ mod tests {
     }
 
     #[test]
+    fn the_tauri_window_comes_first_then_the_qt_window() {
+        let dir = tmp("find-window");
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let name = if cfg!(windows) { "hi-ai-window.exe" } else { "hi-ai-window" };
+        assert_eq!(find_window(Some(&a), std::slice::from_ref(&b)), None);
+        std::fs::write(b.join(name), "").unwrap();
+        assert_eq!(find_window(Some(&a), std::slice::from_ref(&b)), Some(b.join(name)), "on PATH when not next to this program");
+        std::fs::write(a.join(name), "").unwrap();
+        assert_eq!(find_window(Some(&a), std::slice::from_ref(&b)), Some(a.join(name)), "next to this program wins");
+        let qt = |_: &str| Some(Command::new("qt"));
+        let first = app_window("http://x/", Some(a.join(name)), |_| panic!("the Tauri window is found, Qt must not be tried")).unwrap();
+        assert_eq!(first.get_program(), a.join(name).as_os_str());
+        let args: Vec<_> = first.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0], "http://x/");
+        assert!(args[1] == "light" || args[1] == "dark");
+        assert_eq!(app_window("http://x/", None, qt).unwrap().get_program(), "qt");
+        assert!(app_window("http://x/", None, |_| None).is_none(), "neither: the browser takes over");
+    }
+
+    #[test]
     fn window_command_has_class_and_own_profile() {
-        let c = window_cmd(Path::new("/b/chromium"), "http://127.0.0.1:1/", Path::new("/p/window"));
+        let c = window_cmd(&["/b/chromium".to_string()], "http://127.0.0.1:1/", Path::new("/p/window"));
         let a: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(a, ["--app=http://127.0.0.1:1/", "--class=hi-ai", "--user-data-dir=/p/window"]);
     }

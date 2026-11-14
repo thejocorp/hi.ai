@@ -124,6 +124,49 @@ struct Cfg {
     /// measured on this computer after the download: seconds for the 10 s sample, peak RAM
     #[serde(default)]
     here: BTreeMap<String, Value>,
+    /// the speech to text service the person named, when "cloud" is picked
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cloud: Option<Cloud>,
+}
+
+/// S70: an OpenAI style speech to text service (its /audio/transcriptions); the key is where the person keeps it (S64)
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct Cloud {
+    base: String,
+    model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key_at: Option<String>,
+}
+
+/// the recording goes to the service as one multipart form: the model, the language when one is picked, the WAV
+// shortcut: one request per recording; OpenAI takes up to 25 MB, about 13 minutes at 16 kHz, so longer ones are refused there
+async fn cloud_text(c: &Cloud, wav: &[u8], language: Option<&str>) -> Result<String, String> {
+    let key = c.key_at.as_deref().map(crate::keys::read).transpose()?;
+    let b = format!("hiai-{}", crate::board::token()?);
+    let field = |name: &str, v: &str| format!("--{b}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{v}\r\n");
+    let mut body = field("model", &c.model).into_bytes();
+    if let Some(l) = language {
+        body.extend(field("language", l).as_bytes());
+    }
+    body.extend(format!("--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
+    body.extend(wav);
+    body.extend(format!("\r\n--{b}--\r\n").as_bytes());
+    let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+    let mut rq = http.post(format!("{}/audio/transcriptions", c.base)).header("Content-Type", format!("multipart/form-data; boundary={b}")).body(body);
+    if let Some(k) = key {
+        rq = rq.bearer_auth(k);
+    }
+    let r = rq.send().await.map_err(|e| format!("The speech service at {} does not answer: {e}", c.base))?;
+    let (code, v) = (r.status(), r.json::<Value>().await.unwrap_or_default());
+    if !code.is_success() {
+        let said = v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("no reason given");
+        return Err(format!("The speech service refused the recording ({code}: {said})."));
+    }
+    let text = v["text"].as_str().unwrap_or_default().trim().to_string();
+    if text.is_empty() {
+        return Err(NO_SPEECH.into());
+    }
+    Ok(text)
 }
 
 fn read_cfg(text: &str) -> Cfg {
@@ -383,17 +426,28 @@ fn heard(out: &str) -> Option<String> {
 const PIECE_SECS: usize = 12;
 
 /// a recording cut into pieces of at most PIECE_SECS, each cut at the quietest 0.2 s between 4 s and PIECE_SECS
-/// into the piece, so a cut falls in a pause between words where there is one
+/// into the piece, so a cut falls in a pause between words where there is one. The engines make up a word for a piece
+/// that holds none ("Uh", "1.0" after a 12.5 s recording whose last 1.5 s were quiet), so: the quiet before the first
+/// word and after the last goes, all but half a second; the last piece keeps at least 2 s; and a piece whose loudest
+/// 0.2 s stays 30 dB under the recording's loudest is left out (the pauses between words in a real recording sit about
+/// 36 dB under its loudest)
 fn pieces(s: &[i16], rate: usize) -> Vec<&[i16]> {
     let (max, min, win, step) = (rate * PIECE_SECS, rate * 4, (rate / 5).max(1), (rate / 50).max(1));
     let energy = |w: &[i16]| w.iter().map(|&x| (x as i64 * x as i64) as u64).sum::<u64>();
+    let loudest = |p: &[i16]| p.chunks(win).map(energy).max().unwrap_or(0);
+    let top = loudest(s);
+    let words = |w: &[i16]| energy(w) * 1000 >= top;
+    let (first, last) = (s.chunks(win).position(words).unwrap_or(0), s.chunks(win).rposition(words).unwrap_or(0));
+    let s = &s[(first * win).saturating_sub(rate / 2)..((last + 1) * win + rate / 2).min(s.len())];
     let (mut out, mut start) = (vec![], 0);
     while s.len() - start > max {
-        let cut = (start + min..=start + max - win).step_by(step).min_by_key(|&i| energy(&s[i..i + win])).map_or(start + max, |i| i + win / 2);
+        let last = (start + max - win).min(s.len() - rate * 2 - win);
+        let cut = (start + min..=last).step_by(step).min_by_key(|&i| energy(&s[i..i + win])).map_or(start + max, |i| i + win / 2);
         out.push(&s[start..cut]);
         start = cut;
     }
     out.push(&s[start..]);
+    out.retain(|p| loudest(p) * 1000 >= top);
     out
 }
 
@@ -415,6 +469,11 @@ fn wav16(rate: u32, s: &[i16]) -> Vec<u8> {
 
 /// one recording to text: hi.ai writes the WAV, the engine reads it and prints one JSON line
 pub async fn transcribe(wav: &[u8]) -> Result<String, String> {
+    let c = cfg();
+    if c.choice.as_deref() == Some("cloud") {
+        let cloud = c.cloud.ok_or("The speech service is not set up. Pick it again on Setup, under Voice.")?;
+        return cloud_text(&cloud, wav, c.language.as_deref()).await;
+    }
     let (l, bin, model, lang) = current().ok_or("No speech engine is set up yet. Pick one on Setup, under Voice.")?;
     let (rate, data) = pcm16(wav).ok_or("That was not a 16-bit WAV recording.")?;
     let samples: Vec<i16> = data.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
@@ -459,6 +518,12 @@ pub fn options() -> Value {
                 "good_for": l.good_for, "cost": "Free", "privacy": "The recording stays on this computer.", "ready": ready_for(&c, l.id).is_some()})
         }));
     }
+    // S70: the person's own service; picked only by them, never recommended, and the card says where the audio goes
+    let cl = c.cloud.as_ref();
+    list.push(json!({"id": "cloud", "name": "A speech service you name", "runs": "A service on the internet that takes OpenAI style recordings, with your key",
+        "good_for": "Any computer, also a slow one. The languages are the service's.", "cost": "The service's own price",
+        "privacy": "The recording leaves this computer: it goes to that service, and its rules apply.", "ready": cl.is_some(),
+        "base": cl.map(|x| x.base.clone()), "model": cl.map(|x| x.model.clone())}));
     if available() {
         list.push(json!({"id": "hex", "name": "Hex, installed here", "runs": "This computer, through the Hex app", "privacy": "Hex writes the text on this computer.", "cost": "Free", "ready": true}));
     }
@@ -478,6 +543,15 @@ pub struct Choose {
     choice: String,
     #[serde(default)]
     language: Option<String>,
+    /// "cloud": the service's address, its model and the key (kept by S64's rule, never in voice.json)
+    #[serde(default)]
+    base: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    file_ok: bool,
 }
 
 /// the person's pick: off and Hex are saved at once; a built-in engine downloads only now, with its progress
@@ -490,6 +564,30 @@ pub async fn choose(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Js
     c.language = r.language.filter(|l| (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_lowercase()));
     match (r.choice.as_str(), local_engine(&r.choice)) {
         ("hex", _) if !available() => bad("Hex is not installed here."),
+        ("cloud", _) => {
+            let (base, model, key) = (r.base.trim().trim_end_matches('/').to_string(), r.model.trim().to_string(), r.key.trim().to_string());
+            let local = ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|p| base.starts_with(p));
+            if model.is_empty() || !(base.starts_with("https://") || base.starts_with("http://")) {
+                return bad("Give the service's address (it starts with https://) and its model.");
+            }
+            if !local && base.starts_with("http://") {
+                return bad("A recording and a key go only over https, or to a service on this computer.");
+            }
+            let mut key_at = None;
+            if !key.is_empty() {
+                match crate::keys::keep("voice-cloud", &key, r.file_ok) {
+                    Ok(k) => key_at = Some(k.at()),
+                    Err(crate::keys::Fail::NoKeyring(why)) => return Json(json!({"ask": format!("{why} Keep the key in a file only you can read instead?"), "no_keyring": true})).into_response(),
+                    Err(crate::keys::Fail::Other(e)) => return bad(&e),
+                }
+            }
+            c.choice = Some("cloud".into());
+            c.cloud = Some(Cloud { base, model, key_at });
+            match save(&c) {
+                Ok(()) => Json(options()).into_response(),
+                Err(e) => bad(&e),
+            }
+        }
         ("off" | "hex", _) => {
             c.choice = Some(r.choice);
             match save(&c) {
@@ -539,7 +637,46 @@ pub fn available() -> bool {
 }
 
 pub async fn start() -> Result<(), String> {
-    run(&tool(), &["dictation", "start", "--json"]).await.map(|_| ())
+    let t = tool();
+    ensure_running(&t, Duration::from_secs(30)).await?;
+    run(&t, &["dictation", "start", "--json"]).await.map(|_| ())
+}
+
+/// one start at a time, so two quick presses never leave two Hex running
+static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Starts Hex in the background (`hex service`, no window) when it does not answer, and waits until it does.
+/// A Hex the person started stays theirs: it answers, so nothing is started and nothing is ever stopped here.
+/// shortcut: a Hex that never answers is killed through the process hi.ai started; behind `setsid` that may be a wrapper, so a stuck Hex could stay, fix when seen
+async fn ensure_running(tool: &str, limit: Duration) -> Result<(), String> {
+    let _one = STARTING.lock().await;
+    match run(tool, &["status", "--json"]).await {
+        Err(e) if e == NOT_RUNNING => {}
+        r => return r.map(|_| ()),
+    }
+    let mut cmd = std::process::Command::new(tool);
+    cmd.arg("service").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let mut child = crate::desktop::detached(cmd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Hex could not be started: {e}."))?;
+    let end = tokio::time::Instant::now() + limit;
+    while tokio::time::Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if let Ok(Some(code)) = child.try_wait() {
+            // the service ends at once when it cannot run, for example without a desktop session or a microphone
+            return Err(format!("Hex was started but stopped again at once (exit {}). Run `hex logs` to see why.", code.code().unwrap_or(-1)));
+        }
+        if run(tool, &["status", "--json"]).await.is_ok() {
+            std::thread::spawn(move || child.wait());
+            return Ok(());
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(format!("Hex was started but did not answer within {} seconds.", limit.as_secs()))
 }
 
 /// stops the recording and returns what was said
@@ -554,6 +691,7 @@ fn text(v: &Value) -> Result<String, String> {
     }
 }
 
+const NOT_RUNNING: &str = "Hex is not running.";
 const NO_SPEECH: &str = "No speech was heard. Try again a little closer to the microphone.";
 
 async fn run(tool: &str, args: &[&str]) -> Result<Value, String> {
@@ -572,7 +710,7 @@ fn reply(code: Option<i32>, stdout: &str) -> Result<Value, String> {
     let v: Value = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
     match (code, v["code"].as_str()) {
         (Some(0), _) if v["status"] != "error" => Ok(v),
-        (Some(3), _) | (_, Some("not-running")) => Err("Hex is not running. Open it once (hex start), then press Speak again.".into()),
+        (Some(3), _) | (_, Some("not-running")) => Err(NOT_RUNNING.into()),
         (Some(4), _) | (_, Some("no-speech")) => Err(NO_SPEECH.into()),
         (_, Some("not-recording")) => Err("Nothing was recording. Press Speak first.".into()),
         _ => Err(v["message"].as_str().map_or_else(|| format!("The dictation failed (exit {}).", code.unwrap_or(-1)), String::from)),
@@ -582,6 +720,45 @@ fn reply(code: Option<i32>, stdout: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// S70 cloud: one multipart request with the model, the language and the WAV byte for byte, the key as a bearer
+    #[tokio::test]
+    async fn a_cloud_service_gets_the_recording_and_its_text_comes_back() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+        let s2 = seen.clone();
+        std::thread::spawn(move || {
+            for (k, mut c) in l.incoming().flatten().enumerate() {
+                let mut all = vec![];
+                let mut buf = [0u8; 65536];
+                // read until the closing boundary line, the end of the form
+                while let Ok(n) = c.read(&mut buf) {
+                    all.extend_from_slice(&buf[..n]);
+                    if n == 0 || all.windows(4).rev().take(64).any(|w| w == b"--\r\n") {
+                        break;
+                    }
+                }
+                s2.lock().unwrap().push(all);
+                let (status, body) = [("200 OK", r#"{"text": " Hello there. "}"#), ("401 Unauthorized", r#"{"error": {"message": "bad key"}}"#), ("200 OK", r#"{"text": ""}"#)][k.min(2)];
+                let _ = write!(c, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let d = crate::agent::tests::tmp("voice-cloud");
+        fs::write(d.join("key"), "k-voice\n").unwrap();
+        let cloud = Cloud { base: base.clone(), model: "m1".into(), key_at: Some(d.join("key").display().to_string()) };
+        let wav = wav16(16000, &[1, -2, 3, 0x0d0a, 0x2d2d]);
+        assert_eq!(cloud_text(&cloud, &wav, Some("de")).await.unwrap(), "Hello there.");
+        let req = seen.lock().unwrap()[0].clone();
+        let text = String::from_utf8_lossy(&req).to_string();
+        assert!(text.starts_with("POST /v1/audio/transcriptions ") && text.to_lowercase().contains("authorization: bearer k-voice"), "{text}");
+        assert!(text.contains("name=\"model\"\r\n\r\nm1\r\n") && text.contains("name=\"language\"\r\n\r\nde\r\n") && text.contains("filename=\"speech.wav\""));
+        assert!(req.windows(wav.len()).any(|w| w == wav.as_slice()), "the WAV arrives byte for byte");
+        assert!(cloud_text(&cloud, &wav, None).await.unwrap_err().contains("401 Unauthorized: bad key"));
+        assert_eq!(cloud_text(&cloud, &wav, None).await.unwrap_err(), NO_SPEECH);
+        let _ = fs::remove_dir_all(d);
+    }
 
     #[test]
     fn the_engine_build_the_model_and_the_text_are_read_from_real_shapes() {
@@ -618,6 +795,20 @@ mod tests {
         assert!((rate * 21 / 2..rate * 11).contains(&p[0].len()), "cut in the pause: {}", p[0].len());
         assert_eq!(p.iter().map(|x| x.len()).sum::<usize>(), a.len());
         assert_eq!(pieces(&a[..rate * 5], rate).len(), 1);
+        // 11 s of speech and 1.5 s of quiet before Stop: one piece, the speech whole and half a second of the quiet
+        let mut b: Vec<i16> = (0..rate * 25 / 2).map(|i| if i % 2 == 0 { 8000 } else { -8000 }).collect();
+        b[rate * 11..].iter_mut().for_each(|x| *x = 3);
+        let p = pieces(&b, rate);
+        assert_eq!(p.iter().map(|x| x.len()).collect::<Vec<_>>(), [rate * 23 / 2]);
+        // 12.4 s of speech without a pause: the last piece is no scrap
+        let p = pieces(&a[..rate * 62 / 5], rate);
+        assert!(p.len() == 2 && p[1].len() >= rate * 2, "{:?}", p.iter().map(|x| x.len()).collect::<Vec<_>>());
+        // a long pause in the middle of a long recording: the piece that holds only the pause is left out, the speech is all there
+        let mut c: Vec<i16> = (0..rate * 30).map(|i| if i % 2 == 0 { 8000 } else { -8000 }).collect();
+        c[rate * 9..rate * 20].iter_mut().for_each(|x| *x = 3);
+        let p = pieces(&c, rate);
+        assert!(p.iter().all(|x| x.contains(&8000)), "every piece holds speech: {:?}", p.iter().map(|x| x.len()).collect::<Vec<_>>());
+        assert_eq!(p.iter().map(|x| x.iter().filter(|&&v| v == 8000).count()).sum::<usize>(), c.iter().filter(|&&v| v == 8000).count());
         let w = wav16(16000, &[1, -2, 3]);
         assert_eq!(pcm16(&w), Some((16000, &[1u8, 0, 254, 255, 3, 0][..])));
     }
@@ -666,7 +857,7 @@ mod tests {
         let ok = reply(Some(0), r#"{"version": 4, "status": "transcript", "text": " Ship it. "}"#).unwrap();
         assert_eq!(text(&ok).unwrap(), "Ship it.");
         assert!(text(&serde_json::json!({"status": "transcript", "text": "  "})).is_err());
-        assert!(reply(Some(3), "").unwrap_err().contains("hex start"));
+        assert_eq!(reply(Some(3), "").unwrap_err(), NOT_RUNNING);
         assert!(reply(Some(1), r#"{"version":4,"status":"error","code":"not-running","message":"x"}"#).unwrap_err().contains("not running"));
         assert!(reply(Some(4), "").unwrap_err().contains("No speech"));
         assert!(reply(Some(1), r#"{"version":4,"status":"error","code":"not-recording","message":"x"}"#).unwrap_err().contains("Press Speak"));
@@ -685,5 +876,62 @@ mod tests {
         assert!(run(f, &["dictation", "start", "--json"]).await.is_ok());
         assert_eq!(text(&run(f, &["dictation", "stop", "--print", "--json"]).await.unwrap()).unwrap(), "a landing page for a bakery");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// a stand-in for hex: `status` answers once `up` exists, `service` writes the lines of `service` and counts its starts
+    #[cfg(unix)]
+    fn stand_in(name: &str, service: &str) -> (std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("hi-ai-hex-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.display();
+        let script = format!(
+            "#!/bin/sh\ncd '{d}'\ncase \"$1\" in status) if [ -f up ]; then echo '{{\"version\":4,\"status\":\"ok\"}}'; else echo '{{\"version\":4,\"status\":\"error\",\"code\":\"not-running\"}}'; exit 3; fi;; service) echo x >> starts; {service};; esac\n"
+        );
+        crate::write_script(&dir.join("fake-hex"), &script);
+        let tool = dir.join("fake-hex").display().to_string();
+        (dir, tool)
+    }
+
+    #[cfg(unix)]
+    fn starts(dir: &std::path::Path) -> usize {
+        std::fs::read_to_string(dir.join("starts")).map_or(0, |t| t.lines().count())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn hex_that_runs_already_is_left_alone() {
+        let (dir, tool) = stand_in("up", "sleep 2");
+        std::fs::write(dir.join("up"), "").unwrap();
+        assert!(ensure_running(&tool, Duration::from_secs(3)).await.is_ok());
+        assert_eq!(starts(&dir), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn hex_that_is_not_running_is_started_once_and_awaited() {
+        let (dir, tool) = stand_in("start", "touch up; sleep 3");
+        // two presses at once still start one Hex
+        let (a, b) = tokio::join!(ensure_running(&tool, Duration::from_secs(5)), ensure_running(&tool, Duration::from_secs(5)));
+        assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
+        assert_eq!(starts(&dir), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn hex_that_never_answers_or_fails_gives_the_real_reason() {
+        let (dir, tool) = stand_in("silent", "sleep 5");
+        let e = ensure_running(&tool, Duration::from_secs(1)).await.unwrap_err();
+        assert!(e.contains("did not answer within 1 seconds"), "{e}");
+        let (dir2, tool2) = stand_in("fails", "exit 1");
+        let e = ensure_running(&tool2, Duration::from_secs(3)).await.unwrap_err();
+        assert!(e.contains("stopped again at once (exit 1)") && e.contains("hex logs"), "{e}");
+        let e = ensure_running("/nonexistent/hex", Duration::from_secs(1)).await.unwrap_err();
+        assert!(e.contains("could not start"), "{e}");
+        for d in [dir, dir2] {
+            std::fs::remove_dir_all(&d).ok();
+        }
     }
 }

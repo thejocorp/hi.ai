@@ -79,7 +79,7 @@ pub const RULES: &[Rule] = &[Rule {
     timeout: 5,
 }];
 
-/// Hermes's own config tool, `hermes config <args>` (Jo's rule: Hermes settings change only through it); Err holds
+/// Hermes's own config tool, `hermes config <args>` (Hermes settings change only through it); Err holds
 /// what it said
 fn hermes_config(args: &[&str]) -> Result<String, String> {
     let o = std::process::Command::new("hermes").arg("config").args(args).output().map_err(|e| format!("Hermes is not installed here ({e})."))?;

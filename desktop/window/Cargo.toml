@@ -1,0 +1,27 @@
+[package]
+name = "hi-ai-window"
+version = "0.1.0"
+edition = "2021"
+description = "The hi.ai app window: a Tauri window around the pages the hi-ai server serves"
+license = "MIT OR Apache-2.0"
+repository = "https://git.jo-cor.com/jocor/hi.ai"
+rust-version = "1.89"
+
+[build-dependencies]
+tauri-build = "2.5"
+
+[dependencies]
+tauri = "2.11.6"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde_json = "1"
+
+# KDE on X11 takes the title bar colours from a window property; these two are already in tauri's tree
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+gdkx11 = "0.18"
+
+# its own tree, so the root package builds exactly as before
+[workspace]

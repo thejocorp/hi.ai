@@ -58,8 +58,6 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var
 .path .facts span{font:12px/1.45 var(--mono);color:var(--dim)}
 .pickrow[hidden]{display:none}
 .pickrow{display:flex;align-items:center;gap:10px;margin-top:12px;font:13px var(--mono);color:var(--dim)}
-.pickrow select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-height:40px}
-.pickrow select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #voice progress{width:100%;margin-top:10px}
 .wizbar{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 14px;padding:0;list-style:none;font:13px/1.4 var(--mono);color:var(--dim);counter-reset:s}
 .wizbar li{counter-increment:s}.wizbar li::before{content:counter(s) " "}
@@ -99,6 +97,7 @@ details.needs tr.here td{background:color-mix(in srgb,var(--blue) 12%,transparen
 .srvlist .models button,.presets button{min-height:32px;padding:4px 12px;font-size:13px}
 form.srv{display:grid;grid-template-columns:1fr 2fr 2fr 1.5fr auto;gap:10px;align-items:end;margin-top:12px}
 form.srv.one{grid-template-columns:minmax(0,1fr) auto}
+form.srv.three{grid-template-columns:2fr 1.5fr 1.5fr;margin-bottom:12px}
 form.srv label{min-width:0;display:flex;flex-direction:column;gap:4px;font:12px/1.4 var(--mono);color:var(--dim)}
 form.srv input{font:14px/1.3 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0}
 form.srv input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -107,8 +106,7 @@ form.srv input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .role:first-child{border-top:0}
 .role b{display:block;font:500 14px/20px var(--mono);color:var(--text)}
 .role .what{display:block;color:var(--dim);font-size:14px}
-.role select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-height:40px;width:100%}
-.role select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.role select{width:100%}
 h3.minor{font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:18px 0 0}
 #connmsg:empty{display:none}
 @media (max-width:620px){.role{grid-template-columns:1fr}}
@@ -318,6 +316,11 @@ ul.checks a{color:inherit;text-decoration:none}ul.checks a:hover b,ul.checks a:f
     <p class="lead">Speak into any prompt box instead of typing. Pick how your speech becomes text. You can change it here later.</p>
     <p class="hw" id="voicehw">Reading this computer.</p>
     <div class="paths" id="voiceopts" role="group" aria-label="How speech becomes text"></div>
+    <form class="srv three" id="voicecloud" hidden>
+      <label>Address<input id="vcbase" placeholder="https://your-service/v1" autocomplete="off"></label>
+      <label>Model<input id="vcmodel" placeholder="its speech to text model" autocomplete="off"></label>
+      <label>Key<input id="vckey" type="password" placeholder="kept in your keyring" autocomplete="off"></label>
+    </form>
     <label class="pickrow" id="voicelang" hidden>Language <select id="voicelangs"><option value="">Found by itself</option><option value="ar">Arabic</option><option value="zh">Chinese</option><option value="nl">Dutch</option><option value="en">English</option><option value="fr">French</option><option value="de">German</option><option value="hi">Hindi</option><option value="it">Italian</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="pl">Polish</option><option value="pt">Portuguese</option><option value="ro">Romanian</option><option value="ru">Russian</option><option value="es">Spanish</option><option value="tr">Turkish</option><option value="uk">Ukrainian</option></select></label>
     <div class="btns"><button type="button" class="go" id="voicego" disabled>Pick one above</button></div>
     <progress id="voicebar" hidden></progress>
@@ -421,7 +424,11 @@ async function express() {
 }
 $('exgo').onclick = async () => {
   $('exgo').disabled = true; $('exback').disabled = true;
-  try { await post('/setup/small-model', { id: exPick.id }); smallSel = exPick.id; followSmall(); }
+  try {
+    await post('/setup/small-model', { id: exPick.id }); smallSel = exPick.id; followSmall();
+    // the same job, step by step, in the terminal drawer
+    post('/setup/small-model/term').then(j => showTerm(exPick.name, j.term, 'Set up')).catch(() => {});
+  }
   catch (x) { $('exmsg').textContent = x.message; $('exmsg').className = 'sub err'; $('exgo').disabled = false; $('exback').disabled = false; }
 };
 $('exback').onclick = () => { wizMode = null; $('express').hidden = true; firstMode(lastSetup ? lastSetup.first : true); };
@@ -755,7 +762,6 @@ async function conn(d) {
     sel.id = 'role-' + ro.key; lab.htmlFor = sel.id; lab.append(el('b', ro.name), el('span', ro.what, 'what'));
     const opt = (v, t) => { const o = el('option', t); o.value = v; return o; };
     sel.append(opt('', ro.key === 'judge' ? 'Same as the idea box' : 'Not set'), ...d.choices.map(c => opt(c, c)));
-    if (ro.key === 'idea') sel.append(opt(d.writer, 'Built-in prompt writer (' + d.writer + ')'));
     if (ro.value && ![...sel.options].some(o => o.value === ro.value)) sel.append(opt(ro.value, ro.value + ' (not in the file)'));
     sel.value = ro.value;
     sel.onchange = async () => {
@@ -906,11 +912,12 @@ function voiceFacts(o) {
 function voiceBtn() {
   const d = voiceData, o = d.options.find(x => x.id === voiceSel), go = $('voicego');
   if (!o) { go.disabled = true; go.textContent = 'Pick one above'; return; }
-  const whisper = o.id.startsWith('whisper'), lang = $('voicelangs').value;
-  $('voicelang').hidden = !whisper;
-  const same = o.id === d.choice && o.ready && (!whisper || lang === (d.language || ''));
+  const whisper = o.id.startsWith('whisper'), cloud = o.id === 'cloud', lang = $('voicelangs').value;
+  $('voicelang').hidden = !whisper && !cloud;
+  $('voicecloud').hidden = !cloud;
+  const same = !cloud && o.id === d.choice && o.ready && (!whisper || lang === (d.language || ''));
   go.disabled = same;
-  go.textContent = same ? 'In use' : o.ready ? 'Use it' : 'Download ' + o.download_mb + ' MB and use it';
+  go.textContent = same ? 'In use' : cloud ? 'Save and use it' : o.ready ? 'Use it' : 'Download ' + o.download_mb + ' MB and use it';
 }
 function showVoice(d) {
   voiceData = d;
@@ -918,6 +925,8 @@ function showVoice(d) {
   $('voicehw').textContent = 'hi.ai may use ' + (d.ram_gb ? d.ram_gb + ' GB of memory and ' : '') + d.cpus + ' processor threads here. Speech to text runs on the processor, so no graphics card is needed.';
   if (!d.options.some(o => o.id === voiceSel)) voiceSel = d.choice || d.recommended;
   $('voicelangs').value = d.language || '';
+  const cl = d.options.find(o => o.id === 'cloud');
+  if (cl && cl.base && !$('vcbase').value) { $('vcbase').value = cl.base; $('vcmodel').value = cl.model || ''; }
   $('voiceopts').replaceChildren(...d.options.map(o => {
     const b = el('button', null, 'path'); b.type = 'button';
     b.setAttribute('aria-pressed', String(o.id === voiceSel));
@@ -945,15 +954,24 @@ async function followVoice() {
   showVoice(await (await fetch('/voice/options.json')).json());
 }
 $('voicelangs').onchange = voiceBtn;
-$('voicego').onclick = async () => {
+async function voicePick(fileOk) {
   const o = voiceData.options.find(x => x.id === voiceSel), go = $('voicego'), msg = $('voicemsg');
   go.disabled = true; msg.className = 'sub'; msg.textContent = '';
+  const cloud = o.id === 'cloud' ? { base: $('vcbase').value, model: $('vcmodel').value, key: $('vckey').value, file_ok: !!fileOk } : {};
   try {
-    const j = await post('/voice/choose', { choice: o.id, language: $('voicelangs').value || null });
+    const j = await post('/voice/choose', { choice: o.id, language: $('voicelangs').value || null, ...cloud });
+    // S64: no keyring here; a key file only after this yes
+    if (j.no_keyring) {
+      const b = el('button', 'Keep it in a file'); b.type = 'button';
+      b.onclick = () => voicePick(true);
+      msg.replaceChildren(j.ask + ' ', b); go.disabled = false; return;
+    }
+    if (o.id === 'cloud') $('vckey').value = '';
     if (j.options) { msg.textContent = o.id === 'off' ? 'Voice is off. Speak is hidden in every box.' : 'Saved: ' + o.name + '.'; showVoice(j); }
     else await followVoice();
   } catch (x) { msg.textContent = x.message; msg.className = 'sub err'; $('voicebar').hidden = true; voiceBtn(); }
-};
+}
+$('voicego').onclick = () => voicePick(false);
 fetch('/voice/options.json').then(r => r.json()).then(d => {
   showVoice(d);
   // a download that runs on after a reload keeps its progress here

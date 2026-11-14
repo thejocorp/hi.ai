@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "A harness for command line AI agents: prompt graphs, a task board on git worktrees, research with checked sources"
 license = "MIT OR Apache-2.0"
-repository = "https://git.jo-cor.com/jocor/hi.ai"
+repository = "https://github.com/thejocorp/hi.ai"
 # the highest a dependency asks (uuid); clippy's incompatible_msrv lint checks hi.ai's own calls against it
 rust-version = "1.89"
 

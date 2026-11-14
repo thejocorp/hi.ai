@@ -146,7 +146,8 @@ pub fn read_agy(path: &Path) -> Result<Session, String> {
 }
 
 /// a Hermes session as `hermes sessions export` writes it. Hermes keeps exact totals per session but not the prompt
-/// size of each call: each answer is sized from the text before it (4 characters a token), the totals are its own
+/// size of each call: each answer is sized from the text before it (4 characters a token), plus an even share of what
+/// its exact input total holds beyond that text (the tool definitions, sent in no text field); the totals are its own
 pub fn from_hermes(v: &Value) -> Session {
     let args = |m: &Value| m["tool_calls"].as_array().into_iter().flatten().map(|c| chars(&c["function"]["arguments"])).sum::<usize>();
     let mut seen = v["system_prompt"].as_str().map_or(0, |s| s.chars().count());
@@ -172,10 +173,20 @@ pub fn from_hermes(v: &Value) -> Session {
         }
         seen += size;
     }
-    let mut s = from_lines(Path::new(v["id"].as_str().unwrap_or("hermes")), out.into_iter());
     let n = |k: &str| v[k].as_u64().unwrap_or(0);
+    let mut calls: Vec<&mut Value> = out.iter_mut().filter(|e| e["type"] == "assistant").map(|e| &mut e["message"]["usage"]["input_tokens"]).collect();
+    let sized: u64 = calls.iter().filter_map(|t| t.as_u64()).sum();
+    let count = Some(n("api_call_count")).filter(|&c| c > 0).unwrap_or(calls.len() as u64).max(1);
+    let hidden = (n("input_tokens") + n("cache_read_tokens") + n("cache_write_tokens")).saturating_sub(sized) / count;
+    for t in calls.iter_mut() {
+        **t = json!(t.as_u64().unwrap_or(0) + hidden);
+    }
+    let mut s = from_lines(Path::new(v["id"].as_str().unwrap_or("hermes")), out.into_iter());
     (s.fresh, s.output, s.cache_read, s.cache_new) = (n("input_tokens"), n("output_tokens"), n("cache_read_tokens"), n("cache_write_tokens"));
-    s.estimated = Some("Hermes keeps exact totals per session but not the size of each turn: the context and its parts are estimated from their length.".into());
+    s.estimated = Some(
+        "Hermes keeps exact totals per session but not the size of each turn: each turn is estimated from its length, plus an even share of what Hermes counted beyond the text (its tool list)."
+            .into(),
+    );
     s
 }
 
@@ -456,8 +467,14 @@ mod tests {
             {"role": "tool", "tool_call_id": "call_1", "tool_name": "terminal", "content": "x".repeat(800)},
             {"role": "assistant", "content": "done"}]});
         let s = from_hermes(&h);
-        assert_eq!((s.turns.len(), s.turns[0].context, s.fresh, s.output, s.cache_read, s.cache_new), (2, 1002, 2600, 40, 5, 7));
-        assert!(s.turns[1].context > s.turns[0].context && s.estimated.is_some());
+        // 1002 and 1207 from the text, 2612 counted: 201 more per call
+        assert_eq!((s.turns.len(), s.turns[0].context, s.turns[1].context, s.fresh, s.output, s.cache_read, s.cache_new), (2, 1203, 1408, 2600, 40, 5, 7));
+        assert!(s.estimated.is_some());
+        // a real run on 14 Nov: one call, 14,277 tokens in, the text alone gave 4,524; the rest is the tool list
+        let one = json!({"id": "local-2", "system_prompt": "s".repeat(18052), "input_tokens": 14277, "output_tokens": 30, "api_call_count": 1, "messages": [
+            {"role": "user", "content": "say hi"}, {"role": "assistant", "content": "hi"}]});
+        let t = from_hermes(&one);
+        assert_eq!((t.turns.len(), t.context_now, t.by_kind.iter().find(|x| x.0 == "start load").map(|x| x.1)), (1, 14277, Some(14277)), "{:?}", t.by_kind);
         assert_eq!((s.biggest[0].what.as_str(), s.biggest[0].detail.as_str()), ("terminal", "echo hi"));
         // the terminal's record names the session, only when written after the pane started, in its folder
         fs::create_dir_all(dir.join("terminal-sessions")).unwrap();

@@ -120,8 +120,12 @@ fn pick_model(tree: &Value, file: &str) -> Option<String> {
 
 /// the catalog hi.ai uses: the one built in, or a fetched copy once its signature verified and it is newer (S73e)
 pub(crate) fn catalog() -> Value {
+    catalog_at(&fetched_catalog())
+}
+
+fn catalog_at(fetched: &Path) -> Value {
     let built_in: Value = serde_json::from_str(CATALOG).unwrap_or_default();
-    match fs::read(fetched_catalog()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+    match fs::read(fetched).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
         Some(f) if newer(&f, &built_in) => f,
         _ => built_in,
     }
@@ -155,7 +159,7 @@ const CATALOG_MAX_BYTES: u64 = 1 << 20;
 
 /// HI_AI_CATALOG_URL serves catalog.json and catalog.json.sig; HI_AI_CATALOG_KEY is the public key. Both unset
 /// (the default until hi.ai is public), nothing is fetched. A copy is kept only when it verifies and is newer.
-async fn fetch_catalog(url: &str, key: &str) -> Result<(), String> {
+async fn fetch_catalog(url: &str, key: &str, path: &Path) -> Result<(), String> {
     let http = http()?;
     let get = |u: String| {
         let http = http.clone();
@@ -180,17 +184,16 @@ async fn fetch_catalog(url: &str, key: &str) -> Result<(), String> {
     if !newer(&v, &serde_json::from_str(CATALOG).unwrap_or_default()) {
         return Err("it is not newer than the catalog built into hi.ai".into());
     }
-    let path = fetched_catalog();
     let tmp = path.with_extension("json.part");
     fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
-    fs::write(&tmp, &body).and_then(|_| fs::rename(&tmp, &path)).map_err(|e| e.to_string())
+    fs::write(&tmp, &body).and_then(|_| fs::rename(&tmp, path)).map_err(|e| e.to_string())
 }
 
 /// once a day while hi.ai runs, and only when both variables are set
 pub async fn refresh_catalog_daily() {
     let (Ok(url), Ok(key)) = (std::env::var("HI_AI_CATALOG_URL"), std::env::var("HI_AI_CATALOG_KEY")) else { return };
     loop {
-        match fetch_catalog(&url, &key).await {
+        match fetch_catalog(&url, &key, &fetched_catalog()).await {
             Ok(()) => eprintln!("hi.ai: catalog from {url} verified and kept"),
             Err(e) => eprintln!("hi.ai: catalog from {url} not used: {e}"),
         }
@@ -218,6 +221,24 @@ fn picks(models: &[Value], ram: f64) -> Option<[String; 3]> {
     let small = || fits.iter().copied().filter(|m| f(m, "size_gb") <= BALANCED_MAX_GB);
     let balanced = small().filter(|m| m["rank"].is_number()).min_by(|a, b| f(a, "rank").total_cmp(&f(b, "rank"))).or_else(|| small().max_by(size)).unwrap_or(fast);
     Some([id(fast), id(balanced), id(quality)])
+}
+
+/// S73b: the coding model for this computer: the largest that runs comfortably, else the largest that runs at all;
+/// none where even the smallest does not fit
+fn code_pick(models: &[Value], ram: f64) -> Option<String> {
+    let f = |m: &Value, k: &str| m[k].as_f64().unwrap_or(f64::MAX);
+    let best = |k: &str| models.iter().filter(|m| f(m, k) <= ram).max_by(|a, b| f(a, "size_gb").total_cmp(&f(b, "size_gb")));
+    best("ram_gb").or_else(|| best("min_ram_gb")).and_then(|m| m["id"].as_str().map(String::from))
+}
+
+/// S73b: the brain's embedding model: the base one, the small one on a computer under 4 GB; the multilingual one is
+/// the person's pick for notes in other languages
+fn embed_pick(ram: Option<f64>) -> &'static str {
+    if ram.is_some_and(|r| r < 4.0) {
+        "bge-small-en-v1.5"
+    } else {
+        "bge-base-en-v1.5"
+    }
 }
 
 fn fit(m: &Value, ram: f64) -> &'static str {
@@ -261,8 +282,19 @@ pub fn local_picks() -> Value {
     // the list's memory figures do not follow the file size, so the cards go from least to most memory
     let need = |m: &Value| (m["ram_gb"].as_f64().unwrap_or(f64::MAX), m["size_gb"].as_f64().unwrap_or(f64::MAX));
     cards.sort_by(|a, b| need(a).partial_cmp(&need(b)).unwrap_or(std::cmp::Ordering::Equal));
+    let code: Vec<Value> = cat["local_code"]["models"].as_array().cloned().unwrap_or_default();
+    let code_fit: Vec<Value> = code
+        .iter()
+        .cloned()
+        .map(|mut m| {
+            m["fit"] = json!(fit(&m, ram.unwrap_or(0.0)));
+            m
+        })
+        .collect();
     json!({"ram_gb": ram, "checked": cat["checked"], "picked_from": cat["local_chat"]["picked_from"], "recommended": p.as_ref().map(|p| &p[1]),
-        "in_use": in_use, "picks": cards})
+        "in_use": in_use, "picks": cards,
+        "code": {"picked_from": cat["local_code"]["picked_from"], "memory": cat["local_code"]["memory"], "recommended": ram.and_then(|r| code_pick(&code, r)), "models": code_fit},
+        "embed": {"picked_from": cat["brain_embed"]["picked_from"], "recommended": embed_pick(ram), "models": cat["brain_embed"]["models"]}})
 }
 
 pub async fn picks_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
@@ -482,6 +514,80 @@ pub async fn begin(State(app): State<Arc<App>>, headers: HeaderMap, body: axum::
     (StatusCode::ACCEPTED, Json(SMALL.begin(set_up(app.files.config.clone(), id)))).into_response()
 }
 
+/// S73d: a terminal in the drawer that follows the small model's job, opened by Express next to its own bar
+pub async fn follow_term(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    let tid = "setup-local-ai";
+    if app.board.term(tid).is_some_and(|t| t.exit_code().is_none()) {
+        return Json(json!({"term": tid})).into_response();
+    }
+    // shortcut: the job is read on loopback; with hi.ai open to the network (0.0.0.0) the page's own bar still shows it
+    let port = app.board.addr.rsplit(':').next().unwrap_or("8650");
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "hi-ai".into());
+    let cmd = [exe, "follow".into(), format!("http://127.0.0.1:{port}/setup/small-model.json")];
+    match crate::term::Term::spawn_env(&cmd, None, &[], crate::term::RING_CAP, |_| {}) {
+        Ok(t) => {
+            app.board.put_term(tid, t);
+            Json(json!({"term": tid})).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+/// `hi-ai follow <address of a job's JSON>`: what the job says and how far it is, as lines in a terminal, until it ends;
+/// 0 when it ended well, 1 with its error
+pub async fn follow_cli(url: &str) -> i32 {
+    // hi.ai on this computer: a proxy from the environment is never asked
+    let Ok(http) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build() else { return 1 };
+    let (mut said, mut last) = (0, String::new());
+    loop {
+        let v: Value = match http.get(url).send().await {
+            Ok(r) => r.json().await.unwrap_or_default(),
+            Err(e) => {
+                println!("hi.ai does not answer: {e}");
+                return 1;
+            }
+        };
+        let lines = v["said"].as_array().cloned().unwrap_or_default();
+        lines.iter().skip(said).for_each(|l| println!("{}", l.as_str().unwrap_or_default()));
+        said = lines.len();
+        let (line, key) = progress_line(&v);
+        if !line.is_empty() && key != last {
+            println!("{line}");
+            last = key;
+        }
+        if v["running"] != true {
+            return match v["error"].as_str() {
+                Some(e) => {
+                    println!("Stopped: {e}");
+                    1
+                }
+                None => {
+                    println!("Done.");
+                    0
+                }
+            };
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// the step with megabytes and percent; the key changes with the step and every 5 percent, so the terminal is not flooded
+fn progress_line(v: &Value) -> (String, String) {
+    let step = v["step"].as_str().unwrap_or_default();
+    let (done, total) = (v["done"].as_u64().unwrap_or(0), v["total"].as_u64().unwrap_or(0));
+    match total {
+        _ if step.is_empty() => (String::new(), String::new()),
+        0 => (step.to_string(), step.to_string()),
+        t => {
+            let pct = done.min(t) * 100 / t;
+            (format!("{step}: {} of {} MB, {pct} %", done / 1_000_000, t / 1_000_000), format!("{step} {}", pct / 5))
+        }
+    }
+}
+
 pub async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err(r) = board::guard_read(&app, &headers) {
         return r.into_response();
@@ -536,6 +642,63 @@ mod tests {
     }
 
     #[test]
+    fn a_big_computer_gets_the_largest_coding_model_that_runs_well_there() {
+        let cat: Value = serde_json::from_str(CATALOG).unwrap();
+        let code = cat["local_code"]["models"].as_array().unwrap();
+        assert!(code.len() >= 3 && code.iter().all(|m| m["source"].as_str().is_some_and(|s| s.starts_with("https://huggingface.co/")) && m["licence"] == "Apache-2.0" && m["checked"].is_string()));
+        let pick = |ram: f64| code_pick(code, ram);
+        assert_eq!(pick(16.0), None, "a 16 GB computer gets no coding model");
+        assert_eq!(pick(24.0).as_deref(), Some("devstral-small-2-24b"), "it runs, though tight");
+        assert_eq!(pick(32.0).as_deref(), Some("devstral-small-2-24b"));
+        assert_eq!(pick(64.0).as_deref(), Some("qwen-3-coder-30b-a3b"), "the next one would only just fit");
+        assert_eq!(pick(128.0).as_deref(), Some("qwen-3-coder-next"));
+    }
+
+    #[test]
+    fn the_brain_gets_an_embedding_model_its_server_can_run() {
+        let cat: Value = serde_json::from_str(CATALOG).unwrap();
+        let models = cat["brain_embed"]["models"].as_array().unwrap();
+        // a server needs the dimension and the pooling, and the pick must be in the list
+        assert!(models.iter().all(|m| m["dim"].as_u64().is_some_and(|d| d > 0) && m["pooling"].is_string() && m["file"].as_str().is_some_and(|f| f.ends_with(".gguf"))));
+        for ram in [Some(2.0), Some(16.0), None] {
+            assert!(models.iter().any(|m| m["id"] == embed_pick(ram)));
+        }
+        assert_eq!((embed_pick(Some(2.0)), embed_pick(Some(16.0))), ("bge-small-en-v1.5", "bge-base-en-v1.5"));
+    }
+
+    #[test]
+    fn the_follow_line_shows_the_step_and_moves_every_five_percent() {
+        let at = |done: u64| progress_line(&json!({"step": "Downloading model", "done": done, "total": 2_000_000_000u64}));
+        assert_eq!(at(500_000_000).0, "Downloading model: 500 of 2000 MB, 25 %");
+        assert_eq!((at(500_000_000).1 == at(590_000_000).1, at(500_000_000).1 == at(600_000_000).1), (true, false));
+        assert_eq!(progress_line(&json!({"step": "Starting the server"})).0, "Starting the server");
+        assert_eq!(progress_line(&json!({"running": false})).0, "");
+    }
+
+    #[tokio::test]
+    async fn follow_ends_with_the_jobs_own_end() {
+        use std::io::{Read, Write};
+        let serve = |answers: Vec<Value>| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/job.json", l.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for (mut c, v) in l.incoming().flatten().zip(answers.iter().cycle()) {
+                    let _ = c.read(&mut [0u8; 2048]);
+                    let b = v.to_string();
+                    let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len());
+                }
+            });
+            url
+        };
+        let ok = serve(vec![json!({"running": true, "step": "Downloading", "done": 1, "total": 2, "said": ["Picked a model"]}), json!({"running": false, "said": ["Picked a model", "Set up"]})]);
+        assert_eq!(follow_cli(&ok).await, 0);
+        let bad = serve(vec![json!({"running": false, "error": "the checksum does not match"})]);
+        assert_eq!(follow_cli(&bad).await, 1);
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert_eq!(follow_cli(&format!("http://{dead}/job.json")).await, 1, "hi.ai gone");
+    }
+
+    #[test]
     fn a_file_sum_is_sha256() {
         let d = crate::agent::tests::tmp("local-sum");
         fs::write(d.join("a"), "abc").unwrap();
@@ -562,5 +725,67 @@ mod tests {
         assert!(newer(&f, &built_in) && !newer(&built_in, &built_in));
         f["cloud"] = json!(null);
         assert!(!newer(&f, &built_in), "a catalog without offers is not taken");
+    }
+
+    /// S73e end to end: a loopback server serves catalog.json and its .sig, signed with a key made here; only a copy that
+    /// verifies, is newer and fits in 1 MB is kept, and catalog() then uses it
+    #[tokio::test]
+    async fn the_signed_catalog_is_fetched_checked_and_kept() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        use std::io::{Read, Write};
+        let pk8 = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+        let kp = Ed25519KeyPair::from_pkcs8(pk8.as_ref()).unwrap();
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let key = hex(kp.public_key().as_ref());
+        let built_in: Value = serde_json::from_str(CATALOG).unwrap();
+        let dated = |day: &str| {
+            let mut c = built_in.clone();
+            c["checked"] = json!(day);
+            c.to_string().into_bytes()
+        };
+        let (new, old, big) = (dated("2099-01-01"), dated("2000-01-01"), vec![b' '; (CATALOG_MAX_BYTES + 1) as usize]);
+        let files: std::collections::HashMap<String, Vec<u8>> = [
+            ("/new.json", new.clone()),
+            ("/new.json.sig", hex(kp.sign(&new).as_ref()).into_bytes()),
+            ("/forged.json", dated("2099-02-02")),
+            ("/forged.json.sig", hex(kp.sign(&new).as_ref()).into_bytes()),
+            ("/old.json", old.clone()),
+            ("/old.json.sig", hex(kp.sign(&old).as_ref()).into_bytes()),
+            ("/big.json", big.clone()),
+            ("/big.json.sig", hex(kp.sign(&big).as_ref()).into_bytes()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut buf = vec![0u8; 4096];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("").to_string();
+                let (status, body) = files.get(&path).map_or(("404 Not Found", &b""[..]), |b| ("200 OK", &b[..]));
+                let _ = write!(c, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = c.write_all(body);
+            }
+        });
+        let d = crate::agent::tests::tmp("local-fetch");
+        let path = d.join("hi.ai/catalog.json");
+        let fetch = |name: &str| {
+            let url = format!("{base}/{name}");
+            let (key, path) = (key.clone(), path.clone());
+            async move { fetch_catalog(&url, &key, &path).await }
+        };
+        assert!(fetch("forged.json").await.unwrap_err().contains("signature"), "bytes the key did not sign");
+        assert!(fetch_catalog(&format!("{base}/new.json"), &hex(&[7; 32]), &path).await.unwrap_err().contains("signature"), "another key");
+        assert!(fetch("old.json").await.unwrap_err().contains("not newer"));
+        assert!(fetch("big.json").await.unwrap_err().contains("bytes"), "over 1 MB");
+        assert!(fetch("gone.json").await.unwrap_err().contains("404"));
+        assert!(!path.exists(), "nothing kept from a refused copy");
+        assert_eq!(catalog_at(&path)["checked"], built_in["checked"], "the built-in one until a copy verifies");
+        fetch("new.json").await.unwrap();
+        assert_eq!(fs::read(&path).unwrap(), new, "kept byte for byte");
+        assert_eq!(catalog_at(&path)["checked"], "2099-01-01");
+        let _ = fs::remove_dir_all(d);
     }
 }

@@ -1,6 +1,6 @@
 # Runs tools/ci, the same checks as a commit on this computer, on every push and pull request.
-# shortcut: written blind; no Forgejo Actions runner was registered on 14 Nov 2026, so nothing picks this up until
-# one is. A runner with the docker label runs it as is; another label needs runs-on changed.
+# shortcut: never run so far, since no Forgejo Actions runner was at hand; try it on the first host that has one.
+# A runner with the docker label runs it as is; another label needs runs-on changed.
 name: ci
 on: [push, pull_request]
 jobs:

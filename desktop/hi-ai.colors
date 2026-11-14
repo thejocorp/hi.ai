@@ -1,5 +1,5 @@
 # X-hi-ai=1
-# hi.ai colour scheme (Jo, 13 Nov: the window title bar and its buttons in the app colours).
+# hi.ai colour scheme: the window title bar and its buttons in the app colours.
 # Only for hi.ai's own windows: the window sets it as KDE_COLOR_SCHEME_PATH, the desktop scheme stays as it is.
 # Black #090401, blue #BEDEF3, red #CF2F2F; every other colour is mixed from them.
 

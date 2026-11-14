@@ -19,7 +19,7 @@ use std::{
 
 const OVERVIEW_CHARS: usize = 600;
 
-/// Jo's rule (14 Nov): every deep research is kept in the vault under research/ and reaches OpenViking.
+/// Every deep research is kept in the vault under research/ and reaches OpenViking.
 /// The note gets the vault's front matter (one line, overview); the same day and title again gets -2, -3, never an
 /// overwrite. Committed when the vault is a git repo; brain-to-vm pushes it. Returns the path in the vault and
 /// whether it was committed.

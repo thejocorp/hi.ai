@@ -21,6 +21,7 @@ mod agent;
 mod agentsmd;
 mod board;
 mod brain;
+mod browsers;
 mod budget;
 mod calls;
 mod canvas;
@@ -92,9 +93,10 @@ const WEBGL_JS: &str = include_str!("../web/vendor/addon-webgl.js");
 const HELP: &str = "hi.ai: a prompt graph you can watch
 
 usage:
-  hi-ai [--dry] [graph.json]      start the server (HI_AI_ADDR, default 127.0.0.1:8650)
+  hi-ai                           start it if needed and open the app window (without a screen: the server, below)
+  hi-ai serve [--dry] [graph.json]  run the server here (HI_AI_ADDR, default 127.0.0.1:8650); a flag alone does the same
                                   graphs/research.json: scope, three finders side by side, writer, checker
-  hi-ai open                      start it if needed and open the app window
+  hi-ai open                      the same as plain hi-ai, always opens the window
   hi-ai doctor [--json]           check what is installed and what is missing
   hi-ai desktop install|remove    add or remove the launcher and icons
   hi-ai brain ls|find|overview|read|raw|propose|help
@@ -102,6 +104,8 @@ usage:
   hi-ai report check <file> [--max-claims N]
   hi-ai research start|resume|stop|show
   hi-ai --help                    this text
+
+hi.ai does the same as hi-ai once `hi-ai desktop install` has run.
 
 Pages: open the address in a browser. The README has every feature.
 ";
@@ -116,8 +120,6 @@ const VOICE_JS: &str = include_str!("../web/voice.js");
 // {hi} greets on the desktop launcher; {ai} marks the running app (tab, taskbar, tray)
 const ICON_HI: &str = include_str!("../web/icon-hi.svg");
 const ICON_AI: &str = include_str!("../web/icon-ai.svg");
-const API: &str = "https://api.minimax.io/v1/chat/completions";
-const MODEL: &str = "MiniMax-M3.1-Flash";
 const MAX_TASK_CHARS: usize = 4000;
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -140,7 +142,7 @@ struct Node {
     y: f32,
     #[serde(default)]
     prompt: String,
-    /// "agent/model" from agents.json: an llm node with this runs that CLI agent instead of the direct model
+    /// "agent/model" from agents.json: an llm node with this runs that CLI agent instead of the idea box's writer
     #[serde(default)]
     agent: String,
     #[serde(default)]
@@ -188,36 +190,34 @@ impl Graph {
     }
 }
 
+/// What answers a graph node that names no agent: the writer the person picked (Setup, Connections, Idea box), their own
+/// agent or a model server, read anew for each answer; canned text when none is set, and always with --dry.
 enum Brain {
     Dry(Duration),
-    MiniMax { key: String, http: reqwest::Client },
+    Writer,
 }
+
+const DRY_WAIT: Duration = Duration::from_millis(1500);
 
 impl Brain {
-    fn name(&self) -> &'static str {
+    fn name(&self, files: &agent::Files) -> &'static str {
+        // the page is shown on a public stream: no brand names there
         match self {
-            Brain::Dry(_) => "dry run",
-            // the page is shown on a public stream: no brand names there
-            Brain::MiniMax { .. } => "live model",
+            Brain::Writer if idea::writer(files).is_some() => "live model",
+            _ => "dry run",
         }
     }
 
-    async fn ask(&self, prompt: &str, round: usize) -> Result<String, String> {
-        match self {
-            Brain::Dry(wait) => {
-                tokio::time::sleep(*wait).await;
-                // shortcut: canned text that fails once then passes, so the loop shows; real answers need the key
-                let score = if round == 1 { 5 } else { 9 };
-                let words = prompt.split_whitespace().count();
-                Ok(format!("Dry run, round {round}: read a prompt of {words} words.\nSCORE: {score}"))
-            }
-            Brain::MiniMax { key, http } => chat(http, key, json!([{"role": "user", "content": prompt}])).await,
+    async fn ask(&self, files: &agent::Files, prompt: &str, round: usize) -> Result<stream::Digest, String> {
+        if let (Brain::Writer, Some(spec)) = (self, idea::writer(files)) {
+            return agent::run(&spec, prompt, "brain", NODE_AGENT_TIMEOUT, &files.log).await.map(|o| stream::digest(&o));
         }
+        tokio::time::sleep(if let Brain::Dry(wait) = self { *wait } else { DRY_WAIT }).await;
+        // shortcut: canned text that fails once then passes, so the loop shows; real answers need a writer
+        let score = if round == 1 { 5 } else { 9 };
+        let words = prompt.split_whitespace().count();
+        Ok(stream::Digest { text: format!("Dry run, round {round}: read a prompt of {words} words.\nSCORE: {score}"), ..Default::default() })
     }
-}
-
-async fn chat(http: &reqwest::Client, key: &str, messages: Value) -> Result<String, String> {
-    chat_at(http, API, MODEL, Some(key), messages, json!({"reasoning_effort": "low"})).await.map(|r| r.0)
 }
 
 /// one call to any OpenAI compatible chat server (a local one such as Ollama or llama.cpp, or a paid API):
@@ -243,7 +243,7 @@ async fn chat_at(http: &reqwest::Client, url: &str, model: &str, key: Option<&st
 /// `hi-ai ask --endpoint <url> [--key-in keyring:<name> | <file>] [--model <id>] <prompt>`: one call to an OpenAI compatible server,
 /// printed as {"result", "usage"} like a CLI agent's answer, so agents.json can use any local or paid model as an agent
 async fn ask_cli(args: &[String]) -> i32 {
-    let (mut base, mut key_file, mut model, mut prompt) = (None, None, String::new(), None);
+    let (mut base, mut key_file, mut model, mut extra, mut prompt) = (None, None, String::new(), None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -251,12 +251,20 @@ async fn ask_cli(args: &[String]) -> i32 {
             // --key-file: agents.json written before S64
             "--key-in" | "--key-file" => key_file = it.next().cloned(),
             "--model" => model = it.next().cloned().unwrap_or_default(),
+            "--extra" => extra = it.next().cloned(),
             _ => prompt = Some(a.clone()),
         }
     }
     let (Some(base), Some(prompt)) = (base, prompt) else {
-        eprintln!("usage: hi-ai ask --endpoint http://127.0.0.1:11434/v1 [--key-in keyring:<name> | <file>] [--model <id>] \"<prompt>\"");
+        eprintln!("usage: hi-ai ask --endpoint http://127.0.0.1:11434/v1 [--key-in keyring:<name> | <file>] [--model <id>] [--extra <JSON>] \"<prompt>\"");
         return 2;
+    };
+    let extra = match extra_of(extra.as_deref()) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
     };
     let key = match key_file.map(|at| keys::read(&at)) {
         Some(Err(e)) => {
@@ -268,7 +276,7 @@ async fn ask_cli(args: &[String]) -> i32 {
     // the caller (a graph, the research engine) sets the real time limit; this only stops a server that never ends
     let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(1800)).build() else { return 1 };
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
-    match chat_at(&http, &url, &model, key.as_deref(), json!([{"role": "user", "content": prompt}]), json!({})).await {
+    match chat_at(&http, &url, &model, key.as_deref(), json!([{"role": "user", "content": prompt}]), extra).await {
         Ok((text, u)) => {
             println!("{}", json!({"result": text, "usage": {"input_tokens": u["prompt_tokens"], "output_tokens": u["completion_tokens"]}}));
             0
@@ -280,14 +288,29 @@ async fn ask_cli(args: &[String]) -> i32 {
     }
 }
 
-/// one call to the built-in prompt writer: the MiniMax API with hi.ai's own instructions as the system message
-pub(crate) async fn minimax(system: &str, prompt: &str) -> Result<String, String> {
-    let key = api_key().ok_or("The prompt writer needs a MiniMax key: set MINIMAX_API_KEY, or put the key in ~/.config/api-keys/minimax.")?;
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(90)).build().map_err(|e| e.to_string())?;
-    chat(&http, &key, json!([{"role": "system", "content": system}, {"role": "user", "content": prompt}])).await
+/// `--extra`: request fields a server wants beyond the model and the messages, such as {"reasoning_effort": "low"}
+fn extra_of(arg: Option<&str>) -> Result<Value, String> {
+    arg.map_or(Ok(json!({})), |e| serde_json::from_str::<Value>(e).ok().filter(Value::is_object).ok_or_else(|| format!("--extra must be a JSON object, not {e}")))
 }
 
-/// Older MiniMax models put their thinking in <think> tags inside the text.
+/// One call to a model server from Setup (an agent whose command is `hi-ai ask --endpoint`) with hi.ai's own instructions
+/// as the system message; None when the agent is not one. The key comes from where its --key-in names, as for `hi-ai ask`.
+pub(crate) async fn server_chat(spec: &agent::Spec, system: &str, prompt: &str) -> Option<Result<String, String>> {
+    let arg = |f: &str| spec.command.iter().position(|a| a == f).and_then(|i| spec.command.get(i + 1)).map(String::as_str);
+    let base = arg("--endpoint").filter(|_| spec.command.get(1).is_some_and(|a| a == "ask"))?;
+    Some(
+        async {
+            let key = arg("--key-in").or_else(|| arg("--key-file")).map(keys::read).transpose()?;
+            let http = reqwest::Client::builder().timeout(Duration::from_secs(90)).build().map_err(|e| e.to_string())?;
+            let messages = json!([{"role": "system", "content": system}, {"role": "user", "content": prompt}]);
+            let url = format!("{}/chat/completions", base.trim_end_matches('/'));
+            chat_at(&http, &url, arg("--model").unwrap_or_default(), key.as_deref(), messages, extra_of(arg("--extra"))?).await.map(|r| r.0)
+        }
+        .await,
+    )
+}
+
+/// Some models put their thinking in <think> tags inside the text.
 fn strip_think(t: &str) -> String {
     t.rsplit("</think>").next().unwrap_or(t).trim().to_string()
 }
@@ -448,7 +471,7 @@ async fn run_graph(app: &Arc<App>, task: &str) -> String {
                 let prompt = fill(&node.prompt, &vars);
                 let asked = match specs.get(&node.id) {
                     Some(sp) => agent::run(sp, &prompt, &node.id, NODE_AGENT_TIMEOUT, &app.files.log).await.map(|o| stream::digest(&o)),
-                    None => app.brain.ask(&prompt, round).await.map(|text| stream::Digest { text, ..Default::default() }),
+                    None => app.brain.ask(&app.files, &prompt, round).await,
                 };
                 match asked {
                     Ok(d) => {
@@ -469,7 +492,7 @@ async fn run_graph(app: &Arc<App>, task: &str) -> String {
                         let t0 = Instant::now();
                         let asked = match sp {
                             Some(sp) => agent::run(&sp, &prompt, &member.id, NODE_AGENT_TIMEOUT, &a.files.log).await.map(|o| stream::digest(&o)),
-                            None => a.brain.ask(&prompt, round).await.map(|text| stream::Digest { text, ..Default::default() }),
+                            None => a.brain.ask(&a.files, &prompt, round).await,
                         };
                         (member, asked, t0.elapsed().as_secs_f32())
                     });
@@ -885,7 +908,7 @@ fn begin(app: &Arc<App>, task: &str) -> Result<(), (StatusCode, String)> {
 fn routes(app: Arc<App>) -> Router {
     Router::new()
         .route("/", get(|| async { page(PAGE, "/") }))
-        .route("/graph", get(|State(a): State<Arc<App>>| async move { Json(json!({"graph": a.graph, "brain": a.brain.name()})) }))
+        .route("/graph", get(|State(a): State<Arc<App>>| async move { Json(json!({"graph": a.graph, "brain": a.brain.name(&a.files)})) }))
         .route("/state", get(|State(a): State<Arc<App>>| async move { Json(a.run.lock().unwrap().clone()) }))
         .route("/run", post(start))
         .route("/idea", get(|| async { page(IDEA_PAGE, "/idea") }))
@@ -964,6 +987,7 @@ fn routes(app: Arc<App>) -> Router {
         .route("/setup/signin.json", get(setup::signin_state))
         .route("/setup/small-model", post(local::begin))
         .route("/setup/small-model.json", get(local::state))
+        .route("/setup/small-model/term", post(local::follow_term))
         .route("/setup/local-picks.json", get(local::picks_route))
         .route("/setup/cloud.json", get(setup::cloud))
         .route("/setup/first-answer", post(setup::first_answer))
@@ -1251,11 +1275,6 @@ fn idea_prompt(app: Arc<App>, addr: String, color: bool) {
     });
 }
 
-fn api_key() -> Option<String> {
-    let file = || std::fs::read_to_string(budget::home_dir().join(".config/api-keys/minimax")).ok();
-    std::env::var("MINIMAX_API_KEY").ok().or_else(|| keys::read("keyring:minimax").ok()).or_else(file).map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
-}
-
 fn die(msg: impl std::fmt::Display) -> ! {
     eprintln!("hi.ai: {msg}");
     std::process::exit(1)
@@ -1275,13 +1294,16 @@ async fn hook() {
 #[tokio::main]
 async fn main() {
     desktop::add_local_bin();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--help" || a == "-h" || a == "help") {
         print!("{HELP}");
         return;
     }
     if args.first().is_some_and(|a| a == "ask") {
         std::process::exit(ask_cli(&args[1..]).await);
+    }
+    if let (Some("follow"), Some(url)) = (args.first().map(String::as_str), args.get(1)) {
+        std::process::exit(local::follow_cli(url).await);
     }
     if args.first().is_some_and(|a| a == "brain") {
         std::process::exit(viking::cli(&args[1..]).await);
@@ -1301,8 +1323,16 @@ async fn main() {
     if args.first().is_some_and(|a| a == "doctor") {
         std::process::exit(setup::cli(&args[1..]).await);
     }
-    if args.first().is_some_and(|a| a == "open") {
+    // plain `hi-ai` opens the app; with no screen it serves instead, so a terminal on a server still gets an answer
+    if args.first().is_some_and(|a| a == "open") || (args.is_empty() && desktop::has_screen()) {
         std::process::exit(desktop::open_cli());
+    }
+    if args.is_empty() {
+        let addr = std::env::var("HI_AI_ADDR").unwrap_or_else(|_| "127.0.0.1:8650".into());
+        eprintln!("hi.ai: this computer has no screen, so no window opens. Serving instead: open http://{addr}/idea in a browser.");
+    }
+    if args.first().is_some_and(|a| a == "serve") {
+        args.remove(0);
     }
     if args.first().is_some_and(|a| a == "desktop") {
         std::process::exit(desktop::cli(&args[1..]));
@@ -1321,10 +1351,7 @@ async fn main() {
     };
     let graph: Graph = serde_json::from_str(&src).unwrap_or_else(|e| die(format!("bad graph: {e}")));
     graph.check().unwrap_or_else(|e| die(format!("bad graph: {e}")));
-    let brain = match (args.iter().any(|a| a == "--dry"), api_key()) {
-        (false, Some(key)) => Brain::MiniMax { key, http: reqwest::Client::builder().timeout(Duration::from_secs(180)).build().unwrap_or_else(|e| die(e)) },
-        _ => Brain::Dry(Duration::from_millis(1500)),
-    };
+    let brain = if args.iter().any(|a| a == "--dry") { Brain::Dry(DRY_WAIT) } else { Brain::Writer };
     let addr = std::env::var("HI_AI_ADDR").unwrap_or_else(|_| "127.0.0.1:8650".into());
     // bound before the board loads: a second server (a manual start while the tray one runs) stops here, before it commits in running cards' worktrees
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| die(format!("cannot listen on {addr}: {e}")));
@@ -1342,7 +1369,7 @@ async fn main() {
     tokio::spawn(board::watch_waits(app.board.clone()));
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let load = budget::scan_default().latest.map(|s| s.start);
-    print!("{}", banner(&addr, app.brain.name(), load, color, look::light()));
+    print!("{}", banner(&addr, app.brain.name(&app.files), load, color, look::light()));
     if std::io::stdin().is_terminal() {
         idea_prompt(app.clone(), addr.clone(), color);
     }
@@ -1385,6 +1412,27 @@ async fn conflicts_cached() -> Value {
 
 #[cfg(test)]
 mod tests {
+    /// S69: the status line says "live model" only while a writer is set, and that writer answers graph nodes
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_brain_is_live_only_with_a_writer_and_asks_that_writer() {
+        if std::env::var_os("HI_AI_AGENT").is_some() {
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("hiai-test-brain-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let files = super::agent::Files { config: d.join("agents.json"), log: d.join("log.jsonl") };
+        let (live, dry) = (super::Brain::Writer, super::Brain::Dry(std::time::Duration::ZERO));
+        assert_eq!(live.name(&files), "dry run", "no settings");
+        std::fs::write(&files.config, r#"{"idea": "hosted", "agents": []}"#).unwrap();
+        assert_eq!(live.name(&files), "dry run", "a writer that names no agent is none");
+        std::fs::write(&files.config, r#"{"idea": "w/m", "agents": [{"name": "w", "command": ["echo"], "models": [{"name": "m"}]}]}"#).unwrap();
+        assert_eq!((live.name(&files), dry.name(&files)), ("live model", "dry run"));
+        assert_eq!(live.ask(&files, "hello there", 1).await.unwrap().text, "hello there", "the writer answers the node");
+        assert!(dry.ask(&files, "hello there", 1).await.unwrap().text.starts_with("Dry run"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn every_page_has_the_same_menu_with_its_own_place_marked() {
         let pages = [

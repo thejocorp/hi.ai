@@ -133,6 +133,98 @@
       }
     ]
   },
+  "local_code": {
+    "picked_from": "The makers' own coding models with an Apache-2.0 licence, newest of each family on Hugging Face on 14 Nov 2026 (Qwen, Mistral); file sizes from each GGUF repository's file list.",
+    "memory": "hi.ai's own estimate until measured: min_ram_gb is the file plus 8 GB (a coding agent needs a window of 32,768 tokens or more, and the system needs room), ram_gb is 1.5 times the file plus 8 GB.",
+    "models": [
+      {
+        "id": "devstral-small-2-24b",
+        "name": "Devstral Small 2 24B",
+        "repo": "unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF",
+        "file": "Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf",
+        "size_gb": 14.33,
+        "min_ram_gb": 23,
+        "ram_gb": 30,
+        "licence": "Apache-2.0",
+        "about": "Mistral's coding agent model, 24 billion parameters, all of them used for every word.",
+        "source": "https://huggingface.co/mistralai/Devstral-Small-2-24B-Instruct-2512",
+        "checked": "2026-11-14"
+      },
+      {
+        "id": "qwen-3-coder-30b-a3b",
+        "name": "Qwen3 Coder 30B A3B",
+        "repo": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+        "file": "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
+        "size_gb": 18.56,
+        "min_ram_gb": 27,
+        "ram_gb": 36,
+        "licence": "Apache-2.0",
+        "about": "Qwen's coding model, 30.5 billion parameters of which about 3 billion work on each word, so it is fast on the processor.",
+        "source": "https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+        "checked": "2026-11-14"
+      },
+      {
+        "id": "qwen-3-coder-next",
+        "name": "Qwen3 Coder Next",
+        "repo": "unsloth/Qwen3-Coder-Next-GGUF",
+        "file": "Qwen3-Coder-Next-Q4_K_M.gguf",
+        "size_gb": 48.53,
+        "min_ram_gb": 57,
+        "ram_gb": 81,
+        "licence": "Apache-2.0",
+        "about": "Qwen's newest coding model (January 2026), 79.7 billion parameters on the Qwen3-Next design; for computers with 64 GB or more.",
+        "source": "https://huggingface.co/Qwen/Qwen3-Coder-Next",
+        "checked": "2026-11-14"
+      }
+    ]
+  },
+  "brain_embed": {
+    "picked_from": "Atomic Agent's curated embedding list (MIT): github.com/AtomicBot-ai/atomic-agent, commit 1c5eacc, src/local-llm/catalog/models-catalog.ts; the BGE models, whose GGUF file, dimension and pooling it names. File sizes from each GGUF repository's file list, licences from BAAI's model records.",
+    "models": [
+      {
+        "id": "bge-small-en-v1.5",
+        "name": "BGE Small English v1.5",
+        "repo": "CompendiumLabs/bge-small-en-v1.5-gguf",
+        "file": "bge-small-en-v1.5-q8_0.gguf",
+        "size_gb": 0.037,
+        "dim": 384,
+        "pooling": "cls",
+        "languages": "English",
+        "licence": "MIT",
+        "about": "The smallest: fast on any computer, notes in English.",
+        "source": "https://huggingface.co/BAAI/bge-small-en-v1.5",
+        "checked": "2026-11-14"
+      },
+      {
+        "id": "bge-base-en-v1.5",
+        "name": "BGE Base English v1.5",
+        "repo": "CompendiumLabs/bge-base-en-v1.5-gguf",
+        "file": "bge-base-en-v1.5-q8_0.gguf",
+        "size_gb": 0.118,
+        "dim": 768,
+        "pooling": "cls",
+        "languages": "English",
+        "licence": "MIT",
+        "about": "Finds notes by meaning more closely than the small one, still light.",
+        "source": "https://huggingface.co/BAAI/bge-base-en-v1.5",
+        "checked": "2026-11-14"
+      },
+      {
+        "id": "bge-m3",
+        "name": "BGE-M3",
+        "repo": "lm-kit/bge-m3-gguf",
+        "file": "bge-m3-Q8_0.gguf",
+        "size_gb": 0.635,
+        "dim": 1024,
+        "pooling": "cls",
+        "languages": "more than 100 languages",
+        "licence": "MIT",
+        "about": "For notes in other languages than English, and long notes (8,192 tokens).",
+        "source": "https://huggingface.co/BAAI/bge-m3",
+        "checked": "2026-11-14"
+      }
+    ]
+  },
   "cloud": {
     "about": "Offers for people without a local model: subscriptions and pay as you go. Prices in US dollars only where the official page states them; otherwise the page shows the price for your country. Each pairing of an offer and an agent is one the offer's own page names.",
     "subscriptions": [

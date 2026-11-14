@@ -248,7 +248,18 @@ fn sign_rows(home: &FsPath, path: &OsStr, env: impl Fn(&str) -> bool) -> Vec<Val
 // shortcut: a command that hangs is left to end on its own (std cannot kill it from here); only status commands run
 pub(crate) fn output_within(mut c: std::process::Command, secs: u64) -> Option<std::process::Output> {
     c.stdout(std::process::Stdio::piped());
-    let child = c.spawn().ok()?;
+    // a program written a moment ago is "text file busy" while a process another thread is starting still holds it
+    // open for writing, between its fork and its exec (seen in the unit tests, 14 Nov); that passes within milliseconds
+    let mut tries = 0;
+    let child = loop {
+        match c.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            r => break r.ok()?,
+        }
+    };
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
@@ -509,14 +520,8 @@ fn find(t: &Tool, path: &OsStr) -> Option<PathBuf> {
     t.bins.iter().find_map(|b| on_path(b, path))
 }
 
-/// the browser for the app window: the doctor's own chromium row, so both agree
-pub(crate) fn browser() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    TOOLS.iter().find(|t| t.id == "chromium").and_then(|t| find(t, &path))
-}
-
 /// runs a command with a time limit; its stdout and stderr, or None when it cannot start or runs too long
-fn run_capture(bin: &FsPath, args: &[&str], limit: Duration) -> Option<(String, String)> {
+pub(crate) fn run_capture(bin: &FsPath, args: &[&str], limit: Duration) -> Option<(String, String)> {
     let mut c = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
     let start = Instant::now();
     loop {
@@ -738,11 +743,8 @@ pub fn report_sync(files: &agent::Files, f: Family, path: &OsStr, wait: Duration
         if c.idea.is_empty() && !idea_env {
             problems.push("idea is not set, so the idea box uses word matches.".to_string());
         }
-        if crate::agent::is_writer(&c.idea) && crate::api_key().is_none() {
-            problems.push("idea: the prompt writer needs a MiniMax key in MINIMAX_API_KEY or ~/.config/api-keys/minimax.".to_string());
-        }
         for (k, v) in [("idea", &c.idea), ("search", &c.search), ("judge", &c.judge)] {
-            if !v.is_empty() && !(k == "idea" && crate::agent::is_writer(v)) {
+            if !v.is_empty() {
                 if let Err(e) = c.resolve(v) {
                     problems.push(format!("{k}: {e}"));
                 }
@@ -989,7 +991,7 @@ fn fail(code: StatusCode, msg: &str) -> Response {
     (code, Json(json!({"error": msg}))).into_response()
 }
 
-// ---------- connections: which agent does which job (Jo, 13 Nov: set up the model, the CLI agent, the connections) ----------
+// ---------- connections: which agent does which job (the model, the CLI agent, the connections) ----------
 
 /// the jobs an agent does for hi.ai: key in agents.json, name on the page, what it is for
 const ROLES: &[(&str, &str, &str)] = &[
@@ -1043,7 +1045,6 @@ pub fn connections_view(cfg_path: &FsPath, path: &OsStr) -> Value {
         "error": loaded.as_ref().and_then(|r| r.as_ref().err()),
         "roles": roles,
         "choices": cfg.map(choices).unwrap_or_default(),
-        "writer": agent::WRITER,
         "addable": addable(cfg, path),
     })
 }
@@ -1076,7 +1077,7 @@ pub fn set_role(p: &FsPath, key: &str, value: &str) -> Result<(), String> {
         return Err("There is no such job.".into());
     }
     let value = value.trim();
-    if !value.is_empty() && !(key == "idea" && value == agent::WRITER) {
+    if !value.is_empty() {
         let cfg = agent::Config::load(p)?;
         if !choices(&cfg).iter().any(|c| c == value) {
             return Err(format!("{value} is not an agent and model in {}.", tilde(p)));
@@ -1702,6 +1703,12 @@ mod tests {
         let http = reqwest::Client::new();
         let (text, usage) = crate::chat_at(&http, &format!("{base}/chat/completions"), "m", Some("k3y"), json!([{"role": "user", "content": "hi"}]), json!({})).await.unwrap();
         assert_eq!((text.as_str(), usage["prompt_tokens"].as_u64()), ("The answer.", Some(12)), "thinking is cut, usage kept");
+        // the idea box's writer on a model server: one call with hi.ai's instructions, --extra must be a JSON object
+        let spec = |cmd: &[&str]| agent::Spec { agent: "s".into(), model: "m".into(), command: cmd.iter().map(|c| c.to_string()).collect(), cwd: None, task_arg: false, hooks: None };
+        let on = spec(&["hi-ai", "ask", "--endpoint", &base, "--extra", r#"{"reasoning_effort": "low"}"#, "--model", "m"]);
+        assert_eq!(crate::server_chat(&on, "be brief", "hi").await.unwrap().unwrap(), "The answer.");
+        assert!(crate::server_chat(&spec(&["claude", "-p"]), "s", "p").await.is_none(), "an agent is no model server");
+        assert!(crate::server_chat(&spec(&["hi-ai", "ask", "--endpoint", &base, "--extra", "[1]"]), "s", "p").await.unwrap().unwrap_err().contains("JSON object"));
         assert!(seen.lock().unwrap().iter().any(|h| h.starts_with("POST /v1/chat/completions") && h.to_lowercase().contains("authorization: bearer k3y")));
     }
 
@@ -1725,9 +1732,10 @@ mod tests {
         add_agent(&p, "gemini", &path).unwrap();
         set_role(&p, "judge", "gemini/default").unwrap();
         assert!(set_role(&p, "judge", "nope/x").is_err() && set_role(&p, "boss", "").is_err());
-        set_role(&p, "idea", agent::WRITER).unwrap();
+        assert!(set_role(&p, "idea", "hosted").is_err(), "a writer is an agent or a model server in agents.json");
+        set_role(&p, "idea", "codex/default").unwrap();
         let c = agent::Config::load(&p).unwrap();
-        assert_eq!((c.idea.as_str(), c.judge.as_str(), c.agents.len()), (agent::WRITER, "gemini/default", 2));
+        assert_eq!((c.idea.as_str(), c.judge.as_str(), c.agents.len()), ("codex/default", "gemini/default", 2));
         assert!(agent::Config::load(&p.with_extension("json.bak")).unwrap().judge == "gemini/default", "the step before stays");
         fs::remove_dir_all(&d).unwrap();
     }

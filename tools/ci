@@ -1,8 +1,8 @@
 #!/bin/sh
 # The checks a commit must pass, the same here and in CI: format, clippy with warnings as errors, every test, the leak
 # guard over every tracked file, every inline page script parses (with Node), and cargo deny (licences, advisories, sources; deny.toml) when it is installed.
-# .forgejo/workflows/ci.yml runs this file on every push, once a Forgejo Actions runner exists (none on 14 Nov 2026);
-# .github/workflows/ci.yml runs it on Linux, Windows and macOS on the private GitHub repo, with cargo deny once.
+# .github/workflows/ci.yml runs this file on every push on Linux, Windows and macOS, with cargo deny once;
+# .forgejo/workflows/ci.yml does the same on a Forgejo host that has an Actions runner.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 cargo fmt --check

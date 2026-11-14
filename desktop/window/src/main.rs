@@ -1,0 +1,406 @@
+//! The hi.ai app window: a Tauri window around the pages the hi-ai server serves on 127.0.0.1. The pages need nothing from
+//! Tauri (no commands, no capabilities); the window only frames them, keeps one copy, asks before it quits and can start the
+//! server itself. This is what desktop/window.py does, for Linux, Windows and macOS.
+//!
+//!     hi-ai-window [URL] [light|dark]
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+use std::{
+    io::{Read, Write},
+    net::{TcpStream, ToSocketAddrs},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        Mutex,
+    },
+    time::{Duration, Instant},
+};
+use tauri::{
+    webview::{NewWindowResponse, PermissionKind, PermissionResponse},
+    window::Color,
+    AppHandle, Manager, RunEvent, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
+
+/// the Cockpit, the page `hi-ai open` and the tray open too
+const DEFAULT_URL: &str = "http://127.0.0.1:8650/idea";
+const FLAGS: StateFlags = StateFlags::SIZE.union(StateFlags::POSITION).union(StateFlags::MAXIMIZED);
+
+/// what the window knows besides the page: the server it started (and so stops), when it was last shown, and that a quit is under way
+struct State {
+    url: Url,
+    light: bool,
+    server: Mutex<Option<Child>>,
+    shown_at: Mutex<Instant>,
+    quitting: AtomicBool,
+}
+
+fn main() {
+    // the close dialog and a select's list are GTK's own: dark, like both of hi.ai's looks, unless the person picked a theme
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("GTK_THEME").is_none() {
+        std::env::set_var("GTK_THEME", "Adwaita:dark");
+    }
+    let arg = |n| std::env::args().nth(n);
+    let url = Url::parse(&arg(1).unwrap_or_else(|| DEFAULT_URL.into())).unwrap_or_else(|e| {
+        eprintln!("hi-ai-window: that address is not a URL: {e}");
+        std::process::exit(2)
+    });
+    // the mode hi.ai was in when it opened this window; started without one (the menu entry), the mode the person picked
+    let light = match arg(2).as_deref() {
+        Some(m) => m == "light",
+        None => picked_light(&config_dir()),
+    };
+    gpu_workaround();
+    let state = State { url, light, server: Mutex::new(None), shown_at: Mutex::new(Instant::now()), quitting: AtomicBool::new(false) };
+    tauri::Builder::default()
+        // first, so a second start hands over and exits before it opens anything; the open window shows itself
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                bring(&w);
+            }
+        }))
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(FLAGS).build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(state)
+        .setup(|app| {
+            open(app.handle())?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("the window could not start")
+        .run(|app, event| {
+            // the window hides instead of closing, so the last window closing never ends the program; only a quit does
+            if let RunEvent::ExitRequested { api, code: None, .. } = event {
+                if !app.state::<State>().quitting.load(SeqCst) {
+                    api.prevent_exit();
+                }
+            }
+        });
+}
+
+/// With the proprietary NVIDIA driver a WebKitGTK window can stay blank unless the DMA-BUF renderer is off; other drivers
+/// keep it, and a value the person set stays.
+fn gpu_workaround() {
+    if cfg!(target_os = "linux") && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && std::path::Path::new("/proc/driver/nvidia/version").exists() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+}
+
+/// hi.ai's settings folder, as the server finds it (src/agent.rs config_dir): $XDG_CONFIG_HOME/hi.ai, else ~/.config/hi.ai
+fn config_dir() -> PathBuf {
+    let home = || PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default()).join(".config");
+    std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map_or_else(home, PathBuf::from).join("hi.ai")
+}
+
+/// the pick the server keeps in look.json (src/look.rs); no pick, or a file that cannot be read, means dark
+fn picked_light(dir: &std::path::Path) -> bool {
+    std::fs::read_to_string(dir.join("look.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).is_some_and(|v| v["mode"] == "light")
+}
+
+fn host_port(url: &Url) -> (String, u16) {
+    (url.host_str().unwrap_or("127.0.0.1").to_string(), url.port_or_known_default().unwrap_or(80))
+}
+
+fn answers(url: &Url) -> bool {
+    host_port(url).to_socket_addrs().ok().and_then(|mut a| a.next()).is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_secs(1)).is_ok())
+}
+
+/// the `hi-ai` program next to this one, else the one on PATH
+fn server_program() -> PathBuf {
+    let name = if cfg!(windows) { "hi-ai.exe" } else { "hi-ai" };
+    std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(name))).filter(|p| p.is_file()).unwrap_or_else(|| name.into())
+}
+
+/// hi.ai's own pages (and the window's own start page) stay in the window
+fn stays(u: &Url, home: &Url) -> bool {
+    u.origin() == home.origin() || matches!(u.scheme(), "data" | "blob" | "about" | "tauri") || u.host_str() == Some("tauri.localhost")
+}
+
+fn open(app: &AppHandle) -> tauri::Result<()> {
+    let st = app.state::<State>();
+    let up = answers(&st.url);
+    // without a server the window opens on its own page and takes the real one when the server answers
+    let first = if up { WebviewUrl::External(st.url.clone()) } else { WebviewUrl::App("index.html".into()) };
+    let home = st.url.clone();
+    let (ground, scheme) = if st.light { (Color(3, 32, 61, 255), "hi-ai-light.colors") } else { (Color(9, 4, 1, 255), "hi-ai.colors") };
+    let nav_app = app.clone();
+    let mut b = WebviewWindowBuilder::new(app, "main", first)
+        .title("hi.ai")
+        .inner_size(1280.0, 860.0)
+        // opens finished: shown by the first page load, not before
+        .visible(false)
+        .background_color(ground)
+        // a dark title bar wherever the system can draw one; KDE on X11 gets the app colours below
+        .theme(Some(Theme::Dark))
+        // hi.ai's own pages stay in the window; every other address opens in the person's default browser
+        .on_navigation(move |u| {
+            let own = stays(u, &home);
+            if !own {
+                let _ = nav_app.opener().open_url(u.to_string(), None::<&str>);
+            }
+            own
+        })
+        // target=_blank and window.open: nothing opens in a new window, the address goes to the browser
+        .on_new_window({
+            let app = app.clone();
+            move |u, _| {
+                let _ = app.opener().open_url(u.to_string(), None::<&str>);
+                NewWindowResponse::Deny
+            }
+        })
+        // the Speak button records in the page: WebKitGTK, WebView2 and WKWebView each ask the host, so the host says yes to the microphone only
+        .on_permission_request(|_, kind| if kind == PermissionKind::Microphone { PermissionResponse::Allow } else { PermissionResponse::Default })
+        .on_page_load(|w, p| {
+            if matches!(p.event(), tauri::webview::PageLoadEvent::Finished) {
+                let _ = w.show();
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        b = b.icon(icon.clone())?;
+    }
+    let w = b.build()?;
+    let _ = w.restore_state(FLAGS);
+    title_bar_colours(&w, scheme);
+    let shown = w.clone();
+    // a page that never finishes still gets its window
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(2500));
+        let _ = shown.show();
+    });
+    let h = app.clone();
+    w.on_window_event(move |e| window_event(&h, e));
+    let h = app.clone();
+    std::thread::spawn(move || watch(&h, up));
+    Ok(())
+}
+
+fn window_event(app: &AppHandle, e: &WindowEvent) {
+    let st = app.state::<State>();
+    match e {
+        WindowEvent::CloseRequested { api, .. } if !st.quitting.load(SeqCst) => {
+            api.prevent_close();
+            ask_quit(app);
+        }
+        // minimise means: into the tray. Decide a moment later and only if it is still minimised: while a window comes back the
+        // desktop can report "minimised" for a few milliseconds (found with the old window, 13 Nov 2026)
+        // shortcut: only where the system reports a minimise to the app; Wayland compositors do not, so there the window stays, upgrade with the tray
+        WindowEvent::Resized(_) | WindowEvent::Focused(false) if st.shown_at.lock().is_ok_and(|t| t.elapsed() > Duration::from_secs(1)) => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                if let Some(w) = app.get_webview_window("main").filter(|w| w.is_minimized().unwrap_or(false)) {
+                    save_place(&app);
+                    let _ = w.hide();
+                }
+            });
+        }
+        _ => {}
+    }
+}
+
+/// shows the window and brings it forward, also from minimised or hidden
+fn bring(w: &WebviewWindow) {
+    if let Ok(mut t) = w.state::<State>().shown_at.lock() {
+        *t = Instant::now();
+    }
+    // leave "minimised" first, then show: one normal map, and a maximised window comes back maximised
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+}
+
+/// Close asks first; Quit saves the place, tells the server to stop and ends the program. The server this window started is
+/// stopped for sure, any other one is asked to quit the way the old window did (the question says "Quit hi.ai").
+fn ask_quit(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let busy = running(&app.state::<State>().url);
+        let text = if busy > 0 {
+            format!("{busy} task{} on the board {} still running and will stop. Their work so far stays in their worktrees.", if busy == 1 { "" } else { "s" }, if busy == 1 { "is" } else { "are" })
+        } else {
+            "Your board, notes and reports are saved. To keep hi.ai running in the tray, minimise the window instead.".into()
+        };
+        let h = app.clone();
+        app.dialog().message(text).title("Quit hi.ai?").buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Cancel".into())).show(move |yes| {
+            if yes {
+                std::thread::spawn(move || quit(&h));
+            }
+        });
+    });
+}
+
+fn quit(app: &AppHandle) {
+    let st = app.state::<State>();
+    st.quitting.store(true, SeqCst);
+    save_place(app);
+    let _ = call(&st.url, "/quit", true);
+    if let Some(mut child) = st.server.lock().ok().and_then(|mut s| s.take()) {
+        let end = Instant::now() + Duration::from_secs(3);
+        while child.try_wait().ok().flatten().is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    app.exit(0);
+}
+
+/// Saves the window's place on the main thread, ahead of what this thread asks of it next (hide, exit). From any other thread
+/// the window-state plugin holds its lock while it waits for the main thread, and the main thread waits for that lock as soon as a
+/// move or resize comes in: Quit hung that way on sway.
+fn save_place(app: &AppHandle) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = h.save_window_state(FLAGS);
+    });
+}
+
+/// Starts the server when none answers, then ends the window when the server goes away (tray Quit, Ctrl-C).
+fn watch(app: &AppHandle, up: bool) {
+    let st = app.state::<State>();
+    let w = app.get_webview_window("main");
+    if !up {
+        let say = |text: String| {
+            if let Some(w) = &w {
+                let _ = w.eval(format!("document.getElementById('msg').textContent = {}", serde_json::Value::String(text)));
+            }
+        };
+        let (host, port) = host_port(&st.url);
+        let prog = server_program();
+        let child = Command::new(&prog).arg("--tray").env("HI_AI_ADDR", format!("{host}:{port}")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        match child {
+            Ok(c) => *st.server.lock().unwrap() = Some(c),
+            Err(_) => return say(format!("hi.ai could not start its server. Run  {} --tray  in a terminal to see why.", prog.display())),
+        }
+        let end = Instant::now() + Duration::from_secs(15);
+        while !answers(&st.url) {
+            if Instant::now() > end {
+                return say(format!("The hi.ai server did not answer within 15 seconds. Run  {} --tray  in a terminal to see why.", prog.display()));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        if let Some(w) = &w {
+            let _ = w.navigate(st.url.clone());
+        }
+    }
+    let mut misses = 0;
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        misses = if answers(&st.url) { 0 } else { misses + 1 };
+        if misses >= 2 {
+            st.quitting.store(true, SeqCst);
+            app.exit(0);
+        }
+    }
+}
+
+/// One small HTTP request to the server. A change needs the cookie a hi.ai page gets with its HTML and the page's own Origin,
+/// so the page is fetched first. HTTP/1.0 keeps the answer whole (no chunks).
+fn call(url: &Url, path: &str, post: bool) -> Option<String> {
+    let (host, port) = host_port(url);
+    let origin = url.origin().ascii_serialization();
+    let send = |req: String| -> Option<String> {
+        let mut s = TcpStream::connect_timeout(&(host.as_str(), port).to_socket_addrs().ok()?.next()?, Duration::from_secs(3)).ok()?;
+        s.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+        s.write_all(req.as_bytes()).ok()?;
+        let mut out = String::new();
+        s.read_to_string(&mut out).ok()?;
+        Some(out)
+    };
+    let page = send(format!("GET / HTTP/1.0\r\nHost: {host}:{port}\r\n\r\n"))?;
+    let cookie = page.lines().find_map(|l| l.strip_prefix("set-cookie: ").or_else(|| l.strip_prefix("Set-Cookie: "))).and_then(|c| c.split(';').next()).unwrap_or("");
+    let (method, body) = if post { ("POST", "{}") } else { ("GET", "") };
+    let req = format!("{method} {path} HTTP/1.0\r\nHost: {host}:{port}\r\nOrigin: {origin}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    send(req)?.split_once("\r\n\r\n").map(|(_, b)| b.to_string())
+}
+
+/// how many tasks on the board are running
+fn running(url: &Url) -> usize {
+    let cards = call(url, "/board.json", false).and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok());
+    cards.and_then(|v| v["cards"].as_array().map(|a| a.iter().filter(|c| c["column"] == "running").count())).unwrap_or(0)
+}
+
+/// KDE on X11 draws the title bar and its buttons from the colour scheme file named in the window property _KDE_NET_WM_COLOR_SCHEME
+/// (hi-ai.colors in dark mode, hi-ai-light.colors in light mode, next to the old window; the desktop's own scheme stays as it is).
+/// Wayland has no such property, so nothing happens there; the dark theme asked for above is all it gets.
+#[cfg(target_os = "linux")]
+fn title_bar_colours(w: &WebviewWindow, scheme: &str) {
+    use gtk::prelude::{Cast, WidgetExt};
+    let data = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    let Some(file) = data.map(|d| d.join("hi.ai").join(scheme)).filter(|f| f.is_file()) else { return };
+    let Ok(gtk_window) = w.gtk_window() else { return };
+    // the property must exist before the window is shown, so the native window is made now
+    gtk_window.realize();
+    if let Some(x) = gtk_window.window().and_then(|g| g.downcast::<gdkx11::X11Window>().ok()) {
+        // type STRING, as Qt's KDE plugin writes it for the old window: KWin ignored the same path as UTF8_STRING (lead check, 14 Nov)
+        // shortcut: the path goes as its UTF-8 bytes, untried with letters outside ASCII in it, where the title bar may keep KDE's colours
+        use gtk::gdk::{property_change, Atom, ChangeData, PropMode};
+        let path = file.to_string_lossy();
+        property_change(x.upcast_ref(), &Atom::intern("_KDE_NET_WM_COLOR_SCHEME"), &Atom::intern("STRING"), 8, PropMode::Replace, ChangeData::UChars(path.as_bytes()));
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn title_bar_colours(_: &WebviewWindow, _: &str) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_that_answers_is_seen_and_a_closed_port_is_not() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let up = Url::parse(&format!("http://127.0.0.1:{}/", l.local_addr().unwrap().port())).unwrap();
+        assert!(answers(&up));
+        drop(l);
+        assert!(!answers(&up));
+    }
+
+    #[test]
+    fn the_question_counts_only_running_cards() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{}/", l.local_addr().unwrap().port())).unwrap();
+        std::thread::spawn(move || {
+            for stream in l.incoming().take(2) {
+                let mut s = stream.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap();
+                let first = String::from_utf8_lossy(&buf[..n]).to_string();
+                let reply = if first.starts_with("GET / ") {
+                    "HTTP/1.0 200 OK\r\nSet-Cookie: k=v; Path=/\r\n\r\n<html>".to_string()
+                } else {
+                    assert!(first.contains("Cookie: k=v") && first.contains("Origin: http://127.0.0.1:"));
+                    "HTTP/1.0 200 OK\r\n\r\n{\"cards\":[{\"column\":\"running\"},{\"column\":\"done\"},{\"column\":\"running\"}]}".to_string()
+                };
+                s.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        assert_eq!(running(&url), 2);
+    }
+
+    #[test]
+    fn without_a_mode_the_window_takes_the_persons_pick() {
+        let d = std::env::temp_dir().join(format!("hi-ai-window-look-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(!picked_light(&d), "no pick: dark");
+        std::fs::write(d.join("look.json"), r#"{"mode": "light"}"#).unwrap();
+        assert!(picked_light(&d));
+        std::fs::write(d.join("look.json"), r#"{"mode": "dark"}"#).unwrap();
+        assert!(!picked_light(&d));
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(DEFAULT_URL.ends_with("/idea"), "the Cockpit");
+    }
+
+    #[test]
+    fn pages_of_the_own_server_stay_and_other_sites_leave() {
+        let home = Url::parse("http://127.0.0.1:8650/").unwrap();
+        let stays = |u: &str| stays(&Url::parse(u).unwrap(), &home);
+        assert!(stays("http://127.0.0.1:8650/idea") && stays("tauri://localhost/") && stays("about:blank"));
+        assert!(!stays("https://example.org/") && !stays("http://127.0.0.1:9999/") && !stays("http://localhost:8650/"));
+    }
+}

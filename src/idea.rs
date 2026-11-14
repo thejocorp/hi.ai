@@ -19,7 +19,7 @@ const CAND_REPOS: usize = 10;
 /// a local model needs about a minute to write and up to another to load after it was idle; a cloud agent takes seconds
 const AGENT_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// what the built-in prompt writer is taught, the way a prompt lab teaches a model one job well
+/// what a model server that writes prompts is taught, the way a prompt lab teaches a model one job well
 pub const WRITER: &str = "You are hi.ai's prompt writer. You turn a person's rough idea into a prompt for a command line \
 coding agent (Claude Code, Codex, agy, Hermes or another) that then works on its own in the person's project. The person reads \
 your prompt in an edit box, may change it, and sends it to the agent.
@@ -392,17 +392,31 @@ async fn graph_node(idea: &str, folder: Option<&str>) -> Option<Node> {
     .flatten()
 }
 
-/// one question to the writer the person picked for the idea box (Setup, Connections): the built-in writer, or their
-/// own agent, which can be a model server added on Setup; the answer as JSON. None when no writer is set up.
-pub async fn ask_json(system: &str, prompt: &str, files: &Files) -> Result<Option<Value>, String> {
-    let cfg = Config::load(&files.config)?;
-    if agent::is_writer(&cfg.idea) && std::env::var_os("HI_AI_AGENT").is_none() {
-        let out = crate::minimax(system, prompt).await?;
-        return pull_json(&out).map(Some).ok_or_else(|| format!("The writer did not answer with the JSON asked for: {}", one_line(&out, 200)));
+/// the writer the person picked for the idea box (Setup, Connections): HI_AI_AGENT, their own agent or one of Setup's
+/// model servers; None when none is set or it no longer resolves
+pub fn writer(files: &Files) -> Option<agent::Spec> {
+    Config::load(&files.config).ok().and_then(|c| agent::idea_spec(&c).ok().flatten())
+}
+
+/// a model server from Setup answers with hi.ai's own instructions as its system message, one more try when the answer
+/// holds no JSON as for an agent; None when the writer is an agent
+async fn server_json(spec: &agent::Spec, system: &str, prompt: &str) -> Option<Result<Value, String>> {
+    let once = || async {
+        crate::server_chat(spec, system, prompt).await.map(|r| r.and_then(|o| pull_json(&o).ok_or_else(|| format!("The writer did not answer with the JSON asked for: {}", one_line(&o, 200)))))
+    };
+    match once().await? {
+        Err(e) if e.contains("JSON asked for") => once().await,
+        r => Some(r),
     }
-    match agent::idea_spec(&cfg)? {
-        Some(c) => ask_agent(&c, &format!("{system}\n\n{prompt}"), &files.log).await.map(Some),
-        None => Ok(None),
+}
+
+/// one question to the writer the person picked for the idea box (Setup, Connections): their own agent, or a model
+/// server added on Setup; the answer as JSON. None when no writer is set up.
+pub async fn ask_json(system: &str, prompt: &str, files: &Files) -> Result<Option<Value>, String> {
+    let Some(c) = agent::idea_spec(&Config::load(&files.config)?)? else { return Ok(None) };
+    match server_json(&c, system, prompt).await {
+        Some(r) => r.map(Some),
+        None => ask_agent(&c, &format!("{system}\n\n{prompt}"), &files.log).await.map(Some),
     }
 }
 
@@ -415,19 +429,16 @@ pub async fn run(idea: &str, folder: Option<&str>, files: &Files) -> Result<Valu
     if skills.is_empty() && repos.is_empty() && notes.is_empty() {
         return Err("Nothing on this machine matches those words. Try more specific words.".into());
     }
-    let cfg = Config::load(&files.config)?;
-    // "idea": "minimax" hands the work order to the built-in prompt writer; HI_AI_AGENT still wins, as it does for every agent
-    let writer = agent::is_writer(&cfg.idea) && std::env::var_os("HI_AI_AGENT").is_none();
-    let cmd = if writer { None } else { agent::idea_spec(&cfg)? };
+    let cmd = agent::idea_spec(&Config::load(&files.config)?)?;
     let (plan, source) = match &cmd {
-        _ if writer => {
-            let out = crate::minimax(WRITER, &agent_prompt(idea, &skills, &repos, &notes)).await?;
-            let v = pull_json(&out).ok_or_else(|| format!("The prompt writer did not answer with the JSON asked for: {}", one_line(&out, 200)))?;
-            (clean(&v, &skills, &repos)?, "writer")
-        }
+        // a model server gets hi.ai's own writer instructions with the work order; an agent gets the work order alone
         Some(c) => {
-            let v = ask_agent(c, &agent_prompt(idea, &skills, &repos, &notes), &files.log).await?;
-            (clean(&v, &skills, &repos)?, "agent")
+            let ask = agent_prompt(idea, &skills, &repos, &notes);
+            let (v, source) = match server_json(c, WRITER, &ask).await {
+                Some(r) => (r?, "writer"),
+                None => (ask_agent(c, &ask, &files.log).await?, "agent"),
+            };
+            (clean(&v, &skills, &repos)?, source)
         }
         // shortcut: canned answer from the top matches so the page works without an agent; the real prompt needs one
         None => {

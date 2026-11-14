@@ -22,7 +22,7 @@ use std::{
 const MARKET: &str = "eigenwise-toolshed";
 const SOURCE: &str = "Eigenwise/eigenwise-toolshed";
 
-/// where a Toolshed plugin meets something hi.ai already has (the four pairs Jo named, 14 Nov)
+/// where a Toolshed plugin meets something hi.ai already has (four known pairs)
 const OVERLAP: &[(&str, &str)] = &[
     ("codebase-mapper", "Meets hi.ai's code graph (Code page): that one answers where code is used when asked; this one writes map documents the agent reads at every start."),
     ("live-rules", "Meets hi.ai's rules (this page): those are hooks the agent cannot skip; live-rules puts written rules into the agent's context as it works."),

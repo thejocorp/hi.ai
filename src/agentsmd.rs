@@ -16,7 +16,7 @@ use std::{
     sync::Arc,
 };
 
-/// Jo's question (14 Nov), then the one rule that lets hi.ai read the answer
+/// the question hi.ai asks the agent, then the one rule that lets hi.ai read the answer
 const QUESTION: &str = "What one line in AGENTS.md would have prevented the mistake you made today?";
 const ASK: &str = "What one line in AGENTS.md would have prevented the mistake you made today? Answer with that one line only, or with the word none.";
 

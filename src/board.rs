@@ -489,7 +489,7 @@ pub(crate) fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &st
         let root = base.trim_end_matches('/').trim_end_matches("/v1");
         // on an unknown window Claude Code assumes 1M tokens and compacts far too late: it does not start in silence
         let unknown = "Claude Code does not start on an unknown window: it would assume 1M tokens and compact far too late.";
-        let (window, list) = server_window(root, &id, &token);
+        let (window, list) = server_window(root, &id, &token, WINDOW_WAIT);
         let window = match window {
             Window::Known(n) if n < CLAUDE_MIN_WINDOW => {
                 return Err(format!(
@@ -532,6 +532,7 @@ const CLAUDE_MIN_WINDOW: u64 = 32_768;
 /// an on-demand server (llama.cpp behind a gate) loads its model on the first request: 10 to 20 s on this computer
 const WINDOW_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 40 });
 
+#[derive(Debug)]
 enum Window {
     Known(u64),
     /// answered without a window, or not asked (https)
@@ -572,33 +573,38 @@ fn http(root: &str, method: &str, path: &str, token: &str, body: &str, until: st
 }
 
 /// the context window a model server runs `model` with, and a note when its model list does not name `model`.
-/// llama.cpp's /props first: its n_ctx is the window it really runs with. Then the model list: context_length
+/// llama.cpp's /props first: its n_ctx is the window it really runs with. A gate whose list names several models,
+/// the picked one among them, answers /props for whichever it has loaded, and its list gives the window before it is
+/// split into slots, so there the picked model is asked for by name first and /props read after. Then the model list: context_length
 /// (OpenRouter's form, also on-demand gates) or vLLM's max_model_len; llama.cpp's own meta.n_ctx_train there is the
 /// length the model was trained on, not its window, so it is not read. A server that loads its model on demand says
 /// its window only once the model runs: the pane's own first request (Claude Code's /v1/messages, relayed unchanged)
 /// with one token wakes it, then /props is asked each second until the wait is over.
 // shortcut: plain http only; Ollama and LM Studio report it elsewhere, add them when someone uses them
-fn server_window(root: &str, model: &str, token: &str) -> (Window, String) {
+fn server_window(root: &str, model: &str, token: &str, wait: Duration) -> (Window, String) {
     if !root.starts_with("http://") {
         return (Window::Unsaid, String::new());
     }
-    let until = std::time::Instant::now() + WINDOW_WAIT;
+    let until = std::time::Instant::now() + wait;
     let json_of = |a: &Option<(u16, String)>| a.as_ref().filter(|(c, _)| *c < 500).and_then(|(_, b)| serde_json::from_str::<Value>(b).ok());
     let n_ctx = |a: &Option<(u16, String)>| json_of(a).and_then(|v| v["default_generation_settings"]["n_ctx"].as_u64()).filter(|n| *n > 0);
-    let first = http(root, "GET", "props", token, "", until);
+    let listed = http(root, "GET", "v1/models", token, "", until);
+    let ids: Vec<String> = json_of(&listed).and_then(|v| v["data"].as_array().map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect())).unwrap_or_default();
+    let several = ids.len() > 1 && ids.iter().any(|i| i == model);
+    let first = if several { None } else { http(root, "GET", "props", token, "", until) };
     if let Some(n) = n_ctx(&first) {
         return (Window::Known(n), String::new());
     }
-    let listed = http(root, "GET", "v1/models", token, "", until);
-    let ids: Vec<String> = json_of(&listed).and_then(|v| v["data"].as_array().map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect())).unwrap_or_default();
     // a llama.cpp server serves its one model under any name; a gate with several picks by name
     let list = if ids.is_empty() || ids.iter().any(|i| i == model) { String::new() } else { format!(" Its model list has {}, not {model}.", ids.join(", ")) };
     let entry = json_of(&listed).and_then(|v| v["data"].as_array()?.iter().find(|m| m["id"] == model).cloned());
-    if let Some(n) = entry.and_then(|m| m["context_length"].as_u64().or(m["max_model_len"].as_u64())).filter(|n| *n > 0) {
+    if let Some(n) = entry.filter(|_| !several).and_then(|m| m["context_length"].as_u64().or(m["max_model_len"].as_u64())).filter(|n| *n > 0) {
         return (Window::Known(n), list);
     }
     let wake = json!({"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}).to_string();
-    let woke = http(root, "POST", "v1/messages", token, &wake, until);
+    // a gate with several models switches on an OpenAI chat request that names one; a Messages request (Claude Code's
+    // form) goes to whatever it has loaded
+    let woke = http(root, "POST", if several { "v1/chat/completions" } else { "v1/messages" }, token, &wake, until);
     // a 4xx is a refusal; a 5xx is what llama.cpp answers while it loads ("Loading model"), so the wait goes on
     if let Some((code, body)) = woke.as_ref().filter(|(c, _)| (400..500).contains(c)) {
         let v = serde_json::from_str::<Value>(body).unwrap_or_default();
@@ -1641,18 +1647,21 @@ mod tests {
         crate::setup::add_model_server(&cfg_path, "local", &format!("http://127.0.0.1:{dead}/v1"), "qwen-3.5-4b", "qwen-3.5-4b", None).unwrap();
         crate::setup::add_model_server(&cfg_path, "paid", "https://openrouter.ai/api/v1", "a/b", "b", Some(&key.display().to_string())).unwrap();
         // stand-ins for model servers: each answers by request line and by whether a chat request came (the wake)
-        type Answer = fn(&str, bool) -> (&'static str, String);
+        // the path of the last POST, "" before one came
+        type Answer = fn(&str, &str) -> (&'static str, String);
         let stand_in = |answer: Answer| {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let port = l.local_addr().unwrap().port();
             std::thread::spawn(move || {
-                let mut woke = false;
+                let mut woke = String::new();
                 for mut c in l.incoming().flatten() {
                     let mut buf = [0u8; 4096];
                     let n = std::io::Read::read(&mut c, &mut buf).unwrap_or(0);
                     let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string();
-                    woke |= line.starts_with("POST /v1/messages ");
-                    let (status, body) = answer(&line, woke);
+                    if line.starts_with("POST ") {
+                        woke = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+                    }
+                    let (status, body) = answer(&line, &woke);
                     let _ = std::io::Write::write_all(&mut c, format!("HTTP/1.0 {status}\r\nContent-Type: application/json\r\n\r\n{body}").as_bytes());
                 }
             });
@@ -1664,14 +1673,17 @@ mod tests {
         fn asleep() -> String {
             r#"{"status": "ok", "model": null, "loaded": false, "models": ["model-a"]}"#.to_string()
         }
-        let servers: [(&str, Answer); 8] = [
+        fn twins(l: &str) -> Option<String> {
+            l.starts_with("GET /v1/models").then(|| r#"{"data": [{"id": "other", "context_length": 65536}, {"id": "q", "context_length": 65536}]}"#.into())
+        }
+        let servers: [(&str, Answer); 10] = [
             ("big", |_, _| ("200 OK", llama(32768))),
             ("small", |_, _| ("200 OK", llama(16384))),
             // an on-demand gate: its own status until a chat request loads the model, then llama.cpp's
             ("gate", |l, woke| {
                 (
                     "200 OK",
-                    if l.starts_with("GET /props") && woke {
+                    if l.starts_with("GET /props") && !woke.is_empty() {
                         llama(32768)
                     } else if l.starts_with("GET /props") {
                         asleep()
@@ -1691,6 +1703,10 @@ mod tests {
                 _ => ("200 OK", asleep()),
             }),
             ("failing", |_, _| ("503 Service Unavailable", String::new())),
+            // a gate with two models, "other" loaded: its /props speaks for the loaded one until a chat request names q and
+            // the gate switches (a Messages request does not); its list gives both the window before the split into slots
+            ("twins", |l, woke| ("200 OK", twins(l).unwrap_or_else(|| llama(if woke == "/v1/chat/completions" { 32768 } else { 16384 })))),
+            ("twins-small", |l, woke| ("200 OK", twins(l).unwrap_or_else(|| llama(if woke == "/v1/chat/completions" { 16384 } else { 32768 })))),
         ];
         for (name, answer) in servers {
             crate::setup::add_model_server(&cfg_path, name, &stand_in(answer), "q", "q", None).unwrap();
@@ -1703,6 +1719,8 @@ mod tests {
         assert_eq!(c["ANTHROPIC_API_KEY"], "", "the person's own key is taken out");
         assert_eq!(env("gate/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "32768", "woken, then asked again");
         assert_eq!(env("listed/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "65536", "from the model list");
+        assert_eq!(env("twins/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "32768", "the picked model's window, not the loaded one's or the list's");
+        assert!(model_env(&cfg, "twins-small/q", true, "r").unwrap_err().contains("window of 16,384 tokens"), "the loaded model's larger window is not taken");
         let err = |k: &str| model_env(&cfg, k, true, "r").unwrap_err();
         let small = err("small/q");
         assert!(small.contains("window of 16,384 tokens") && small.contains("at least 32,768"), "{small}");
@@ -1731,6 +1749,22 @@ mod tests {
         let mut plain = json!({"system": "a", "messages": [{"role": "user", "content": "hi"}]});
         assert!(!fold_system(&mut plain) && plain["system"] == "a");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// the real gate of this computer both ways round, each pick while the other model is loaded (a switch takes about
+    /// 15 s): HIAI_GATE=http://host:port HIAI_GATE_MODELS=<loaded now>,<the other> cargo test real_gate -- --ignored --nocapture
+    /// asks for the other one first, then switches back
+    #[test]
+    #[ignore]
+    fn real_gate_gives_each_picked_model_its_own_window() {
+        let (Ok(root), Ok(models)) = (std::env::var("HIAI_GATE"), std::env::var("HIAI_GATE_MODELS")) else { return };
+        let models: Vec<&str> = models.split(',').collect();
+        for m in models.iter().rev() {
+            let at = std::time::Instant::now();
+            let (w, list) = server_window(&root, m, "local", Duration::from_secs(60));
+            eprintln!("{m}: {w:?}{list} in {:.1} s", at.elapsed().as_secs_f32());
+            assert!(matches!(w, Window::Known(_)), "{m}: {w:?}");
+        }
     }
 
     #[test]

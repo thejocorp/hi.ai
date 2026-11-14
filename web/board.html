@@ -18,10 +18,10 @@ h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;
 .sub{color:var(--dim);font-size:14px;margin-top:6px}
 .err{color:var(--warn)}
 label{display:block;font-size:14px;color:var(--dim);margin:12px 0 4px}
-textarea,input,select{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+textarea,input{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+select{width:100%}
 textarea{min-height:84px;resize:vertical}
-select option{background:var(--bg)}
-textarea:focus-visible,input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+textarea:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid var(--text);outline-offset:2px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 button{font:inherit;font-size:15px;color:var(--text);background:var(--bg);border:1px solid var(--accent);border-radius:10px;padding:6px 12px;cursor:pointer}
 button:hover{background:var(--line)}
@@ -42,8 +42,9 @@ button.main{border-color:var(--live)}
 .k ul{margin:8px 0 0;padding-left:18px;font-size:14px}
 .k .bar{margin-top:8px;gap:6px}
 .k button{font-size:13px;padding:4px 9px}
-.k form{display:flex;gap:6px;margin-top:8px}
-.k form input{padding:4px 8px;font-size:13px}
+.k form{display:flex;gap:8px;margin-top:12px}
+.k form input{flex:1 1 0;min-width:0;padding:6px 8px;font-size:13px}
+.k form button{flex:none;white-space:nowrap}
 .need{display:inline-block;color:var(--text);border:1px solid var(--warn);border-radius:999px;padding:1px 10px;font-size:12px;margin-top:8px}
 .q{border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:8px}
 .q b{font-size:13px}
@@ -67,6 +68,14 @@ button.main{border-color:var(--live)}
 #reply input{flex:1 1 220px;width:auto}
 #keys{display:flex;gap:6px;flex-wrap:wrap}
 #keys button{font-family:var(--mono);font-size:13px;padding:6px 10px}
+#phonectl{display:flex;gap:12px;align-items:flex-start;margin:14px 0 0;cursor:pointer}
+#phonetype{appearance:none;flex:none;position:relative;width:44px;height:24px;margin:2px 0 0;border:1px solid var(--line);border-radius:12px;background:var(--bg);cursor:pointer}
+#phonetype::before{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--dim);transition:transform .15s ease}
+#phonetype:checked{background:var(--accent);border-color:var(--accent)}
+#phonetype:checked::before{transform:translateX(20px);background:var(--bg)}
+#phonectl[hidden]{display:none}
+#phonemode,#phonewhat{display:block}
+#phonemode{color:var(--text)}
 #phonebox[hidden],#phonepair[hidden]{display:none}
 #phonepair{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}
 #phoneqr{background:#fff;border-radius:8px;padding:8px}
@@ -117,7 +126,7 @@ button.main{border-color:var(--live)}
     <h2>Phone</h2>
     <p class="sub" id="phonestate" role="status"></p>
     <div class="bar"><button type="button" id="phoneon">Switch on</button><button type="button" id="phoneoff" hidden>Switch off</button></div>
-    <label class="sub" id="phonectl" hidden><input type="checkbox" id="phonetype"> Phone may type: keys, start, stop and move cards. Off, the phone only watches. Typing into a terminal is access to this computer.</label>
+    <label class="sub" id="phonectl" hidden><input type="checkbox" id="phonetype" role="switch"><span><b id="phonemode"></b><span id="phonewhat"></span></span></label>
     <div id="phonepair" hidden><img id="phoneqr" alt="QR code that pairs the phone" width="240" height="240"><div><p class="sub">Scan it with the phone's camera. The phone must be in the same mesh network (mesh VPN) as this computer. The code works once, for 10 minutes; the phone then opens this board.</p><details><summary class="sub">Show the link</summary><p class="sub" id="phonelink"></p></details></div></div>
   </section>
 </main>
@@ -367,13 +376,18 @@ async function phone(path, body) {
     $('phonebox').hidden = false;
     $('phonestate').textContent = j.on ? 'On. ' + (j.phones ? j.phones + (j.phones > 1 ? ' phones' : ' phone') + ' paired. ' : '') + 'It switches off after ' + j.idle_minutes + ' quiet minutes.' : 'Off. Switch it on to open this board on your phone over your private mesh network.';
     $('phoneon').textContent = j.on ? 'New pairing code' : 'Switch on'; $('phoneoff').hidden = !j.on;
-    $('phonectl').hidden = !j.on; $('phonetype').checked = !!j.control;
+    $('phonectl').hidden = !j.on; $('phonetype').checked = !!j.control; phoneMode(!!j.control);
     $('phonepair').hidden = !j.link;
     if (j.link) { $('phoneqr').src = '/phone/qr.svg?' + Date.now(); $('phonelink').textContent = j.link; }
   } catch (x) { if (path) $('phonestate').textContent = x.message; }
 }
 $('phoneon').onclick = () => phone('/phone/on');
 $('phoneoff').onclick = () => phone('/phone/off');
+// the one line under the switch says what a paired phone may do right now
+function phoneMode(on) {
+  $('phonemode').textContent = on ? 'On: the phone can type' : 'Off: the phone only reads';
+  $('phonewhat').textContent = on ? 'A paired phone sees every terminal and can also type into it, start and stop tasks and move cards. That is access to this computer.' : 'A paired phone sees the board and every terminal but cannot type, start, stop or move anything.';
+}
 $('phonetype').onchange = e => phone('/phone/control', {on: e.target.checked});
 phone();
 

@@ -62,15 +62,8 @@ pub struct Config {
     pub agents: Vec<AgentCfg>,
 }
 
-/// the "idea" value that picks hi.ai's built-in prompt writer (MiniMax) instead of a CLI agent
-pub const WRITER: &str = "minimax";
-
 /// the built-in terminal with the person's own shell
 pub const SHELL: &str = "shell/default";
-
-pub fn is_writer(key: &str) -> bool {
-    key.trim().eq_ignore_ascii_case(WRITER)
-}
 
 #[derive(Deserialize, Debug)]
 pub struct AgentCfg {
@@ -191,7 +184,7 @@ pub fn idea_spec(cfg: &Config) -> Result<Option<Spec>, String> {
         let command = split_line(&line);
         return Ok(Some(Spec { agent: "env".into(), model: "-".into(), command, cwd: None, task_arg: false, hooks: None }).filter(|s| !s.command.is_empty()));
     }
-    if cfg.idea.is_empty() || is_writer(&cfg.idea) {
+    if cfg.idea.is_empty() {
         return Ok(None);
     }
     cfg.resolve(&cfg.idea).map(Some)
@@ -405,16 +398,16 @@ pub mod tests {
     use super::*;
 
     #[test]
-    fn the_built_in_writer_is_a_valid_idea_and_the_judge_has_its_own_key() {
+    fn a_writer_must_be_an_agent_and_the_judge_has_its_own_key() {
         let cfg: Config = serde_json::from_str(
-            r#"{"idea": " MiniMax ", "judge": "coder/small",
+            r#"{"idea": "hosted", "judge": "coder/small",
             "agents": [{"name": "coder", "command": ["true"], "models": [{"name": "small"}]}]}"#,
         )
         .unwrap();
-        assert!(is_writer(&cfg.idea) && !is_writer("coder/small"));
         assert_eq!(cfg.resolve(&cfg.judge).unwrap().model, "small");
         if std::env::var_os("HI_AI_AGENT").is_none() {
-            assert!(idea_spec(&cfg).unwrap().is_none(), "the writer runs no CLI agent");
+            // the old built-in writer value names no agent: Setup shows the problem, nothing calls a hosted model by itself
+            assert!(idea_spec(&cfg).unwrap_err().contains("agent/model"));
         }
     }
 

@@ -23,7 +23,8 @@ One Rust binary, `hi-ai`. `src/main.rs` reads the command line. A subcommand (`d
 | `src/code.rs` | the code graph, through the one shot CLI of codebase-memory-mcp |
 | `src/setup.rs` | the table of outside tools, `hi-ai doctor` and the install cards of `/setup` |
 | `src/voice.rs` | dictation through Hex |
-| `src/desktop.rs` | `hi-ai open`, the tray icon and `hi-ai desktop install` and `remove` |
+| `src/desktop.rs` | plain `hi-ai` and `hi-ai open`, the tray icon and `hi-ai desktop install` and `remove` |
+| `desktop/window/` | `hi-ai-window`, the Tauri app window (its own package, see "The app window") |
 | `web/*.html` | one page per feature, plain HTML and JavaScript with no build step; `web/vendor/` holds xterm.js |
 | `tools/` | `leak-guard` (the pre-commit check), `package` and `install.sh` (the release archive), `logo.py` (draws the logo) |
 
@@ -35,3 +36,27 @@ One Rust binary, `hi-ai`. `src/main.rs` reads the command line. A subcommand (`d
 4. The route calls its module. Slow work (file scans, git) runs in `spawn_blocking`. An agent call starts the CLI as a child process; its stdout is the answer and `agent.rs` adds one line to the call log.
 5. Long jobs (a graph run, a report check, a research run) run as tokio tasks and write their state. The page polls the state route (`/state`, `/reports/<id>/state.json`, `/research/<id>/state.json`) and redraws.
 6. A board terminal streams both ways over `/term/<id>/ws`. The terminal lives in the server, so a reload of the page reconnects and replays its output; Ctrl-C or SIGTERM stops every terminal before the server exits.
+
+## The app window
+
+`desktop/window/` is a small Tauri v2 program, `hi-ai-window [URL] [light|dark]` (default `http://127.0.0.1:8650/idea`, the Cockpit, in the mode picked in hi.ai's `look.json`). It is a frame around the pages the server serves: the pages use no Tauri commands and the window grants no capabilities. It has its own `Cargo.toml` and `Cargo.lock`, so the root package builds as before. What it does:
+
+- One copy runs; a second start shows the first. Close asks "Quit hi.ai?" (with the number of running tasks) and then tells the server to quit; minimise hides the window (the tray or `hi-ai open` brings it back). The size and place are remembered.
+- Pages of the server's own address stay in the window; every other address opens in the system browser. The microphone is allowed for the Speak button; nothing else is.
+- Dark title bar on every system. On Linux with X11 it also sets the window property `_KDE_NET_WM_COLOR_SCHEME` to the colour scheme file `hi.ai/hi-ai.colors` or `hi-ai-light.colors` in the data folder (put there by `hi-ai desktop install`), so KDE draws the title bar in the app colours. Wayland has no such property.
+- If nothing answers at the address, it starts the `hi-ai --tray` program that lies next to it (else the one on PATH), waits up to 15 seconds and shows a plain message naming the command to run by hand when the server does not come up. It stops that server when the person quits. When the server goes away, the window closes within about 6 seconds.
+- With the proprietary NVIDIA driver loaded, it sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` unless the variable is already set, because WebKitGTK can stay blank otherwise.
+
+`hi-ai open` starts this window when `hi-ai-window` lies next to `hi-ai` or on PATH, else the Qt window, else the browser.
+
+Build (from `desktop/window/`, `cargo build --release`), after the system packages of the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/):
+
+- Debian or Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`
+- Fedora: `sudo dnf install webkit2gtk4.1-devel openssl-devel curl wget file libappindicator-gtk3-devel librsvg2-devel libxdo-devel` and `sudo dnf group install "c-development"`
+- Arch: `sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool`
+- Windows: the Microsoft C++ Build Tools ("Desktop development with C++"); WebView2 is part of Windows 10 and 11.
+- macOS: Xcode or the Command Line Tools (`xcode-select --install`). `Info.plist` carries the microphone text; a signed app also needs the audio input entitlement.
+
+The icons in `desktop/window/icons/` are made from `web/icon-ai.svg`.
+
+Packages: `.github/workflows/packages.yml` builds the AppImage and deb (Ubuntu 22.04, old glibc on purpose), the NSIS installer and the dmg (macOS only on a public repository, a commit message with the macos tag or a manual start), each system's plain server, and a static `x86_64-unknown-linux-musl` server. The bundler wants the server at `desktop/window/binaries/hi-ai-<target triple>` (ignored by git; the workflow copies it there) and installs it beside the window as `hi-ai`, which is where the window looks first.

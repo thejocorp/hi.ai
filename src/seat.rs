@@ -1,4 +1,4 @@
-//! The browser seat (step S20): one Chromium profile the person signs into by hand. hi.ai types a prompt into a site's
+//! The browser seat (step S20): one profile of the person's default browser (Chromium family) that the person signs into by hand. hi.ai types a prompt into a site's
 //! box and never presses send, because fully automatic use of a consumer AI site can break its terms; the person does.
 //! The finished answer goes to the report checker. hi.ai never reads, keeps or logs a password or cookie.
 //! DevTools client: tungstenite's blocking client is already in the tree through axum's ws, so one browser socket with
@@ -214,8 +214,9 @@ pub fn running(dir: &Path) -> Option<Seat> {
     seat.connect().ok().map(|_| seat)
 }
 
-fn seat_cmd(browser: &Path, dir: &Path, url: &str) -> Command {
-    let mut c = Command::new(browser);
+fn seat_cmd(browser: &[String], dir: &Path, url: &str) -> Command {
+    let mut c = Command::new(&browser[0]);
+    c.args(&browser[1..]);
     // port 0: Chromium picks a free port itself and writes it into the profile, so no other program can race for it
     c.arg(format!("--user-data-dir={}", dir.display())).args([
         "--remote-debugging-port=0",
@@ -231,7 +232,7 @@ fn seat_cmd(browser: &Path, dir: &Path, url: &str) -> Command {
 }
 
 /// starts Chromium on the seat profile and returns its process id
-fn launch(browser: &Path, dir: &Path, url: &str) -> Result<u32, String> {
+fn launch(browser: &[String], dir: &Path, url: &str) -> Result<u32, String> {
     // only the owner may read the profile: it holds the sign ins and the DevTools port file. On Windows a folder under
     // the user's profile already inherits an access list for that user, the administrators and the system only.
     #[cfg(unix)]
@@ -244,7 +245,7 @@ fn launch(browser: &Path, dir: &Path, url: &str) -> Result<u32, String> {
     made.map_err(|e| format!("Cannot make the seat profile {}: {e}", dir.display()))?;
     // a port file left by a crash points at nothing
     let _ = fs::remove_file(dir.join(PORT_FILE));
-    let mut child = crate::desktop::detached(seat_cmd(browser, dir, url)).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("Cannot start {}: {e}", browser.display()))?;
+    let mut child = crate::desktop::detached(seat_cmd(browser, dir, url)).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("Cannot start {}: {e}", browser[0]))?;
     let pid = child.id();
     // the seat outlives this request; a waiting thread keeps it from staying a zombie when it closes
     std::thread::spawn(move || child.wait());
@@ -274,8 +275,8 @@ pub fn open(dir: &Path, url: &str) -> Result<Seat, String> {
         c.call(None, "Target.activateTarget", json!({"targetId": id}))?;
         return Ok(seat);
     }
-    let b = crate::setup::browser().ok_or("The seat needs Chromium or Chrome. The setup page shows how to install it.")?;
-    launch(&b, dir, url)?;
+    let b = crate::browsers::current().0?;
+    launch(&b.argv, dir, url)?;
     wait_open(dir, Duration::from_secs(20))
 }
 
@@ -609,6 +610,9 @@ pub struct Req {
     site: String,
     #[serde(default)]
     prompt: String,
+    /// the browser picked on the page, when the default cannot be used
+    #[serde(default)]
+    browser: String,
     /// a pasted answer
     #[serde(default)]
     text: String,
@@ -625,6 +629,12 @@ fn site_of(files: &Files, id: &str) -> Result<Site, String> {
     found.ok_or_else(|| format!("There is no site called {id}."))
 }
 
+/// the browser the seat would start, or why not, and the browsers the person may pick from
+fn browser_json() -> Value {
+    let (b, usable) = crate::browsers::current();
+    json!({"ok": b.is_ok(), "name": b.as_ref().ok().map(|b| &b.name), "note": b.as_ref().err(), "choices": usable.iter().map(|b| &b.name).collect::<Vec<_>>()})
+}
+
 pub async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err(r) = board::guard_read(&app, &headers) {
         return r.into_response();
@@ -633,7 +643,7 @@ pub async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response 
     let v = tokio::task::spawn_blocking(move || {
         let path = sites_path(&files);
         let (sites, note) = load_sites(&path);
-        json!({"sites": sites, "file": path.display().to_string(), "note": note, "browser": crate::setup::browser().is_some(), "open": running(&profile()).is_some(), "job": job().lock().unwrap().clone()})
+        json!({"sites": sites, "file": path.display().to_string(), "note": note, "browser": browser_json(), "open": running(&profile()).is_some(), "job": job().lock().unwrap().clone()})
     });
     match v.await {
         Ok(v) => Json(v).into_response(),
@@ -649,6 +659,9 @@ pub async fn open_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r)
         Ok(s) => s,
         Err(e) => return fail(StatusCode::BAD_REQUEST, e),
     };
+    if !r.browser.is_empty() {
+        crate::browsers::choose(&r.browser);
+    }
     match tokio::task::spawn_blocking(move || open(&profile(), &site.url)).await {
         Ok(Ok(_)) => Json(json!({"message": "The seat is open. Sign in there once if the site asks."})).into_response(),
         Ok(Err(e)) => fail(StatusCode::BAD_GATEWAY, e),
@@ -971,7 +984,7 @@ mod tests {
 
     #[test]
     fn the_seat_command_keeps_devtools_on_loopback_with_its_own_profile() {
-        let c = seat_cmd(Path::new("/b/chromium"), Path::new("/d/seat"), "https://x.example/");
+        let c = seat_cmd(&["/b/chromium".to_string()], Path::new("/d/seat"), "https://x.example/");
         let a: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(a.contains(&"--user-data-dir=/d/seat".into()) && a.contains(&"--remote-debugging-port=0".into()) && a.contains(&"--remote-debugging-address=127.0.0.1".into()));
         assert!(!a.iter().any(|x| x.contains("0.0.0.0") || x.contains("remote-allow-origins")), "{a:?}");
@@ -1003,7 +1016,7 @@ mod tests {
             }
             h
         };
-        let req = |site: &str, prompt: &str| Json(Req { site: site.into(), prompt: prompt.into(), text: "an answer".into() });
+        let req = |site: &str, prompt: &str| Json(Req { site: site.into(), prompt: prompt.into(), text: "an answer".into(), browser: String::new() });
         for o in [Some("http://evil.example"), Some("http://127.0.0.1:2"), None] {
             assert_eq!(open_route(State(app.clone()), from(o), req("perplexity", "")).await.status(), StatusCode::FORBIDDEN, "{o:?}");
             assert_eq!(fill_route(State(app.clone()), from(o), req("perplexity", "hi")).await.status(), StatusCode::FORBIDDEN, "{o:?}");
@@ -1069,7 +1082,7 @@ document.getElementById('send').onclick = () => {
             ("/two", "text/html", 200, src("The tower in Paris is 330 metres tall since a new antenna was added.")),
         ]));
         let dir = tmp("round");
-        let browser = crate::setup::browser().expect("the round trip needs Chromium");
+        let browser = crate::browsers::current().0.expect("the round trip needs a Chromium based browser").argv;
         let site = Site {
             ask: String::new(),
             id: "fake".into(),

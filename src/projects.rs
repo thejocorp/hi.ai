@@ -1,4 +1,4 @@
-//! Projects: a name and a folder (Jo, 13 Nov: "see your projects ... swap between them, make a new project").
+//! Projects: a name and a folder. The person sees their projects, swaps between them and makes a new one.
 //! The title bar switches between them on every page; the board shows the tasks whose folder is inside the current
 //! project's folder and fills that folder in for a new task. Kept in `$XDG_STATE_HOME/hi.ai/projects.json`.
 

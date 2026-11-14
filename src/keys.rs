@@ -68,11 +68,20 @@ pub fn own_file(name: &str) -> PathBuf {
 fn keep_file(name: &str, key: &str) -> Result<PathBuf, String> {
     let file = own_file(name);
     let dir = file.parent().unwrap_or(&file).to_path_buf();
-    fs::create_dir_all(&dir)
+    private_dir(&dir)
         .and_then(|_| crate::owner_only_file(&file))
         .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{key}\n").as_bytes()))
         .map_err(|e| format!("cannot keep the key: {e}"))?;
     Ok(file)
+}
+
+/// a key folder hi.ai makes is the owner's alone (700 on Unix); one that exists already keeps its mode
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)
 }
 
 /// unit tests never reach the person's real keyring (it could ask to be unlocked on their screen); only the keyring
@@ -127,6 +136,16 @@ mod tests {
         fs::write(&f, "\n").unwrap();
         assert!(read(&f.display().to_string()).unwrap_err().contains("empty"));
         assert_eq!(Kept::Keyring("openrouter".into()).at(), "keyring:openrouter");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            private_dir(&d.join("a/api-keys")).unwrap();
+            assert_eq!((mode(&d.join("a")), mode(&d.join("a/api-keys"))), (0o700, 0o700), "made by hi.ai: the owner's alone");
+            fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+            private_dir(&d).unwrap();
+            assert_eq!(mode(&d), 0o755, "a folder that was there keeps its mode");
+        }
         let _ = fs::remove_dir_all(&d);
     }
 

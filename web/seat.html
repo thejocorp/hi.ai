@@ -18,8 +18,7 @@ h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;
 .sub{color:var(--dim);font-size:14px;margin-top:6px}
 .err{color:var(--warn)}
 textarea{width:100%;min-height:120px;resize:vertical;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:15px/1.4 ui-sans-serif,system-ui,sans-serif;margin-top:10px}
-select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-height:40px;max-width:100%}
-textarea:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+textarea:focus-visible,button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
 button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px;display:inline-flex;align-items:center}
 button.go{border-color:var(--live)}
@@ -77,8 +76,9 @@ code{font:13px/1.4 ui-monospace,monospace;color:var(--dim);word-break:break-word
   </section>
   <details class="card" id="auto">
     <summary>Automatic seat, for sites that allow it</summary>
-    <p class="sub">A separate Chromium window that hi.ai types into and reads from, so you do not copy by hand. Sites with a "verify you are human" check or a Google sign in usually block it: use your browser for those. hi.ai never sees, keeps or logs a password.</p>
-    <div class="btns"><button id="open" type="button">Open seat</button><span class="state"><span class="dot" id="dot"></span><span id="seat" role="status">Checking the seat.</span></span></div>
+    <p class="sub">A separate window of your default browser, with its own profile, that hi.ai types into and reads from, so you do not copy by hand. Sites with a "verify you are human" check or a Google sign in usually block it: use your browser for those. hi.ai never sees, keeps or logs a password.</p>
+    <p class="sub err" id="bnote" hidden></p>
+    <div class="btns"><select id="pick" aria-label="Browser for the seat" hidden></select><button id="open" type="button">Open seat</button><span class="state"><span class="dot" id="dot"></span><span id="seat" role="status">Checking the seat.</span></span></div>
     <div class="btns"><button id="fill" type="button">Fill</button><button id="take" type="button">Take answer</button></div>
     <p class="sub" id="how"></p>
     <div class="wrap"><table>
@@ -123,8 +123,13 @@ function showSites(s) {
 }
 function showSeat(s) {
   $('dot').className = 'dot' + (s.open ? ' on' : '');
-  $('seat').textContent = s.open ? 'The seat is open.' : s.browser ? 'The seat is closed.' : 'No Chromium or Chrome found. The setup page shows how to install it.';
-  $('open').disabled = !s.browser;
+  const b = s.browser, pick = $('pick');
+  $('seat').textContent = s.open ? 'The seat is open.' : b.ok ? 'The seat is closed. It will open ' + b.name + '.' : 'The seat is closed.';
+  $('bnote').hidden = b.ok; $('bnote').textContent = b.note || '';
+  // the person picks only when the default browser cannot be driven
+  pick.hidden = b.ok || !b.choices.length;
+  if (pick.options.length !== b.choices.length) pick.replaceChildren(...b.choices.map(c => { const o = el('option', c); o.value = c; return o; }));
+  $('open').disabled = !b.ok && !b.choices.length;
 }
 function showJob(j) {
   $('prog').hidden = !j.phase;
@@ -151,7 +156,7 @@ async function act(btn, url, body) {
   btn.disabled = false; pickSite(); load();
 }
 $('site').onchange = pickSite;
-$('open').onclick = () => act($('open'), '/seat/open', { site: $('site').value });
+$('open').onclick = () => act($('open'), '/seat/open', { site: $('site').value, browser: $('pick').hidden ? '' : $('pick').value });
 $('fill').onclick = () => {
   const prompt = $('prompt').value.trim();
   if (!prompt) { say('Type or paste a prompt first.', true); return; }

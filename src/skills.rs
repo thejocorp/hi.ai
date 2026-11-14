@@ -240,10 +240,7 @@ pub async fn trigger(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): J
     };
     let answer = match crate::idea::ask_json(TRIGGER_SYSTEM, &trigger_prompt(&skills, &tasks), &app.files).await {
         Ok(Some(a)) => a,
-        Ok(None) => {
-            return (StatusCode::BAD_REQUEST, Json(json!({"error": "Pick who answers first: on Setup, Connections, Idea box (your own agent, a model server, or the built-in writer)."})))
-                .into_response()
-        }
+        Ok(None) => return (StatusCode::BAD_REQUEST, Json(json!({"error": "Pick who answers first: on Setup, Connections, Idea box (your own agent or a model server)."}))).into_response(),
         Err(e) => return (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),
     };
     let rows: Vec<Value> = tasks.iter().zip(picks(&answer, tasks.len())).map(|(t, p)| json!({"task": t, "hit": p.as_deref() == Some(name.as_str()), "picked": p})).collect();

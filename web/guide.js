@@ -1,5 +1,5 @@
-// The guide (Jo, 13 Nov: "understand what graph prompting is, what context watching is, skills, RAG, the brain ...
-// a helper that explains how things work, what they do and why, with a toggle to turn it on and off").
+// The guide: it helps a person understand what graph prompting is, what context watching is, skills, RAG, the brain.
+// A helper that explains how things work, what they do and why, with a toggle to turn it on and off.
 // One card under each page's title: what the page is, why it matters, how it works, one thing to try, and the
 // terms it uses. The switch in the title bar turns it on and off for every page; the choice stays in this browser.
 (() => {
