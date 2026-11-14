@@ -154,7 +154,8 @@ fn ready_for(c: &Cfg, id: &str) -> Option<(PathBuf, PathBuf)> {
 fn current() -> Option<(&'static Local, PathBuf, PathBuf, Option<String>)> {
     let c = cfg();
     let picked = c.choice.as_deref().and_then(local_engine);
-    let l = picked.or_else(|| LOCALS.iter().find(|l| ready_for(&c, l.id).is_some()).filter(|_| engine() == "local"))?;
+    // with Hex picked, a built-in engine that is set up still writes what the phone recorded: Hex listens only here
+    let l = picked.or_else(|| LOCALS.iter().find(|l| ready_for(&c, l.id).is_some()).filter(|_| engine() != "off"))?;
     let (bin, model) = ready_for(&c, l.id)?;
     Some((l, bin, model, c.language))
 }
@@ -223,11 +224,11 @@ pub(crate) fn hwm_kb(status: &str) -> Option<u64> {
 /// One run of the engine on a WAV file: the text, the seconds it took and its peak memory in GB. The engine starts,
 /// loads the model, writes the text and exits, so nothing stays in memory between recordings.
 /// shortcut: the model loads on every recording (about a second); keep sherpa-onnx's server running when that hurts
-async fn run_engine(bin: &Path, args: &[String], wav: &Path) -> Result<(String, f64, f64), String> {
+async fn run_engine(bin: &Path, args: &[String], wavs: &[PathBuf]) -> Result<(String, f64, f64), String> {
     let t0 = std::time::Instant::now();
     let mut c = tokio::process::Command::new(bin);
     c.args(args)
-        .arg(wav)
+        .args(wavs)
         // the shared build keeps its libraries in lib/ next to bin/
         .env("LD_LIBRARY_PATH", bin.parent().and_then(|b| b.parent()).map(|d| d.join("lib")).unwrap_or_default())
         .stdin(std::process::Stdio::null())
@@ -354,7 +355,7 @@ async fn set_up(id: &'static str) -> Result<(), String> {
     JOB.update(|p| (p.step, p.done, p.total) = ("Measuring it on this computer".into(), 0, 0));
     if let Some((bin, model)) = ready_for(&c, id) {
         let measured = match sample10(&model) {
-            Ok(wav) => run_engine(&bin, &engine_args(l, &model, c.language.as_deref()), &wav).await,
+            Ok(wav) => run_engine(&bin, &engine_args(l, &model, c.language.as_deref()), &[wav]).await,
             Err(e) => Err(e),
         };
         match measured {
@@ -371,20 +372,63 @@ async fn set_up(id: &'static str) -> Result<(), String> {
 
 /// the text in sherpa-onnx-offline's JSON result line
 fn heard(out: &str) -> Option<String> {
-    out.lines().filter(|l| l.trim_start().starts_with('{')).find_map(|l| serde_json::from_str::<Value>(l.trim()).ok()?["text"].as_str().map(|t| t.trim().to_string()))
+    let parts: Vec<String> =
+        out.lines().filter(|l| l.trim_start().starts_with('{')).filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()?["text"].as_str().map(|t| t.trim().to_string())).collect();
+    // one line per piece of the recording, in order
+    (!parts.is_empty()).then(|| parts.iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" "))
+}
+
+/// the longest piece the engine gets, in seconds: Parakeet through sherpa-onnx dropped a whole stretch inside a 23 s
+/// English recording of two sentences (14 Nov), while each sentence alone came back word for word
+const PIECE_SECS: usize = 12;
+
+/// a recording cut into pieces of at most PIECE_SECS, each cut at the quietest 0.2 s between 4 s and PIECE_SECS
+/// into the piece, so a cut falls in a pause between words where there is one
+fn pieces(s: &[i16], rate: usize) -> Vec<&[i16]> {
+    let (max, min, win, step) = (rate * PIECE_SECS, rate * 4, (rate / 5).max(1), (rate / 50).max(1));
+    let energy = |w: &[i16]| w.iter().map(|&x| (x as i64 * x as i64) as u64).sum::<u64>();
+    let (mut out, mut start) = (vec![], 0);
+    while s.len() - start > max {
+        let cut = (start + min..=start + max - win).step_by(step).min_by_key(|&i| energy(&s[i..i + win])).map_or(start + max, |i| i + win / 2);
+        out.push(&s[start..cut]);
+        start = cut;
+    }
+    out.push(&s[start..]);
+    out
+}
+
+/// 16-bit mono PCM in a plain WAV header, what the engine reads
+fn wav16(rate: u32, s: &[i16]) -> Vec<u8> {
+    let n = (s.len() * 2) as u32;
+    let mut w = Vec::with_capacity(44 + n as usize);
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + n).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    for v in [16u32.to_le_bytes(), [1, 0, 1, 0], rate.to_le_bytes(), (rate * 2).to_le_bytes(), [2, 0, 16, 0]] {
+        w.extend_from_slice(&v);
+    }
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&n.to_le_bytes());
+    s.iter().for_each(|x| w.extend_from_slice(&x.to_le_bytes()));
+    w
 }
 
 /// one recording to text: hi.ai writes the WAV, the engine reads it and prints one JSON line
 pub async fn transcribe(wav: &[u8]) -> Result<String, String> {
     let (l, bin, model, lang) = current().ok_or("No speech engine is set up yet. Pick one on Setup, under Voice.")?;
-    if wav.len() < 44 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
-        return Err("That was not a WAV recording.".into());
-    }
+    let (rate, data) = pcm16(wav).ok_or("That was not a 16-bit WAV recording.")?;
+    let samples: Vec<i16> = data.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     static N: AtomicU64 = AtomicU64::new(0);
-    let f = home().join(format!("rec-{}-{}.wav", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    fs::write(&f, wav).map_err(|e| e.to_string())?;
-    let r = run_engine(&bin, &engine_args(l, &model, lang.as_deref()), &f).await;
-    let _ = fs::remove_file(&f);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let files: Vec<PathBuf> = (0..pieces(&samples, rate as usize).len()).map(|k| home().join(format!("rec-{}-{n}-{k}.wav", std::process::id()))).collect();
+    // half a second of silence around each piece: Parakeet returned nothing for a clip that ended mid-word (14 Nov)
+    let pad = vec![0i16; rate as usize / 2];
+    let wrote = pieces(&samples, rate as usize).iter().zip(&files).try_for_each(|(p, f)| fs::write(f, wav16(rate, &[&pad[..], p, &pad[..]].concat())));
+    let r = match wrote {
+        Ok(()) => run_engine(&bin, &engine_args(l, &model, lang.as_deref()), &files).await,
+        Err(e) => Err(e.to_string()),
+    };
+    files.iter().for_each(|f| drop(fs::remove_file(f)));
     r.map(|x| x.0)
 }
 
@@ -563,6 +607,19 @@ mod tests {
             "Started\n\nDone!\n\n./x/test_wavs/en.wav\n{\"lang\": \"\", \"emotion\": \"\", \"text\": \" Ask not what your country can do for you.\", \"timestamps\": [0.00]}\n----\nnum threads: 2";
         assert_eq!(heard(out).as_deref(), Some("Ask not what your country can do for you."));
         assert_eq!(heard("no result here"), None);
+        assert_eq!(heard("{\"text\": \"One.\"}\nlog line\n{\"text\": \" Two.\"}").as_deref(), Some("One. Two."), "pieces join in order");
+        // 30 s of loud sound at 16 kHz with a pause at 10.5 s: the first cut lands in the pause, every piece is at most
+        // 12 s, and nothing is lost
+        let rate = 16000;
+        let mut a: Vec<i16> = (0..rate * 30).map(|i| if i % 2 == 0 { 8000 } else { -8000 }).collect();
+        a[rate * 21 / 2..rate * 11].iter_mut().for_each(|x| *x = 0);
+        let p = pieces(&a, rate);
+        assert!(p.len() >= 3 && p.iter().all(|x| x.len() <= rate * 12), "{:?}", p.iter().map(|x| x.len()).collect::<Vec<_>>());
+        assert!((rate * 21 / 2..rate * 11).contains(&p[0].len()), "cut in the pause: {}", p[0].len());
+        assert_eq!(p.iter().map(|x| x.len()).sum::<usize>(), a.len());
+        assert_eq!(pieces(&a[..rate * 5], rate).len(), 1);
+        let w = wav16(16000, &[1, -2, 3]);
+        assert_eq!(pcm16(&w), Some((16000, &[1u8, 0, 254, 255, 3, 0][..])));
     }
 
     #[tokio::test]

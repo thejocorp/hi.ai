@@ -557,7 +557,7 @@ fn retry<T>(tries: u32, wait: Duration, mut f: impl FnMut() -> Option<T>) -> Opt
     None
 }
 
-fn tilde(p: &FsPath) -> String {
+pub(crate) fn tilde(p: &FsPath) -> String {
     let home = crate::budget::home_dir();
     match p.strip_prefix(&home) {
         Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),

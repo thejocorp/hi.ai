@@ -20,6 +20,22 @@
     node.disconnect(); stream.getTracks().forEach(t => t.stop()); await ctx.close();
     return wav(chunks, 16000);
   }
+  // a page over plain http (the phone through the mesh network) gets no microphone: the phone's own recorder makes
+  // the clip, and the page turns it into the same 16 kHz mono WAV
+  const noMic = !window.isSecureContext || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  async function fromRecorder() {
+    const f = await new Promise(res => {
+      const i = document.createElement('input'); i.type = 'file'; i.accept = 'audio/*'; i.setAttribute('capture', '');
+      i.onchange = () => res(i.files[0] || null); i.oncancel = () => res(null); i.click();
+    });
+    if (!f) return null;
+    const ctx = new AudioContext(), src = await ctx.decodeAudioData(await f.arrayBuffer()).catch(() => null); ctx.close();
+    if (!src) throw new Error('This browser cannot read that recording. Record again with another recorder app.');
+    // one channel at 16 kHz: the offline context mixes down and resamples
+    const off = new OfflineAudioContext(1, Math.ceil(src.duration * 16000), 16000), n = off.createBufferSource();
+    n.buffer = src; n.connect(off.destination); n.start();
+    return wav([(await off.startRendering()).getChannelData(0)], 16000);
+  }
   // 16-bit mono PCM in a WAV header, what the speech engine reads
   function wav(chunks, rate) {
     const n = chunks.reduce((a, c) => a + c.length, 0), v = new DataView(new ArrayBuffer(44 + n * 2));
@@ -41,7 +57,19 @@
     if (b.disabled) return;
     b.disabled = true; current = ui;
     try {
-      if (voice.engine === 'hex') {
+      if (noMic) {
+        // Hex listens at the computer, so here only the built-in engine can write the text
+        if (!voice.ready) throw new Error('This page cannot use the microphone here. Pick the built-in speech engine on Setup at the computer; then Speak opens your recorder.');
+        say(ui, 'Record, then come back here.');
+        const w = await fromRecorder();
+        if (!w) say(ui, 'Nothing recorded.');
+        else {
+          say(ui, 'Writing down what you said.');
+          const r = await fetch('/voice/text', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: w }), d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || 'The speech engine failed.');
+          addText(ui, d.text);
+        }
+      } else if (voice.engine === 'hex') {
         say(ui, recording ? 'Writing down what you said.' : 'Opening the microphone.');
         const r = await json(recording ? '/voice/stop' : '/voice/start'), d = await r.json();
         if (!r.ok) { recording = false; throw new Error(d.error || 'The dictation failed.'); }
@@ -62,7 +90,7 @@
   window.hiVoice = (b, box, msg) => {
     const ui = { b, box, msg };
     info.then(d => { b.hidden = !d.available; });
-    b.title = 'Speak, or hold F8. The text lands in the box; nothing is sent until you send it.';
+    b.title = noMic ? 'Opens your recorder. The text lands in the box; nothing is sent until you send it.' : 'Speak, or hold F8. The text lands in the box; nothing is sent until you send it.';
     b.onclick = () => speak(ui);
     box.addEventListener('focus', () => { if (!recording) current = ui; });
     current = current || ui;

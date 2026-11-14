@@ -31,7 +31,7 @@ impl Kept {
     pub fn note(&self) -> String {
         match self {
             Kept::Keyring(_) => "The key is in the system keyring.".into(),
-            Kept::File(f) => format!("The key is in {}, readable only by you.", f.display()),
+            Kept::File(f) => format!("The key is in {}, readable only by you.", crate::setup::tilde(f)),
         }
     }
 }

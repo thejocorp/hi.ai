@@ -205,25 +205,18 @@ fn trigger_prompt(skills: &[Value], tasks: &[String]) -> String {
         .collect();
     let numbered: Vec<String> = tasks.iter().enumerate().map(|(i, t)| format!("{}. {t}", i + 1)).collect();
     format!(
-        "These are the skills the agent can load:\n{}\n\nFor each task below, name the one skill the agent would load for it, or none. Answer with one line per task, in order, as: <number>. <skill name or none>\n\nTasks:\n{}",
+        "These are the skills the agent can load:\n{}\n\nFor each task below, name the one skill the agent would load for it, or none. Answer only with JSON, one entry per task in order: {{\"picks\": [\"<skill name or none>\"]}}\n\nTasks:\n{}",
         list.join("\n"),
         numbered.join("\n")
     )
 }
 
-/// "2. game-recon" lines as picks in task order; none, or a task the model skipped, is None
-fn picks(answer: &str, n: usize) -> Vec<Option<String>> {
-    let mut out = vec![None; n];
-    for line in answer.lines() {
-        let line = line.trim().trim_start_matches(['-', '*']).trim();
-        let Some((num, rest)) = line.split_once(['.', ')', ':']) else { continue };
-        let Some(i) = num.trim().parse::<usize>().ok().filter(|i| (1..=n).contains(i)) else { continue };
-        let name = rest.trim().trim_matches(['`', '"', '*', '\'']).trim();
-        if !name.is_empty() && !name.eq_ignore_ascii_case("none") {
-            out[i - 1] = Some(name.to_string());
-        }
-    }
-    out
+/// {"picks": [...]} as picks in task order; none, or a task the writer skipped, is None
+fn picks(answer: &Value, n: usize) -> Vec<Option<String>> {
+    let list = answer["picks"].as_array();
+    (0..n)
+        .map(|i| list.and_then(|l| l.get(i)).and_then(Value::as_str).map(|s| s.trim().trim_matches('`').trim()).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none")).map(String::from))
+        .collect()
 }
 
 #[derive(serde::Deserialize)]
@@ -232,7 +225,7 @@ pub struct TriggerReq {
     tasks: Vec<String>,
 }
 
-/// asks hi.ai's model which skill it would load for each sample task, from the descriptions alone
+/// asks the person's writer (the idea box's) which skill it would load for each sample task, from the descriptions alone
 pub async fn trigger(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<TriggerReq>) -> Response {
     if let Err(e) = board::guard(&app, &headers) {
         return e.into_response();
@@ -245,8 +238,12 @@ pub async fn trigger(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): J
     let Some(name) = skills.iter().find(|s| s["real"] == r.real).and_then(|s| s["name"].as_str()).map(String::from) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "hi.ai tests only the skills it lists."}))).into_response();
     };
-    let answer = match crate::minimax(TRIGGER_SYSTEM, &trigger_prompt(&skills, &tasks)).await {
-        Ok(a) => a,
+    let answer = match crate::idea::ask_json(TRIGGER_SYSTEM, &trigger_prompt(&skills, &tasks), &app.files).await {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "Pick who answers first: on Setup, Connections, Idea box (your own agent, a model server, or the built-in writer)."})))
+                .into_response()
+        }
         Err(e) => return (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),
     };
     let rows: Vec<Value> = tasks.iter().zip(picks(&answer, tasks.len())).map(|(t, p)| json!({"task": t, "hit": p.as_deref() == Some(name.as_str()), "picked": p})).collect();
@@ -297,8 +294,8 @@ mod tests {
         let p = trigger_prompt(&scan(&pl), &["Mod Factorio".into(), "Write a poem".into()]);
         assert_eq!(p.matches("- game-recon: ").count(), 1, "a copy is listed once");
         assert!(p.contains("- manim-video: Animations.") && p.ends_with("1. Mod Factorio\n2. Write a poem"));
-        assert_eq!(picks("Sure:\n1. `game-recon`\n2) none\n7. extra", 2), [Some("game-recon".to_string()), None]);
-        assert_eq!(picks("nothing useful", 1), [None]);
+        assert_eq!(picks(&json!({"picks": ["`game-recon`", "none", "extra"]}), 2), [Some("game-recon".to_string()), None]);
+        assert_eq!(picks(&json!({"other": 1}), 1), [None]);
         let _ = fs::remove_dir_all(&d);
     }
 }

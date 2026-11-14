@@ -193,11 +193,26 @@ impl Term {
         let r = t.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
+            let mut asked = false;
             while let Ok(n @ 1..) = reader.read(&mut buf) {
+                let mut data = buf[..n].to_vec();
+                // ConPTY holds the program until its terminal answers the cursor query it sends first; the page's own
+                // terminal must not answer it a second time, so it is taken out of the output
+                if cfg!(windows) && !asked {
+                    if let Some(i) = data.windows(4).position(|w| w == b"\x1b[6n") {
+                        asked = true;
+                        data.drain(i..i + 4);
+                        let mut w = r.writer.lock().unwrap();
+                        let _ = w.write_all(b"\x1b[1;1R").and_then(|_| w.flush());
+                        if data.is_empty() {
+                            continue;
+                        }
+                    }
+                }
                 // push and send under one lock, so a viewer never misses or repeats a byte
                 let mut ring = r.ring.lock().unwrap();
-                ring.push(&buf[..n]);
-                let _ = r.tx.send(Some(buf[..n].to_vec()));
+                ring.push(&data);
+                let _ = r.tx.send(Some(data));
                 r.activity.lock().unwrap().output(Instant::now());
             }
         });
@@ -455,5 +470,29 @@ mod tests {
         a.output(at(20_000));
         a.output(at(20_300));
         assert_eq!(a.tick(at(24_000)), None);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_program_runs_in_the_windows_terminal_writes_a_file_and_ends() {
+        let dir = std::env::temp_dir().join(format!("hiai-term-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cmd: Vec<String> = ["sh", "-c", "echo hi > made.txt; echo out"].map(String::from).to_vec();
+        let t = Term::spawn_env(&cmd, dir.to_str(), &[], 4096, |_| {}).unwrap();
+        for _ in 0..100 {
+            if t.exit_code().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let out = String::from_utf8_lossy(&t.attach().0).into_owned();
+        assert_eq!(t.exit_code(), Some(0), "{out:?}");
+        assert!(out.contains("out") && !out.contains("\x1b[6n"), "{out:?}");
+        assert!(dir.join("made.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

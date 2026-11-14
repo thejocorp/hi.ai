@@ -484,10 +484,19 @@ pub(crate) fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &st
     Ok(if claude {
         // through hi.ai's relay, which makes Claude Code's requests fit local models' chat templates
         let server = key.split('/').next().unwrap_or_default();
-        // Claude Code does not know a local model's window and assumes a large one, so it would compact too late
-        let window = server_window(base.trim_end_matches('/').trim_end_matches("/v1")).map(|n| ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", n.to_string()));
+        // Claude Code does not know a local model's window and assumes a large one, so it would compact too late; it also
+        // keeps 32,000 tokens for the answer, which ate a 32k window whole: it compacted before the first answer (14 Nov)
+        let window = server_window(base.trim_end_matches('/').trim_end_matches("/v1"));
+        if let Some(n) = window.filter(|n| *n < CLAUDE_MIN_WINDOW) {
+            return Err(format!(
+                "{key} runs with a window of {} tokens. Claude Code needs at least {}: its own instructions and tools take about 12,000, and it would compact before its first answer. Start the server with a larger context (llama.cpp: -c 32768 or more), or open this model in another agent.",
+                crate::budget::thousands(n),
+                crate::budget::thousands(CLAUDE_MIN_WINDOW)
+            ));
+        }
         window
             .into_iter()
+            .flat_map(|n| [("CLAUDE_CODE_MAX_CONTEXT_TOKENS", n.to_string()), ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", (n / 4).min(32_000).to_string())])
             .chain([
                 ("ANTHROPIC_BASE_URL", format!("{relay}/{server}")),
                 ("ANTHROPIC_AUTH_TOKEN", token),
@@ -502,6 +511,10 @@ pub(crate) fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &st
         vec![("OPENAI_BASE_URL", base), ("OPENAI_API_KEY", token)]
     })
 }
+
+/// measured with Claude Code 2.1.325 and a quarter of the window for answers: 32,768 leaves about 6,000 tokens of
+/// conversation before it compacts, 24,576 under 2,000, and 20,480 compacts at once
+const CLAUDE_MIN_WINDOW: u64 = 32_768;
 
 /// the context window a llama.cpp server runs with (its /props), asked for one second; None for any other server
 // shortcut: plain http and llama.cpp only; Ollama and LM Studio report it elsewhere, add them when someone uses them
@@ -707,7 +720,8 @@ pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req)
     }
     let model = req.model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
     if let Some(m) = &model {
-        if let Err(e) = model_env(&cfg, m, false, "") {
+        let claude = cfg.resolve_interactive(&req.agent).is_ok_and(|s| s.hooks.as_deref() == Some("claude"));
+        if let Err(e) = model_env(&cfg, m, claude, "") {
             return fail(StatusCode::BAD_REQUEST, e).into_response();
         }
     }
@@ -1521,16 +1535,20 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
-            let (mut c, _) = l.accept().unwrap();
-            let mut head = [0u8; 512];
-            let n = std::io::Read::read(&mut c, &mut head).unwrap();
-            assert!(String::from_utf8_lossy(&head[..n]).starts_with("GET /props "));
-            let _ = std::io::Write::write_all(&mut c, b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"default_generation_settings\":{\"n_ctx\":32768}}");
+            for ctx in [32768, 16384] {
+                let (mut c, _) = l.accept().unwrap();
+                let mut head = [0u8; 512];
+                let n = std::io::Read::read(&mut c, &mut head).unwrap();
+                assert!(String::from_utf8_lossy(&head[..n]).starts_with("GET /props "));
+                let _ = std::io::Write::write_all(&mut c, format!("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{{\"default_generation_settings\":{{\"n_ctx\":{ctx}}}}}").as_bytes());
+            }
         });
         crate::setup::add_model_server(&cfg_path, "llama", &format!("http://127.0.0.1:{port}/v1"), "q", "q", None).unwrap();
         let cfg = agent::Config::load(&cfg_path).unwrap();
         let w = model_env(&cfg, "llama/q", true, "r").unwrap();
-        assert!(w.contains(&("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "32768".to_string())), "{w:?}");
+        assert!(w.contains(&("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "32768".to_string())) && w.contains(&("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "8192".to_string())), "{w:?}");
+        let small = model_env(&cfg, "llama/q", true, "r").unwrap_err();
+        assert!(small.contains("window of 16,384 tokens") && small.contains("at least 32,768"), "{small}");
         assert!(!c.contains_key("CLAUDE_CODE_MAX_CONTEXT_TOKENS"), "a server that does not say: nothing");
         let mut plain = json!({"system": "a", "messages": [{"role": "user", "content": "hi"}]});
         assert!(!fold_system(&mut plain) && plain["system"] == "a");

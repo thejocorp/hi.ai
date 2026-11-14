@@ -392,6 +392,20 @@ async fn graph_node(idea: &str, folder: Option<&str>) -> Option<Node> {
     .flatten()
 }
 
+/// one question to the writer the person picked for the idea box (Setup, Connections): the built-in writer, or their
+/// own agent, which can be a model server added on Setup; the answer as JSON. None when no writer is set up.
+pub async fn ask_json(system: &str, prompt: &str, files: &Files) -> Result<Option<Value>, String> {
+    let cfg = Config::load(&files.config)?;
+    if agent::is_writer(&cfg.idea) && std::env::var_os("HI_AI_AGENT").is_none() {
+        let out = crate::minimax(system, prompt).await?;
+        return pull_json(&out).map(Some).ok_or_else(|| format!("The writer did not answer with the JSON asked for: {}", one_line(&out, 200)));
+    }
+    match agent::idea_spec(&cfg)? {
+        Some(c) => ask_agent(&c, &format!("{system}\n\n{prompt}"), &files.log).await.map(Some),
+        None => Ok(None),
+    }
+}
+
 /// the nodes of the result: prompt, plan, and the chosen skills and repos with their cost
 // --dry stops only the paid brain of a graph run; the idea box always asks the person's own CLI agent
 pub async fn run(idea: &str, folder: Option<&str>, files: &Files) -> Result<Value, String> {

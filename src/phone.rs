@@ -193,7 +193,9 @@ pub(crate) fn cookie(h: &HeaderMap, name: &str) -> Option<String> {
 
 /// what a paired phone may open: the board, its terminals, the upload, and what those pages load
 fn allowed(path: &str) -> bool {
-    matches!(path, "/board" | "/board.json" | "/files" | "/graph" | "/ui.css" | "/ui.js" | "/logo.svg" | "/icon-hi.svg" | "/icon-ai.svg")
+    // voice: the phone records with its own recorder and the built-in engine here writes the text (S70); never
+    // /voice/start or /voice/stop, which record with this computer's microphone
+    matches!(path, "/board" | "/board.json" | "/files" | "/graph" | "/ui.css" | "/ui.js" | "/logo.svg" | "/icon-hi.svg" | "/icon-ai.svg" | "/voice.js" | "/voice.json" | "/voice/text")
         || ["/board/", "/term/", "/vendor/"].iter().any(|p| path.starts_with(p))
 }
 
@@ -270,6 +272,7 @@ mod tests {
         assert_eq!(pick(&json!([{"ifname": "lo", "addr_info": [{"local": "127.0.0.1"}]}])), None);
         assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
         assert!(allowed("/board") && allowed("/term/c1/ws") && allowed("/files"));
+        assert!(allowed("/voice/text") && !allowed("/voice/start") && !allowed("/voice/choose"));
         assert!(!allowed("/phone/on") && !allowed("/phone/control") && !allowed("/quit") && !allowed("/setup") && !allowed("/") && !allowed("/brain"));
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, "a=1; hiai_phone=xyz; hiai_phonex=no".parse().unwrap());

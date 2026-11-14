@@ -423,7 +423,7 @@ let sk = null;
 async function loadSkills() {
   try { const r = await fetch('/skills.json'); sk = await r.json(); if (!r.ok) throw 0; } catch (x) { $('skcount').textContent = 'The list could not be read.'; return; }
   const copies = sk.skills.filter(s => s.copies).length;
-  $('skcount').textContent = num(sk.skills.length) + ' skills' + (copies ? ' · ' + copies + ' share a name with another folder (copies)' : '');
+  $('skcount').textContent = num(sk.skills.length) + (sk.skills.length === 1 ? ' skill' : ' skills') + (copies ? ' · ' + copies + ' share a name with another folder (copies)' : '');
   fillSkills();
 }
 function skBtn(text, url, s, p) {
@@ -448,7 +448,7 @@ function skTest(s, li) {
       try {
         const d = await rpost('/skills/trigger', {real: s.real, tasks}), ol = h('ol');
         for (const r of d.rows) { const li = h('li', '', r.task); li.append(h('span', 'o', r.hit ? 'loads ' + s.name : r.picked ? 'loads ' + r.picked + ' instead' : 'loads no skill')); ol.append(li); }
-        out.replaceChildren(ol, h('p', 'more', 'Picked from the descriptions of all ' + num(d.others + 1) + ' skills in this list, as an agent picks. Your agent and its plugins may choose differently.'));
+        out.replaceChildren(ol, h('p', 'more', 'Picked by the idea box\'s writer from the descriptions of ' + (d.others ? 'all ' + num(d.others + 1) + ' skills' : 'the one skill') + ' in this list, as an agent picks. Your agent and its plugins may choose differently.'));
       } catch (x) { out.replaceChildren(h('p', 'more', x.message)); }
       go.disabled = false;
     };
