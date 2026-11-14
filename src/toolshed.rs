@@ -244,7 +244,7 @@ mod tests {
         let home = m.join("home");
         fs::create_dir_all(home.join("plugins")).unwrap();
         assert!(market_dir(&home).is_none());
-        fs::write(home.join("plugins/known_marketplaces.json"), format!(r#"{{"{MARKET}":{{"installLocation":"{}"}}}}"#, m.display())).unwrap();
+        fs::write(home.join("plugins/known_marketplaces.json"), json!({MARKET: {"installLocation": m.display().to_string()}}).to_string()).unwrap();
         assert_eq!(market_dir(&home).unwrap(), m);
         let _ = fs::remove_dir_all(&m);
     }

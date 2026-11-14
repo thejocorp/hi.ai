@@ -82,6 +82,8 @@ textarea{width:100%;min-height:92px;resize:vertical;color:var(--text);background
 .ln{display:block;white-space:pre;padding-right:12px}.ln::before{content:attr(data-n);display:inline-block;width:6ch;margin-right:2ch;text-align:right;color:var(--dim)}.ln.hit{background:var(--line)}
 .macros{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.macros[hidden]{display:none}
 .macros input{flex:1 1 180px;min-width:0;font:14px var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+#lesson{margin-top:10px;font-size:14px}#lesson .lrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#lesson input{flex:1 1 260px;min-width:0;font:14px var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 #review:empty{display:none}#review{margin-top:10px;font-size:14px}#review ul{margin:6px 0 0;padding-left:18px}#review li{margin:3px 0;line-height:1.45}
 #pcheck:empty{display:none}
 #pcheck{margin:8px 0 4px;font-size:14px}#pcheck b{font:500 12px var(--mono);color:var(--dim);letter-spacing:.06em;text-transform:uppercase}
@@ -163,6 +165,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;padding:10px 12px
       <div class="panes" id="panes" hidden></div>
       <div class="macros" id="macros" hidden aria-label="Actions for the agent in the focused pane"></div>
       <div id="review" aria-live="polite"></div>
+      <div id="lesson" aria-live="polite" hidden></div>
       <div class="bar"><span class="sub" id="termmsg" role="status"></span><span style="margin-left:auto"></span><label class="mark" title="Your context target. The bar turns red past it. Answers get worse gradually as the context fills, at a different pace per model; there is no fixed point where they break. Many people compact or start fresh around 40 %.">Mark <input id="mark" type="number" min="10" max="95" step="5" inputmode="numeric"> %</label><button id="split" type="button" title="Show another terminal side by side">Split</button><button id="stop" type="button" hidden>Stop</button><a id="toboard" href="/board" hidden>Open on the board</a></div>
       <div class="tips" id="tips" aria-label="Commands for this agent"></div>
     </section>
@@ -375,9 +378,44 @@ function focusPane(p) {
   $('stop').hidden = !(c && c.live); $('toboard').hidden = !c; $('split').disabled = panes.length >= MAX_PANES;
   drawTabs(); drawAsks(); drawTips(c); drawMacros(c); drawReview(); sendLabel(); lastTok = ''; loadTokens();
 }
+// S63: the end of session question; the agent's line goes into AGENTS.md only after a yes
+let lessonFor = null, lessonTimer = 0;
+function lessonBox(...kids) { const box = $('lesson'); box.replaceChildren(...kids); box.hidden = active !== lessonFor; }
+async function lessonAsk(c) {
+  clearTimeout(lessonTimer); lessonFor = c.id;
+  const r = await post('/board/' + c.id + '/lesson/ask');
+  if (!r.ok) { lessonFor = null; say((await r.json().catch(() => ({}))).error || 'The question was not sent.', true); return; }
+  lessonBox(h('p', 'sub', 'Asked the agent for one line. Waiting for its answer …'));
+  let tries = 0;
+  const poll = async () => {
+    if (lessonFor !== c.id) return;
+    const d = await fetch('/board/' + c.id + '/lesson').then(r => r.json()).catch(() => ({}));
+    if (d.transcript === false) return lessonOffer(c, d, '');
+    if (d.done) return lessonOffer(c, d, d.answer);
+    if (++tries < 100) lessonTimer = setTimeout(poll, 3000);
+    else lessonBox(h('p', 'sub', 'No answer after five minutes. Ask again when the agent is free.'));
+  };
+  lessonTimer = setTimeout(poll, 3000);
+}
+function lessonOffer(c, d, line) {
+  if (/^none\.?$/i.test(line)) { lessonBox(h('p', 'sub', 'The agent named no line.')); return; }
+  const inp = h('input'); inp.type = 'text'; inp.value = line; inp.setAttribute('aria-label', 'The line for AGENTS.md');
+  if (!line) inp.placeholder = "Copy the agent's line from its terminal";
+  const yes = h('button', '', 'Yes, add it'), no = h('button', '', 'No'), row = h('div', 'lrow'); yes.type = no.type = 'button';
+  no.onclick = () => { lessonFor = null; $('lesson').hidden = true; };
+  yes.onclick = async () => {
+    yes.disabled = true;
+    const r = await post('/board/' + c.id + '/lesson', {line: inp.value}), j = await r.json().catch(() => ({}));
+    if (r.ok) lessonBox(h('p', 'sub', 'Added to ' + j.path + '.')); else { say(j.error || 'It was not added.', true); yes.disabled = false; }
+  };
+  row.append(inp, yes, no);
+  lessonBox(h('p', 'sub', 'Add this line to ' + (d.file || 'AGENTS.md') + '?'), row);
+}
+
 // the action bar: each button types the command of the agent in the focused pane, as checked in catalog.rs
 function drawMacros(c) {
   const box = $('macros'), e = c && c.live && catalog.find(x => x.bin === exeOf(c.agent)), k = e && e.keys;
+  $('lesson').hidden = !(lessonFor && c && c.id === lessonFor);
   box.replaceChildren(); box.hidden = !e;
   if (!e) return;
   const btn = (text, title, fn) => { const b = h('button', '', text); b.type = 'button'; b.title = title + (k && k.checked ? ' Checked in ' + k.checked + '.' : ''); b.onclick = fn; box.append(b); };
@@ -392,6 +430,7 @@ function drawMacros(c) {
   box.append(q);
   btn('Ask', k ? 'Asks with ' + k.side.trim() + '. The answer stays out of the main conversation.' : 'Opens a second ' + e.name + ' in the same folder with the question, so this session stays clean.', ask);
   if (k) btn('Interrupt', 'Stops the turn that runs now. The session stays open.', () => { if (!k.interrupt_ask || confirm(k.interrupt_ask)) keyIn(c, k.interrupt); });
+  if (c.folder) btn('Lesson for AGENTS.md', 'Asks the agent: what one line in AGENTS.md would have prevented the mistake it made today? You see the line and decide whether it goes in.', () => lessonAsk(c));
   if (c.folder) btn('Review in another agent', 'Sends what changed in this folder to an agent that runs another program. Its findings show below; nothing is merged.', async () => {
     const r = await post('/board/' + c.id + '/review', {agent: ''}), d = await r.json().catch(() => ({}));
     if (r.ok) say(d.exe + ' reviews the change. Its findings show below.'); else say(d.error || 'The review did not start.', true);

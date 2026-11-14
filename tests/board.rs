@@ -34,7 +34,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 fn repo(dir: &Path) -> PathBuf {
     let r = dir.join("repo");
     fs::create_dir_all(&r).unwrap();
-    for a in [vec!["init", "-q", "-b", "main"], vec!["config", "user.name", "Test Person"], vec!["config", "user.email", "person@example.com"]] {
+    for a in [vec!["init", "-q", "-b", "main"], vec!["config", "core.autocrlf", "false"], vec!["config", "user.name", "Test Person"], vec!["config", "user.email", "person@example.com"]] {
         git(&r, &a);
     }
     fs::write(r.join("a.txt"), "one\n").unwrap();

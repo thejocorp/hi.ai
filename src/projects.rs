@@ -53,7 +53,7 @@ fn save(p: &Path, s: &Store) -> Result<(), String> {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+    Some(crate::budget::home_dir()).filter(|h| !h.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// "~/src/x" and "/home/ada/src/x" name the same folder (for a person called ada)
@@ -81,8 +81,8 @@ pub fn add(s: &mut Store, name: &str, folder: &str) -> Result<Project, String> {
     if name.is_empty() || name.chars().count() > 60 {
         return Err("Give the project a name of 1 to 60 characters.".into());
     }
-    let folder = folder.trim().trim_end_matches('/');
-    if !folder.starts_with('/') && !folder.starts_with("~/") {
+    let folder = folder.trim().trim_end_matches(std::path::is_separator);
+    if !Path::new(folder).is_absolute() && !folder.starts_with("~/") {
         return Err("The folder must be a full path, such as ~/src/my-app.".into());
     }
     let real = expand(folder);

@@ -362,7 +362,7 @@ fn notice(c: &Card, exe: Option<String>) {
         return;
     }
     let who = exe.filter(|e| !e.is_empty()).unwrap_or_else(|| c.agent.trim_start_matches("cli/").split('/').next().unwrap_or_default().to_string());
-    let place = c.folder.as_deref().and_then(|f| f.rsplit('/').find(|s| !s.is_empty())).map(|f| format!("in {f}")).unwrap_or_default();
+    let place = c.folder.as_deref().and_then(|f| f.rsplit(['/', '\\']).find(|s| !s.is_empty())).map(|f| format!("in {f}")).unwrap_or_default();
     // a thread waits for it, so no finished notice process is left behind
     std::thread::spawn(move || {
         let _ = std::process::Command::new("notify-send")
@@ -414,7 +414,7 @@ pub async fn file_view(State(app): State<Arc<App>>, Path(id): Path<String>, Quer
 
 /// a file name that may hold keys: .env files, ssh keys, certificates
 fn secret_name(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or_default().to_lowercase();
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
     name.starts_with(".env") || name.starts_with("id_") || ["pem", "key", "p12", "pfx"].iter().any(|e| name.ends_with(&format!(".{e}")))
 }
 
@@ -614,7 +614,7 @@ fn relay_client() -> &'static reqwest::Client {
 
 /// the program's own name, which the person knows: "claude", "agy", "hermes"
 fn exe_of(cmd: &[String]) -> String {
-    cmd.first().map(|c| c.rsplit('/').next().unwrap_or(c).to_string()).unwrap_or_default()
+    cmd.first().map(|c| c.rsplit(['/', '\\']).next().unwrap_or(c).to_string()).unwrap_or_default()
 }
 
 pub async fn state(State(app): State<Arc<App>>) -> Response {
@@ -1368,7 +1368,7 @@ async fn type_task(t: Arc<Term>, task: String) {
 }
 
 /// types a prompt into a running agent and presses Enter
-async fn paste(t: &Term, text: &str) {
+pub(crate) async fn paste(t: &Term, text: &str) {
     let text = text.trim();
     // a pasted block, so a line break does not send half of the prompt
     if text.contains('\n') {
@@ -1656,6 +1656,9 @@ mod tests {
         assert!(read_inside(&dir, "/etc/passwd").is_err());
         assert!(read_inside(&dir, ".env").unwrap_err().contains("keys"));
         assert!(read_inside(&dir, "src").is_err());
+        // Windows paths use the backslash; the key check must see the file name there too
+        assert!(secret_name(r"C:\work\app\.env") && secret_name(r"src\id_rsa") && secret_name(r"C:\k\site.PEM") && secret_name("a/b/.env.local"));
+        assert!(!secret_name(r"C:\work\app\main.rs") && !secret_name("src/main.rs"));
         let _ = fs::remove_dir_all(dir);
     }
 

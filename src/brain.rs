@@ -143,7 +143,7 @@ fn cut(s: &str, max: usize) -> String {
 
 pub(crate) fn parse(path: &str, text: &str, stamp: (SystemTime, u64)) -> Note {
     let (line, overview, body) = front_matter(text);
-    let body = body.trim().to_string();
+    let body = body.trim().replace("\r\n", "\n");
     let heading = body.lines().find_map(|l| l.strip_prefix('#')).map(|h| h.trim_start_matches('#').trim().to_string());
     let prose: Vec<&str> = body.split("\n\n").map(str::trim).filter(|p| !p.is_empty() && !p.starts_with('#')).collect();
     let derived_line = heading.filter(|h| !h.is_empty()).or_else(|| {

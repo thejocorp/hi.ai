@@ -82,7 +82,11 @@ svg{display:block;width:100%;height:auto}
 .hy .p{font-size:13px;line-height:1.45;margin-top:3px}.hy .f{font:11px var(--mono);color:var(--dim);overflow-wrap:anywhere;margin-top:2px}
 .sk .at{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px;font:12px/24px var(--mono)}
 .sk .c{display:inline-flex;gap:6px;align-items:center}.sk .a{color:var(--dim)}
+.sk textarea{width:100%;font:13px var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-top:6px}
+.sk .tt{margin-top:6px}.sk .tt ol{margin:6px 0 0;padding-left:20px;font-size:13px}.sk .tt li{padding:3px 0;border:0}
 .sk button,.ts button{font:12px var(--mono);padding:2px 8px}
+#amtext{width:100%;min-height:16em;resize:vertical;margin-top:10px;font:13px/1.5 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.ambar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .ts .cost{font:500 13px var(--mono);margin-top:4px}.ts .ask{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:13px}
 .hyc{display:flex;gap:18px;flex-wrap:wrap;font-variant-numeric:tabular-nums}.hyc b{font-size:22px;display:block}
 #rulesfor{overflow-wrap:anywhere}
@@ -147,6 +151,15 @@ svg{display:block;width:100%;height:auto}
     <input class="find" id="hyfind" type="search" placeholder="Find a skill, plugin or problem" aria-label="Find in the check">
     <ul class="hy" id="hylist"></ul>
     <p class="more" id="hymore"></p>
+  </section>
+
+  <section class="card" id="agentsmd">
+    <h2>AGENTS.md of this project</h2>
+    <p class="sub">The rules file most coding agents read in full at every start; Claude Code reads CLAUDE.md instead. Keep it short: one line per rule the agent would break without it.</p>
+    <p class="more" id="ampath"></p>
+    <textarea id="amtext" spellcheck="false" aria-label="AGENTS.md"></textarea>
+    <div class="ambar"><button id="amsave" type="button" disabled>Save</button><span class="more" id="amcount"></span></div>
+    <p class="sub" id="ammsg" role="status"></p>
   </section>
 
   <section class="card" id="skills" aria-live="polite">
@@ -380,6 +393,30 @@ function lineDiff(a, b) {
   return out;
 }
 const rpost = (u, b) => fetch(u, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(b)}).then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'That did not work.'); return d; });
+// S63: the project's AGENTS.md; saved only while the file is still what was opened
+let amSeen = null, amMax = 150;
+function amCount() {
+  const t = $('amtext').value, n = t ? t.replace(/\n$/, '').split('\n').length : 0;
+  $('amcount').textContent = n + (n === 1 ? ' line' : ' lines') + (n > amMax ? ', more than ' + amMax + '. The agent reads all of it at every start.' : '');
+  $('amsave').disabled = t === amSeen;
+}
+async function loadAgentsMd() {
+  try {
+    const r = await fetch('/agents-md.json'), d = await r.json(); if (!r.ok) throw 0;
+    amSeen = d.text; amMax = d.max; $('amtext').value = d.text;
+    $('ampath').textContent = d.path + (d.exists ? '' : ': not there yet. What you write and save becomes the file.');
+    amCount();
+  } catch (x) { $('ammsg').textContent = 'AGENTS.md could not be read.'; }
+}
+$('amtext').oninput = amCount;
+$('amsave').onclick = async () => {
+  const text = $('amtext').value; $('amsave').disabled = true;
+  try { const d = await rpost('/agents-md', {text, seen: amSeen}); amSeen = text; $('ammsg').textContent = 'Saved to ' + d.path + '.'; }
+  catch (x) { $('ammsg').textContent = x.message; }
+  amCount();
+};
+loadAgentsMd();
+
 // S63: every skill the agents can load, where each one has it, and a link (never a copy) to give it to another
 const AG = {shared: 'shared folder', claude: 'Claude Code', hermes: 'Hermes'};
 let sk = null;
@@ -395,6 +432,27 @@ function skBtn(text, url, s, p) {
     b.disabled = true;
     try { const d = await rpost(url, {real: s.real, place: p.key}); $('skmsg').textContent = (url.endsWith('/link') ? 'Linked: ' : 'Link taken out: ') + d.at; await loadSkills(); }
     catch (x) { $('skmsg').textContent = x.message; b.disabled = false; }
+  };
+  return b;
+}
+// S63: which skill would an agent load for a sample task? hi.ai's model picks from the descriptions alone
+function skTest(s, li) {
+  const b = h('button', '', 'Test the trigger'); b.type = 'button';
+  b.onclick = () => {
+    if (li.querySelector('.tt')) { li.querySelector('.tt').remove(); return; }
+    const box = h('div', 'tt'), ta = h('textarea'), go = h('button', '', 'Ask'), out = h('div');
+    ta.rows = 3; ta.placeholder = 'Sample tasks, one per line, up to 5'; ta.setAttribute('aria-label', 'Sample tasks for ' + s.name); go.type = 'button';
+    go.onclick = async () => {
+      const tasks = ta.value.split('\n').map(t => t.trim()).filter(Boolean);
+      go.disabled = true; out.replaceChildren(h('p', 'more', 'Asking the model …'));
+      try {
+        const d = await rpost('/skills/trigger', {real: s.real, tasks}), ol = h('ol');
+        for (const r of d.rows) { const li = h('li', '', r.task); li.append(h('span', 'o', r.hit ? 'loads ' + s.name : r.picked ? 'loads ' + r.picked + ' instead' : 'loads no skill')); ol.append(li); }
+        out.replaceChildren(ol, h('p', 'more', 'Picked from the descriptions of all ' + num(d.others + 1) + ' skills in this list, as an agent picks. Your agent and its plugins may choose differently.'));
+      } catch (x) { out.replaceChildren(h('p', 'more', x.message)); }
+      go.disabled = false;
+    };
+    box.append(ta, go, out); li.append(box); ta.focus();
   };
   return b;
 }
@@ -417,6 +475,7 @@ function fillSkills() {
       else if (!how) cell.append(h('span', 'a', 'not there'));
       row.append(cell);
     }
+    row.append(skTest(s, li));
     li.append(top, row);
     if (s.copies) li.append(h('div', 'p', 'Another folder holds a skill of this name: a copy. Keep one folder and link it, so a change reaches every agent.'));
     return li;

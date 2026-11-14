@@ -601,7 +601,7 @@ pub fn scan(home: &Path, project: &Path, hermes: Option<&Path>, env: &Env) -> Re
 }
 
 pub fn scan_default() -> Report {
-    let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = budget::home_dir();
     let project = crate::projects::folder();
     let env = Env { src: home.join("src"), bins: vec![PathBuf::from("/usr/local/sbin"), PathBuf::from("/usr/local/bin"), home.join(".local/bin")], units: user_units(&home), home: home.clone() };
     scan(&budget::claude_home(), &project, Some(&home.join(".hermes")), &env)

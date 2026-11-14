@@ -235,6 +235,7 @@ mod tests {
         fs::write(root.join("ops/backup.md"), "# Backup\n\nRuns nightly.\nKept 7 days.\n").unwrap();
         fs::write(root.join("other.md"), "# Other\n").unwrap();
         run(&root, &["init", "-q"]);
+        run(&root, &["config", "core.autocrlf", "false"]);
         run(&root, &["config", "user.name", "Tester"]);
         run(&root, &["config", "user.email", "t@example.com"]);
         run(&root, &["add", "."]);

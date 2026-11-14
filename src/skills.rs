@@ -193,6 +193,66 @@ pub async fn unlink_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(
     answer(tokio::task::spawn_blocking(move || checked(&r).and_then(|(real, from)| unlink(&real, &from))).await.unwrap_or_else(|e| Err(e.to_string())))
 }
 
+const TRIGGER_SYSTEM: &str = "You pick skills for a coding agent. Like the agent, you see only each skill's name and description. Answer only in the format asked for.";
+
+/// every listed skill by name and description alone (cut where the agent cuts it), and the sample tasks
+fn trigger_prompt(skills: &[Value], tasks: &[String]) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let list: Vec<String> = skills
+        .iter()
+        .filter(|s| seen.insert(s["name"].as_str().unwrap_or_default().to_string()))
+        .map(|s| format!("- {}: {}", s["name"].as_str().unwrap_or_default(), s["description"].as_str().unwrap_or_default().chars().take(crate::hygiene::DESC_MAX).collect::<String>()))
+        .collect();
+    let numbered: Vec<String> = tasks.iter().enumerate().map(|(i, t)| format!("{}. {t}", i + 1)).collect();
+    format!(
+        "These are the skills the agent can load:\n{}\n\nFor each task below, name the one skill the agent would load for it, or none. Answer with one line per task, in order, as: <number>. <skill name or none>\n\nTasks:\n{}",
+        list.join("\n"),
+        numbered.join("\n")
+    )
+}
+
+/// "2. game-recon" lines as picks in task order; none, or a task the model skipped, is None
+fn picks(answer: &str, n: usize) -> Vec<Option<String>> {
+    let mut out = vec![None; n];
+    for line in answer.lines() {
+        let line = line.trim().trim_start_matches(['-', '*']).trim();
+        let Some((num, rest)) = line.split_once(['.', ')', ':']) else { continue };
+        let Some(i) = num.trim().parse::<usize>().ok().filter(|i| (1..=n).contains(i)) else { continue };
+        let name = rest.trim().trim_matches(['`', '"', '*', '\'']).trim();
+        if !name.is_empty() && !name.eq_ignore_ascii_case("none") {
+            out[i - 1] = Some(name.to_string());
+        }
+    }
+    out
+}
+
+#[derive(serde::Deserialize)]
+pub struct TriggerReq {
+    real: String,
+    tasks: Vec<String>,
+}
+
+/// asks hi.ai's model which skill it would load for each sample task, from the descriptions alone
+pub async fn trigger(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<TriggerReq>) -> Response {
+    if let Err(e) = board::guard(&app, &headers) {
+        return e.into_response();
+    }
+    let tasks: Vec<String> = r.tasks.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    if tasks.is_empty() || tasks.len() > 5 || tasks.iter().any(|t| t.chars().count() > 300 || t.contains('\n')) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "Write one to five sample tasks, one per line, each under 300 characters."}))).into_response();
+    }
+    let skills = tokio::task::spawn_blocking(|| scan(&places_default())).await.unwrap_or_default();
+    let Some(name) = skills.iter().find(|s| s["real"] == r.real).and_then(|s| s["name"].as_str()).map(String::from) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "hi.ai tests only the skills it lists."}))).into_response();
+    };
+    let answer = match crate::minimax(TRIGGER_SYSTEM, &trigger_prompt(&skills, &tasks)).await {
+        Ok(a) => a,
+        Err(e) => return (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),
+    };
+    let rows: Vec<Value> = tasks.iter().zip(picks(&answer, tasks.len())).map(|(t, p)| json!({"task": t, "hit": p.as_deref() == Some(name.as_str()), "picked": p})).collect();
+    Json(json!({"rows": rows, "others": skills.len().saturating_sub(1)})).into_response()
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -233,6 +293,12 @@ mod tests {
         unlink(&shared, hermes).unwrap();
         assert!(!at.exists() && shared.join("SKILL.md").exists());
         assert!(link(&d, hermes).is_err(), "only skill folders");
+        // the trigger test: every skill once by its description, and the model's lines read back in task order
+        let p = trigger_prompt(&scan(&pl), &["Mod Factorio".into(), "Write a poem".into()]);
+        assert_eq!(p.matches("- game-recon: ").count(), 1, "a copy is listed once");
+        assert!(p.contains("- manim-video: Animations.") && p.ends_with("1. Mod Factorio\n2. Write a poem"));
+        assert_eq!(picks("Sure:\n1. `game-recon`\n2) none\n7. extra", 2), [Some("game-recon".to_string()), None]);
+        assert_eq!(picks("nothing useful", 1), [None]);
         let _ = fs::remove_dir_all(&d);
     }
 }

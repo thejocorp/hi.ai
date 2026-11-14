@@ -18,6 +18,7 @@ use std::{
 };
 
 mod agent;
+mod agentsmd;
 mod board;
 mod brain;
 mod budget;
@@ -988,6 +989,8 @@ fn routes(app: Arc<App>) -> Router {
         .route("/board/{id}/hook", post(board::hook))
         .route("/term/{id}/ws", get(board::ws))
         .route("/board/{id}/send", post(board::send))
+        .route("/board/{id}/lesson", get(agentsmd::lesson).post(agentsmd::add))
+        .route("/board/{id}/lesson/ask", post(agentsmd::ask))
         .route("/board/{id}/file", get(board::file_view))
         .route("/board/{id}/review", post(board::review))
         .route("/board/{id}/session.json", get(board::session_view))
@@ -1024,8 +1027,11 @@ fn routes(app: Arc<App>) -> Router {
         .route("/canvas", get(|| async { page(CANVAS_PAGE, "/canvas") }))
         .route("/rules.json", get(rules::list))
         .route("/skills.json", get(skills::list))
+        .route("/agents-md.json", get(agentsmd::get))
+        .route("/agents-md", post(agentsmd::put))
         .route("/skills/link", post(skills::link_route))
         .route("/skills/unlink", post(skills::unlink_route))
+        .route("/skills/trigger", post(skills::trigger))
         .route("/toolshed.json", get(toolshed::list))
         .route("/toolshed/add", post(toolshed::add))
         .route("/toolshed/install", post(toolshed::install))
@@ -1246,10 +1252,7 @@ fn idea_prompt(app: Arc<App>, addr: String, color: bool) {
 }
 
 fn api_key() -> Option<String> {
-    let file = || {
-        let home = std::env::var("HOME").ok()?;
-        std::fs::read_to_string(format!("{home}/.config/api-keys/minimax")).ok()
-    };
+    let file = || std::fs::read_to_string(budget::home_dir().join(".config/api-keys/minimax")).ok();
     std::env::var("MINIMAX_API_KEY").ok().or_else(|| keys::read("keyring:minimax").ok()).or_else(file).map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
 }
 

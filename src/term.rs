@@ -188,7 +188,7 @@ impl Term {
             pid: child.process_id().ok_or("The process has no id.")?,
             exit: Mutex::new(None),
             activity: Mutex::default(),
-            exe: cmd.first().map(|c| c.rsplit('/').next().unwrap_or(c).to_string()).unwrap_or_default(),
+            exe: cmd.first().map(|c| c.rsplit(['/', '\\']).next().unwrap_or(c).to_string()).unwrap_or_default(),
         });
         let r = t.clone();
         std::thread::spawn(move || {

@@ -195,7 +195,7 @@ pub mod tests {
         let d = std::env::temp_dir().join(format!("hiai-work-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
-        for a in [vec!["init", "-q", "-b", "main"], vec!["config", "user.name", "Test Person"], vec!["config", "user.email", "person@example.com"]] {
+        for a in [vec!["init", "-q", "-b", "main"], vec!["config", "core.autocrlf", "false"], vec!["config", "user.name", "Test Person"], vec!["config", "user.email", "person@example.com"]] {
             git(&d, &a).unwrap();
         }
         fs::write(d.join("a.txt"), "one\n").unwrap();

@@ -188,7 +188,8 @@ fn kit(root: &Path, only: Option<&Vec<Value>>) -> (u64, u64, usize) {
 }
 
 pub(crate) fn home_dir() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default())
+    // Windows has no HOME; USERPROFILE is its home folder
+    PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default())
 }
 
 /// a rules file and the files it pulls in with "@path" lines (one level)

@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(all.len(), 2);
         let beta = &rank(&all, "grade my coins", 10)[0].cand;
         // the folder goes to a board card, so it must be the checkout itself
-        assert_eq!((beta.name.as_str(), beta.path.clone()), ("beta", root.join("group/beta").display().to_string()));
+        assert_eq!((beta.name.as_str(), beta.path.clone()), ("beta", root.join("group").join("beta").display().to_string()));
         let note = Node { kind: "note", name: "app/what.md".into(), desc: "The app sells coins.".into(), tokens: 9, why: vec![], path: "app/what.md".into() };
         let p = agent_prompt("x", &[], &[], &[note]);
         assert!(p.contains("- app/what.md: The app sells coins."), "the brain's facts reach the writer");
