@@ -486,14 +486,27 @@ pub(crate) fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &st
         let server = key.split('/').next().unwrap_or_default();
         // Claude Code does not know a local model's window and assumes a large one, so it would compact too late; it also
         // keeps 32,000 tokens for the answer, which ate a 32k window whole: it compacted before the first answer (14 Nov)
-        let window = server_window(base.trim_end_matches('/').trim_end_matches("/v1"));
-        if let Some(n) = window.filter(|n| *n < CLAUDE_MIN_WINDOW) {
-            return Err(format!(
-                "{key} runs with a window of {} tokens. Claude Code needs at least {}: its own instructions and tools take about 12,000, and it would compact before its first answer. Start the server with a larger context (llama.cpp: -c 32768 or more), or open this model in another agent.",
-                crate::budget::thousands(n),
-                crate::budget::thousands(CLAUDE_MIN_WINDOW)
-            ));
-        }
+        let root = base.trim_end_matches('/').trim_end_matches("/v1");
+        // on an unknown window Claude Code assumes 1M tokens and compacts far too late: it does not start in silence
+        let unknown = "Claude Code does not start on an unknown window: it would assume 1M tokens and compact far too late.";
+        let (window, list) = server_window(root, &id, &token);
+        let window = match window {
+            Window::Known(n) if n < CLAUDE_MIN_WINDOW => {
+                return Err(format!(
+                    "{key} runs with a window of {} tokens. Claude Code needs at least {}: its own instructions and tools take about 12,000, and it would compact before its first answer. Start the server with a larger context (llama.cpp: -c 32768 or more), or open this model in another agent.",
+                    crate::budget::thousands(n),
+                    crate::budget::thousands(CLAUDE_MIN_WINDOW)
+                ))
+            }
+            Window::Known(n) => Some(n),
+            Window::Down => return Err(format!("{key} does not answer at {root}. Start the server, or check its address in Setup.")),
+            Window::Silent => return Err(format!("{key} did not give its window within {} s (hi.ai asks {root}/props). {unknown}{list}", WINDOW_WAIT.as_secs())),
+            Window::Refused(code, words) => return Err(format!("{key} refused the request that loads its model ({code}: {words}).{list} {unknown}")),
+            Window::Asleep => return Err(format!("{key} has not loaded its model yet: hi.ai asked it to and waited {} s. Wait a moment and open the terminal again.{list} {unknown}", WINDOW_WAIT.as_secs())),
+            Window::Unsaid if root.starts_with("http://") => return Err(format!("{key} does not report its window (hi.ai reads it from a llama.cpp server's /props).{list} {unknown} Run the model with llama.cpp, or open it in another agent.")),
+            // shortcut: an https server is a cloud service hi.ai does not ask; Claude Code keeps its own guess there
+            Window::Unsaid => None,
+        };
         window
             .into_iter()
             .flat_map(|n| [("CLAUDE_CODE_MAX_CONTEXT_TOKENS", n.to_string()), ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", (n / 4).min(32_000).to_string())])
@@ -516,24 +529,106 @@ pub(crate) fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &st
 /// conversation before it compacts, 24,576 under 2,000, and 20,480 compacts at once
 const CLAUDE_MIN_WINDOW: u64 = 32_768;
 
-/// the context window a llama.cpp server runs with (its /props), asked for one second; None for any other server
-// shortcut: plain http and llama.cpp only; Ollama and LM Studio report it elsewhere, add them when someone uses them
-fn server_window(root: &str) -> Option<u64> {
+/// an on-demand server (llama.cpp behind a gate) loads its model on the first request: 10 to 20 s on this computer
+const WINDOW_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 40 });
+
+enum Window {
+    Known(u64),
+    /// answered without a window, or not asked (https)
+    Unsaid,
+    /// no request got any answer
+    Down,
+    /// answered, but no window within WINDOW_WAIT
+    Silent,
+    /// the request that loads the model came back with a 4xx: its status and the server's own words
+    Refused(u16, String),
+    /// still says its model is not loaded after a request to load it and the whole wait
+    Asleep,
+}
+
+/// one plain-http request (HTTP/1.0, so the server closes when it has answered): the status and the body, or None
+/// when no answer came before `until`
+fn http(root: &str, method: &str, path: &str, token: &str, body: &str, until: std::time::Instant) -> Option<(u16, String)> {
     use std::{
         io::{Read, Write},
         net::{TcpStream, ToSocketAddrs},
     };
     let rest = root.strip_prefix("http://")?;
-    let (host, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
+    let (host, prefix) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
     let at = if host.contains(':') { host.to_string() } else { format!("{host}:80") };
-    let wait = std::time::Duration::from_secs(1);
-    let mut s = TcpStream::connect_timeout(&at.to_socket_addrs().ok()?.next()?, wait).ok()?;
-    s.set_read_timeout(Some(wait)).ok()?;
-    s.write_all(format!("GET /{}props HTTP/1.0\r\nHost: {host}\r\n\r\n", if path.is_empty() { String::new() } else { format!("{path}/") }).as_bytes()).ok()?;
+    let left = until.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero())?;
+    let mut s = TcpStream::connect_timeout(&at.to_socket_addrs().ok()?.next()?, left.min(Duration::from_secs(1))).ok()?;
+    s.set_read_timeout(Some(left)).ok()?;
+    let path = if prefix.is_empty() { path.to_string() } else { format!("{prefix}/{path}") };
+    let head = format!(
+        "{method} /{path} HTTP/1.0\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nx-api-key: {token}\r\nanthropic-version: 2023-06-01\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    s.write_all(format!("{head}{body}").as_bytes()).ok()?;
     let mut out = String::new();
     s.read_to_string(&mut out).ok()?;
-    let body = out.split_once("\r\n\r\n")?.1;
-    serde_json::from_str::<Value>(body).ok()?["default_generation_settings"]["n_ctx"].as_u64().filter(|n| *n > 0)
+    let code = out.split_whitespace().nth(1)?.parse().ok()?;
+    Some((code, out.split_once("\r\n\r\n").map_or("", |b| b.1).to_string()))
+}
+
+/// the context window a model server runs `model` with, and a note when its model list does not name `model`.
+/// llama.cpp's /props first: its n_ctx is the window it really runs with. Then the model list: context_length
+/// (OpenRouter's form, also on-demand gates) or vLLM's max_model_len; llama.cpp's own meta.n_ctx_train there is the
+/// length the model was trained on, not its window, so it is not read. A server that loads its model on demand says
+/// its window only once the model runs: the pane's own first request (Claude Code's /v1/messages, relayed unchanged)
+/// with one token wakes it, then /props is asked each second until the wait is over.
+// shortcut: plain http only; Ollama and LM Studio report it elsewhere, add them when someone uses them
+fn server_window(root: &str, model: &str, token: &str) -> (Window, String) {
+    if !root.starts_with("http://") {
+        return (Window::Unsaid, String::new());
+    }
+    let until = std::time::Instant::now() + WINDOW_WAIT;
+    let json_of = |a: &Option<(u16, String)>| a.as_ref().filter(|(c, _)| *c < 500).and_then(|(_, b)| serde_json::from_str::<Value>(b).ok());
+    let n_ctx = |a: &Option<(u16, String)>| json_of(a).and_then(|v| v["default_generation_settings"]["n_ctx"].as_u64()).filter(|n| *n > 0);
+    let first = http(root, "GET", "props", token, "", until);
+    if let Some(n) = n_ctx(&first) {
+        return (Window::Known(n), String::new());
+    }
+    let listed = http(root, "GET", "v1/models", token, "", until);
+    let ids: Vec<String> = json_of(&listed).and_then(|v| v["data"].as_array().map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect())).unwrap_or_default();
+    // a llama.cpp server serves its one model under any name; a gate with several picks by name
+    let list = if ids.is_empty() || ids.iter().any(|i| i == model) { String::new() } else { format!(" Its model list has {}, not {model}.", ids.join(", ")) };
+    let entry = json_of(&listed).and_then(|v| v["data"].as_array()?.iter().find(|m| m["id"] == model).cloned());
+    if let Some(n) = entry.and_then(|m| m["context_length"].as_u64().or(m["max_model_len"].as_u64())).filter(|n| *n > 0) {
+        return (Window::Known(n), list);
+    }
+    let wake = json!({"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}).to_string();
+    let woke = http(root, "POST", "v1/messages", token, &wake, until);
+    // a 4xx is a refusal; a 5xx is what llama.cpp answers while it loads ("Loading model"), so the wait goes on
+    if let Some((code, body)) = woke.as_ref().filter(|(c, _)| (400..500).contains(c)) {
+        let v = serde_json::from_str::<Value>(body).unwrap_or_default();
+        let said = [&v["error"]["message"], &v["error"], &v["message"]].into_iter().find_map(|w| w.as_str().map(String::from)).unwrap_or_else(|| body.trim().to_string());
+        let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
+        return (Window::Refused(*code, if said.is_empty() { "no reason given".into() } else { said }), list);
+    }
+    if first.is_none() && listed.is_none() && woke.is_none() {
+        return (Window::Down, list);
+    }
+    let mut last = first;
+    loop {
+        let now = http(root, "GET", "props", token, "", until);
+        if let Some(n) = n_ctx(&now) {
+            return (Window::Known(n), list);
+        }
+        if now.is_some() {
+            last = now;
+        }
+        if std::time::Instant::now() + Duration::from_secs(1) >= until {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    let window = match json_of(&last) {
+        Some(v) if v["loaded"] == false => Window::Asleep,
+        Some(_) => Window::Unsaid,
+        None => Window::Silent,
+    };
+    (window, list)
 }
 
 /// the root a model server's API paths hang from: its address without the trailing /v1
@@ -1514,42 +1609,98 @@ mod tests {
         let cfg_path = d.join("agents.json");
         let key = d.join("key");
         fs::write(&key, "sk-or-test\n").unwrap();
-        crate::setup::add_model_server(&cfg_path, "local", "http://127.0.0.1:8093/v1", "qwen-3.5-4b", "qwen-3.5-4b", None).unwrap();
+        // a port nobody listens on: the server that does not answer
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        crate::setup::add_model_server(&cfg_path, "local", &format!("http://127.0.0.1:{dead}/v1"), "qwen-3.5-4b", "qwen-3.5-4b", None).unwrap();
         crate::setup::add_model_server(&cfg_path, "paid", "https://openrouter.ai/api/v1", "a/b", "b", Some(&key.display().to_string())).unwrap();
+        // stand-ins for model servers: each answers by request line and by whether a chat request came (the wake)
+        type Answer = fn(&str, bool) -> (&'static str, String);
+        let stand_in = |answer: Answer| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                let mut woke = false;
+                for mut c in l.incoming().flatten() {
+                    let mut buf = [0u8; 4096];
+                    let n = std::io::Read::read(&mut c, &mut buf).unwrap_or(0);
+                    let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string();
+                    woke |= line.starts_with("POST /v1/messages ");
+                    let (status, body) = answer(&line, woke);
+                    let _ = std::io::Write::write_all(&mut c, format!("HTTP/1.0 {status}\r\nContent-Type: application/json\r\n\r\n{body}").as_bytes());
+                }
+            });
+            format!("http://127.0.0.1:{port}/v1")
+        };
+        fn llama(ctx: u64) -> String {
+            format!("{{\"default_generation_settings\":{{\"n_ctx\":{ctx}}}}}")
+        }
+        fn asleep() -> String {
+            r#"{"status": "ok", "model": null, "loaded": false, "models": ["model-a"]}"#.to_string()
+        }
+        let servers: [(&str, Answer); 8] = [
+            ("big", |_, _| ("200 OK", llama(32768))),
+            ("small", |_, _| ("200 OK", llama(16384))),
+            // an on-demand gate: its own status until a chat request loads the model, then llama.cpp's
+            ("gate", |l, woke| {
+                (
+                    "200 OK",
+                    if l.starts_with("GET /props") && woke {
+                        llama(32768)
+                    } else if l.starts_with("GET /props") {
+                        asleep()
+                    } else {
+                        "{}".into()
+                    },
+                )
+            }),
+            // a gate whose model list carries the window: no wake needed
+            ("listed", |l, _| ("200 OK", if l.starts_with("GET /v1/models") { r#"{"data": [{"id": "q", "context_length": 65536, "status": "sleeping"}]}"#.into() } else { asleep() })),
+            ("sleeper", |l, _| ("200 OK", if l.starts_with("GET /props") { asleep() } else { "{}".into() })),
+            ("plain", |_, _| ("200 OK", "{}".into())),
+            // a gate with several models that loads only one it knows by name
+            ("picky", |l, _| match l {
+                l if l.starts_with("GET /v1/models") => ("200 OK", r#"{"data": [{"id": "model-a"}, {"id": "model-b"}]}"#.into()),
+                l if l.starts_with("POST") => ("400 Bad Request", r#"{"error": {"message": "unknown local model 'q'; choose: model-a", "type": "invalid_request_error"}}"#.into()),
+                _ => ("200 OK", asleep()),
+            }),
+            ("failing", |_, _| ("503 Service Unavailable", String::new())),
+        ];
+        for (name, answer) in servers {
+            crate::setup::add_model_server(&cfg_path, name, &stand_in(answer), "q", "q", None).unwrap();
+        }
         let cfg = agent::Config::load(&cfg_path).unwrap();
         let env = |k: &str, claude: bool| model_env(&cfg, k, claude, "http://127.0.0.1:8664/relay/t0").unwrap().into_iter().collect::<std::collections::HashMap<_, _>>();
-        let c = env("local/qwen-3.5-4b", true);
-        assert_eq!((c["ANTHROPIC_BASE_URL"].as_str(), c["ANTHROPIC_AUTH_TOKEN"].as_str(), c["ANTHROPIC_MODEL"].as_str()), ("http://127.0.0.1:8664/relay/t0/local", "local", "qwen-3.5-4b"));
-        assert_eq!((server_root(&cfg, "local").unwrap(), server_root(&cfg, "paid").unwrap()), ("http://127.0.0.1:8093".to_string(), "https://openrouter.ai/api".to_string()));
-        assert!(server_root(&cfg, "shell").is_none());
+        let c = env("big/q", true);
+        assert_eq!((c["ANTHROPIC_BASE_URL"].as_str(), c["ANTHROPIC_AUTH_TOKEN"].as_str(), c["ANTHROPIC_MODEL"].as_str()), ("http://127.0.0.1:8664/relay/t0/big", "local", "q"));
+        assert_eq!((c["CLAUDE_CODE_MAX_CONTEXT_TOKENS"].as_str(), c["CLAUDE_CODE_MAX_OUTPUT_TOKENS"].as_str()), ("32768", "8192"));
         assert_eq!(c["ANTHROPIC_API_KEY"], "", "the person's own key is taken out");
+        assert_eq!(env("gate/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "32768", "woken, then asked again");
+        assert_eq!(env("listed/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "65536", "from the model list");
+        let err = |k: &str| model_env(&cfg, k, true, "r").unwrap_err();
+        let small = err("small/q");
+        assert!(small.contains("window of 16,384 tokens") && small.contains("at least 32,768"), "{small}");
+        let at = std::time::Instant::now();
+        let sleeper = err("sleeper/q");
+        assert!(sleeper.contains("has not loaded its model yet") && sleeper.contains("waited 3 s") && at.elapsed() >= Duration::from_secs(2), "{sleeper}");
+        let picky = err("picky/q");
+        assert!(picky.contains("refused the request that loads its model (400: unknown local model 'q'; choose: model-a)") && picky.contains("Its model list has model-a, model-b, not q."), "{picky}");
+        let plain = err("plain/q");
+        assert!(plain.contains("does not report its window") && plain.contains("unknown window"), "{plain}");
+        let failed = err("failing/q");
+        assert!(failed.contains("did not give its window within 3 s"), "{failed}");
+        assert!(err("local/qwen-3.5-4b").contains("does not answer at http://127.0.0.1:"), "{}", err("local/qwen-3.5-4b"));
+        assert!(model_env(&cfg, "local/qwen-3.5-4b", false, "r").is_ok(), "other agents do not need the window");
+        assert_eq!((server_root(&cfg, "local").unwrap(), server_root(&cfg, "paid").unwrap()), (format!("http://127.0.0.1:{dead}"), "https://openrouter.ai/api".to_string()));
+        assert!(server_root(&cfg, "shell").is_none());
         let o = env("paid/b", false);
         assert_eq!((o["OPENAI_BASE_URL"].as_str(), o["OPENAI_API_KEY"].as_str()), ("https://openrouter.ai/api/v1", "sk-or-test"));
+        assert!(!env("paid/b", true).contains_key("CLAUDE_CODE_MAX_CONTEXT_TOKENS"), "a cloud server is not asked: Claude Code keeps its own guess");
         assert!(model_env(&cfg, "shell/default", true, "x").is_err() && model_env(&cfg, "nope/x", true, "x").is_err());
         // Claude Code's shape: a system message after the first turn moves to the end of the leading system prompt
         let mut req = json!({"system": [{"type": "text", "text": "a"}], "messages": [{"role": "user", "content": "hi"}, {"role": "system", "content": [{"type": "text", "text": "env"}]}, {"role": "assistant", "content": "ok"}, {"role": "system", "content": "more"}]});
         assert!(fold_system(&mut req));
         assert_eq!(req["system"], json!([{"type": "text", "text": "a"}, {"type": "text", "text": "env"}, {"type": "text", "text": "more"}]));
         assert_eq!(req["messages"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "assistant"]);
-        // a llama.cpp server says its window, and the claude pane gets it
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for ctx in [32768, 16384] {
-                let (mut c, _) = l.accept().unwrap();
-                let mut head = [0u8; 512];
-                let n = std::io::Read::read(&mut c, &mut head).unwrap();
-                assert!(String::from_utf8_lossy(&head[..n]).starts_with("GET /props "));
-                let _ = std::io::Write::write_all(&mut c, format!("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{{\"default_generation_settings\":{{\"n_ctx\":{ctx}}}}}").as_bytes());
-            }
-        });
-        crate::setup::add_model_server(&cfg_path, "llama", &format!("http://127.0.0.1:{port}/v1"), "q", "q", None).unwrap();
-        let cfg = agent::Config::load(&cfg_path).unwrap();
-        let w = model_env(&cfg, "llama/q", true, "r").unwrap();
-        assert!(w.contains(&("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "32768".to_string())) && w.contains(&("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "8192".to_string())), "{w:?}");
-        let small = model_env(&cfg, "llama/q", true, "r").unwrap_err();
-        assert!(small.contains("window of 16,384 tokens") && small.contains("at least 32,768"), "{small}");
-        assert!(!c.contains_key("CLAUDE_CODE_MAX_CONTEXT_TOKENS"), "a server that does not say: nothing");
         let mut plain = json!({"system": "a", "messages": [{"role": "user", "content": "hi"}]});
         assert!(!fold_system(&mut plain) && plain["system"] == "a");
         let _ = fs::remove_dir_all(&d);
