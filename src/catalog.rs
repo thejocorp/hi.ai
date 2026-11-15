@@ -54,6 +54,21 @@ pub struct Cli {
     pub tips: &'static [&'static str],
     /// state of the project when it matters (archived, dormant)
     pub note: &'static str,
+    /// the marks of its "limit used up" message; empty when no real text has been captured
+    #[serde(skip)]
+    pub limit: &'static [Mark],
+}
+
+/// How a tool words that its limit is used up (S93): the words of the message and the words just before its reset
+/// time. Both must be there before hi.ai believes it. Only texts that were captured from the tools are listed.
+#[derive(Clone, Copy, Debug)]
+pub struct Mark {
+    /// lower case; matched on the text with its spaces and case flattened
+    pub mark: &'static str,
+    /// lower case; the reset time follows these words
+    pub reset: &'static str,
+    /// the time is a clock time ("1am", "09:20") and not a length of time ("1h48m18s")
+    pub clock: bool,
 }
 
 const fn cli(bin: &'static str, name: &'static str, group: Group, maker: &'static str, licence: &'static str, repo: &'static str, best: &'static str) -> Cli {
@@ -78,6 +93,7 @@ const fn cli(bin: &'static str, name: &'static str, group: Group, maker: &'stati
         has_hooks: None,
         tips: &[],
         note: "",
+        limit: &[],
     }
 }
 
@@ -97,6 +113,8 @@ pub fn all() -> Vec<Cli> {
             hooks: Some(".claude/settings.local.json"),
             has_hooks: Some(true),
             tips: &["/plan", "/effort xhigh", "/compact <what to keep>", "/context", "claude --resume"],
+            // captured from a session log of Claude Code, 7 Nov 2026
+            limit: &[Mark { mark: "usage limit reached", reset: "continuing automatically at ", clock: true }],
             ..cli(
                 "claude",
                 "Claude Code",
@@ -134,6 +152,8 @@ pub fn all() -> Vec<Cli> {
             skills: Some(".gemini/skills"),
             hooks: Some(".gemini/settings.json"),
             has_hooks: Some(true),
+            // captured from a Google 429 answer in agy's conversation log, 15 Nov 2026 (the same backend answers Gemini CLI)
+            limit: &[Mark { mark: "you have exhausted your capacity on this model", reset: "quota will reset after ", clock: false }],
             ..cli("gemini", "Gemini CLI", Maker, "Google", "Apache-2.0", "https://github.com/google-gemini/gemini-cli", "Open source agent for Gemini models with a large context window.")
         },
         Cli {
@@ -147,6 +167,11 @@ pub fn all() -> Vec<Cli> {
             hooks: Some(".agents/hooks.json"),
             has_hooks: Some(true),
             tips: &["agy -i \"<prompt>\"", "agy --effort xhigh", "agy models", "/model"],
+            // captured from agy's own error output (headless runs, 15 Nov 2026) and from its conversation log
+            limit: &[
+                Mark { mark: "individual quota reached", reset: "resets in ", clock: false },
+                Mark { mark: "you have exhausted your capacity on this model", reset: "quota will reset after ", clock: false },
+            ],
             ..cli("agy", "Antigravity CLI", Maker, "Google", "Proprietary", "https://antigravity.google", "One binary, many models (Gemini, Claude, open models), plan mode and headless runs.")
         },
         Cli {

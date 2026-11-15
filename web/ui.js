@@ -2,25 +2,27 @@
 (() => {
   const bar = document.createElement('footer');
   bar.className = 'status';
-  bar.innerHTML = '<span class="run"><i></i><b>idle</b></span><span class="brain"></span><span class="ver">hi.ai v__VERSION__</span>';
+  bar.innerHTML = '<span class="run"><i></i><b>idle</b><span class="vh" hidden>Nothing is running.</span></span><span class="brain"></span><span class="ver">hi.ai v__VERSION__</span>';
   document.body.append(bar);
   const run = bar.querySelector('.run'), brain = bar.querySelector('.brain');
-  // the two looks (S74): the server keeps the pick, so every page and the window agree; a reload shows it everywhere
-  const light = document.documentElement.dataset.theme === 'light';
-  // no words: a sun in light mode, a moon in dark mode; the icon shows the mode you are in, a click takes the other
-  const SUN = '<circle cx="8" cy="8" r="3"/><path d="M8 1.4v1.7M8 12.9v1.7M1.4 8h1.7M12.9 8h1.7M3.3 3.3l1.2 1.2M11.5 11.5l1.2 1.2M3.3 12.7l1.2-1.2M11.5 4.5l1.2-1.2"/>';
-  const MOON = '<path d="M13.6 9.3A5.8 5.8 0 1 1 6.7 2.4a4.6 4.6 0 0 0 6.9 6.9z"/>';
-  const mode = Object.assign(document.createElement('button'), { type: 'button', className: 'mode', title: (light ? 'Light' : 'Dark') + ' mode. Click for ' + (light ? 'dark' : 'light') + ' mode.' });
-  mode.setAttribute('aria-label', mode.title);
-  mode.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (light ? SUN : MOON) + '</svg>';
-  mode.onclick = () => fetch('/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: light ? 'dark' : 'light' }) }).then(r => { if (r.ok) location.reload(); });
-  bar.insertBefore(mode, bar.querySelector('.ver'));
+  // with nothing running the line says "idle" in the design's language (data-idle, from web/lines.json); the hover and a
+  // screen reader say it in plain words
+  let running = 0;
+  const show = window.hiaiIdle = () => {
+    const b = run.querySelector('b'), word = !running && document.documentElement.dataset.idle;
+    run.classList.toggle('on', running > 0);
+    b.textContent = running ? running + ' running' : word || 'idle';
+    if (word) b.setAttribute('aria-hidden', 'true'); else b.removeAttribute('aria-hidden');
+    run.querySelector('.vh').hidden = !word;
+    run.title = running ? '' : 'Nothing is running.';
+  };
+  show();
+  hiaiDesigns(bar);
   fetch('/graph').then(r => r.json()).then(r => { brain.textContent = 'brain: ' + r.brain; }).catch(() => {});
   const tick = () => fetch('/board.json').then(r => r.json()).then(b => {
     menuTerms(b.cards || []);
-    const n = (b.cards || []).filter(c => c.column === 'running').length;
-    run.classList.toggle('on', n > 0);
-    run.querySelector('b').textContent = n ? n + ' running' : 'idle';
+    running = (b.cards || []).filter(c => c.column === 'running').length;
+    show();
   }).catch(() => {});
   tick();
   setInterval(() => { if (!document.hidden) tick(); }, 5000);
@@ -49,6 +51,90 @@
   };
   if (sw) { window.hiaiSwitch = draw; fetch('/projects.json').then(r => r.ok ? r.json() : null).then(draw).catch(() => {}); }
 })();
+
+// The design (S89): one icon in the status bar opens the six designs. A pick changes the page at once, without a reload:
+// the colours, the logo, the code line and the module heads, the page icon, the phone's browser bar, and through the
+// event 'hiai-design' the open terminals and the diff view. Where the browser can, the new design is wiped in from the
+// status bar upward over the old one (ui.css); the old picture never fades, so no colour in between shows.
+function hiaiDesigns(bar) {
+  const root = document.documentElement, btn = Object.assign(document.createElement('button'), { type: 'button', className: 'design', title: 'Choose another design.' });
+  const note = Object.assign(document.createElement('span'), { className: 'designnote', hidden: true });
+  note.setAttribute('role', 'status');
+  btn.setAttribute('aria-haspopup', 'menu'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-label', btn.title);
+  btn.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6C4.4 1.6 1.6 4.3 1.6 7.7c0 3.5 2.8 6.7 6.1 6.7.9 0 1.5-.5 1.5-1.3 0-.4-.15-.7-.4-1-.25-.3-.4-.6-.4-1 0-.8.6-1.4 1.4-1.4h1.6c1.8 0 3-1.3 3-3.1C14.4 4.1 11.5 1.6 8 1.6z"/><circle cx="4.72" cy="8.93" r="1.2"/><circle cx="5.89" cy="5.24" r="1.2"/><circle cx="9.72" cy="4.74" r="1.2"/></svg>';
+  bar.insertBefore(note, bar.querySelector('.ver')); bar.insertBefore(btn, bar.querySelector('.ver'));
+  let designs = null, lines = null, menu = null;
+  const svgs = {};
+  const data = () => designs || (designs = fetch('/designs.json').then(r => r.json()));
+  const lineData = () => lines || (lines = fetch('/lines.json').then(r => r.json()));
+  const logoText = id => svgs[id] || (svgs[id] = fetch('/logo-' + id + '.svg').then(r => r.text()));
+  const label = d => { const l = d.languages.find(l => l.id === root.dataset.design); if (l) btn.title = 'Design: ' + l.name + '. Choose another design.'; btn.setAttribute('aria-label', btn.title); };
+  data().then(label).catch(() => { designs = null; });
+  // a code line or a module head: [class, text] pairs as spans, "work" in a head stands for its module
+  const paint = (el, pieces, head) => el.replaceChildren(...pieces.map(([c, t]) => {
+    if (head) t = t.replaceAll('work', head);
+    return c ? Object.assign(document.createElement('span'), { className: c, textContent: t }) : document.createTextNode(t);
+  }));
+  const apply = async (id, d, l, logo) => {
+    root.dataset.design = id;
+    if (l[id].idle) root.dataset.idle = l[id].idle; else delete root.dataset.idle;
+    if (window.hiaiIdle) hiaiIdle();
+    const icon = document.querySelector('link[rel=icon]'), meta = document.querySelector('meta[name=theme-color]');
+    if (icon) icon.href = '/icon-ai-' + id + '.svg';
+    if (meta) meta.content = getComputedStyle(root).getPropertyValue('--ground').trim();
+    const line = l[id].pages[location.pathname.slice(1) || 'index'];
+    if (line) document.querySelectorAll('p.sig code').forEach(c => paint(c, line));
+    document.querySelectorAll('[data-head]').forEach(s => paint(s, l[id].head, s.dataset.head));
+    label(d);
+    dispatchEvent(new Event('hiai-design'));
+    const img = document.querySelector('img.logo');
+    if (!img) return;
+    const [, , w, h] = ((logo.match(/viewBox="([^"]+)"/) || [])[1] || '').split(/\s+/).map(Number);
+    img.src = '/logo-' + id + '.svg';
+    if (w && h) img.width = Math.round(28 * w / h);
+    await img.decode().catch(() => {});
+  };
+  // applies at once, then keeps the pick; a failed save leaves the design on this page and says so
+  const choose = window.hiaiDesign = async id => {
+    const [d, l, logo] = await Promise.all([data(), lineData(), logoText(id)]);
+    if (!l[id] || id === root.dataset.design) return;
+    // the window says "still" where its engine would stop on a view transition (desktop/window/src/main.rs page_js)
+    if (document.startViewTransition && !(window.hiaiStart || {}).still && !matchMedia('(prefers-reduced-motion: reduce)').matches) await document.startViewTransition(() => apply(id, d, l, logo)).updateCallbackDone;
+    else await apply(id, d, l, logo);
+    const ok = await fetch('/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ design: id }) }).then(r => r.ok, () => false);
+    note.textContent = ok ? '' : 'The design was not saved.'; note.hidden = ok;
+  };
+  const close = back => {
+    if (!menu) return;
+    menu.remove(); menu = null; btn.setAttribute('aria-expanded', 'false');
+    if (back) btn.focus();
+  };
+  const open = async () => {
+    const d = await data().catch(() => null);
+    if (!d || menu) return;
+    lineData().catch(() => { lines = null; });
+    menu = Object.assign(document.createElement('div'), { className: 'designs' });
+    menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Designs');
+    const rows = d.languages.map(l => {
+      logoText(l.id).catch(() => { delete svgs[l.id]; }); new Image().src = '/logo-' + l.id + '.svg';
+      const row = Object.assign(document.createElement('div'), { tabIndex: -1, onclick: () => { close(true); choose(l.id); } }), sw = Object.assign(document.createElement('span'), { className: 'sw' });
+      row.setAttribute('role', 'menuitemradio'); row.setAttribute('aria-checked', String(l.id === root.dataset.design));
+      sw.append(...['ground', 'ink', 'signal'].map(k => Object.assign(document.createElement('i'), { style: 'background:' + d.palettes[l.palette][k].hex })));
+      row.append(sw, l.name);
+      return row;
+    });
+    menu.append(...rows);
+    menu.onkeydown = e => {
+      const i = rows.indexOf(document.activeElement), go = n => rows[(n + rows.length) % rows.length].focus();
+      const keys = { ArrowDown: () => go(i + 1), ArrowUp: () => go(i - 1), Home: () => go(0), End: () => go(rows.length - 1), Enter: () => rows[i] && rows[i].click(), ' ': () => rows[i] && rows[i].click(), Escape: () => close(true), Tab: () => close(true) };
+      if (keys[e.key]) { e.preventDefault(); e.stopPropagation(); keys[e.key](); }
+    };
+    document.body.append(menu); btn.setAttribute('aria-expanded', 'true');
+    (rows.find(r => r.getAttribute('aria-checked') === 'true') || rows[0]).focus();
+  };
+  btn.onclick = () => { if (menu) close(true); else open(); };
+  document.addEventListener('pointerdown', e => { if (menu && !menu.contains(e.target) && !btn.contains(e.target)) close(false); });
+}
 
 // Live badges in the menu (S72), from real data only: terminals that run and wait, the focused pane's context,
 // agents ready, and Setup while something needed is missing

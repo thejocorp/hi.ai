@@ -6,69 +6,60 @@
 <title>hi.ai agents</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
-:root{color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
 header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 h1{margin:0;font-size:28px}
-.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
-h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-h3{margin:16px 0 8px;font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
-.sub{color:var(--dim);font-size:14px;margin-top:6px}
-.note{color:var(--dim);font-size:13px;margin-top:14px}
-.err{color:var(--warn)}
-button,input{font:13px/1.3 var(--mono);color:var(--text);border:1px solid var(--line);border-radius:8px;min-height:36px}
-button{background:transparent;padding:6px 12px;cursor:pointer}
-button:hover:not(:disabled){border-color:var(--accent)}
-button.go{border-color:var(--live)}
-button.danger{border-color:var(--live);color:var(--live)}
-button.danger:hover:not(:disabled){background:color-mix(in srgb,var(--live) 14%,transparent)}
-button:disabled{opacity:.45;cursor:default}
-input{background:var(--bg);padding:6px 10px;min-width:0;max-width:100%}
-button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.entry{padding:14px 0;border-top:1px solid var(--line)}
-.entry:first-child{border-top:0;padding-top:4px}
+.tag,a{color:var(--ink)}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+h3{margin:16px 0 8px;font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+.sub{color:var(--ink);font-size:14px;margin-top:6px}
+.note{color:var(--ink);font:13px/1.45 var(--mono);margin-top:14px}
+.err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
+button,input{font:13px/1.3 var(--mono);border-radius:8px;min-height:36px}
+button{padding:6px 12px}
+input{color:var(--ink);background:var(--ground);border:1px solid var(--ink);padding:6px 10px;min-width:0;max-width:100%}
+.entry{padding:14px 0}
+.entry:first-child{padding-top:4px}
 .ehead{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
 .etitle{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;min-width:0}
-.etitle b{font:600 16px/1.3 var(--mono);color:var(--text);overflow-wrap:anywhere}
-.etitle .meta{font:13px/1.3 var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.etitle b{font:600 16px/1.3 var(--mono);color:var(--ink);overflow-wrap:anywhere}
+.etitle .meta{font:13px/1.3 var(--mono);color:var(--ink);overflow-wrap:anywhere}
 .epills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.chip{font:12px/1.3 var(--mono);padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
-.chip.ok{border-color:var(--accent);color:var(--text)}
-.chip.warn{border-color:var(--live);color:var(--live)}
-.cmdrow{margin:8px 0 0;font:12px/1.5 var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.chip{font:12px/1.3 var(--mono);padding:2px 8px;border-radius:999px;border:1px solid var(--ink);color:var(--ink)}
+.chip.warn{border-color:var(--mark);color:var(--ink)}
+.cmdrow{margin:8px 0 0;font:12px/1.5 var(--mono);color:var(--ink);overflow-wrap:anywhere}
 .flagform{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
-.flagform label{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font:12px var(--mono);color:var(--dim)}
+.flagform label{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font:12px var(--mono);color:var(--ink)}
 .flagform input{width:11em}
 .mlist{list-style:none;margin:10px 0 0;padding:0}
-.mlist li{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.mlist li{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:8px 0}
 .mmain{flex:1 1 220px;min-width:0;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;overflow-wrap:anywhere}
-.mmain b{font:500 14px/1.4 var(--mono);color:var(--text)}
-.mmain .meta{font:12px/1.4 var(--mono);color:var(--dim)}
+.mmain b{font:500 14px/1.4 var(--mono);color:var(--ink)}
+.mmain .meta{font:12px/1.4 var(--mono);color:var(--ink)}
 .macts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .mform{display:grid;grid-template-columns:minmax(110px,1fr) minmax(160px,2fr) auto auto;gap:8px;align-items:end;width:100%;margin-top:8px}
-.mform label,.cform label{display:flex;flex-direction:column;gap:4px;font:12px/1.3 var(--mono);color:var(--dim);min-width:0}
-.addbox{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.mform label,.cform label{display:flex;flex-direction:column;gap:4px;font:12px/1.3 var(--mono);color:var(--ink);min-width:0}
+.addbox{margin-top:16px;padding-top:14px}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-details summary{cursor:pointer;font:13px/1.4 var(--mono);color:var(--dim);margin-top:10px}
-details summary:hover{color:var(--text)}
+details summary{cursor:pointer;font:13px/1.4 var(--mono);color:var(--ink);margin-top:10px}
 .cform{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
 .cform .act{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 #editmsg:empty,#msg:empty{display:none}
 .wrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
-th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;border:1px solid var(--ink)}
+th,td{text-align:left;padding:8px 10px;vertical-align:top;overflow-wrap:anywhere}
+th{font:400 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
 td.n,th.n{text-align:right}
-.use{color:var(--dim);font-size:14px}
+.use{color:var(--ink);font-size:14px}
 @media (max-width:640px){
   .mform,.cform{grid-template-columns:1fr}
   table,tbody,tr,td{display:block}thead{display:none}
-  tr{padding:10px 0;border-bottom:1px solid var(--line)}
+  tr{padding:10px 0}
   td{border:0;padding:2px 0;text-align:left!important}
-  td[data-k]::before{content:attr(data-k) ": ";color:var(--dim)}
+  td[data-k]::before{content:attr(data-k) ": ";color:var(--ink)}
 }
 .logo{display:block;width:371px;max-width:100%;height:auto}
 </style>
@@ -80,7 +71,7 @@ td.n,th.n{text-align:right}
   <!--menu-->
 </header>
 <main>
-<p class="sig"><code><span class="ri">agents</span><span class="rp">.</span><span class="ri">get</span><span class="rp">(</span><span class="rp">"</span><span class="rs">coder</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">model</span><span class="rp">(</span><span class="rt">Size</span><span class="rp">:</span><span class="rp">:</span><span class="rt">Small</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="sig"><code><!--line--></code></p>
 <p class="purpose">Your agents and models, what each entry runs, and how fast it answers.</p>
   <section class="card" id="yours">
     <h2>Your agents</h2>
@@ -106,11 +97,11 @@ td.n,th.n{text-align:right}
   <section class="card">
     <h2>Calls and cost</h2>
     <div class="wrap"><table>
-      <thead><tr><th>Agent</th><th>Model</th><th class="n">Calls</th><th class="n">Seconds per call</th><th class="n">Tokens per call</th><th class="n">Cost per call</th><th>Last usage</th></tr></thead>
+      <thead><tr><th>Agent</th><th>Model</th><th class="n">Calls</th><th class="n">Seconds per call</th><th class="n">Tokens per call</th><th class="n">Cost per call</th><th>Usage</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
     <p class="sub" id="msg" role="status">Loading.</p>
-    <p class="note">Seconds and tokens are the median of the last 20 calls in the call log. Cost needs prices in the config. The usage line is read before a graph run that uses the agent.</p>
+    <p class="note">Seconds and tokens are the median of the last 20 calls in the call log. Cost needs prices in the config. The usage line says how much of its limit each agent has used and when that resets. It costs no tokens to read. Where hi.ai cannot read it, the line says so.</p>
   </section>
   <section class="card" id="directory">
     <h2>Every CLI agent</h2>
@@ -256,6 +247,7 @@ function drawCatalogue(list) {
   $('catrest').replaceChildren(...rest.map(mkBtn));
 }
 
+let useBy = new Map();
 function drawRows(d) {
   const tb = $('rows');
   tb.replaceChildren();
@@ -272,7 +264,8 @@ function drawRows(d) {
     cell(tr, r.secs == null ? dash : r.secs.toFixed(1), 'Seconds per call', 'n');
     cell(tr, r.tokens == null ? dash : Math.round(r.tokens).toLocaleString('en-US'), 'Tokens per call', 'n');
     cell(tr, r.cost == null ? dash : '$' + r.cost.toFixed(4), 'Cost per call', 'n');
-    cell(tr, r.usage || dash, 'Last usage', 'use');
+    const u = useBy.get(r.agent);
+    cell(tr, u ? u.text : r.usage || dash, 'Usage', 'use');
     tb.append(tr);
   }
   $('msg').replaceChildren(...((d.rows || []).length ? [] : ['No calls yet. Add an agent above or run a graph.']));
@@ -299,6 +292,7 @@ $('customform').onsubmit = async ev => {
   try {
     const d = await (await fetch('/agents.json')).json();
     if (d.error) { $('msg').className = 'sub err'; $('msg').textContent = d.error; sayEdit(d.error, true); return; }
+    try { useBy = new Map(((await (await fetch('/usage.json')).json()).agents || []).map(u => [u.agent, u])); } catch {}
     draw(d);
   } catch {
     $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?';

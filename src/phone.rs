@@ -182,17 +182,24 @@ async fn idle_off(app: Arc<App>) {
     }
 }
 
-/// the pairing link as a QR code, dark on white so every phone camera reads it
+fn qr_svg(link: &str, c: &crate::look::Colours) -> Result<String, qrcode::types::QrError> {
+    use qrcode::render::svg::Color as SvgPixel;
+    let code = qrcode::QrCode::new(link.as_bytes())?;
+    Ok(code.render::<SvgPixel>().min_dimensions(240, 240).dark_color(SvgPixel(&c.ground)).light_color(SvgPixel(&c.ink)).build())
+}
+
+fn paired_page(c: &crate::look::Colours) -> String {
+    format!("<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\"><meta http-equiv=refresh content=\"1;url=/board\"><title>hi.ai</title><body style=\"background:{};color:{};font:16px sans-serif;padding:24px\"><p>This phone is paired. <a style=\"color:{}\" href=/board>Open the board</a>.</p>", c.ground, c.ink, c.ink)
+}
+
+/// the pairing link as a QR code, modules in ground on the picked design's ink
 pub async fn qr(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err(r) = board::guard_read(&app, &headers) {
         return r.into_response();
     }
     let Some(link) = status(&app)["link"].as_str().map(String::from) else { return fail(StatusCode::NOT_FOUND, "There is no pairing link. Switch the phone link on.") };
-    match qrcode::QrCode::new(link.as_bytes()) {
-        Ok(code) => {
-            let svg = code.render::<qrcode::render::svg::Color>().min_dimensions(240, 240).dark_color(qrcode::render::svg::Color("#090401")).light_color(qrcode::render::svg::Color("#ffffff")).build();
-            ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], svg).into_response()
-        }
+    match qr_svg(&link, &crate::look::colours()) {
+        Ok(svg) => ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], svg).into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -206,7 +213,8 @@ pub(crate) fn cookie(h: &HeaderMap, name: &str) -> Option<String> {
 fn allowed(path: &str) -> bool {
     // voice: the phone records with its own recorder and the built-in engine here writes the text (S70); never
     // /voice/start or /voice/stop, which record with this computer's microphone
-    matches!(path, "/board" | "/board.json" | "/files" | "/graph" | "/ui.css" | "/ui.js" | "/logo.svg" | "/icon-hi.svg" | "/icon-ai.svg" | "/voice.js" | "/voice.json" | "/voice/text")
+    matches!(path, "/board" | "/board.json" | "/files" | "/graph" | "/ui.css" | "/ui.js" | "/icon-hi.svg" | "/icon-ai.svg" | "/voice.js" | "/voice.json" | "/voice/text")
+        || path.strip_prefix("/logo-").and_then(|s| s.strip_suffix(".svg")).is_some_and(|id| crate::look::logo_svg(id).is_some())
         || ["/board/", "/term/", "/vendor/"].iter().any(|p| path.starts_with(p))
 }
 
@@ -224,7 +232,7 @@ fn pair(app: &App, token: &str) -> Response {
     l.last = Some(Instant::now());
     // Lax, not Strict: a link from a chat app or the home screen still carries it; changes need the page's Origin anyway
     let set = format!("{COOKIE}={secret}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000");
-    let page = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\"><meta http-equiv=refresh content=\"1;url=/board\"><title>hi.ai</title><body style=\"background:#090401;color:#fff;font:16px sans-serif;padding:24px\"><p>This phone is paired. <a style=\"color:#BEDEF3\" href=/board>Open the board</a>.</p>";
+    let page = paired_page(&crate::look::colours());
     ([(header::SET_COOKIE, set), (header::CACHE_CONTROL, "no-store".into())], Html(page)).into_response()
 }
 
@@ -286,6 +294,10 @@ mod tests {
         assert!(allowed("/board") && allowed("/term/c1/ws") && allowed("/files"));
         assert!(allowed("/voice/text") && !allowed("/voice/start") && !allowed("/voice/choose"));
         assert!(!allowed("/phone/on") && !allowed("/phone/control") && !allowed("/quit") && !allowed("/setup") && !allowed("/") && !allowed("/brain"));
+        for id in crate::look::ids() {
+            assert!(allowed(&format!("/logo-{id}.svg")));
+        }
+        assert!(!allowed("/logo.svg") && !allowed("/logo-nope.svg"));
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, "a=1; hiai_phone=xyz; hiai_phonex=no".parse().unwrap());
         assert_eq!(cookie(&h, COOKIE).as_deref(), Some("xyz"));
@@ -305,5 +317,17 @@ mod tests {
         assert!(p.can_type());
         p.link.lock().unwrap().control = false;
         assert!(!p.can_type());
+    }
+
+    #[test]
+    fn qr_and_paired_page_use_the_picked_design_colours() {
+        let rust = crate::look::colours_for("rust");
+        let svg = qr_svg("http://100.64.0.1:8650/pair/x", &rust).unwrap();
+        assert!(svg.contains(&rust.ground) && svg.contains(&rust.ink));
+        let page = paired_page(&rust);
+        assert!(page.contains(&rust.ground) && page.contains(&rust.ink));
+        let picked = crate::look::colours();
+        let picked_svg = qr_svg("http://100.64.0.1:8650/pair/x", &picked).unwrap();
+        assert!(picked_svg.contains(&picked.ground) && picked_svg.contains(&picked.ink));
     }
 }

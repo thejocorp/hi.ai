@@ -209,6 +209,7 @@ Linux only. Two icons: `{hi}` marks the shortcut that starts hi.ai, `{ai}` marks
 ```sh
 hi-ai desktop install                 # menu entry, both icons, in ~/.local/share
 hi-ai desktop install --desktop-icon  # also a launcher on your desktop folder
+hi-ai desktop icons                   # the installed icons in the picked design (a new pick does this by itself)
 hi-ai                                 # start the server if needed, open the app window (hi-ai open does the same)
 hi-ai desktop remove                  # delete what install wrote
 ```
@@ -296,8 +297,8 @@ hi.ai keeps its data on this computer, in these places. `XDG_STATE_HOME` and `XD
 | `~/.config/hi.ai/agents.json` | your agents and models; you write it, or `/setup` writes a starter after a yes |
 | `~/.config/hi.ai/private-words` | the leak guard's word list, only for people who commit to hi.ai |
 | `~/.local/state/hi.ai/` | `agent-calls.jsonl`, `board.json`, `brain-reads.jsonl`, `files/` (pictures and pastes for the board), `proposals/`, `reports/`, `research/`, `server.log` |
-| `~/.local/share/hi.ai/` | `vault/` (your notes, unless `HI_AI_VAULT` points elsewhere), `window/` (the app window's own browser profile), `window.py` and `hi-ai.colors` (the Qt app window and its colours), `icons/` (the tray icon) |
-| `~/.local/share/applications/hi-ai*.desktop`, `~/.local/share/icons/hicolor/scalable/apps/hi-ai*.svg` | the menu entry and icons from `hi-ai desktop install` |
+| `~/.local/share/hi.ai/` | `vault/` (your notes, unless `HI_AI_VAULT` points elsewhere), `window/` (the app window's own browser profile), `window.py` and `hi-ai-<design>.colors` (the Qt app window and the title bar colours of each design), `icons/` (the tray icon of each design) |
+| `~/.local/share/applications/hi-ai*.desktop`, `~/.local/share/icons/hicolor/scalable/apps/hi-ai*.svg` | the menu entry and icons from `hi-ai desktop install`; a new design repaints these icons (only those it wrote) |
 | `<repo>/.hi-ai/worktrees/<card>` and the branch `hi-ai/<card>` | one git worktree per board task; a line in `.git/info/exclude` keeps it out of `git status` |
 
 hi.ai also reads, and never writes, your agent's own folder (`~/.claude`, or `HI_AI_CLAUDE_HOME`) for the start load pages, and the repos under `~/src` (or `HI_AI_REPOS`) for the idea box.

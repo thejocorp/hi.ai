@@ -8,42 +8,38 @@
 <link rel="stylesheet" href="/vendor/xterm.css">
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:1280px;margin:0 auto;padding:24px 16px 48px}
 header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 h1{margin:0;font-size:28px}
-.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
-h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-.sub{color:var(--dim);font-size:14px;margin-top:6px}
-.err{color:var(--warn)}
-label{display:block;font-size:14px;color:var(--dim);margin:12px 0 4px}
-textarea,input{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.tag,a{color:var(--ink)}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.sub{color:var(--ink);font-size:14px;margin-top:6px}
+.err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
+label{display:block;font-size:14px;color:var(--ink);margin:12px 0 4px}
+textarea,input:not([type=checkbox]){width:100%;font:inherit;color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 12px}
 select{width:100%}
 textarea{min-height:84px;resize:vertical}
-textarea:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid var(--text);outline-offset:2px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-button{font:inherit;font-size:15px;color:var(--text);background:var(--bg);border:1px solid var(--accent);border-radius:10px;padding:6px 12px;cursor:pointer}
-button:hover{background:var(--line)}
-button:disabled{opacity:.55;cursor:default}
-button.main{border-color:var(--live)}
+button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 .bar{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}
 .cols{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:16px;align-items:start}
-.col{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;min-height:90px}
+.col{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:12px;min-height:90px}
 .col h2{display:flex;align-items:center;justify-content:space-between}
-.col.running h2{color:var(--text)}
-.col.running h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--live);margin:0 8px 0 0;flex:none}
+.col.running h2{color:var(--ink)}
+.col.running h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--signal);margin:0 8px 0 0;flex:none}
 .col.running h2 span.n{margin-left:auto}
-.k{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px;min-width:0}
-.k.open{border-color:var(--accent)}
+.k{background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:10px;margin-top:10px;min-width:0}
+.k.open{border-width:2px}
 .k p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-.meta{color:var(--dim);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
-.why{color:var(--warn);font-size:13px;margin-top:6px;overflow-wrap:anywhere}
-.brief{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);min-width:0}
+.meta{color:var(--ink);font:13px/1.4 var(--mono);margin-top:4px;overflow-wrap:anywhere}
+.why{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark);font-size:13px;margin-top:6px;overflow-wrap:anywhere}
+.brief{margin-top:8px;padding-top:8px;min-width:0}
 .brief label{margin:0 0 4px;font-size:13px}
 .brief textarea{min-height:76px;padding:6px 8px}
-.chk{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:13px;min-width:0}
-.chk .ok{color:var(--ok);margin-top:4px;overflow-wrap:anywhere}
+.chk{margin-top:8px;padding-top:8px;font-size:13px;min-width:0}
+.chk .ok{color:var(--ink);margin-top:4px;overflow-wrap:anywhere}
 .chk code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
 .k ul{margin:8px 0 0;padding-left:18px;font-size:14px}
 .k .bar{margin-top:8px;gap:6px}
@@ -51,29 +47,29 @@ button.main{border-color:var(--live)}
 .k form{display:flex;gap:8px;margin-top:12px}
 .k form input{flex:1 1 0;min-width:0;padding:6px 8px;font-size:13px}
 .k form button{flex:none;white-space:nowrap}
-.need{display:inline-block;color:var(--text);border:1px solid var(--warn);border-radius:999px;padding:1px 10px;font-size:12px;margin-top:8px}
-.q{border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:8px}
+.need{display:inline-block;color:var(--ink);border:1px solid var(--mark);border-radius:999px;padding:1px 10px;font-size:12px;margin-top:8px}
+.q{border:1px solid var(--ink);border-radius:10px;padding:8px;margin-top:8px}
 .q b{font-size:13px}
-.q pre,.diff pre{margin:6px 0 0;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dim);max-height:160px;overflow:auto}
+.q pre,.diff pre{margin:6px 0 0;font:12px/1.4 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);max-height:160px;overflow:auto}
 .diff{margin-top:8px;font-size:14px}
-.diff summary{cursor:pointer;color:var(--dim)}
+.diff summary{cursor:pointer;color:var(--ink)}
 .diff pre{max-height:360px}
 .diff .files{margin:6px 0 0;padding-left:0;list-style:none;font-size:13px;overflow-wrap:anywhere}
 .diff .files button{font-size:12px;padding:0 8px;min-height:22px;margin-left:6px}
-#sbs{width:min(1400px,96vw);height:min(86vh,1000px);padding:0;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text)}
-#sbs::backdrop{background:var(--veil)}
-.sbshead{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font:13px ui-monospace,monospace}.sbshead b{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:500}
+#sbs{width:min(1400px,96vw);height:min(86vh,1000px);padding:0;border:1px solid var(--ink);border-radius:12px;background:var(--ground);color:var(--ink)}
+#sbs::backdrop{background:var(--ground)}
+.sbshead{display:flex;align-items:center;gap:10px;padding:8px 12px 9px;font:13px var(--mono)}.sbshead b{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:500}
 #sbsbody{height:calc(100% - 46px)}#sbsbody>.why{padding:12px}
-.add{color:var(--ok)}.del{color:var(--warn)}
+.add{color:var(--ink)}.del{color:var(--ink);padding-left:4px;border-left:2px solid var(--mark)}
 [hidden]{display:none!important}
 #termbox[hidden]{display:none}
 #termhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 #termhead h2{margin:0}
 #termstate:empty,#replymsg:empty{display:none}
 .attach{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
-.drop{outline:2px dashed var(--accent);outline-offset:4px}
+.drop{outline:2px dashed var(--ink);outline-offset:4px}
 #termbar{margin-top:10px}
-#termro{margin:0;color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#termro{margin:0;color:var(--ink);font:13px/1.4 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #reply{display:flex;flex-direction:column;gap:8px}
 #keys{display:flex;gap:6px;flex-wrap:wrap}
 #keys button{font-family:var(--mono);font-size:13px;padding:6px 10px}
@@ -81,35 +77,35 @@ button.main{border-color:var(--live)}
 .sendrow input{flex:1 1 0;min-width:0}
 .sendrow .enh .enhbtn{top:50%;transform:translateY(-50%)}
 #replymic{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:42px;padding:6px 10px}
-#replymic.rec{border-color:var(--warn);color:var(--warn)}
+#replymic.rec{border-color:var(--mark);color:var(--ink)}
 #replysend{flex:none;white-space:nowrap}
 #replymsg{margin-top:4px}
 #phonectl{display:flex;gap:12px;align-items:flex-start;margin:14px 0 0;cursor:pointer}
-#phonetype{appearance:none;flex:none;position:relative;width:44px;height:24px;margin:2px 0 0;border:1px solid var(--line);border-radius:12px;background:var(--bg);cursor:pointer}
-#phonetype::before{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--dim);transition:transform .15s ease}
-#phonetype:checked{background:var(--accent);border-color:var(--accent)}
-#phonetype:checked::before{transform:translateX(20px);background:var(--bg)}
+#phonetype{appearance:none;flex:none;position:relative;width:44px;height:24px;margin:2px 0 0;border:1px solid var(--ink);border-radius:12px;background:var(--ground);cursor:pointer}
+#phonetype::before{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--ink);transition:transform .15s ease}
+#phonetype:checked{background:var(--ink);border-color:var(--ink);box-shadow:none}
+#phonetype:checked::before{transform:translateX(20px);background:var(--ground)}
 #phonectl[hidden]{display:none}
 #phonemode,#phonewhat{display:block}
-#phonemode{color:var(--text)}
+#phonemode{color:var(--ink)}
 #phonebox[hidden],#phonepair[hidden]{display:none}
 #phonepair{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}
-#phoneqr{background:#fff;border-radius:8px;padding:8px;max-width:100%;height:auto}
+#phoneqr{border-radius:8px;max-width:100%;height:auto}
 #phonepair>div{flex:1 1 260px;min-width:0}
 #phonepair details{max-width:420px;overflow-wrap:anywhere}
-#term{height:min(60vh,520px);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
+#term{height:min(60vh,520px);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px}
 @media (max-width:1000px){.cols{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:640px){
   .cols,.row{grid-template-columns:minmax(0,1fr)}
   body.term-open{overflow:hidden}
-  #termbox{position:fixed;left:0;right:0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);z-index:40;margin:0;border:0;border-radius:0;padding:8px 10px 0;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+  #termbox{position:fixed;left:0;right:0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);z-index:40;margin:0;border:0;border-radius:0;padding:8px 10px 0;display:flex;flex-direction:column;gap:8px;background:var(--ground)}
   #termhead{margin-bottom:0;gap:6px 8px;flex:none}
   #termhead h2{flex:1 1 100%;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #termhead button:not(.tbtn){font-size:13px;padding:6px 10px;min-height:36px}
   #termhead button.tbtn{width:36px;height:36px;padding:0}
   #termstate{flex:1 1 100%;margin-top:0;font-size:12px}
   #term{flex:1 1 0;min-height:0;height:auto;padding:6px;overflow:hidden}
-  #termbar{flex:none;margin:0 -10px;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));background:var(--panel);border-top:1px solid var(--line)}
+  #termbar{flex:none;margin:0 -10px;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));background:var(--ground);border-top:1px solid var(--ink)}
   #keys{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
   #keys button{min-height:42px;padding:0 2px;font-size:12px;white-space:nowrap;text-align:center}
   .sendrow{gap:6px}
@@ -118,6 +114,14 @@ button.main{border-color:var(--live)}
   #replysend{min-height:42px;padding:0 14px}
 }
 .logo{display:block;width:371px;max-width:100%;height:auto}
+/* the diff in three solid colours: Monaco draws its + and - see-through and boxes every changed line and word; here a
+   changed line gets its sign and a 2px bar, ink for added and mark for removed, and scroll bars do not fade */
+#sbsbody .insert-sign{color:var(--ink);opacity:1!important}
+#sbsbody .delete-sign{color:var(--mark);opacity:1!important}
+#sbsbody .line-insert{border:0;box-shadow:inset 2px 0 var(--ink)}
+#sbsbody .line-delete{border:0;box-shadow:inset 2px 0 var(--mark)}
+#sbsbody .char-insert,#sbsbody .char-delete{border:0;background:none}
+#sbsbody .monaco-scrollable-element>.invisible.fade{transition:none}
 </style>
 <link rel="stylesheet" href="/ui.css">
 <script>(()=>{const v=window.visualViewport,s=document.documentElement.style;s.setProperty('--vv-h',Math.round(v?v.height:innerHeight)+'px');s.setProperty('--vv-top',Math.round(v?v.offsetTop:0)+'px');})();</script>
@@ -128,7 +132,7 @@ button.main{border-color:var(--live)}
   <!--menu-->
 </header>
 <main>
-<p class="sig"><code><span class="ri">board</span><span class="rp">.</span><span class="ri">add</span><span class="rp">(</span><span class="rt">Task</span><span class="rp">:</span><span class="rp">:</span><span class="ri">new</span><span class="rp">(</span><span class="rp">"</span><span class="rs">what to do</span><span class="rp">"</span><span class="rp">)</span><span class="rp">)</span><span class="rp">.</span><span class="ri">run</span><span class="rp">(</span><span class="ri">agent</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="sig"><code><!--line--></code></p>
 <p class="purpose">Tasks for your agents. Each task runs in its own copy of the folder, and you review the changes before they count.</p>
 
   <section class="card">
@@ -327,6 +331,16 @@ function checkView(c) {
 // what the agent changed; fetched once per branch tip and kept
 // side by side: Monaco's diff editor (MIT, web/vendor/monaco), loaded on first use so the board stays light
 let monaco = null;
+// the diff view in the design's three colours: added lines in ink, removed lines in mark (the bars are in the page's
+// style); no fills, so nothing mixes. Defined again after a design change.
+function diffTheme(m) {
+  const s = getComputedStyle(document.documentElement), v = n => s.getPropertyValue(n).trim(), colors = {};
+  const set = (c, keys) => keys.split(' ').forEach(k => { colors[k] = c; });
+  set(v('--ground'), 'editor.background editorGutter.background editor.lineHighlightBackground editor.lineHighlightBorder diffEditor.insertedTextBackground diffEditor.removedTextBackground diffEditor.insertedLineBackground diffEditor.removedLineBackground diffEditorGutter.insertedLineBackground diffEditorGutter.removedLineBackground diffEditor.diagonalFill diffEditor.unchangedRegionBackground editorOverviewRuler.background editorOverviewRuler.border editorWidget.background editorIndentGuide.background1 editorIndentGuide.activeBackground1 scrollbar.shadow');
+  set(v('--ink'), 'editor.foreground editorLineNumber.foreground editorLineNumber.activeForeground editorCursor.foreground diffEditor.insertedTextBorder diffEditor.border diffEditorOverview.insertedForeground scrollbarSlider.background scrollbarSlider.hoverBackground scrollbarSlider.activeBackground editorWidget.border editorBracketHighlight.foreground1 editorBracketHighlight.foreground2 editorBracketHighlight.foreground3 editorBracketHighlight.foreground4 editorBracketHighlight.foreground5 editorBracketHighlight.foreground6 diffEditor.unchangedRegionForeground focusBorder sash.hoverBorder');
+  set(v('--mark'), 'diffEditor.removedTextBorder diffEditorOverview.removedForeground editor.selectionBackground');
+  m.editor.defineTheme('hiai', {base: 'vs-dark', inherit: false, rules: [{token: '', foreground: v('--ink').slice(1)}, {token: 'keyword', foreground: v('--mark').slice(1)}], colors});
+}
 function loadMonaco() {
   return monaco = monaco || new Promise((ok, bad) => {
     const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/vendor/monaco/vs/editor/editor.main.css'; document.head.append(css);
@@ -346,7 +360,8 @@ async function sideBySide(c, path) {
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'The file could not be read.');
     box.replaceChildren();
-    const ed = m.editor.createDiffEditor(box, {readOnly: true, automaticLayout: true, theme: 'vs-dark', renderSideBySide: innerWidth > 760, fontSize: 13});
+    diffTheme(m);
+    const ed = m.editor.createDiffEditor(box, {readOnly: true, automaticLayout: true, theme: 'hiai', renderSideBySide: innerWidth > 760, fontSize: 13, renderOverviewRuler: false, overviewRulerLanes: 0, hideCursorInOverviewRuler: true, scrollBeyondLastLine: false, renderFinalNewline: 'on'});
     const model = {original: m.editor.createModel(d.old), modified: m.editor.createModel(d.new)};
     ed.setModel(model);
     $('sbs').addEventListener('close', () => { ed.dispose(); model.original.dispose(); model.modified.dispose(); }, {once: true});
@@ -543,6 +558,10 @@ async function load(force) {
 
 // the terminal: the server keeps the agent and its output, the page only looks at it
 let term = null, fit = null, sock = null, seq = 0, termCard = null;
+addEventListener('hiai-design', () => {
+  if (term) term.options.theme = hiaiTermTheme();
+  if (monaco) monaco.then(m => { diffTheme(m); m.editor.setTheme('hiai'); }, () => {});
+});
 const sayTerm = m => { $('termstate').textContent = m; };
 const isReadOnly = () => !!(data && data.read_only);
 function fitTerm() {

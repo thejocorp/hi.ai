@@ -1,26 +1,25 @@
 # X-hi-ai=1
-# hi.ai colour scheme: the window title bar and its buttons in the app colours.
-# Only for hi.ai's own windows: the window sets it as KDE_COLOR_SCHEME_PATH, the desktop scheme stays as it is.
-# Navy #03203D, blue #639CC5, red #EB2F33; every other colour is mixed from them.
+# Written by tools/designs.py from web/designs.json; do not edit. KDE draws hi.ai's title bar from it,
+# the desktop's own scheme stays as it is.
 
 [General]
-ColorScheme=hi.ai
-Name=hi.ai
+ColorScheme=hi.ai Python
+Name=hi.ai Python
 
 [WM]
 activeBackground=3,32,61
 activeBlend=3,32,61
-activeForeground=233,241,247
+activeForeground=99,156,197
 inactiveBackground=3,32,61
 inactiveBlend=3,32,61
-inactiveForeground=68,116,153
+inactiveForeground=99,156,197
 
 [Colors:Header]
 BackgroundNormal=3,32,61
-BackgroundAlternate=11,42,72
-ForegroundNormal=233,241,247
+BackgroundAlternate=3,32,61
+ForegroundNormal=99,156,197
 ForegroundInactive=99,156,197
-ForegroundActive=233,241,247
+ForegroundActive=99,156,197
 ForegroundLink=99,156,197
 ForegroundVisited=99,156,197
 ForegroundNegative=235,47,51
@@ -31,15 +30,24 @@ DecorationHover=99,156,197
 
 [Colors:Header][Inactive]
 BackgroundNormal=3,32,61
-BackgroundAlternate=11,42,72
-ForegroundNormal=68,116,153
+BackgroundAlternate=3,32,61
+ForegroundNormal=99,156,197
+ForegroundInactive=99,156,197
+ForegroundActive=99,156,197
+ForegroundLink=99,156,197
+ForegroundVisited=99,156,197
+ForegroundNegative=235,47,51
+ForegroundNeutral=235,47,51
+ForegroundPositive=99,156,197
+DecorationFocus=99,156,197
+DecorationHover=99,156,197
 
 [Colors:Window]
 BackgroundNormal=3,32,61
-BackgroundAlternate=11,42,72
-ForegroundNormal=233,241,247
+BackgroundAlternate=3,32,61
+ForegroundNormal=99,156,197
 ForegroundInactive=99,156,197
-ForegroundActive=233,241,247
+ForegroundActive=99,156,197
 ForegroundLink=99,156,197
 ForegroundVisited=99,156,197
 ForegroundNegative=235,47,51
@@ -49,11 +57,11 @@ DecorationFocus=99,156,197
 DecorationHover=99,156,197
 
 [Colors:View]
-BackgroundNormal=11,42,72
+BackgroundNormal=3,32,61
 BackgroundAlternate=3,32,61
-ForegroundNormal=233,241,247
+ForegroundNormal=99,156,197
 ForegroundInactive=99,156,197
-ForegroundActive=233,241,247
+ForegroundActive=99,156,197
 ForegroundLink=99,156,197
 ForegroundVisited=99,156,197
 ForegroundNegative=235,47,51
@@ -63,11 +71,11 @@ DecorationFocus=99,156,197
 DecorationHover=99,156,197
 
 [Colors:Button]
-BackgroundNormal=11,42,72
+BackgroundNormal=3,32,61
 BackgroundAlternate=3,32,61
-ForegroundNormal=233,241,247
+ForegroundNormal=99,156,197
 ForegroundInactive=99,156,197
-ForegroundActive=233,241,247
+ForegroundActive=99,156,197
 ForegroundLink=99,156,197
 ForegroundVisited=99,156,197
 ForegroundNegative=235,47,51
@@ -77,11 +85,11 @@ DecorationFocus=99,156,197
 DecorationHover=99,156,197
 
 [Colors:Tooltip]
-BackgroundNormal=11,42,72
+BackgroundNormal=3,32,61
 BackgroundAlternate=3,32,61
-ForegroundNormal=233,241,247
+ForegroundNormal=99,156,197
 ForegroundInactive=99,156,197
-ForegroundActive=233,241,247
+ForegroundActive=99,156,197
 ForegroundLink=99,156,197
 ForegroundVisited=99,156,197
 ForegroundNegative=235,47,51
@@ -92,10 +100,10 @@ DecorationHover=99,156,197
 
 [Colors:Complementary]
 BackgroundNormal=3,32,61
-BackgroundAlternate=11,42,72
-ForegroundNormal=233,241,247
+BackgroundAlternate=3,32,61
+ForegroundNormal=99,156,197
 ForegroundInactive=99,156,197
-ForegroundActive=233,241,247
+ForegroundActive=99,156,197
 ForegroundLink=99,156,197
 ForegroundVisited=99,156,197
 ForegroundNegative=235,47,51
@@ -108,12 +116,12 @@ DecorationHover=99,156,197
 BackgroundNormal=99,156,197
 BackgroundAlternate=99,156,197
 ForegroundNormal=3,32,61
-ForegroundInactive=99,156,197
-ForegroundActive=233,241,247
-ForegroundLink=99,156,197
-ForegroundVisited=99,156,197
-ForegroundNegative=235,47,51
-ForegroundNeutral=235,47,51
-ForegroundPositive=99,156,197
-DecorationFocus=99,156,197
-DecorationHover=99,156,197
+ForegroundInactive=3,32,61
+ForegroundActive=3,32,61
+ForegroundLink=3,32,61
+ForegroundVisited=3,32,61
+ForegroundNegative=3,32,61
+ForegroundNeutral=3,32,61
+ForegroundPositive=3,32,61
+DecorationFocus=3,32,61
+DecorationHover=3,32,61

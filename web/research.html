@@ -6,49 +6,43 @@
 <title>hi.ai research</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
-:root{color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
 header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 h1{margin:0;font-size:28px}
-.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
-h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-.sub{color:var(--dim);font-size:14px;margin-top:6px}
-.err{color:var(--warn)}
-textarea,input[type=number]{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:15px/1.4 ui-sans-serif,system-ui,sans-serif}
+.tag,a{color:var(--ink)}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.sub{color:var(--ink);font-size:14px;margin-top:6px}
+.err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
+textarea,input[type=number]{width:100%;background:var(--ground);color:var(--ink);border:1px solid var(--ink);border-radius:10px;padding:10px 12px;font:15px/1.4 ui-sans-serif,system-ui,sans-serif}
 textarea{min-height:84px;resize:vertical}
 #max{width:auto}
-textarea:focus-visible,button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
-button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px;display:inline-flex;align-items:center}
-button.go{border-color:var(--live)}
-button.go:focus-visible{outline-color:var(--live)}
-button:hover{border-color:var(--accent)}button.go:hover{border-color:var(--live)}
-button:disabled{opacity:.5;cursor:default}
-pre{margin:0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 ui-monospace,monospace;color:var(--dim);max-height:200px;overflow:auto}
+button{font:inherit;border-radius:10px;padding:8px 18px;min-height:40px;display:inline-flex;align-items:center}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(--mono);color:var(--ink);max-height:200px;overflow:auto}
 .strip{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
-.strip li{border:1px solid currentColor;border-radius:10px;padding:6px 8px;min-width:0}
-.strip b{display:block;font-weight:400;color:var(--text);font-size:14px;overflow-wrap:anywhere}
-.strip span{font-size:13px}
-.done{color:var(--ok)}.running{color:var(--live)}.failed{color:var(--warn)}.waiting{color:var(--dim)}
-.rep h3{margin:18px 0 6px;font-size:20px}.rep h4{margin:16px 0 6px;font-size:16px;color:var(--dim)}
+.strip li{border:1px solid var(--ink);border-radius:10px;padding:6px 8px;min-width:0;color:var(--ink)}
+.strip b{display:block;font-weight:400;color:var(--ink);font-size:14px;overflow-wrap:anywhere}
+.strip span{font:12px/1.4 var(--mono);color:var(--ink)}
+.done{border-color:var(--ink)}.running{border-color:var(--mark);border-width:2px}.failed{border-color:var(--mark)}.waiting{border-style:dashed}
+.rep h3{margin:18px 0 6px;font-size:20px}.rep h4{margin:16px 0 6px;font-size:16px;color:var(--ink)}
 .rep{overflow-wrap:anywhere}.rep p{margin:8px 0}.rep ul{margin:6px 0;padding-left:20px}.rep li{margin:6px 0}
-a.ref{color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:0 4px;font-size:13px;white-space:nowrap}
-a.ref:hover,a.ref:focus-visible{border-color:var(--accent);color:var(--text)}
-.passage{border-left:3px solid var(--accent);padding:4px 0 4px 12px;margin-top:10px}
+a.ref{color:var(--ink);text-decoration:none;border:1px solid var(--ink);border-radius:6px;padding:0 4px;font:13px var(--mono);white-space:nowrap}
+a.ref:hover{background:var(--ink);color:var(--ground)}
+.passage{border-left:3px solid var(--ink);padding:4px 0 4px 12px;margin-top:10px}
 .passage p{white-space:pre-wrap;word-break:break-word;margin:6px 0}
 .wrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
+table{width:100%;border-collapse:collapse;border:1px solid var(--ink)}
+th,td{text-align:left;padding:8px 10px;vertical-align:top}
+th{font:400 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
 .logo{display:block;width:371px;max-width:100%;height:auto}
-ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;font-size:14px}
 @media (max-width:700px){
   .strip{grid-template-columns:repeat(2,1fr)}
   table,tbody,tr,td{display:block}thead{display:none}
-  tr{padding:12px 0;border-bottom:1px solid var(--line)}
+  tr{padding:12px 0}
   td{border:0;padding:3px 0}
 }
 </style>
@@ -60,7 +54,7 @@ ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;border-bottom:
   <!--menu-->
 </header>
 <main>
-<p class="sig"><code><span class="rk">let</span> <span class="ri">report</span> <span class="rp">=</span> <span class="ri">research</span><span class="rp">:</span><span class="rp">:</span><span class="ri">run</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your question</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="rk">await</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="sig"><code><!--line--></code></p>
 <p class="purpose">Ask a question. hi.ai searches the web, keeps every page it reads, and writes a report where each claim links to its source.</p>
   <section class="card">
     <h2>Ask a question</h2>

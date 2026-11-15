@@ -2,13 +2,10 @@
 //! Spec: https://jsoncanvas.org/spec/1.0/ . hi.ai's own state lives in the node: id `part-<slug>`, and the line "off".
 
 use crate::budget::{thousands, Entry, Report};
+use crate::look::{self, Colours};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
-
-const ON: &str = "#BEDEF3";
-const OFF: &str = "#313436";
-const START: &str = "#CF2F2F";
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Item {
@@ -140,6 +137,10 @@ pub fn flags(off: &[String]) -> (Vec<String>, Value) {
 
 /// Parts on the left and right of the start node, each side top to bottom; heights follow the tokens.
 pub fn document(p: &Parts, off: &[String]) -> Value {
+    document_with(p, off, &look::colours())
+}
+
+pub fn document_with(p: &Parts, off: &[String], c: &Colours) -> Value {
     let (with, saved) = totals(p, off);
     let max = p.items.iter().map(|i| i.tokens).max().unwrap_or(1).max(1);
     let (w, gap, side) = (260i64, 40i64, 300i64);
@@ -148,7 +149,7 @@ pub fn document(p: &Parts, off: &[String]) -> Value {
     let mid = column(false).max(column(true)) / 2;
     let (mut yl, mut yr) = (0i64, 0i64);
     let mut nodes = vec![json!({
-        "id": "start", "type": "text", "x": -110, "y": mid - 60, "width": 220, "height": 120, "color": START,
+        "id": "start", "type": "text", "x": -110, "y": mid - 60, "width": 220, "height": 120, "color": c.signal,
         "text": format!("**Session start**\n{} tokens\n{} less", thousands(with), thousands(saved))
     })];
     let mut edges = vec![];
@@ -160,12 +161,12 @@ pub fn document(p: &Parts, off: &[String]) -> Value {
         let x = if right { 110 + side } else { -110 - side - w };
         nodes.push(json!({
             "id": i.id, "type": "text", "x": x, "y": *y, "width": w, "height": h,
-            "color": if off_now { OFF } else { ON },
+            "color": if off_now { &c.ground } else { &c.ink },
             "text": format!("**{}**\n{} tokens{}", i.name, thousands(i.tokens), if off_now { "\noff".to_string() } else if less > 0 { format!("\n{} less", thousands(less)) } else if i.fixed { "\nfixed".to_string() } else { String::new() })
         }));
         *y += h + gap;
         let (f, t) = if right { ("left", "right") } else { ("right", "left") };
-        edges.push(json!({"id": format!("edge-{}", i.id), "fromNode": i.id, "fromSide": f, "toNode": "start", "toSide": t, "color": if off_now { OFF } else { ON }}));
+        edges.push(json!({"id": format!("edge-{}", i.id), "fromNode": i.id, "fromSide": f, "toNode": "start", "toSide": t, "color": if off_now { &c.ground } else { &c.ink }}));
     }
     json!({"nodes": nodes, "edges": edges})
 }
@@ -237,11 +238,22 @@ mod tests {
         let off: Vec<String> = vec!["plugin:kit@market".into(), "tool:Artifact".into(), "plugin:gone@market".into()];
         // the plugin goes whole, one tool goes out of the agent's part, an unknown switch changes nothing
         assert_eq!(totals(&p, &off), (12500, 13000));
+        let c = look::colours();
         let d = document(&p, &off);
         let node = |id: &str| d["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap().clone();
+        let edge = |id: &str| d["edges"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap().clone();
         assert!(node("part-skills")["text"].as_str().unwrap().ends_with("\noff"));
-        assert_eq!(node("part-skills")["color"], OFF);
-        assert_eq!(node("part-rules")["color"], ON);
+        assert_eq!(node("part-skills")["color"], c.ground);
+        assert_eq!(node("part-rules")["color"], c.ink);
+        assert_eq!(node("start")["color"], c.signal);
+        assert_eq!(edge("edge-part-skills")["color"], c.ground);
+        assert_eq!(edge("edge-part-rules")["color"], c.ink);
+        let rust = look::colours_for("rust");
+        let dr = document_with(&p, &off, &rust);
+        let rnode = |id: &str| dr["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap().clone();
+        assert_eq!(rnode("part-skills")["color"], rust.ground);
+        assert_eq!(rnode("part-rules")["color"], rust.ink);
+        assert_eq!(rnode("start")["color"], rust.signal);
         assert!(node("part-the-agent-itself")["text"].as_str().unwrap().ends_with("\n4,000 less"));
         assert!(node("start")["text"].as_str().unwrap().contains("12,500 tokens\n13,000 less"));
     }

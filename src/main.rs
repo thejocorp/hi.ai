@@ -52,6 +52,8 @@ mod skills;
 mod stream;
 mod term;
 mod toolshed;
+mod usage;
+mod usagetap;
 mod viking;
 mod voice;
 mod work;
@@ -106,23 +108,19 @@ usage:
   hi-ai code index|where|status
   hi-ai report check <file> [--max-claims N]
   hi-ai research start|resume|stop|show
+  hi-ai usage-tap                 Claude Code's status line data on stdin; saves its usage limits for hi.ai and passes the data on
   hi-ai --help                    this text
 
 hi.ai does the same as hi-ai once `hi-ai desktop install` has run.
 
 Pages: open the address in a browser. The README has every feature.
 ";
-const LOGO: &str = include_str!("../web/logo.svg");
-const LOGO_LIGHT: &str = include_str!("../web/logo-light.svg");
-const UI_CSS: &str = include_str!("../web/ui.css");
+const UI_CSS: &str = concat!(include_str!("../web/designs.css"), include_str!("../web/ui.css"));
 const UI_JS: &str = include_str!("../web/ui.js");
 const DRAWER_JS: &str = include_str!("../web/drawer.js");
 const GUIDE_JS: &str = include_str!("../web/guide.js");
 const CATALOG_JS: &str = include_str!("../web/catalog.js");
 const VOICE_JS: &str = include_str!("../web/voice.js");
-// {hi} greets on the desktop launcher; {ai} marks the running app (tab, taskbar, tray)
-const ICON_HI: &str = include_str!("../web/icon-hi.svg");
-const ICON_AI: &str = include_str!("../web/icon-ai.svg");
 const MAX_TASK_CHARS: usize = 4000;
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -418,11 +416,16 @@ async fn check_usage(app: &App, specs: &HashMap<String, agent::Spec>, cfg: &agen
             continue;
         }
         seen.push(&sp.agent);
-        let Some(cmd) = cfg.agent(&sp.agent).and_then(|a| a.usage.as_ref()).filter(|c| !c.is_empty()) else { continue };
-        let Some((line, level)) = agent::usage_of(cmd).await else { continue };
+        let Some(a) = cfg.agent(&sp.agent) else { continue };
+        let u = usage::read(&usage::WATCH, &usage::Env::here(), a, true).await;
+        if u.state == usage::State::Unknown {
+            continue;
+        }
+        let line = u.line.clone().unwrap_or_else(|| u.text(usage::now()));
+        let stop = u.state >= usage::State::Stop;
         app.usage.lock().unwrap().insert(sp.agent.clone(), line.clone());
-        app.run.lock().unwrap().usage.push(UsageLine { agent: sp.agent.clone(), line: line.clone(), level: level.name() });
-        if level == agent::Level::Stop {
+        app.run.lock().unwrap().usage.push(UsageLine { agent: sp.agent.clone(), line: line.clone(), level: if stop { "stop" } else { u.state.name() } });
+        if stop {
             return Err(format!("Not started: the usage of agent '{}' says STOP ({line}). Wait, or pick another agent.", sp.agent));
         }
     }
@@ -968,7 +971,7 @@ fn begin(app: &Arc<App>, task: &str) -> Result<(), (StatusCode, String)> {
 
 /// every page and route of this computer's listener; `gated` puts the doors in front
 pub(crate) fn routes(app: Arc<App>) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/", get(|| async { page(PAGE, "/") }))
         .route("/graph", get(|State(a): State<Arc<App>>| async move { Json(json!({"graph": a.graph, "brain": a.brain.name(&a.files)})) }))
         .route("/state", get(|State(a): State<Arc<App>>| async move { Json(a.run.lock().unwrap().clone()) }))
@@ -988,6 +991,7 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/voice/stop", post(voice_stop))
         .route("/agents", get(|| async { page(AGENTS_PAGE, "/agents") }))
         .route("/agents.json", get(agentedit::list))
+        .route("/usage.json", get(usage::route))
         .route("/agents/change", post(agentedit::change_route))
         .route("/brain", get(|| async { page(BRAIN_PAGE, "/brain") }))
         .route(
@@ -1064,6 +1068,13 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/board", get(|| async { page(BOARD_PAGE, "/board") }))
         .route("/board.json", get(board::state))
         .route("/board/costs", get(board::costs))
+        .route("/testset", get(board::testset::show))
+        .route("/testset/task", post(board::testset::task_add))
+        .route("/testset/task/edit", post(board::testset::task_edit))
+        .route("/testset/task/remove", post(board::testset::task_remove))
+        .route("/testset/compare", get(board::testset::compare_route))
+        .route("/testset/run", post(board::testset::run_start))
+        .route("/testset/run/stop", post(board::testset::run_stop))
         .route("/board/new", post(board::new_card))
         .route("/relay/{tok}/{name}/{*rest}", any(board::relay))
         .route("/phone.json", get(phone::state))
@@ -1115,8 +1126,6 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/vendor/addon-webgl.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], WEBGL_JS) }))
         .route("/vendor/xterm.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], XTERM_CSS) }))
         .route("/budget", get(|| async { page(BUDGET_PAGE, "/budget") }))
-        .route("/logo.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], LOGO) }))
-        .route("/logo-light.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], LOGO_LIGHT) }))
         .route("/look", post(look::set))
         .route("/ui.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], UI_CSS) }))
         .route("/guide.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], GUIDE_JS) }))
@@ -1125,8 +1134,11 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/voice.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], VOICE_JS) }))
         .route("/ui.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], UI_JS.replace("__VERSION__", env!("CARGO_PKG_VERSION"))) }))
         .route("/quit", post(quit))
-        .route("/icon-hi.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], ICON_HI) }))
-        .route("/icon-ai.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], ICON_AI) }))
+        // {hi} greets on the desktop launcher; {ai} marks the running app (tab, taskbar, tray); both in the picked design
+        .route("/icon-hi.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], look::icon(look::ICONS_HI, &look::design())) }))
+        .route("/icon-ai.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], look::icon(look::ICONS, &look::design())) }))
+        .route("/designs.json", get(|| async { ([(axum::http::header::CONTENT_TYPE, "application/json")], look::DESIGNS_JSON) }))
+        .route("/lines.json", get(|| async { ([(axum::http::header::CONTENT_TYPE, "application/json")], look::LINES_JSON) }))
         .route("/budget.json", get(|| async { Json(tokio::task::spawn_blocking(budget::scan_default).await.ok()) }))
         .route("/canvas", get(|| async { page(CANVAS_PAGE, "/canvas") }))
         .route("/rules.json", get(rules::list))
@@ -1163,7 +1175,9 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
             }),
         )
         .route("/conflicts.json", get(|| async { Json(conflicts_cached().await) }))
-        .with_state(app)
+        .with_state(app);
+    let router = look::LOGOS.iter().fold(router, |r, &(id, svg)| r.route(&format!("/logo-{id}.svg"), get(move || async move { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], svg) })));
+    look::ICONS.iter().fold(router, |r, &(id, svg)| r.route(&format!("/icon-ai-{id}.svg"), get(move || async move { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], svg) })))
 }
 
 /// the doors of this computer's listener: the host name first, then the page's own Origin and cookie for changes
@@ -1228,8 +1242,8 @@ async fn write_gate(State(h): State<Arc<Hosts>>, req: Request, next: Next) -> Re
 const TABS: &[(&str, &[(&str, &str)])] =
     &[("Research", &[("/research", "Research"), ("/reports", "Reports"), ("/seat", "Research setup")]), ("Brain & Context", &[("/brain", "Brain"), ("/code", "Code"), ("/budget", "Start load")])];
 
-/// a page with the one shared menu (web/menu.html): its own item marked, and its section's tabs over the content
-fn page(html: &str, path: &str) -> Html<String> {
+/// a page with the one shared menu (web/menu.html): its own item marked, its section's tabs over the content, and `id`'s design
+fn page_for(html: &str, path: &str, id: &str) -> String {
     let tabs = TABS.iter().find(|(_, t)| t.iter().any(|(p, _)| *p == path));
     let item = tabs.map_or(path, |(_, t)| t[0].0);
     let mut menu = MENU.trim_end().to_string();
@@ -1242,7 +1256,12 @@ fn page(html: &str, path: &str) -> Html<String> {
         let links: String = t.iter().map(|(p, l)| format!("<a href=\"{p}\"{}>{l}</a>", if *p == path { " aria-current=\"page\"" } else { "" })).collect();
         format!("\n<nav class=\"tabs\" aria-label=\"{}\">{links}</nav>", name.replace('&', "&amp;"))
     });
-    Html(look::dress(html.replacen("<!--menu-->", &menu, 1).replacen("<main>", &format!("<main>{strip}"), 1), look::light()))
+    let dressed = look::dress(html.replacen("<!--menu-->", &menu, 1).replacen("<main>", &format!("<main>{strip}"), 1), id);
+    look::fill_line(dressed, id, path)
+}
+
+fn page(html: &str, path: &str) -> Html<String> {
+    Html(page_for(html, path, &look::design()))
 }
 
 /// the names this server answers to
@@ -1304,29 +1323,42 @@ async fn shutdown(app: Arc<App>) {
     local::stop().await;
 }
 
+fn sgr(hex: &str, bold: bool) -> String {
+    let (r, g, b) = look::channels(hex).expect("design hex");
+    if bold {
+        format!("1;{};2;{r};{g};{b}", 38)
+    } else {
+        format!("{};2;{r};{g};{b}", 38)
+    }
+}
+
 /// The start screen: the name, what thinks, the measured start load of the last session, where to look.
-fn banner(addr: &str, brain: &str, start: Option<u64>, color: bool, light: bool) -> String {
+fn banner_for(addr: &str, brain: &str, start: Option<u64>, color: bool, id: &str) -> String {
     // the logo colours as 24 bit terminal colours; plain text when the output is not a terminal
     let c = |rgb: &str, t: &str| if color { format!("\x1b[{rgb}m{t}\x1b[0m") } else { t.to_string() };
-    // the logo line uses only the logo's colours of the picked mode: blue code, red name
-    let (code, red, dim, ok) =
-        if light { ("38;2;99;156;197", "1;38;2;235;47;51", "38;2;157;180;201", "38;2;63;191;143") } else { ("38;2;190;222;243", "1;38;2;207;47;47", "38;2;118;135;146", "38;2;190;222;243") };
+    let cols = look::colours_for(id);
+    let (ink, sig) = (sgr(&cols.ink, false), sgr(&cols.signal, true));
+    let (before, after) = look::logo_line(id).split_once("hi ai").expect("logo line holds hi ai");
     let load = match start {
         Some(n) => format!("your last agent session loaded {} tokens before you typed", budget::thousands(n)),
         None => "no agent session log yet: start one, then open the start load page".into(),
     };
     format!(
         "\n  {}{}{}\n  {}\n\n  {} {}\n  {} {}\n  {}\n",
-        c(code, "fn main() {println!(\""),
-        c(red, "hi ai"),
-        c(code, "\");}"),
-        c(dim, &format!("hi.ai {}  a prompt graph you can watch", env!("CARGO_PKG_VERSION"))),
-        c(ok, "●"),
-        c(dim, &format!("brain: {brain}")),
-        c(ok, "●"),
-        c(dim, &load),
-        c(dim, &format!("→ http://{addr}   start load: http://{addr}/budget")),
+        c(&ink, before),
+        c(&sig, "hi ai"),
+        c(&ink, after),
+        c(&ink, &format!("hi.ai {}  a prompt graph you can watch", env!("CARGO_PKG_VERSION"))),
+        c(&ink, "●"),
+        c(&ink, &format!("brain: {brain}")),
+        c(&ink, "●"),
+        c(&ink, &load),
+        c(&ink, &format!("→ http://{addr}   start load: http://{addr}/budget")),
     )
+}
+
+fn banner(addr: &str, brain: &str, start: Option<u64>, color: bool) -> String {
+    banner_for(addr, brain, start, color, &look::design())
 }
 
 /// Type an idea in the terminal and it runs, like the Run button on the page.
@@ -1374,7 +1406,7 @@ async fn hook() {
 // Shared with `run` so a subcommand cannot exist in one without the other; keeping the words in one const
 // list and driving both `is_server_start` and the subcommand match from it is least fragile because adding
 // a branch to `run` without updating `SUBCOMMANDS` stops it from running, and tests check both stay in sync.
-const SUBCOMMANDS: &[&str] = &["--help", "-h", "help", "ask", "follow", "brain", "code", "report", "research", "seat", "doctor", "open", "desktop", "hook", "rule"];
+const SUBCOMMANDS: &[&str] = &["--help", "-h", "help", "ask", "follow", "brain", "code", "report", "research", "seat", "doctor", "open", "desktop", "hook", "rule", "usage-tap"];
 
 fn is_server_start(args: &[String]) -> bool {
     is_server_start_with(args, desktop::has_screen())
@@ -1424,6 +1456,7 @@ async fn run(mut args: Vec<String>) {
             "desktop" => std::process::exit(desktop::cli(&args[1..])),
             "hook" => return hook().await,
             "rule" => std::process::exit(rules::cli(&args[1..])),
+            "usage-tap" => std::process::exit(usagetap::cli()),
             _ => unreachable!("all SUBCOMMANDS entries are handled above"),
         },
         None if desktop::has_screen() => std::process::exit(desktop::open_cli()),
@@ -1460,7 +1493,7 @@ async fn run(mut args: Vec<String>) {
     tokio::spawn(board::watch_waits(app.board.clone()));
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let load = budget::scan_default().latest.map(|s| s.start);
-    print!("{}", banner(&addr, app.brain.name(&app.files), load, color, look::light()));
+    print!("{}", banner(&addr, app.brain.name(&app.files), load, color));
     if std::io::stdin().is_terminal() {
         idea_prompt(app.clone(), addr.clone(), color);
     }
@@ -1470,7 +1503,9 @@ async fn run(mut args: Vec<String>) {
     let _ = app.phone.routes.set(routes.clone());
     let router = gated(routes, &addr);
     // the tray lives as long as the server; with no tray host it logs one line and the server goes on
-    let _tray = if args.iter().any(|a| a == "--tray") { desktop::tray().await } else { None };
+    if args.iter().any(|a| a == "--tray") {
+        desktop::tray().await;
+    }
     if !args.iter().any(|a| a == "--dry") {
         tokio::spawn(viking::start_if_down());
         tokio::spawn(local::refresh_catalog_daily());
@@ -1543,6 +1578,10 @@ mod tests {
         let rail = |p: &str| p.split_once("<div class=\"rail\">").and_then(|(_, r)| r.split_once("</nav>\n<button")).map(|(m, _)| m.to_string()).expect("a page without the shared menu");
         let unmarked = |m: &str| m.replace(" aria-current=\"page\"", "").replace(" aria-current=\"true\"", "");
         let plain = unmarked(&rail(&page(PAGE, "/").0));
+        let picked = look::design();
+        let designs: Value = serde_json::from_str(include_str!("../web/designs.json")).unwrap();
+        let ids: Vec<&str> = designs["languages"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap()).collect();
+        assert!(!ids.is_empty());
         for (path, src) in pages {
             assert!(src.contains("<!--menu-->") && !src.contains("aria-label=\"Pages\""), "{path} has its own menu");
             let html = page(src, path).0;
@@ -1552,8 +1591,23 @@ mod tests {
             // marks in the markup; a page's script or style may name the attribute (the setup steps do)
             assert!(html.matches("aria-current=\"").count() <= 2, "{path}");
             assert!(html.contains("<link rel=\"stylesheet\" href=\"/ui.css\">"), "{path}");
-            let light = look::dress(html.clone(), true);
-            assert!(light.contains("<html lang=\"en\" data-theme=\"light\">") && light.contains("src=\"/logo-light.svg\""), "{path} cannot show light mode");
+            assert_eq!(html.matches(&format!("data-design=\"{picked}\"")).count(), 1, "{path} does not carry design {picked}");
+            assert!(html.contains(&format!("<html lang=\"en\" data-design=\"{picked}\"")), "{path} does not mark html with {picked}");
+            for id in look::ids() {
+                let dressed = page_for(src, path, id);
+                assert!(dressed.contains(&format!("<html lang=\"en\" data-design=\"{id}\"")), "{path} {id} cannot carry design");
+                assert!(dressed.contains(&format!("src=\"/logo-{id}.svg\"")) && !dressed.contains("src=\"/logo.svg\""), "{path} {id} wrong logo");
+                let w = look::logo_width_for(id).expect("logo viewBox");
+                assert!(dressed.contains(&format!("width=\"{w}\"")), "{path} {id} wrong logo width");
+                assert!(!dressed.contains("<!--line-->") && !dressed.contains("<!--head:"), "{path} {id} left a placeholder");
+                let line = look::line_html(id, path).unwrap();
+                assert!(dressed.contains(&format!("<p class=\"sig\"><code>{line}</code></p>")), "{path} {id} lacks its code line");
+                for m in ["work", "harness", "system"] {
+                    assert!(dressed.contains(&format!("<span class=\"group\" data-head=\"{m}\">{}</span>", look::head_html(id, m))), "{path} {id} lacks head {m}");
+                }
+                let ground = &look::colours_for(id).ground;
+                assert!(dressed.contains(&format!("href=\"/icon-ai-{id}.svg\"><meta name=\"theme-color\" content=\"{ground}\">")), "{path} {id} lacks its page icon or browser bar colour");
+            }
             assert_eq!(html.matches("<header class=\"top\">").count(), 1, "{path}");
             assert!(html.contains("<p class=\"sig\"><code>") && html.contains("<script src=\"/ui.js\" defer></script>"), "{path} lacks its code line or the status bar");
         }
@@ -1703,12 +1757,23 @@ mod tests {
     fn the_start_screen_shows_real_numbers() {
         use budget::thousands;
         assert_eq!((thousands(0), thousands(999), thousands(1000), thousands(75_170)), ("0".into(), "999".into(), "1,000".into(), "75,170".into()));
-        let plain = banner("127.0.0.1:8650", "dry run", Some(75_170), false, false);
-        assert!(plain.contains("hi.ai") && plain.contains("75,170 tokens") && plain.contains("http://127.0.0.1:8650/budget"));
-        assert!(!plain.contains('\x1b'));
-        assert!(plain.contains("fn main() {println!(\"hi ai\");}"));
-        assert!(banner("a", "b", None, true, false).contains("\x1b[1;38;2;207;47;47mhi ai"));
-        assert!(banner("a", "b", None, true, true).contains("\x1b[1;38;2;235;47;51mhi ai"), "light mode keeps the first look's red");
+        for id in look::ids() {
+            let line = look::logo_line(id);
+            let (before, after) = line.split_once("hi ai").unwrap();
+            let plain = banner_for("127.0.0.1:8650", "dry run", Some(75_170), false, id);
+            assert!(plain.contains("hi.ai") && plain.contains("75,170 tokens") && plain.contains("http://127.0.0.1:8650/budget"), "{id}");
+            assert!(!plain.contains('\x1b'), "{id}");
+            assert!(plain.contains(line), "{id}");
+
+            let cols = look::colours_for(id);
+            let (ink, sig) = (sgr(&cols.ink, false), sgr(&cols.signal, true));
+            let coloured = banner_for("a", "b", None, true, id);
+            assert!(coloured.contains(&format!("\x1b[{ink}m{before}\x1b[0m")), "{id} ink before");
+            assert!(coloured.contains(&format!("\x1b[{sig}mhi ai\x1b[0m")), "{id} signal hi ai");
+            assert!(coloured.contains(&format!("\x1b[{ink}m{after}\x1b[0m")), "{id} ink after");
+            assert!(coloured.contains(&format!("\x1b[{ink}m●\x1b[0m")), "{id} ink dot");
+        }
+        assert!(!banner("a", "b", None, false).contains('\x1b'));
     }
 
     #[test]
@@ -2072,6 +2137,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_design_files_and_every_page_icon_are_served() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let mut app = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") });
+        app.board = Arc::new(board::Board::load(std::env::temp_dir().join(format!("hiai-test-board-design-files-{}.json", std::process::id())), &addr));
+        let router = gated(routes(Arc::new(app)), &addr);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let (base, c) = (format!("http://{addr}"), reqwest::Client::new());
+        let get = |p: String| {
+            let c = c.clone();
+            async move {
+                let r = c.get(p).send().await.unwrap();
+                let kind = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+                (r.status(), kind, r.text().await.unwrap_or_default())
+            }
+        };
+        for (p, body) in [("/designs.json", look::DESIGNS_JSON), ("/lines.json", look::LINES_JSON)] {
+            assert_eq!(get(format!("{base}{p}")).await, (StatusCode::OK, "application/json".to_string(), body.to_string()), "{p}");
+        }
+        for id in look::ids() {
+            let (code, kind, body) = get(format!("{base}/icon-ai-{id}.svg")).await;
+            assert_eq!((code, kind.as_str()), (StatusCode::OK, "image/svg+xml"), "{id}");
+            assert!(body.contains(&look::colours_for(id).ground), "{id}");
+        }
+        assert_eq!(get(format!("{base}/icon-ai-nope.svg")).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
     async fn a_picture_is_saved_under_a_safe_name_and_a_foreign_page_cannot_save_one() {
         let dir = agent::tests::tmp("upload");
         let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") }));
@@ -2107,6 +2200,28 @@ mod tests {
             assert_eq!(research_file(State(app.clone()), h.clone(), two("1-0", "s01.txt")).await.status(), StatusCode::FORBIDDEN);
             assert_eq!(report_state(State(app.clone()), h.clone(), axum::extract::Path("1-0".into())).await.status(), StatusCode::FORBIDDEN);
             assert_eq!(report_list(State(app.clone()), h.clone()).await.status(), StatusCode::FORBIDDEN);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_usage_route_is_read_only_behind_the_read_guard_and_lists_every_agent() {
+        let dir = agent::tests::tmp("usage-route");
+        let files = agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") };
+        std::fs::write(&files.config, json!({"agents": [{"name": "tool", "command": ["sh"], "models": [{"name": "small"}]}]}).to_string()).unwrap();
+        let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files));
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        assert_eq!(usage::route(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
+        let r = usage::route(State(app.clone()), HeaderMap::new()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!((body["agents"][0]["agent"].as_str(), body["agents"][0]["state"].as_str(), body["agents"][0]["text"].as_str()), (Some("tool"), Some("unknown"), Some("Usage not known")));
+    }
+
+    #[test]
+    fn the_pages_show_the_usage_line_from_the_read_route() {
+        for page in [include_str!("../web/idea.html"), include_str!("../web/agents.html")] {
+            assert!(page.contains("/usage.json"));
         }
     }
 

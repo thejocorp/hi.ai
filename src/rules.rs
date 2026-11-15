@@ -70,6 +70,15 @@ pub const RULES: &[Rule] = &[Rule {
     matcher: "Edit|Write|MultiEdit",
     timeout: 30,
 }, Rule {
+    id: "usage-tap",
+    name: "Show hi.ai the Claude Code usage",
+    why: "Claude Code hands its 5 hour and weekly usage, with the reset times, to its status line. With this on, the status line runs hi.ai's usage-tap: it saves those percent and reset times (nothing else) to a file in hi.ai's state folder, so every page and every agent run can see how much is left, and it then runs the status line you had before and prints what that prints. If you had none, it prints one short line with the percent. Nothing is sent anywhere and no tokens are used. Your old status line is kept in settings.local.json.hi-ai.bak and comes back when you switch this off.",
+    strength: "agent enforced",
+    agent: "Claude Code",
+    event: "statusLine",
+    matcher: "",
+    timeout: 5,
+}, Rule {
     id: "hermes",
     name: "Hermes follows these rules too",
     why: "Hermes keeps its hooks for every project in one file, its config.yaml. With this on, hi.ai adds one hook there with hermes config set; the hooks you have stay. From then on Hermes's own tools cannot read .env files in each project where Block reading .env files is on, and only there; a program Hermes starts still can. If hi.ai moves or goes away, Hermes works on as before: the hook fails open.",
@@ -391,20 +400,43 @@ fn bak(folder: &Path) -> PathBuf {
     folder.join(".claude").join("settings.local.json.hi-ai.bak")
 }
 
+/// the end of the command that marks a hook as hi.ai's, wherever hi.ai lives now
+fn tail(rule: &Rule) -> String {
+    if rule.event == "statusLine" {
+        " usage-tap".into()
+    } else {
+        format!(" rule {}", rule.id)
+    }
+}
+
 fn command(rule: &Rule) -> String {
     let exe = crate::desktop::exe().map_or("hi-ai".into(), |p| p.display().to_string());
-    format!("'{}' rule {}", exe.replace('\'', "'\\''"), rule.id)
+    format!("'{}'{}", exe.replace('\'', "'\\''"), tail(rule))
 }
 
 /// is this rule's hook in the settings (by its `hi-ai ... rule <id>` command, wherever hi.ai lives now)
 fn has(v: &Value, rule: &Rule) -> bool {
-    let tail = format!(" rule {}", rule.id);
+    if rule.event == "statusLine" {
+        return v["statusLine"]["command"].as_str().is_some_and(|c| c.ends_with(&tail(rule)));
+    }
+    let tail = tail(rule);
     v["hooks"][rule.event].as_array().into_iter().flatten().flat_map(|m| m["hooks"].as_array().into_iter().flatten()).any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(&tail)))
 }
 
 fn with(mut v: Value, rule: &Rule, cmd: &str) -> Result<Value, String> {
     if !v.is_object() {
         return Err("The settings file is not a JSON object, so hi.ai leaves it alone.".into());
+    }
+    if rule.event == "statusLine" {
+        // a status line is one setting, not a list: the old one is kept in the .bak, its spacing and refresh carry over
+        let mut line = json!({"type": "command", "command": cmd});
+        for k in ["padding", "refreshInterval"] {
+            if !has(&v, rule) && v["statusLine"].get(k).is_some() {
+                line[k] = v["statusLine"][k].clone();
+            }
+        }
+        v["statusLine"] = line;
+        return Ok(v);
     }
     let mut entry = json!({"matcher": rule.matcher, "hooks": [{"type": "command", "command": cmd, "timeout": rule.timeout}]});
     // Stop takes no matcher
@@ -417,7 +449,13 @@ fn with(mut v: Value, rule: &Rule, cmd: &str) -> Result<Value, String> {
 }
 
 fn without(mut v: Value, rule: &Rule) -> Value {
-    let tail = format!(" rule {}", rule.id);
+    if rule.event == "statusLine" {
+        if has(&v, rule) {
+            v.as_object_mut().map(|o| o.remove("statusLine"));
+        }
+        return v;
+    }
+    let tail = tail(rule);
     // get_mut, not v["hooks"]: indexing a missing key would add it as null
     let Some(hooks) = v.get_mut("hooks").and_then(Value::as_object_mut) else { return v };
     if let Some(list) = hooks.get_mut(rule.event).and_then(Value::as_array_mut) {
@@ -465,6 +503,21 @@ fn hook_file(folder: &Path) -> Result<PathBuf, String> {
 
 fn git_text() -> String {
     format!("#!/bin/sh\n{GIT_MARK}\nexec {}\n", command(&RULES[1]))
+}
+
+/// ids of the rules that are on for a folder: the hooks in its settings file and the git hook
+pub(crate) fn on_ids(folder: &Path) -> Vec<String> {
+    let now: Value = fs::read_to_string(file(folder)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
+    let git_on = hook_file(folder).ok().and_then(|p| fs::read_to_string(p).ok()).is_some_and(|t| is_our_hook(&t));
+    RULES
+        .iter()
+        .filter(|r| match r.event {
+            "pre-commit" => git_on,
+            "hermes" => false,
+            _ => has(&now, r),
+        })
+        .map(|r| r.id.to_string())
+        .collect()
 }
 
 /// hi.ai's hook exactly as hi.ai writes it (with any hi.ai path): only then may "off" remove it
@@ -537,6 +590,13 @@ pub fn plan(folder: &Path, rule: &Rule, on: bool) -> Result<Change, String> {
         return Ok(Change { path, after: before.clone(), before, note: format!("Already {}.", if on { "on" } else { "off" }) });
     }
     let saved = fs::read(bak(folder)).ok();
+    if on && rule.event == "statusLine" {
+        // the status line the person has now must be in the copy hi.ai keeps, or switching off could not give it back
+        let kept = saved.as_deref().and_then(|b| serde_json::from_slice::<Value>(b).ok());
+        if now.get("statusLine").is_some() && saved.is_some() && kept.as_ref().map(|k| &k["statusLine"]) != Some(&now["statusLine"]) {
+            return Err("This file has a status line that hi.ai has not kept a copy of. Switch the rules off first, then on again, so the copy is made.".into());
+        }
+    }
     let (after, note) = if on {
         let note = if before.is_none() {
             "A new file; switching the rules off removes it again."
@@ -551,9 +611,19 @@ pub fn plan(folder: &Path, rule: &Rule, on: bool) -> Result<Change, String> {
         // was no file); hi.ai's own other rules are no change
         let old = saved.map(|b| String::from_utf8_lossy(&b).to_string());
         let old_value: Value = old.as_deref().map_or(Ok(json!({})), serde_json::from_str).unwrap_or(Value::Null);
-        let rest = without(now.clone(), rule);
+        let mut rest = without(now.clone(), rule);
+        // the status line the person had comes back with the tap going off
+        if rule.event == "statusLine" && rest.get("statusLine").is_none() {
+            if let Some(old_line) = old_value.get("statusLine") {
+                rest["statusLine"] = old_line.clone();
+            }
+        }
         let others: Vec<&str> = settings_rules().filter(|r| r.id != rule.id && has(&rest, r)).map(|r| r.name).collect();
-        let unchanged = without_all(now) == without_all(old_value);
+        let strip = |mut v: Value| {
+            v.as_object_mut().map(|o| o.remove("statusLine"));
+            v
+        };
+        let unchanged = strip(without_all(now)) == strip(without_all(old_value.clone()));
         if !others.is_empty() {
             let more = if unchanged { "" } else { " The file has other changes since the first rule; they stay." };
             (Some(pretty(&rest)), format!("Only this rule goes: {} stays on. The file goes back to exactly what it was when the last rule goes off.{more}", others.join(" and ")))
@@ -940,13 +1010,61 @@ mod tests {
     }
 
     #[test]
+    fn the_usage_tap_replaces_the_status_line_and_off_gives_the_old_one_back() {
+        let tap = find("usage-tap").unwrap();
+        let noenv = find("no-env").unwrap();
+        let d = crate::agent::tests::tmp("rules-tap");
+        // no file before: the new file holds only the tap, off removes the file again
+        let c = apply(&d, tap, true, None).unwrap();
+        let v: Value = serde_json::from_str(c.after.as_deref().unwrap()).unwrap();
+        assert!(v["statusLine"]["command"].as_str().unwrap().ends_with("' usage-tap") && v["statusLine"]["type"] == "command" && v.as_object().unwrap().len() == 1, "{v}");
+        let seen = fs::read_to_string(file(&d)).ok();
+        apply(&d, tap, false, seen.as_deref()).unwrap();
+        assert!(!file(&d).exists());
+        // the person's own status line, with its padding: kept in the .bak, spacing carried over, same bytes back
+        fs::create_dir_all(d.join(".claude")).unwrap();
+        let mine = "{\"statusLine\":  {\"type\":\"command\",\"command\":\"my-line --x\",\"padding\":2},\"model\":\"opus\"}";
+        fs::write(file(&d), mine).unwrap();
+        let shown = plan(&d, tap, true).unwrap();
+        assert!(shown.after.as_deref().unwrap().contains("usage-tap") && !shown.after.as_deref().unwrap().contains("my-line") && shown.after.as_deref().unwrap().contains("\"padding\": 2"));
+        apply(&d, tap, true, Some(mine)).unwrap();
+        assert_eq!(fs::read_to_string(bak(&d)).unwrap(), mine);
+        // a second rule on and the tap off: the status line is back, the other rule stays, the .bak stays
+        let on = fs::read_to_string(file(&d)).unwrap();
+        apply(&d, noenv, true, Some(&on)).unwrap();
+        let both = fs::read_to_string(file(&d)).unwrap();
+        let c = apply(&d, tap, false, Some(&both)).unwrap();
+        let after: Value = serde_json::from_str(c.after.as_deref().unwrap()).unwrap();
+        assert_eq!((after["statusLine"]["command"].as_str(), has(&after, noenv), bak(&d).exists()), (Some("my-line --x"), true, true), "{after}");
+        // the last rule off: the original bytes
+        let now = fs::read_to_string(file(&d)).unwrap();
+        apply(&d, noenv, false, Some(&now)).unwrap();
+        assert_eq!(fs::read_to_string(file(&d)).unwrap(), mine);
+        assert!(!bak(&d).exists());
+        // the tap on, then off first: the status line is back at once and the file is the old bytes
+        apply(&d, tap, true, Some(mine)).unwrap();
+        let on = fs::read_to_string(file(&d)).unwrap();
+        apply(&d, tap, false, Some(&on)).unwrap();
+        assert_eq!(fs::read_to_string(file(&d)).unwrap(), mine);
+        // a status line added while another rule is on is not in the copy: refused, nothing is lost
+        apply(&d, noenv, true, Some(mine)).unwrap();
+        let mut v: Value = serde_json::from_str(&fs::read_to_string(file(&d)).unwrap()).unwrap();
+        v["statusLine"] = json!({"type": "command", "command": "newer"});
+        let edited = pretty(&v);
+        fs::write(file(&d), &edited).unwrap();
+        assert!(plan(&d, tap, true).err().is_some_and(|e| e.contains("not kept a copy")));
+        assert_eq!(fs::read_to_string(file(&d)).unwrap(), edited);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn rules_list_adapts_to_picked_agent_with_no_dead_switches() {
         let proj = Path::new("/tmp/proj");
         let empty = json!({});
-        // Claude Code gets its 3 hooks + git hook
+        // Claude Code gets its 3 hooks, the usage tap and the git hook
         let c = list_payload(Some("claude"), Some(proj), &empty, true, false, true, false);
         let c_ids: Vec<&str> = c["rules"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
-        assert_eq!(c_ids, ["no-env", "leak-guard", "tests-before-stop", "format-after-edit"]);
+        assert_eq!(c_ids, ["no-env", "leak-guard", "tests-before-stop", "format-after-edit", "usage-tap"]);
         assert!(c["hooks_note"].is_null());
         // Hermes gets its hook, per-project no-env gate, and git hook (no Claude Stop/PostToolUse switches)
         let h = list_payload(Some("hermes"), Some(proj), &empty, true, false, true, true);

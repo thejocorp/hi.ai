@@ -6,9 +6,15 @@
 <title>hi.ai</title>
 <style>
 :root { color-scheme: dark; }
+html { background: var(--ground, Canvas); color: var(--ink, CanvasText); }
 body { font: 16px/1.5 system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; text-align: center; }
 p { max-width: 36rem; margin: 0 1rem; }
 </style>
+<script>
+// the window passes the picked design's ground and ink before this runs (desktop/window/src/main.rs page_js) and again on a change
+window.hiaiPaint = c => { const s = document.documentElement.style; s.setProperty('--ground', c.ground); s.setProperty('--ink', c.ink); };
+if (window.hiaiStart) hiaiPaint(window.hiaiStart);
+</script>
 </head>
 <body>
 <p id="msg">Starting hi.ai</p>

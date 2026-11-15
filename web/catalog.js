@@ -3,22 +3,21 @@
 (function () {
   const GROUPS = [['maker', 'Coding agents by the model makers'], ['open', 'Open and bring-your-own-key agents'], ['shell', 'Shell helpers (pipes and one-liners, they do not edit a repo)']];
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-  const css = `.dir h3{margin:18px 0 6px;font:500 13px var(--mono);color:var(--dim);letter-spacing:.04em}
+  const css = `.dir h3{margin:18px 0 6px;font:500 13px var(--mono);color:var(--ink);letter-spacing:.04em}
 .dir ul{list-style:none;margin:0;padding:0}
-.dir li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;padding:12px 0;border-top:1px solid var(--line)}
-.dir .nm{font:500 15px var(--mono)}.dir .nm small{font:12px var(--mono);color:var(--dim);margin-left:8px}
-.dir .st{font:12px var(--mono);align-self:start;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
-.dir .st.on{border-color:var(--accent);color:var(--text)}
+.dir li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;padding:12px 0}
+.dir .nm{font:500 15px var(--mono)}.dir .nm small{font:12px var(--mono);color:var(--ink);margin-left:8px}
+.dir .st{font:12px var(--mono);align-self:start;padding:2px 8px;border-radius:999px;border:1px solid var(--ink);color:var(--ink)}
+.dir .st.on{border-color:var(--mark);color:var(--ink)}
 .dir .best{grid-column:1/-1;font-size:14px;line-height:1.45}
-.dir .note{grid-column:1/-1;font-size:13px;color:var(--dim);font-style:italic;margin:0}
+.dir .note{grid-column:1/-1;font-size:13px;font-family:var(--mono);color:var(--ink);font-style:italic;margin:0}
 .dir .cmds{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
-.dir button{color:var(--text);background:transparent;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.dir button{border-radius:8px}
 .dir .cmds button,.dir .act button:not(.go){font:12px var(--mono);padding:3px 9px;max-width:100%;overflow-wrap:anywhere;text-align:left}
-.dir button:hover{border-color:var(--accent)}.dir button.go{border-color:var(--live)}
 .dir .act{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:13px}
-.dir .act a{color:var(--accent)}
+.dir .act a{color:var(--ink)}
 .dir .ask{grid-column:1/-1}
-.dir .retired{font-size:13px;color:var(--dim);margin-top:14px}`;
+.dir .retired{font-size:13px;font-family:var(--mono);color:var(--ink);margin-top:14px}`;
   if (!document.getElementById('dir-css')) { const st = mk('style'); st.id = 'dir-css'; st.textContent = css; document.head.append(st); }
 
   window.agentDirectory = async function (box, opts) {

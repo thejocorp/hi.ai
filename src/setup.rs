@@ -969,7 +969,7 @@ fn hi_ai_on(a: &str) -> bool {
     let Ok(mut s) = TcpStream::connect_timeout(&sa, WAIT) else { return false };
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
     let mut out = String::new();
-    s.write_all(format!("GET /icon-ai.svg HTTP/1.0\r\nHost: {a}\r\n\r\n").as_bytes()).is_ok() && s.read_to_string(&mut out).is_ok() && out.ends_with(crate::ICON_AI)
+    s.write_all(format!("GET /icon-ai.svg HTTP/1.0\r\nHost: {a}\r\n\r\n").as_bytes()).is_ok() && s.read_to_string(&mut out).is_ok() && crate::look::ICONS.iter().any(|(_, icon)| out.ends_with(icon))
 }
 
 fn finish(r: &mut Report) {
@@ -2782,7 +2782,7 @@ mod tests {
             });
             a
         };
-        assert!(hi_ai_on(&serve(crate::ICON_AI)));
+        assert!(hi_ai_on(&serve(crate::look::icon(crate::look::ICONS, "rust"))));
         assert!(!hi_ai_on(&serve("<svg>another app</svg>")));
         // nothing listening at all
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();

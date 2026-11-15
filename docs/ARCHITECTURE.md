@@ -39,11 +39,11 @@ One Rust binary, `hi-ai`. `src/main.rs` reads the command line. A subcommand (`d
 
 ## The app window
 
-`desktop/window/` is a small Tauri v2 program, `hi-ai-window [URL] [light|dark]` (default `http://127.0.0.1:8650/idea`, the Cockpit, in the mode picked in hi.ai's `look.json`). It is a frame around the pages the server serves: the pages use no Tauri commands and the window grants no capabilities. It has its own `Cargo.toml` and `Cargo.lock`, so the root package builds as before. What it does:
+`desktop/window/` is a small Tauri v2 program, `hi-ai-window [URL]` (default `http://127.0.0.1:8650/idea`, the Cockpit). hi.ai has six designs, one per language of the repo, kept in `look.json`. It is a frame around the pages the server serves: the pages use no Tauri commands and the window grants no capabilities. It has its own `Cargo.toml` and `Cargo.lock`, so the root package builds as before. What it does:
 
 - One copy runs; a second start shows the first. Close asks "Quit hi.ai?" (with the number of running tasks) and then tells the server to quit; minimise hides the window (the tray or `hi-ai open` brings it back). The size and place are remembered.
 - Pages of the server's own address stay in the window; every other address opens in the system browser. The microphone is allowed for the Speak button; nothing else is.
-- Dark title bar. On Linux with X11 it also sets the window property `_KDE_NET_WM_COLOR_SCHEME` to the colour scheme file `hi.ai/hi-ai.colors` or `hi-ai-light.colors` in the data folder (put there by `hi-ai desktop install`), so KDE draws the title bar in the app colours. Wayland has no such property.
+- It wears the picked design (`web/designs.json`, the pick in `look.json`) and follows a new pick within half a second, as it watches `look.json`: the ground behind the page, its own start page and, on Linux, the parts GTK draws (the open list of a dropdown, the right-click menu, the close question, the title bar on Wayland) through one GTK style. On Linux with X11 it also sets the window property `_KDE_NET_WM_COLOR_SCHEME` to the design's colour scheme file `hi.ai/hi-ai-<design>.colors` in the data folder (written there by the window), so KDE draws the title bar in the design; the property changes with the design. Wayland has no such property.
 - If nothing answers at the address, it starts the `hi-ai --tray` program that lies next to it (else the one on PATH), waits up to 15 seconds and shows a plain message naming the command to run by hand when the server does not come up. It stops that server when the person quits. When the server goes away, the window closes within about 6 seconds.
 - With the proprietary NVIDIA driver loaded, it sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` unless the variable is already set, because WebKitGTK can stay blank otherwise.
 
@@ -56,6 +56,6 @@ Build (from `desktop/window/`, `cargo build --release`), after the system packag
 - Arch: `sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool`
 Windows and macOS build steps come with their first release.
 
-The icons in `desktop/window/icons/` are made from `web/icon-ai.svg`.
+The icons in `desktop/window/icons/` are made from `web/icon-ai-html.svg` and stay as built; on Linux the running window takes the picked design's icon.
 
 Packages: `.github/workflows/packages.yml` builds the AppImage and deb (Ubuntu 22.04, old glibc on purpose) and a static `x86_64-unknown-linux-musl` server. The bundler wants the server at `desktop/window/binaries/hi-ai-<target triple>` (ignored by git; the workflow copies it there) and installs it beside the window as `hi-ai`, which is where the window looks first.

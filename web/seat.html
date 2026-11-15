@@ -6,51 +6,42 @@
 <title>hi.ai research setup</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
-:root{color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
 header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 h1{margin:0;font-size:28px}
-.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
-h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);display:flex;align-items:center;gap:8px}
-.sub{color:var(--dim);font-size:14px;margin-top:6px}
-.err{color:var(--warn)}
-textarea{width:100%;min-height:120px;resize:vertical;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:15px/1.4 ui-sans-serif,system-ui,sans-serif;margin-top:10px}
-textarea:focus-visible,button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tag,a{color:var(--ink)}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink);display:flex;align-items:center;gap:8px}
+.sub{color:var(--ink);font-size:14px;margin-top:6px}
+.err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
+textarea{width:100%;min-height:120px;resize:vertical;background:var(--ground);color:var(--ink);border:1px solid var(--ink);border-radius:10px;padding:10px 12px;font:15px/1.4 ui-sans-serif,system-ui,sans-serif;margin-top:10px}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
-button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px;display:inline-flex;align-items:center}
-button.go{border-color:var(--live)}
-button.go:focus-visible{outline-color:var(--live)}
-button:hover{border-color:var(--accent)}button.go:hover{border-color:var(--live)}
-button:disabled{opacity:.5;cursor:default}
-.state{display:inline-flex;align-items:center;gap:8px;color:var(--dim);font-size:14px}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--line);flex:none}
-.dot.on{background:var(--ok)}.dot.run{background:var(--live)}
-pre{margin:0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 ui-monospace,monospace;color:var(--dim);max-height:240px;overflow:auto}
-details{margin-top:6px;color:var(--dim);font-size:14px}summary{cursor:pointer}
+button{font:inherit;border-radius:10px;padding:8px 18px;min-height:40px;display:inline-flex;align-items:center}
+.state{display:inline-flex;align-items:center;gap:8px;color:var(--ink);font-size:14px}
+.dot{display:inline-block;width:8px;height:8px;box-sizing:border-box;border-radius:50%;background:var(--ground);border:1px solid var(--ink);flex:none}
+.dot.on{background:var(--ink);border-color:var(--ink)}.dot.run{border:0;background:var(--signal)}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(--mono);color:var(--ink);max-height:240px;overflow:auto}
+details{margin-top:6px;color:var(--ink);font-size:14px}summary{cursor:pointer}
 details.card>summary{font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase}
 details.card[open]>summary{margin-bottom:10px}
 .lead{margin:0 0 12px}
-label.step{display:block;margin-top:18px;color:var(--text);font-size:14px}
-details pre{margin-top:8px;max-height:420px;color:var(--text)}
-code{font:13px/1.4 ui-monospace,monospace;color:var(--dim);word-break:break-word}
+label.step{display:block;margin-top:18px;color:var(--ink);font-size:14px}
+details pre{margin-top:8px;max-height:420px;color:var(--ink)}
+code{font:13px/1.4 var(--mono);color:var(--ink);word-break:break-word}
 .logo{display:block;width:371px;max-width:100%;height:auto}
 .ways{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
 .way{display:flex;flex-direction:column;gap:8px;min-width:0}
-.way .pick{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px 16px;border-radius:12px;background:var(--bg);flex:1}
-.way .pick b{font:500 14px/1.3 var(--mono);color:var(--text)}
-.way .pick span{color:var(--dim);font-size:14px;line-height:1.45}
-.way .pick[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--blue) 12%,var(--ground))}
-.need{margin:0;color:var(--dim);font-size:14px;line-height:1.45}
-.field{font:14px/1.3 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0;width:100%}
-.field:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.way .pick{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px 16px;border-radius:12px;flex:1}
+.way .pick b{font:500 14px/1.3 var(--mono)}
+.way .pick span{font-size:14px;line-height:1.45}
+.need{margin:0;color:var(--ink);font-size:14px;line-height:1.45}
+.field{font:14px/1.3 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0;width:100%}
 .rows{display:flex;flex-direction:column;gap:10px;margin-top:10px}
 .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;gap:10px;align-items:center}
-.btnlink{display:inline-flex;align-items:center;min-height:40px;padding:8px 18px;border:1px solid var(--live);border-radius:10px;color:var(--text);text-decoration:none}
-.btnlink:hover,.btnlink:focus-visible{color:var(--text);border-color:var(--live)}
-.btnlink:focus-visible{outline-color:var(--live)}
+.btnlink{display:inline-flex;align-items:center;min-height:40px;padding:8px 18px;border:1px solid var(--ink);border-radius:10px;color:var(--ink);background:var(--ground);text-decoration:none}
+.btnlink:hover{background:var(--ink);color:var(--ground)}
 @media (max-width:900px){.ways{grid-template-columns:1fr}}
 @media (max-width:620px){.row{grid-template-columns:1fr}}
 </style>
@@ -62,7 +53,7 @@ code{font:13px/1.4 ui-monospace,monospace;color:var(--dim);word-break:break-word
   <!--menu-->
 </header>
 <main>
-<p class="sig"><code><span class="ri">research</span><span class="rp">::</span><span class="ri">way</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your choice</span><span class="rp">"</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="sig"><code><!--line--></code></p>
 <p class="purpose">Choose how you do deep research: on a site in your browser, with your own key, or with a model on this computer.</p>
   <section class="card" id="ways">
     <h2>How do you want to research?</h2>

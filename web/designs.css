@@ -1,0 +1,7 @@
+/* Written by tools/designs.py from web/designs.json. Change that file and run python3 -I tools/designs.py; do not edit this one. */
+:root[data-design=css]{--ground:#17191B;--ink:#E4E3DE;--signal:#8B3DFF;--mark:var(--signal);color-scheme:dark}
+:root,:root[data-design=html]{--ground:#090401;--ink:#BEDEF3;--signal:#CF2F2F;--mark:var(--signal);color-scheme:dark}
+:root[data-design=javascript]{--ground:#430107;--ink:#FFEFEF;--signal:#FECD00;--mark:var(--signal);color-scheme:dark}
+:root[data-design=python]{--ground:#03203D;--ink:#639CC5;--signal:#EB2F33;--mark:var(--signal);color-scheme:dark}
+:root[data-design=rust]{--ground:#0D56CA;--ink:#F4EEF5;--signal:#FD8270;--mark:var(--ink);color-scheme:dark}
+:root[data-design=shell]{--ground:#17411B;--ink:#ECF665;--signal:#0FA241;--mark:var(--signal);color-scheme:dark}

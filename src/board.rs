@@ -29,6 +29,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+pub mod testset;
+
 const MAX_FINDING_CHARS: usize = 2000;
 /// a work order with its context block; the idea itself stays at 4,000
 pub const MAX_TASK_CHARS: usize = 20_000;
@@ -131,6 +133,12 @@ pub struct Card {
     /// when the run that is going on began
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_since: Option<i64>,
+    /// commit the card's worktree starts from; None means HEAD when it starts
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// id of the test run this card belongs to; kept apart from the board
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<String>,
 }
 
 fn is_zero_u64(n: &u64) -> bool {
@@ -292,6 +300,10 @@ pub struct Board {
     brief_writes: Mutex<HashSet<String>>,
     /// one merge at a time, so two cards never fight over the checkout
     git_lock: Mutex<()>,
+    /// the test set file is read, changed and written under this
+    sets_lock: Mutex<()>,
+    /// the stop signal of the test run that is going on; only one runs at a time
+    test_run: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
     /// one automatic check at a time across the board: a check can be a full build
     auto_slot: Arc<tokio::sync::Semaphore>,
     /// the costs page: one reader at a time, and what it read last
@@ -326,6 +338,11 @@ impl Board {
                 }
             },
         };
+        let had_test = cards.iter().any(|c| c.test.is_some());
+        for c in cards.iter().filter(|c| c.test.is_some()) {
+            let _ = drop_card_tree(c);
+        }
+        cards.retain(|c| c.test.is_none());
         // shortcut: a run that a restart cut off is counted until the board file was last saved; the exact end is not known
         let saved_at = fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
         for c in cards.iter_mut() {
@@ -349,7 +366,7 @@ impl Board {
         }
         // shortcut: when the file could not even be moved aside, saving stays off, so it is never overwritten; fix the file and restart
         let frozen = notice.is_some() && path.exists();
-        Board {
+        let board = Board {
             path,
             addr: addr.into(),
             cards: Mutex::new(cards),
@@ -359,13 +376,21 @@ impl Board {
             tokens: Mutex::new(HashMap::new()),
             brief_writes: Mutex::new(HashSet::new()),
             git_lock: Mutex::new(()),
+            sets_lock: Mutex::new(()),
+            test_run: Mutex::new(None),
             auto_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             costs_run: Default::default(),
             costs_seen: Default::default(),
             next_question: AtomicU64::new(1),
             notice,
             frozen,
+        };
+        board.end_cut_off_runs();
+        if had_test {
+            let keep = board.cards();
+            board.save(&keep);
         }
+        board
     }
 
     fn save(&self, cards: &[Card]) {
@@ -396,6 +421,8 @@ impl Board {
 
     /// stops every live terminal (TERM, then KILL) and running check, and gives exit handlers a moment to save the work
     pub async fn stop_all(&self) {
+        // a test run goes first, or it would start the next task as the terminals end
+        self.stop_test_run();
         let previews: Vec<_> = self
             .previews
             .lock()
@@ -470,10 +497,11 @@ impl Board {
         self.terms.lock().unwrap().insert(id.into(), t);
     }
 
-    pub fn add(&self, task: &str, agent: &str, folder: Option<String>, session: bool) -> Card {
+    #[allow(clippy::too_many_arguments)]
+    fn add_card(&self, task: &str, agent: &str, folder: Option<String>, session: bool, model: Option<String>, from: Option<String>, test: Option<String>) -> Card {
         self.edit(|cards| {
             let n = cards.iter().filter_map(|c| c.id.strip_prefix('c')?.parse::<u64>().ok()).max().unwrap_or(0) + 1;
-            let created = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            let created = now_secs();
             let c = Card {
                 id: format!("c{n}"),
                 task: task.into(),
@@ -497,16 +525,47 @@ impl Board {
                 hooked: false,
                 session,
                 transcript: None,
-                model: None,
+                model,
                 profile: None,
                 check: None,
                 rounds: 0,
                 brief: None,
+                from,
+                test,
             };
             cards.push(c.clone());
             c
         })
     }
+
+    pub fn add(&self, task: &str, agent: &str, folder: Option<String>, session: bool) -> Card {
+        self.add_card(task, agent, folder, session, None, None, None)
+    }
+
+    pub(crate) fn add_test(&self, run: &str, task: &str, agent: &str, folder: &str, model: Option<String>, from: &str) -> Card {
+        self.add_card(task, agent, Some(folder.into()), false, model, Some(from.into()), Some(run.into()))
+    }
+
+    /// Removes a test card along with its worktree, branch, terminal and hook token; blocks on the git lock.
+    pub(crate) fn remove_test_card(&self, id: &str) -> Result<(), String> {
+        let _one = self.git_lock.lock().map_err(|_| POISONED_GIT_LOCK.to_string())?;
+        let card = { self.cards.lock().unwrap().iter().find(|c| c.id == id).cloned() }.ok_or_else(|| "No such card.".to_string())?;
+        if card.test.is_none() {
+            return Err("Only a test card can be removed this way.".into());
+        }
+        drop_card_tree(&card)?;
+        self.edit(|cards| cards.retain(|c| c.id != id));
+        self.terms.lock().unwrap().remove(id);
+        self.tokens.lock().unwrap().remove(id);
+        Ok(())
+    }
+}
+
+fn drop_card_tree(c: &Card) -> Result<(), String> {
+    if let (Some(repo), Some(path), Some(branch)) = (&c.repo, &c.worktree, &c.branch) {
+        work::drop_tree(repo, path, branch, true)?;
+    }
+    Ok(())
 }
 
 type Reply = (StatusCode, Json<Value>);
@@ -1055,7 +1114,7 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
         .flat_map(|(a, local)| a.models.iter().map(move |m| json!({"key": format!("{}/{}", a.name, m.name), "id": m.id.as_deref().unwrap_or(&m.name), "local": local})))
         .collect();
     let proj_store = projects::load(&projects::path());
-    let raw_cards = app.board.cards();
+    let raw_cards: Vec<Card> = app.board.cards().into_iter().filter(|c| c.test.is_none()).collect();
     // read each active worktree's real HEAD so the board spots commits made since the last check
     // shortcut: one git rev-parse per card per poll; cache the head when a board has dozens of cards
     let dirs: Vec<(String, String)> = raw_cards.iter().filter_map(|c| c.worktree.as_ref().filter(|w| FsPath::new(w).is_dir()).map(|w| (c.id.clone(), w.clone()))).collect();
@@ -1138,6 +1197,9 @@ pub struct NewReq {
     /// a Hermes profile, one `hermes profile list` shows
     #[serde(default)]
     profile: Option<String>,
+    /// commit to start the card's worktree from
+    #[serde(default)]
+    from: Option<String>,
 }
 
 pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<NewReq>) -> Response {
@@ -1195,14 +1257,27 @@ pub(crate) async fn new_card_with(app: Arc<App>, headers: HeaderMap, req: NewReq
             return fail(StatusCode::BAD_REQUEST, format!("Hermes has no profile '{p}'.")).into_response();
         }
     }
+    let from = match req.from.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()) {
+        Some(rev) => {
+            let Some(f) = folder.clone() else {
+                return fail(StatusCode::BAD_REQUEST, "Pick a folder to start from a commit.").into_response();
+            };
+            match tokio::task::spawn_blocking(move || work::resolve_commit(&f, &rev)).await {
+                Ok(Ok(hash)) => Some(hash),
+                Ok(Err(e)) => return fail(StatusCode::BAD_REQUEST, e).into_response(),
+                Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+            }
+        }
+        None => None,
+    };
     let mut card = app.board.add(task, &agent, folder, req.session);
-    if model.is_some() || profile.is_some() {
+    if model.is_some() || profile.is_some() || from.is_some() {
         app.board.edit(|cards| {
             for c in cards.iter_mut().filter(|c| c.id == card.id) {
-                (c.model, c.profile) = (model.clone(), profile.clone());
+                (c.model, c.profile, c.from) = (model.clone(), profile.clone(), from.clone());
             }
         });
-        (card.model, card.profile) = (model, profile);
+        (card.model, card.profile, card.from) = (model, profile, from);
     }
     // a session opens at once: that is what the person clicked for
     if req.session {
@@ -1227,6 +1302,7 @@ pub async fn move_card(State(app): State<Arc<App>>, Path(id): Path<String>, head
     }
     let r = app.board.edit(|cards| match cards.iter_mut().find(|c| c.id == id) {
         None => Err(fail(StatusCode::NOT_FOUND, "No such card.")),
+        Some(c) if c.test.is_some() => Err(fail(StatusCode::CONFLICT, "A test card belongs to its test run.")),
         Some(c) if c.column == Column::Running => Err(fail(StatusCode::CONFLICT, "Stop the card first.")),
         Some(c) => {
             c.column = req.column;
@@ -1241,6 +1317,9 @@ pub async fn delete_card(State(app): State<Arc<App>>, Path(id): Path<String>, Qu
         return r.into_response();
     }
     let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else { return fail(StatusCode::NOT_FOUND, "No such card.").into_response() };
+    if card.test.is_some() {
+        return fail(StatusCode::CONFLICT, "A test card belongs to its test run.").into_response();
+    }
     if card.column == Column::Running {
         return fail(StatusCode::CONFLICT, "Stop the card first.").into_response();
     }
@@ -1341,6 +1420,9 @@ pub(crate) async fn merge_card_with(app: &Arc<App>, id: &str, projects_path: &Fs
         let Some(c) = b.cards().into_iter().find(|c| c.id == card_id) else {
             return MergeOutcome::Refused(StatusCode::NOT_FOUND, "No such card.".into());
         };
+        if c.test.is_some() {
+            return MergeOutcome::Refused(StatusCode::CONFLICT, "A test card is never merged.".into());
+        }
         if c.column != Column::Review {
             return MergeOutcome::Refused(StatusCode::CONFLICT, "Only a card in Review can be merged.".into());
         }
@@ -1509,6 +1591,32 @@ fn trust_question(folder: &str) -> Question {
     }
 }
 
+/// A terminal that shows its agent's limit message sets the agent's usage to "limit reached" until the reset. Only
+/// what is printed from now on counts, and only the marks of that agent's own message; the text can make hi.ai
+/// more careful and nothing else.
+async fn watch_limit(t: Arc<Term>, agent: String, program: String) {
+    let (_, mut rx) = t.attach();
+    let mut seen = String::new();
+    loop {
+        match rx.recv().await {
+            Ok(Some(bytes)) => {
+                seen.push_str(&plain(&bytes));
+                // shortcut: a message cut in two by the chunk edge is found on the next chunk, since the tail stays
+                let from = seen.char_indices().rev().nth(1500).map_or(0, |(i, _)| i);
+                seen.drain(..from);
+                if let Some(c) = crate::catalog::find(&program) {
+                    if crate::usage::find_limit(c.limit, &seen).is_some() {
+                        crate::usage::WATCH.note_text(&agent, &program, &seen);
+                        seen.clear();
+                    }
+                }
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            _ => return,
+        }
+    }
+}
+
 /// turns the folder trust prompt into a question card, so a first card on a new repo does not sit there unseen
 async fn watch_trust(b: Arc<Board>, id: String, t: Arc<Term>, folder: String) {
     let (old, mut rx) = t.attach();
@@ -1651,10 +1759,10 @@ async fn pick_reviewer(cfg: &agent::Config, wanted: &str, own: &str) -> Result<(
             }
             continue;
         }
-        if let Some(cmd) = cfg.agent(&spec.agent).and_then(|a| a.usage.as_ref()).filter(|c| !c.is_empty()) {
-            if let Some((line, agent::Level::Stop)) = agent::usage_of(cmd).await {
+        if let Some(a) = cfg.agent(&spec.agent) {
+            if let Err((why, _)) = crate::usage::may_work(&crate::usage::WATCH, &crate::usage::Env::here(), a).await {
                 if !wanted.is_empty() {
-                    return Err(format!("The usage of {k} says STOP ({line})."));
+                    return Err(format!("The usage of {k} says STOP ({why})."));
                 }
                 continue;
             }
@@ -1947,6 +2055,9 @@ pub async fn start_card(State(app): State<Arc<App>>, Path(id): Path<String>, hea
     if let Err(r) = guard(&app, &headers) {
         return r.into_response();
     }
+    if app.board.cards().into_iter().any(|c| c.id == id && c.test.is_some()) {
+        return fail(StatusCode::CONFLICT, "A test card belongs to its test run.").into_response();
+    }
     match start(&app, &id).await {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(r) => r.into_response(),
@@ -2123,7 +2234,15 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
         }
         _ if card.session => {}
         _ => {
-            if let Some(t) = folder.as_deref().map(|f| work::make_tree(f, &card.id)).transpose().map_err(|e| fail(StatusCode::BAD_REQUEST, e))?.flatten() {
+            if card.from.is_some() && folder.is_none() {
+                return Err(fail(StatusCode::BAD_REQUEST, "Pick a folder to start from a commit."));
+            }
+            // a worktree is a git write: it waits for a merge or a check that holds the board lock
+            let made = {
+                let _one = app.board.git_lock.lock().map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, POISONED_GIT_LOCK))?;
+                folder.as_deref().map(|f| work::make_tree_from(f, &card.id, card.from.as_deref())).transpose().map_err(|e| fail(StatusCode::BAD_REQUEST, e))?.flatten()
+            };
+            if let Some(t) = made {
                 (fresh, cwd) = (true, Some(t.cwd.clone()));
                 tree = Some(t);
             }
@@ -2242,6 +2361,10 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
     }
     if spec.hooks.as_deref() == Some("claude") {
         tokio::spawn(watch_trust(app.board.clone(), id.into(), t.clone(), card.repo.clone().or(tree.as_ref().map(|t| t.repo.clone())).or(cwd.clone()).unwrap_or_default()));
+    }
+    let program = crate::agentedit::program(&spec.command);
+    if crate::catalog::find(&program).is_some_and(|c| !c.limit.is_empty()) {
+        tokio::spawn(watch_limit(t.clone(), spec.agent.clone(), program));
     }
     if !spec.task_arg && !text.is_empty() {
         tokio::spawn(type_task(t, text.to_string()));
@@ -3112,7 +3235,7 @@ fn builder_cost(card: &Card, now: i64, session: Result<session::Session, String>
 fn costs_in(cards: &[Card], store: &projects::Store, log: &str, now: i64, read: impl Fn(&Card) -> Result<session::Session, String>) -> Value {
     let mut per_card = serde_json::Map::new();
     let mut per_project: Vec<(String, String, RoleCost, RoleCost)> = vec![];
-    for c in cards.iter().filter(|c| !c.session) {
+    for c in cards.iter().filter(|c| !c.session && c.test.is_none()) {
         let lead = lead_cost(log, &c.id);
         let started = !matches!(c.column, Column::Backlog | Column::ContextReady);
         let builder = started.then(|| builder_cost(c, now, read(c)));
@@ -3195,7 +3318,8 @@ pub async fn costs(State(app): State<Arc<App>>, headers: HeaderMap) -> Response 
     }
     let a = app.clone();
     let got = tokio::task::spawn_blocking(move || {
-        let (cards, store) = (a.board.cards(), projects::load(&projects::path()));
+        let cards: Vec<Card> = a.board.cards().into_iter().filter(|c| c.test.is_none()).collect();
+        let store = projects::load(&projects::path());
         let log = a.board.cached_log(&a.files.log);
         a.board.costs_seen.lock().unwrap().sessions.retain(|id, _| cards.iter().any(|c| &c.id == id));
         let sources: HashMap<String, SessionSource> = cards.iter().filter(|c| !c.session).map(|c| (c.id.clone(), session_source(&a, c))).collect();
@@ -3747,6 +3871,35 @@ mod tests {
         assert_eq!((q.len(), q[0].tool.as_str()), (1, "Trust this folder"));
         assert_eq!(q[0].choices[0].keys.as_deref(), Some("\x1b[B\r"));
         t.stop().await;
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_limit_message_in_a_terminal_sets_the_agent_to_limit_reached() {
+        let dir = agent::tests::tmp("limit-term");
+        let gate = dir.join("gate");
+        let sh = dir.join("agent.sh");
+        // the message is printed after the watch started
+        crate::write_script(&sh, &format!("#!/bin/sh\nuntil [ -e {} ]; do sleep 0.05; done\nprintf '\\033[1mIndividual quota reached. Resets in 2h3m\\033[0m\\n'\nsleep 3\n", gate.display()));
+        let t = Term::spawn(&[sh.display().to_string()], None, 4096, |_| {}).unwrap();
+        let w = tokio::spawn(watch_limit(t.clone(), "term-agy".into(), "agy".into()));
+        // let the watch attach before the gate opens
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        fs::write(&gate, "").unwrap();
+        let t0 = tokio::time::Instant::now();
+        let hit = loop {
+            if let Some(h) = crate::usage::WATCH.hit("term-agy", crate::usage::now()) {
+                break h;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(10), "no hit");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let n = crate::usage::now();
+        assert!(hit.0 > n + 2 * 3600 && hit.0 <= n + 2 * 3600 + 3 * 60 + 5 && hit.1.is_none(), "{hit:?}");
+        assert!(crate::usage::WATCH.hit("term-other", n).is_none());
+        t.stop().await;
+        w.abort();
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -5538,7 +5691,7 @@ mod tests {
 
         // empty agent with no folder, unknown folder or project with no builder returns the 400 sentence
         for folder in [None, Some(other_dir.display().to_string()), Some(empty_proj_dir.display().to_string())] {
-            let req = NewReq { task: "Need an agent".into(), agent: String::new(), folder: folder.clone(), session: false, model: None, profile: None };
+            let req = NewReq { task: "Need an agent".into(), agent: String::new(), folder: folder.clone(), session: false, model: None, profile: None, from: None };
             let bad = new_card_with(app.clone(), own_origin(), req, &pfile).await;
             assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "folder={folder:?}");
             let err = resp_json(bad).await;
@@ -5585,7 +5738,7 @@ mod tests {
         });
 
         let task = "Run on project builder";
-        let req = NewReq { task: task.into(), agent: String::new(), folder: Some(proj_dir.display().to_string()), session: false, model: None, profile: None };
+        let req = NewReq { task: task.into(), agent: String::new(), folder: Some(proj_dir.display().to_string()), session: false, model: None, profile: None, from: None };
         let created = new_card_with(app.clone(), own_origin(), req, &pfile).await;
         assert_eq!(created.status(), StatusCode::OK);
         let card = resp_json(created).await;
@@ -5936,6 +6089,145 @@ mod tests {
             // a confirmed merge goes through
             assert_eq!(merge_card_with(&app, &id, &pfile, true).await.status(), StatusCode::NO_CONTENT);
         });
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_card_from_a_named_older_commit_starts_its_worktree_at_that_commit() {
+        let r = work::tests::repo("card-from");
+        let rs = r.display().to_string();
+        let first = work::head(&r).unwrap();
+        fs::write(r.join("b.txt"), "two\n").unwrap();
+        work::git(&r, &["add", "b.txt"]).unwrap();
+        work::git(&r, &["commit", "-q", "-m", "second"]).unwrap();
+        let second = work::head(&r).unwrap();
+        assert_ne!(first, second);
+
+        let cfg_dir = r.join(".hi-ai");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg_path = cfg_dir.join("agents.json");
+        fs::write(&cfg_path, r#"{"agents":[{"name":"sleeper","command":["sleep","5"],"interactive":["sleep","5"],"models":[{"name":"m"}]}]}"#).unwrap();
+        let pfile = cfg_dir.join("projects.json");
+        fs::write(&pfile, "{}").unwrap();
+        let board = Arc::new(Board::load(cfg_dir.join("board.json"), "127.0.0.1:1"));
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: cfg_dir.join("log.jsonl") },
+            usage: Default::default(),
+            board: board.clone(),
+            phone: Default::default(),
+        });
+
+        for (folder, rev) in [(Some(rs.clone()), "--output=x"), (Some(rs.clone()), "no-such-commit"), (None, "HEAD")] {
+            let req = NewReq { task: "Bad rev".into(), agent: "sleeper/m".into(), folder, session: false, model: None, profile: None, from: Some(rev.into()) };
+            let bad = new_card_with(app.clone(), own_origin(), req, &pfile).await;
+            assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+            let msg = resp_json(bad).await["error"].as_str().unwrap().to_string();
+            assert!(!msg.is_empty());
+        }
+
+        let req = NewReq { task: "Start from first".into(), agent: "sleeper/m".into(), folder: Some(rs.clone()), session: false, model: None, profile: None, from: Some(first[..7].into()) };
+        let res = new_card_with(app.clone(), own_origin(), req, &pfile).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = resp_json(res).await;
+        assert_eq!(body["from"].as_str(), Some(first.as_str()));
+        let id = body["id"].as_str().unwrap().to_string();
+
+        start_with(&app, &id, || Ok(PathBuf::new())).await.unwrap();
+        let started = board.cards().into_iter().find(|c| c.id == id).unwrap();
+        let wt = started.worktree.as_deref().unwrap();
+        assert_eq!(started.base.as_deref(), Some(first.as_str()));
+        assert_eq!(work::head(FsPath::new(wt)).as_deref(), Some(first.as_str()));
+        assert!(!FsPath::new(wt).join("b.txt").exists());
+
+        board.stop_all().await;
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_test_card_stays_off_the_board_and_cleans_up_on_remove_and_load() {
+        let r = work::tests::repo("test-card");
+        let rs = r.display().to_string();
+        let first = work::head(&r).unwrap();
+        let cfg_dir = r.join(".hi-ai");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg_path = cfg_dir.join("agents.json");
+        fs::write(&cfg_path, r#"{"agents":[{"name":"sleeper","command":["sleep","5"],"interactive":["sleep","5"],"models":[{"name":"m"}]}]}"#).unwrap();
+        let board_path = cfg_dir.join("board.json");
+        let board = Arc::new(Board::load(board_path.clone(), "127.0.0.1:1"));
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: cfg_dir.join("log.jsonl") },
+            usage: Default::default(),
+            board: board.clone(),
+            phone: Default::default(),
+        });
+
+        let normal = board.add("Normal card", "sleeper/m", Some(rs.clone()), false);
+        let tc = board.add_test("run1", "Test card", "sleeper/m", &rs, None, &first);
+        assert_eq!(tc.test.as_deref(), Some("run1"));
+        assert_eq!(tc.from.as_deref(), Some(first.as_str()));
+
+        start_with(&app, &tc.id, || Ok(PathBuf::new())).await.unwrap();
+        board.stop_all().await;
+
+        let started = board.cards().into_iter().find(|c| c.id == tc.id).unwrap();
+        let wt = started.worktree.clone().unwrap();
+        let branch = started.branch.clone().unwrap();
+        assert!(FsPath::new(&wt).is_dir());
+        assert!(board.term(&tc.id).is_some());
+        assert!(board.tokens.lock().unwrap().contains_key(&tc.id));
+
+        let st = resp_json(state(State(app.clone()), None).await).await;
+        let ids: Vec<&str> = st["cards"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).collect();
+        assert_eq!(ids, vec![normal.id.as_str()]);
+
+        let cs = resp_json(costs(State(app.clone()), own_origin()).await).await;
+        assert!(!cs["cards"].as_object().unwrap().contains_key(&tc.id));
+
+        let merge_res = merge_card(State(app.clone()), Path(tc.id.clone()), own_origin(), axum::body::Bytes::new()).await;
+        assert_eq!(merge_res.status(), StatusCode::CONFLICT);
+        assert_eq!(resp_json(merge_res).await["error"].as_str(), Some("A test card is never merged."));
+        assert!(!work::git(&r, &["branch", "--list", &branch]).unwrap().trim().is_empty());
+
+        let move_res = move_card(State(app.clone()), Path(tc.id.clone()), own_origin(), Json(MoveReq { column: Column::Done })).await;
+        assert_eq!(move_res.status(), StatusCode::CONFLICT);
+        assert_eq!(resp_json(move_res).await["error"].as_str(), Some("A test card belongs to its test run."));
+
+        let start_res = start_card(State(app.clone()), Path(tc.id.clone()), own_origin()).await;
+        assert_eq!(start_res.status(), StatusCode::CONFLICT);
+        assert_eq!(resp_json(start_res).await["error"].as_str(), Some("A test card belongs to its test run."));
+
+        let del_res = delete_card(State(app.clone()), Path(tc.id.clone()), Query(HashMap::new()), own_origin()).await;
+        assert_eq!(del_res.status(), StatusCode::CONFLICT);
+        assert_eq!(resp_json(del_res).await["error"].as_str(), Some("A test card belongs to its test run."));
+
+        assert!(board.remove_test_card(&normal.id).is_err());
+        board.remove_test_card(&tc.id).unwrap();
+        assert!(!FsPath::new(&wt).exists());
+        assert!(work::git(&r, &["branch", "--list", &branch]).unwrap().trim().is_empty());
+        assert!(!board.cards().iter().any(|c| c.id == tc.id));
+        assert!(board.term(&tc.id).is_none());
+        assert!(!board.tokens.lock().unwrap().contains_key(&tc.id));
+
+        // a restart drops left-over test cards and their worktrees
+        let leftover = board.add_test("run2", "Leftover", "sleeper/m", &rs, None, &first);
+        let t2 = work::make_tree_from(&rs, &leftover.id, Some(&first)).unwrap().unwrap();
+        board.edit(|cards| {
+            let c = cards.iter_mut().find(|c| c.id == leftover.id).unwrap();
+            (c.column, c.worktree, c.branch, c.repo, c.base) = (Column::Running, Some(t2.path.clone()), Some(t2.branch.clone()), Some(t2.repo.clone()), Some(t2.base.clone()));
+        });
+        let reloaded = Board::load(board_path, "127.0.0.1:1");
+        assert!(!FsPath::new(&t2.path).exists());
+        assert!(work::git(&r, &["branch", "--list", &t2.branch]).unwrap().trim().is_empty());
+        assert_eq!(reloaded.cards().iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec![normal.id.as_str()]);
+
         let _ = fs::remove_dir_all(r);
     }
 }

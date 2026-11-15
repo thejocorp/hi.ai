@@ -6,162 +6,146 @@
 <title>hi.ai setup</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
-:root{color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
 header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 h1{margin:0;font-size:28px}
-.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
-.card.missing{border-left:4px solid var(--warn)}
-.card.warn{border-left:4px solid var(--warn)}
-.card.extra{border-left:4px solid var(--line)}
-.chip.extra{color:var(--dim);border-color:var(--line)}
-h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.tag,a{color:var(--ink)}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+.card.missing,.card.warn{border-left:4px solid var(--mark)}
+.card.extra{border-left:4px solid var(--ink)}
+.chip.extra{color:var(--ink);border-color:var(--ink)}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
 h3{margin:0 0 4px;font-size:18px}
-.sub{color:var(--dim);font-size:14px;margin-top:6px}
-.err{color:var(--warn)}
-.chip{display:inline-block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:999px;padding:0 8px;margin-left:8px;vertical-align:middle}
-.chip.missing{color:var(--warn)}.chip.warn{color:var(--warn)}.chip.ok{color:var(--ok)}
+.sub{color:var(--ink);font-size:14px;margin-top:6px}
+.err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
+.chip{display:inline-block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;border:1px solid var(--ink);border-radius:999px;padding:0 8px;margin-left:8px;vertical-align:middle;color:var(--ink)}
+.chip.missing,.chip.warn{border-color:var(--mark)}
 dl{margin:10px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
-dt{color:var(--dim);font-size:14px}dd{margin:0;overflow-wrap:anywhere}
-pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 ui-monospace,monospace;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;max-height:240px;overflow:auto}
+dt{color:var(--ink);font-size:14px}dd{margin:0;overflow-wrap:anywhere}
+pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:10px 12px;max-height:240px;overflow:auto}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
 body.first main > :not(#first):not(.keep), body.first #start > :not(.steps), body.first #cards > :not(#fix-agents), body.first [data-for="local"] > ol{display:none}
 body.first #small{border:0;margin-top:0;padding-top:0}
-.small{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.small{margin-top:14px;padding-top:12px}
 .small h3{margin:0;font-size:15px}
 .small progress{width:100%;margin-top:10px}
-button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px;display:inline-flex;align-items:center}
-button.go{border-color:var(--live)}
-button.go:focus-visible{outline-color:var(--live)}
-button:hover{border-color:var(--accent)}button.go:hover{border-color:var(--live)}
-button:disabled{opacity:.5;cursor:default}
-button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.opt{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+button{font:inherit;border-radius:10px;padding:8px 18px;min-height:40px;display:inline-flex;align-items:center}
+.opt{margin-top:14px;padding-top:12px}
 .ask pre{max-height:none}
-.ask{border:1px solid var(--live);border-radius:10px;padding:10px 12px;margin-top:10px}
+.ask{border:1px solid var(--mark);border-radius:10px;padding:10px 12px;margin-top:10px}
 .lead{margin:0 0 4px}
 .paths{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
 .distros{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.distros[hidden]{display:none}
 .distros button{font:13px var(--mono);padding:6px 12px}
-.distros button[aria-pressed=true],.distros button[aria-selected=true]{border-color:var(--accent);background:color-mix(in srgb,var(--blue) 12%,var(--ground))}
-.path{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px 16px;border-radius:12px;background:var(--bg)}
-.path b{font:500 14px/1.3 var(--mono);color:var(--text)}
-.path span{color:var(--dim);font-size:14px;line-height:1.45}
-.path i{font:12px/1.4 var(--mono);font-style:normal;color:var(--dim);margin-top:auto;padding-top:4px}
-.path[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--blue) 12%,var(--ground))}
-.path .rec{font:500 12px/1.4 var(--mono);font-style:normal;color:var(--accent)}
-.path .now{color:var(--text)}
+.path{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px 16px;border-radius:12px}
+.path b{font:500 14px/1.3 var(--mono)}
+.path span{font-size:14px;line-height:1.45}
+.path i{font:12px/1.4 var(--mono);font-style:normal;margin-top:auto;padding-top:4px}
+.path .rec{font:500 12px/1.4 var(--mono);font-style:normal}
 .path .facts{display:flex;flex-direction:column;gap:2px;margin-top:auto;padding-top:6px}
-.path .facts span{font:12px/1.45 var(--mono);color:var(--dim)}
+.path .facts span{font:12px/1.45 var(--mono)}
 .pickrow[hidden]{display:none}
-.pickrow{display:flex;align-items:center;gap:10px;margin-top:12px;font:13px var(--mono);color:var(--dim)}
+.pickrow{display:flex;align-items:center;gap:10px;margin-top:12px;font:13px var(--mono);color:var(--ink)}
 #voice progress{width:100%;margin-top:10px}
-.wizbar{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 14px;padding:0;list-style:none;font:13px/1.4 var(--mono);color:var(--dim);counter-reset:s}
+.wizbar{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 14px;padding:0;list-style:none;font:13px/1.4 var(--mono);color:var(--ink);counter-reset:s}
 .wizbar li{counter-increment:s}.wizbar li::before{content:counter(s) " "}
-.wizbar li[aria-current]{color:var(--text)}
+.wizbar li[aria-current]{border-bottom:2px solid var(--mark);font-weight:500}
 #wizhead{margin:0 0 6px}
 ul.plan{margin:6px 0 14px;padding-left:20px;line-height:1.6}
 #express progress,#answerbox progress{width:100%;margin-top:10px}
-#answer{margin:12px 0 0;padding:10px 14px;border-left:2px solid var(--accent);color:var(--text)}
+#answer{margin:12px 0 0;padding:10px 14px;border-left:2px solid var(--ink);color:var(--ink)}
 #wiznav{justify-content:flex-end;margin:0 0 20px}
 #wiznav[hidden],#later[hidden],#first [hidden],#wiznav [hidden]{display:none}
 a.path{text-decoration:none}
-.offer{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;overflow-wrap:anywhere;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
-.offer b{font:500 14px/1.3 var(--mono);color:var(--text)}
-.offer>span{color:var(--dim);font-size:14px;line-height:1.45}
+.offer{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;overflow-wrap:anywhere;padding:14px 16px;border:1px solid var(--ink);border-radius:12px;background:var(--ground)}
+.offer b{font:500 14px/1.3 var(--mono);color:var(--ink)}
+.offer>span{color:var(--ink);font-size:14px;line-height:1.45}
 .offer .facts{display:flex;flex-direction:column;gap:2px;margin-top:auto;padding-top:6px}
-.offer .facts span{font:12px/1.45 var(--mono);color:var(--dim)}
-.offer a{color:var(--accent);font-size:14px}
-.offer .when{font:12px/1.45 var(--mono);color:var(--dim)}
+.offer .facts span{font:12px/1.45 var(--mono);color:var(--ink)}
+.offer a{color:var(--ink);font-size:14px}
+.offer .when{font:12px/1.45 var(--mono);color:var(--ink)}
 #cloudlist .paths{margin-top:8px}
-.steps ol{margin:14px 0 0;padding-left:22px;color:var(--text);line-height:1.6}
-.steps li::marker{font:500 13px var(--mono);color:var(--accent)}
-.steps a,.lead a{color:var(--accent)}
+.steps ol{margin:14px 0 0;padding-left:22px;color:var(--ink);line-height:1.6}
+.steps li::marker{font:500 13px var(--mono);color:var(--ink)}
+.steps a,.lead a{color:var(--ink)}
 details.needs{margin-top:14px}
-details.needs summary{cursor:pointer;font:13px/1.4 var(--mono);color:var(--dim)}
-details.needs summary:hover{color:var(--text)}
-details.needs table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px}
-details.needs th{text-align:left;font:500 12px/1.4 var(--mono);color:var(--dim);padding:6px 10px 6px 0;border-bottom:1px solid var(--line)}
-details.needs td{padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text)}
+details.needs summary{cursor:pointer;font:13px/1.4 var(--mono);color:var(--ink)}
+details.needs table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px;border:1px solid var(--ink)}
+details.needs th{text-align:left;font:500 12px/1.4 var(--mono);color:var(--ink);padding:6px 10px}
+details.needs td{padding:8px 10px;vertical-align:top;color:var(--ink)}
 details.needs td:first-child{white-space:nowrap;font-family:var(--mono);font-size:13px}
-details.needs tr.here td{background:color-mix(in srgb,var(--blue) 12%,transparent)}
-details.needs a{color:var(--accent)}
-.hw{margin:10px 0 0;color:var(--text)}
+details.needs tr.here td{background:var(--ink);color:var(--ground)}
+details.needs tr.here a{color:var(--ground)}
+details.needs a{color:var(--ink)}
+.hw{margin:10px 0 0;color:var(--ink)}
 .srvlist{list-style:none;margin:8px 0 0;padding:0}
-.srvlist li{display:grid;grid-template-columns:minmax(100px,140px) minmax(160px,240px) 1fr;gap:8px 16px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.srvlist li{display:grid;grid-template-columns:minmax(100px,140px) minmax(160px,240px) 1fr;gap:8px 16px;align-items:center;padding:10px 0}
 .srvlist li.found-row{grid-template-columns:minmax(220px,280px) 1fr;align-items:start}
-.srvlist li:first-child{border-top:0}
 .srvlist b{font:500 14px/1.3 var(--mono)}
 .srv-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0;overflow-wrap:anywhere}
-.srv-head code{font:500 13px/1.4 var(--mono);color:var(--text)}
+.srv-head code{font:500 13px/1.4 var(--mono);color:var(--ink)}
 .srv-head .chip,.mdl .chip{margin-left:0}
 .srvlist .models{display:flex;flex-wrap:wrap;gap:6px}
-.mdl{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 8px;max-width:100%;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
-.mdl code{font:13px/1.3 var(--mono);color:var(--text);min-width:0;overflow-wrap:anywhere}
+.mdl{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 8px;max-width:100%;padding:4px 8px;border:1px solid var(--ink);border-radius:8px;background:var(--ground)}
+.mdl code{font:13px/1.3 var(--mono);color:var(--ink);min-width:0;overflow-wrap:anywhere}
 .srvlist .models button,.presets button{min-height:32px;padding:4px 12px;font-size:13px}
 .mdl button{min-height:30px;padding:3px 10px;font-size:12px}
 form.srv{display:grid;grid-template-columns:1fr 2fr 2fr 1.5fr auto;gap:10px;align-items:end;margin-top:12px}
 form.srv.one{grid-template-columns:minmax(0,1fr) auto}
 form.srv.three{grid-template-columns:2fr 1.5fr 1.5fr;margin-bottom:12px}
-form.srv label{min-width:0;display:flex;flex-direction:column;gap:4px;font:12px/1.4 var(--mono);color:var(--dim)}
-form.srv input{font:14px/1.3 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0}
-form.srv input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+form.srv label{min-width:0;display:flex;flex-direction:column;gap:4px;font:12px/1.4 var(--mono);color:var(--ink)}
+form.srv input{font:14px/1.3 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0}
 @media (max-width:900px){.paths{grid-template-columns:1fr}form.srv{grid-template-columns:1fr 1fr}.srvlist li,.srvlist li.found-row{grid-template-columns:1fr}}
-.role{display:grid;grid-template-columns:1fr minmax(200px,300px);gap:6px 18px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
-.role:first-child{border-top:0}
-.role b{display:block;font:500 14px/20px var(--mono);color:var(--text)}
-.role .what{display:block;color:var(--dim);font-size:14px}
+.role{display:grid;grid-template-columns:1fr minmax(200px,300px);gap:6px 18px;align-items:center;padding:12px 0}
+.role b{display:block;font:500 14px/20px var(--mono);color:var(--ink)}
+.role .what{display:block;color:var(--ink);font-size:14px}
 .role select{width:100%}
-h3.minor{font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:18px 0 0}
+h3.minor{font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink);margin:18px 0 0}
 #connmsg:empty{display:none}
 @media (max-width:620px){.role{grid-template-columns:1fr}}
 .head{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:flex-end;justify-content:space-between}
 .head dl{margin:0}
 .side{display:flex;flex-direction:column;align-items:flex-end;gap:12px}
 #sum:empty,#err:empty{display:none}
-/* one mark for each state, used in the counts and in every row: ok a blue dot, check a red ring, missing a red dot,
-   unknown (hi.ai cannot ask) a dim ring */
-.mark{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
-.missing>.mark,.mark.missing{background:var(--live)}
-.warn>.mark,.mark.warn{background:none;box-shadow:inset 0 0 0 1.5px var(--live)}
-.unknown>.mark{background:none;box-shadow:inset 0 0 0 1.5px var(--dim)}
-.counts{display:flex;gap:18px;font:13px/20px var(--mono);color:var(--dim)}
+/* one mark for each state, used in the counts and in every row: ok an ink dot, check a mark ring, missing a signal dot,
+   unknown (hi.ai cannot ask) a dashed ink ring */
+.mark{display:inline-block;width:8px;height:8px;box-sizing:border-box;border-radius:50%;background:var(--ink);flex:none}
+.missing>.mark,.mark.missing{background:var(--signal)}
+.warn>.mark,.mark.warn{background:var(--ground);border:1.5px solid var(--mark)}
+.unknown>.mark{background:var(--ground);border:1.5px dashed var(--ink)}
+.counts{display:flex;gap:18px;font:13px/20px var(--mono);color:var(--ink)}
 .counts span{display:inline-flex;align-items:center;gap:7px}
-.counts b{font-weight:500;color:var(--text)}
+.counts b{font-weight:500;color:var(--ink)}
 #checks h2{margin:22px 0 4px}#checks h2:first-child{margin-top:0}
 ul.checks{list-style:none;margin:0;padding:0}
-ul.checks li{display:grid;grid-template-columns:8px minmax(110px,180px) 1fr auto;gap:2px 14px;align-items:start;padding:8px 0;border-top:1px solid var(--line);font-size:14px;line-height:20px}
-ul.checks li:first-child{border-top:0}
+ul.checks li{display:grid;grid-template-columns:8px minmax(110px,180px) 1fr auto;gap:2px 14px;align-items:start;padding:8px 0;font-size:14px;line-height:20px}
 ul.checks .mark{margin-top:6px}
-ul.checks b{font:500 13px/20px var(--mono);color:var(--text);overflow-wrap:anywhere}
-ul.checks .what{color:var(--dim);overflow-wrap:anywhere;min-width:0}
-ul.checks .st{font:12px/20px var(--mono);color:var(--dim)}
-ul.checks li.missing .st,ul.checks li.warn .st{color:var(--live)}
+ul.checks b{font:500 13px/20px var(--mono);color:var(--ink);overflow-wrap:anywhere}
+ul.checks .what{color:var(--ink);overflow-wrap:anywhere;min-width:0}
+ul.checks .st{font:12px/20px var(--mono);color:var(--ink)}
+ul.checks li.missing .st,ul.checks li.warn .st{padding-left:6px;border-left:2px solid var(--mark)}
 ul.checks a{color:inherit;text-decoration:none}ul.checks a:hover b,ul.checks a:focus-visible b{text-decoration:underline}
 @media (max-width:620px){ul.checks li{grid-template-columns:8px 1fr auto}ul.checks .st{grid-area:1/3}ul.checks .what{grid-area:2/2/3/4}.side{align-items:flex-start}}
 :root[data-guide=off] .git-guide{display:none}
 .git-explain{display:grid;grid-template-columns:1fr 1fr;gap:12px 24px;margin-top:8px}
-.git-explain h4{margin:0 0 4px;font:500 13px/1.4 var(--mono);color:var(--text)}
+.git-explain h4{margin:0 0 4px;font:500 13px/1.4 var(--mono);color:var(--ink)}
 .git-explain p{margin:0}
 .cmdrow{display:flex;align-items:center;gap:8px;margin-top:6px;min-width:0}
-.cmdrow code{flex:1 1 auto;min-width:0;font:13px/1.4 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;overflow-wrap:anywhere}
+.cmdrow code{flex:1 1 auto;min-width:0;font:13px/1.4 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:8px;padding:6px 10px;overflow-wrap:anywhere}
 .cmdrow button{min-height:32px;padding:4px 12px;font-size:13px;flex:none}
 ul.git-rem{list-style:none;margin:8px 0 0;padding:0}
-ul.git-rem li{padding:10px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
-ul.git-rem li:first-child{border-top:0}
+ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
 .git-rem-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
-.git-rem-head b{font:500 13px/1.4 var(--mono);color:var(--text)}
-.git-rem-head .url{font:13px/1.4 var(--mono);color:var(--dim);overflow-wrap:anywhere;min-width:0}
+.git-rem-head b{font:500 13px/1.4 var(--mono);color:var(--ink)}
+.git-rem-head .url{font:13px/1.4 var(--mono);color:var(--ink);overflow-wrap:anywhere;min-width:0}
 .git-rem-head .chip{margin-left:auto}
-.git-pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font:13px var(--mono);color:var(--dim)}
+.git-pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font:13px var(--mono);color:var(--ink)}
 .git-pick button{min-height:30px;padding:3px 10px;font-size:12px}
-.git-pick button[aria-pressed=true]{border-color:var(--accent);color:var(--text);background:color-mix(in srgb,var(--blue) 12%,var(--ground))}
 .git-steps{margin:10px 0 0;padding-left:20px;line-height:1.55}
 .git-steps li{margin-top:10px}
-.git-steps li::marker{font:500 13px var(--mono);color:var(--accent)}
+.git-steps li::marker{font:500 13px var(--mono);color:var(--ink)}
 .git-steps .sub{margin-top:4px}
 @media (max-width:620px){.git-explain{grid-template-columns:1fr}.cmdrow{flex-wrap:wrap}}
 .logo{display:block;width:371px;max-width:100%;height:auto}
@@ -175,7 +159,7 @@ ul.git-rem li:first-child{border-top:0}
   <!--menu-->
 </header>
 <main>
-<p class="sig"><code><span class="ri">setup</span><span class="rp">:</span><span class="rp">:</span><span class="ri">check</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your tools</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">install</span><span class="rp">(</span><span class="rp">&amp;</span><span class="ri">missing</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="sig"><code><!--line--></code></p>
 <p class="purpose">Check that this computer has what hi.ai needs, and choose which agent does which job.</p>
   <section class="card" id="first" hidden>
     <h2>Welcome to hi.ai</h2>

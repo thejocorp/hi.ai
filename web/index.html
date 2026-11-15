@@ -9,69 +9,67 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
-  background: var(--bg); color: var(--text);
+  background: var(--ground); color: var(--ink);
   font: 15px/1.45 ui-sans-serif, system-ui, sans-serif;
   display: grid; grid-template-rows: auto 1fr; overflow: hidden;
 }
-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; padding: 14px 20px 10px; border-bottom: 1px solid var(--line); }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; padding: 14px 20px 10px; border-bottom: 1px solid var(--ink); }
 header a { white-space: nowrap; }
 h1 { margin: 0; font-size: 24px; letter-spacing: .01em; }
-h1 b { color: var(--accent); }
-.tag { color: var(--dim); }
-#brain { margin-left: auto; font-size: 12px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; color: var(--dim); }
+h1 b { color: var(--ink); }
+.tag { color: var(--ink); }
+#brain { margin-left: auto; font-size: 12px; padding: 3px 10px; border: 1px solid var(--ink); border-radius: 99px; color: var(--ink); }
 main { display: flex; flex-direction: column; min-height: 0; }
 main > p.firstrun { margin: 14px 20px 4px; }
 .panes { flex: 1 1 0; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); min-height: 0; }
 .stage { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 14px 20px; gap: 10px; }
-#cost { margin: 0; font-size: 13px; color: var(--dim); }
+#cost { margin: 0; font: 13px/1.4 var(--mono); color: var(--ink); }
 .stage > * { flex: none; }
 .stage .sig { margin: 0 0 4px; }
 /* the app frame pads the body for its bars; the page still fills the window exactly */
 body { box-sizing: border-box; grid-template-columns: minmax(0, 1fr); }
 form { display: flex; gap: 10px; }
 textarea {
-  flex: 1; resize: none; height: 3.1em; background: var(--panel); color: var(--text);
-  border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font: inherit;
+  flex: 1; resize: none; height: 3.1em; background: var(--ground); color: var(--ink);
+  border: 1px solid var(--ink); border-radius: 10px; padding: 8px 12px; font: inherit;
 }
-textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button { background: var(--bg); color: var(--text); border: 1px solid var(--live); border-radius: 10px; padding: 0 24px; font: 600 15px/1 ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
-button:hover { background: var(--line); }
-button:disabled { opacity: .45; cursor: default; }
+button { border-radius: 10px; padding: 0 24px; font: 600 15px/1 ui-sans-serif, system-ui, sans-serif; }
 .stage > #graph { width: 100%; flex: 1 1 0; min-height: 220px; }
-#status { color: var(--dim); min-height: 1.45em; margin: 0; }
+#status { color: var(--ink); min-height: 1.45em; margin: 0; }
 
-.node rect { fill: var(--panel); stroke: var(--c); stroke-width: 1.5; }
-.node.done rect { fill: color-mix(in srgb, var(--c) 16%, var(--panel)); }
-.node.active rect { stroke: var(--live); stroke-width: 3; animation: glow 1.2s ease-in-out infinite; }
-@keyframes glow { 0%, 100% { filter: drop-shadow(0 0 12px var(--live)); } 50% { filter: drop-shadow(0 0 2px var(--live)); } }
-.node .label { fill: var(--text); font-size: 20px; font-weight: 650; text-anchor: middle; }
-.node .kind { fill: var(--dim); font-size: 13px; text-anchor: middle; }
-.node .round { fill: var(--c); font-size: 14px; font-weight: 700; text-anchor: end; }
-.edge { fill: none; stroke: var(--line); stroke-width: 2; marker-end: url(#arrow); }
-.edge.pass { stroke: color-mix(in srgb, var(--pass) 45%, var(--line)); }
-.edge.retry { stroke: color-mix(in srgb, var(--retry) 45%, var(--line)); }
-.edge.hot { stroke: var(--c); stroke-width: 3; stroke-dasharray: 9 6; animation: flow .5s linear infinite; }
+.node rect { fill: var(--ground); stroke: var(--ink); stroke-width: 1; }
+.node.done rect { fill: var(--ink); stroke: var(--ink); }
+.node.done .label, .node.done .kind, .node.done .round { fill: var(--ground); }
+.node.active rect { fill: var(--ground); stroke: var(--mark); stroke-width: 2; }
+.node.active .label, .node.active .kind, .node.active .round { fill: var(--ink); }
+.node .label { fill: var(--ink); font-size: 20px; font-weight: 650; text-anchor: middle; }
+.node .kind { fill: var(--ink); font-size: 13px; text-anchor: middle; }
+.node .round { fill: var(--ink); font-size: 14px; font-weight: 700; text-anchor: end; }
+.edge { fill: none; stroke: var(--ink); stroke-width: 2; marker-end: url(#arrow); }
+.edge.pass { stroke: var(--ink); }
+.edge.retry { stroke: var(--mark); stroke-dasharray: 6 4; }
+.edge.hot { stroke: var(--ink); stroke-width: 3; stroke-dasharray: 9 6; animation: flow .5s linear infinite; }
 @keyframes flow { to { stroke-dashoffset: -15; } }
-.elabel { fill: var(--dim); font-size: 14px; text-anchor: middle; }
+.elabel { fill: var(--ink); font-size: 14px; text-anchor: middle; }
 
-.log { border-left: 1px solid var(--line); overflow-y: auto; padding: 14px 18px; min-height: 0; }
-.log h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+.log { border-left: 1px solid var(--ink); overflow-y: auto; padding: 14px 18px; min-height: 0; }
+.log h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--ink); text-transform: uppercase; letter-spacing: .08em; }
 #task { margin: 0 0 14px; }
-.step { border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: 8px; background: var(--panel); margin-bottom: 8px; }
+.step { border: 1px solid var(--ink); border-left: 3px solid var(--c); border-radius: 8px; background: var(--ground); margin-bottom: 8px; }
 .step summary { display: flex; gap: 8px; align-items: baseline; padding: 7px 10px; cursor: pointer; }
-.step summary span { color: var(--dim); font-size: 13px; margin-left: auto; }
-.step pre { margin: 0; padding: 0 10px 10px; white-space: pre-wrap; word-break: break-word; font: 13.5px/1.45 ui-monospace, monospace; max-height: 16em; overflow-y: auto; }
-.step.pending { padding: 7px 10px; color: var(--dim); border-style: dashed; border-left-style: solid; }
-.empty { color: var(--dim); }
-.warn { color: var(--retry); }
+.step summary span { color: var(--ink); font: 13px var(--mono); margin-left: auto; }
+.step pre { margin: 0; padding: 0 10px 10px; white-space: pre-wrap; word-break: break-word; font: 13.5px/1.45 var(--mono); max-height: 16em; overflow-y: auto; }
+.step.pending { padding: 7px 10px; color: var(--ink); border-style: dashed; border-left-style: solid; }
+.empty { color: var(--ink); }
+.warn { color: var(--ink); padding-left: 8px; border-left: 2px solid var(--mark); }
 
 @media (max-width: 900px) {
   .panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(280px, 56%) minmax(0, 1fr); }
-  .log { border-left: 0; border-top: 1px solid var(--line); }
+  .log { border-left: 0; border-top: 1px solid var(--ink); }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 .logo{display:block;width:371px;max-width:100%;height:auto}
-a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+a{color:var(--ink)}
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
@@ -83,7 +81,7 @@ a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
 <main>
   <div class="panes">
   <section class="stage">
-    <p class="sig"><code><span class="ri">graph</span><span class="rp">.</span><span class="ri">run</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your prompt</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">watch</span><span class="rp">(</span><span class="rp">)</span><span class="rp">.</span><span class="rk">await</span><span class="rp">?</span><span class="rp">;</span></code></p>
+    <p class="sig"><code><!--line--></code></p>
 <p class="purpose">Watch one prompt go through several steps, such as a builder, a critic and a gate, and see what each step adds.</p>
     <form>
       <textarea id="task-in" data-enhance="graph-task" aria-label="Task" placeholder="What should the graph work on?"></textarea>
@@ -105,7 +103,7 @@ a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
 <script>
 const $ = s => document.querySelector(s);
 const NS = 'http://www.w3.org/2000/svg';
-const COLORS = ['var(--blue)'];  // the look: blue nodes, red only while running
+const COLORS = ['var(--ink)'];
 const VERB = { llm: 'thinking', gate: 'checking the score', out: 'collecting the answer' };
 const W = 85, H = 38;  // half the size of a node box
 let G, byId = {}, seen = '';
@@ -144,7 +142,7 @@ function fit(svg) {
 function draw() {
   const svg = $('#graph');
   const m = el('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto' }, el('defs', {}, svg));
-  el('path', { d: 'M0,0 L10,5 L0,10 z', style: 'fill:var(--blue)', 'fill-opacity': .6 }, m);
+  el('path', { d: 'M0,0 L10,5 L0,10 z', style: 'fill:var(--ink)' }, m);
   G.nodes.forEach((n, i) => { n.color = COLORS[i % COLORS.length]; byId[n.id] = n; });
   for (const a of G.nodes) for (const [to, kind] of edgesOf(a)) {
     const b = byId[to];
@@ -222,7 +220,7 @@ function render(s) {
   if (s.running && active) {
     const p = document.createElement('div');
     p.className = 'step pending';
-    p.style.setProperty('--c', 'var(--live)');
+    p.style.setProperty('--c', 'var(--mark)');
     p.textContent = `${active.label} is ${VERB[active.kind]}…`;
     list.append(p);
   }

@@ -97,14 +97,43 @@ pub struct Tree {
     pub cwd: String,
 }
 
+/// Resolves `rev` to a full commit hash in the repo containing `folder`, refusing option-like names.
+pub fn resolve_commit(folder: &str, rev: &str) -> Result<String, String> {
+    let rev = rev.trim();
+    if rev.is_empty() {
+        return Err("Give a commit to start from.".into());
+    }
+    if rev.starts_with('-') {
+        return Err("A commit name cannot start with '-'.".into());
+    }
+    let dir = Path::new(folder);
+    let top = git(dir, &["rev-parse", "--show-toplevel"]).map_err(|_| "This folder is not a git repository.".to_string())?;
+    let spec = format!("{rev}^{{commit}}");
+    git(Path::new(top.trim()), &["rev-parse", "--verify", "--end-of-options", &spec]).map(|s| s.trim().to_string()).map_err(|_| format!("Commit '{rev}' was not found in this repository."))
+}
+
 /// None when the folder is not inside a git repo. The worktree sits inside the repo folder, so an agent
 /// that already trusts the repo trusts it too (tested with Claude Code 2.1); `.git/info/exclude` keeps it out of `git status`.
+#[cfg(test)]
 pub fn make_tree(folder: &str, id: &str) -> Result<Option<Tree>, String> {
+    make_tree_from(folder, id, None)
+}
+
+/// Like `make_tree`, starting the new branch at `rev` (resolved to its full commit hash) when given.
+pub fn make_tree_from(folder: &str, id: &str, rev: Option<&str>) -> Result<Option<Tree>, String> {
     let dir = Path::new(folder);
-    let Ok(top) = git(dir, &["rev-parse", "--show-toplevel"]) else { return Ok(None) };
+    let Ok(top) = git(dir, &["rev-parse", "--show-toplevel"]) else {
+        return match rev {
+            Some(r) => resolve_commit(folder, r).and(Ok(None)),
+            None => Ok(None),
+        };
+    };
     let repo = top.trim().to_string();
     let prefix = git(dir, &["rev-parse", "--show-prefix"])?.trim().to_string();
-    let base = git(dir, &["rev-parse", "HEAD"]).map_err(|_| "This folder is a git repo with no commit yet. Make a first commit, then start the card.".to_string())?.trim().to_string();
+    let base = match rev {
+        Some(r) => resolve_commit(&repo, r)?,
+        None => git(dir, &["rev-parse", "HEAD"]).map_err(|_| "This folder is a git repo with no commit yet. Make a first commit, then start the card.".to_string())?.trim().to_string(),
+    };
     let exclude = git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])?;
     let exclude = PathBuf::from(exclude.trim());
     let old = fs::read_to_string(&exclude).unwrap_or_default();
@@ -779,5 +808,37 @@ pub mod tests {
         let e = commit_work(&t.path, "Work", Some(&t.branch)).err().unwrap();
         fs::remove_file(&lock).unwrap();
         assert!(e.contains("locked") && e.contains("nothing was committed"), "{e}");
+    }
+
+    #[test]
+    fn resolve_commit_and_make_tree_from_resolve_older_commits_and_refuse_options() {
+        let r = repo("from-rev");
+        let rs = r.display().to_string();
+        let first = head(&r).unwrap();
+        fs::write(r.join("b.txt"), "two\n").unwrap();
+        git(&r, &["add", "b.txt"]).unwrap();
+        git(&r, &["commit", "-q", "-m", "second"]).unwrap();
+        let second = head(&r).unwrap();
+        assert_ne!(first, second);
+
+        assert_eq!(resolve_commit(&rs, "HEAD~1").unwrap(), first);
+        assert_eq!(resolve_commit(&rs, &first[..7]).unwrap(), first);
+        assert!(resolve_commit(&rs, "--output=x").is_err());
+        assert!(resolve_commit(&rs, "  -n").is_err());
+        assert!(resolve_commit(&rs, "").is_err());
+        assert!(resolve_commit(&rs, "HEAD^{tree}").is_err());
+        assert!(resolve_commit(&rs, "no-such-branch").is_err());
+
+        let t = make_tree_from(&rs, "c1", Some(&first[..7])).unwrap().unwrap();
+        assert_eq!(t.base, first);
+        assert_eq!(head(Path::new(&t.path)).as_deref(), Some(first.as_str()));
+        assert!(!Path::new(&t.path).join("b.txt").exists());
+        assert!(make_tree_from(&rs, "c2", Some("--output=x")).is_err());
+
+        let plain = std::env::temp_dir().join(format!("hiai-work-from-plain-{}", std::process::id()));
+        fs::create_dir_all(&plain).unwrap();
+        assert!(make_tree_from(&plain.display().to_string(), "c3", Some("HEAD")).is_err());
+        let _ = fs::remove_dir_all(plain);
+        let _ = fs::remove_dir_all(r);
     }
 }

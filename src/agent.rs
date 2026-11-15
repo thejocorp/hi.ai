@@ -197,16 +197,6 @@ pub enum Level {
     Stop,
 }
 
-impl Level {
-    pub fn name(self) -> &'static str {
-        match self {
-            Level::Ok => "ok",
-            Level::Slow => "slow",
-            Level::Stop => "stop",
-        }
-    }
-}
-
 /// A line counts when it starts with the word STOP, or with SLOW DOWN, in any case ("will stop at 90%" and "stop-ai" do not).
 pub fn level(text: &str) -> Level {
     let mut out = Level::Ok;
@@ -346,6 +336,11 @@ pub async fn run_stoppable(spec: &Spec, prompt: &str, who: &str, timeout: Durati
             } else {
                 Ok(stdout.clone())
             };
+            // only a failed run is searched for a limit message: a good answer is the agent's own words
+            if result.is_err() {
+                let both = format!("{stdout}\n{}", String::from_utf8_lossy(&o.stderr));
+                crate::usage::WATCH.note_text(&spec.agent, &crate::agentedit::program(&spec.command), &both);
+            }
             (json!(o.status.code()), stdout, result)
         }
     };

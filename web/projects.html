@@ -6,42 +6,55 @@
 <title>hi.ai projects</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
-:root{color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
-h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-.sub{color:var(--dim);font-size:14px}
-.err{color:var(--live)}
-button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:6px 14px;cursor:pointer;min-height:36px}
-button.go{border-color:var(--live)}button:hover{border-color:var(--accent)}button.go:hover{border-color:var(--live)}
-button:disabled{opacity:.5;cursor:default}
-button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-input{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-height:40px;width:100%}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.sub{color:var(--ink);font-size:14px}
+.err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
+button{font:inherit;border-radius:10px;padding:6px 14px;min-height:36px}
+input{font:inherit;color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 12px;min-height:40px;width:100%}
 ul.rows{list-style:none;margin:0;padding:0}
-ul.rows li{display:grid;grid-template-columns:8px minmax(120px,220px) 1fr auto;gap:2px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
-ul.rows li:first-child{border-top:0}
+ul.rows li{display:grid;grid-template-columns:8px minmax(120px,220px) 1fr auto;gap:2px 14px;align-items:center;padding:10px 0}
 ul.rows li.sub{display:block}
-ul.rows .mark{width:8px;height:8px;border-radius:50%;background:var(--line)}
-ul.rows li.cur .mark{background:var(--live)}
+ul.rows .mark{width:8px;height:8px;box-sizing:border-box;border-radius:50%;background:var(--ground);border:1px solid var(--ink)}
+ul.rows li.cur .mark{border:0;background:var(--signal)}
 ul.rows b{font:500 14px/20px var(--mono,monospace);overflow-wrap:anywhere}
-ul.rows .what{color:var(--dim);font-size:14px;overflow-wrap:anywhere}
+ul.rows .what{color:var(--ink);font-size:14px;overflow-wrap:anywhere}
 ul.rows .act{display:flex;gap:8px;align-items:center;justify-self:end}
-.here{font:12px/20px var(--mono,monospace);color:var(--live);padding:0 6px}
+.here{font:12px/20px var(--mono,monospace);color:var(--ink);padding:0 6px;border-left:2px solid var(--mark)}
 .chk{grid-column:2 / -1;display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
-.chk label{font-size:13px;color:var(--dim);white-space:nowrap}
+.chk label{font-size:13px;color:var(--ink);white-space:nowrap}
 .chk input{flex:1;min-width:180px;min-height:36px;padding:6px 10px;font:13px/18px var(--mono,monospace)}
-.chk .saved,.roles .saved{font-size:13px;color:var(--ok)}
+.chk .saved,.roles .saved{font-size:13px;color:var(--ink)}
 .roles{grid-column:2 / -1;display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;min-width:0}
-.roles label{font-size:13px;color:var(--dim);white-space:nowrap}
+.roles label{font-size:13px;color:var(--ink);white-space:nowrap}
 .roles select{min-width:0;max-width:100%;min-height:36px}
 .form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1.2fr) auto;gap:12px;align-items:end}
 .form>div{min-width:0}
-.form label{display:block;font-size:14px;color:var(--dim);margin-bottom:6px}
+.form label{display:block;font-size:14px;color:var(--ink);margin-bottom:6px}
 #msg:empty{display:none}#msg{margin-top:10px}
 @media (max-width:820px){.form{grid-template-columns:1fr}}
 @media (max-width:640px){ul.rows li{grid-template-columns:8px 1fr}ul.rows .what,ul.rows .act,ul.rows .chk,ul.rows .roles{grid-column:2}ul.rows .act{justify-self:start}.chk label,.roles label{width:100%}.chk input,.roles select{min-width:0;width:100%}}
+.tsform{margin-top:12px;display:grid;gap:6px}
+.tsform label,.tsbar label{font-size:13px;color:var(--ink)}
+.tsform textarea{font:14px/1.5 var(--mono,monospace);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 12px;width:100%;resize:vertical}
+.tsform textarea:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
+.tsbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;min-width:0}
+.tsbar input{flex:1;min-width:180px;min-height:36px}
+.tsh{margin-top:20px}
+#testbox details{margin-top:8px}#testbox summary{cursor:pointer;font-size:13px;color:var(--ink)}
+#testbox summary:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
+.tsnote{margin:10px 0 0;padding:10px 12px;border:1px solid var(--ink);border-radius:10px;font-size:14px;overflow-wrap:anywhere}
+.cmp{margin-top:12px}
+.cmp ul{margin:6px 0 12px;padding-left:20px;font-size:14px}
+.cmp .row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr);gap:4px 12px;padding:8px 0;border-top:1px solid var(--ink);font-size:14px;overflow-wrap:anywhere}
+.cmp .head{color:var(--ink);font-size:13px;border-top:0}
+.cmp .tot{font-weight:600}
+.cmp small{display:block;color:var(--ink);font-size:13px}
+.st-passed{color:var(--ink)}.st-failed,.st-timed_out,.st-error{color:var(--signal)}
+@media (max-width:640px){.cmp .row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.cmp .row>:first-child{grid-column:1 / -1;font-weight:600}.tsbar input,.tsbar select{width:100%}}
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
@@ -51,13 +64,30 @@ ul.rows .act{display:flex;gap:8px;align-items:center;justify-self:end}
   <!--menu-->
 </header>
 <main>
-<p class="sig"><code><span class="ri">projects</span><span class="rp">.</span><span class="ri">switch</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your work</span><span class="rp">"</span><span class="rp">)</span><span class="rp">?;</span></code></p>
+<p class="sig"><code><!--line--></code></p>
 <p class="purpose">A project is a name and its folder. The one you pick here, or in the title bar, decides which tasks the board shows and where a new task works.</p>
   <section class="card">
     <h2>Your projects</h2>
     <p class="sub">The lead writes the brief for each task. The builder runs the task.</p>
         <ul class="rows" id="list"></ul>
     <p class="sub err" id="msg" role="alert"></p>
+  </section>
+  <section class="card" id="testbox" hidden>
+    <h2>Test set</h2>
+    <p class="sub">A few tasks you run again after you change the rules, the skills, the hooks or the prompt. The harness is everything around the model. The project's check scores each task, and the tokens and the time sit beside the score, so a change to the harness is measured and not guessed.</p>
+    <ul class="rows" id="tstasks"></ul>
+    <div class="tsform">
+      <label for="tsname">Task name</label><input id="tsname" maxlength="60" autocomplete="off" placeholder="Fix the failing test">
+      <label for="tstext">What the agent is asked</label><textarea id="tstext" rows="3" maxlength="20000" spellcheck="false" placeholder="The same words you would put on a card"></textarea>
+      <div class="tsbar"><button class="go" id="tssave" type="button">Add task</button><button id="tscancel" type="button" hidden>Cancel</button></div>
+    </div>
+    <div id="tsstart"></div>
+    <div id="tsrunning"></div>
+    <h2 class="tsh">Runs</h2>
+    <ul class="rows" id="tsruns"></ul>
+    <div class="tsbar" id="tspick" hidden><label for="tsa">Compare</label><select id="tsa"></select><label for="tsb">with</label><select id="tsb"></select><button id="tscmp" type="button">Show side by side</button></div>
+    <div id="tscompare"></div>
+    <p class="sub err" id="tsmsg" role="alert"></p>
   </section>
   <section class="card">
     <h2>New project</h2>
@@ -92,6 +122,7 @@ function count(folder) {
 }
 function show(d) {
   if (window.hiaiSwitch) hiaiSwitch(d);
+  tsSwitch(d.current || '');
   $('list').replaceChildren(...d.projects.map(p => {
     const li = el('li', null, p.id === d.current ? 'cur' : ''); li.append(el('i', null, 'mark'), el('b', p.name), el('span', tilde(p.folder) + ' · ' + count(p.folder), 'what'));
     const act = el('span', null, 'act');
@@ -205,6 +236,106 @@ $('make').onclick = async () => {
   try { show(await post('/projects', { name: $('name').value, folder: $('folder').value, check_command: $('check_cmd').value })); $('name').value = ''; $('folder').value = ''; $('check_cmd').value = ''; typed = false; }
   catch (e) { $('msg').textContent = e.message; }
   $('make').disabled = false;
+};
+// ---- test set ----
+const TS_WORDS = { passed: 'Passed', failed: 'Failed', stopped: 'Stopped', timed_out: 'Ran out of time', error: 'Could not start', not_telling: 'Tells nothing: the check passes without any work', not_run: 'Not run' };
+const tsTime = ms => { const s = Math.round(ms / 1000); return s < 60 ? (ms < 10000 ? (ms / 1000).toFixed(1) : s) + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; };
+const tsTokens = n => n == null ? 'tokens not readable' : n.toLocaleString('en-US') + ' tokens';
+const tsWhen = t => t ? new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+let ts = { project: null, data: null, edit: '', timer: 0 };
+function tsSwitch(id) { if (ts.project === id) return; ts.project = id; ts.edit = ''; $('tscompare').replaceChildren(); tsLoad(); }
+async function tsLoad() {
+  clearTimeout(ts.timer);
+  if (!ts.project) { $('testbox').hidden = true; return; }
+  const want = ts.project;
+  let d; try { const r = await fetch('/testset?project=' + encodeURIComponent(want)); d = await r.json(); if (!r.ok) throw new Error(d.error || 'The test set could not be read.'); } catch (e) { $('testbox').hidden = false; $('tsmsg').textContent = e.message; return; }
+  if (want !== ts.project) return;
+  ts.data = d; $('testbox').hidden = false; tsRender();
+  if (d.running) ts.timer = setTimeout(tsLoad, 2500);
+}
+const tsBtn = (text, fn, cls) => { const b = el('button', text, cls); b.type = 'button'; b.onclick = async () => { b.disabled = true; $('tsmsg').textContent = ''; try { await fn(); } catch (e) { $('tsmsg').textContent = e.message; } b.disabled = false; }; return b; };
+function tsOutcome(o) {
+  if (!o) return el('span', 'not in this run', 'sub');
+  const c = el('div'); c.append(el('span', TS_WORDS[o.status] || o.status, 'st-' + o.status));
+  if (o.status !== 'not_run' && o.status !== 'not_telling') c.append(el('small', o.rounds + (o.rounds === 1 ? ' round' : ' rounds') + ' sent back · ' + tsTime(o.ms) + ' · ' + tsTokens(o.tokens)));
+  if (o.note) c.append(el('small', o.note));
+  return c;
+}
+function tsTotals(t) { return t.passed + ' of ' + t.ran + ' passed · ' + t.rounds + ' rounds · ' + tsTime(t.ms) + ' · ' + (t.tokens == null ? 'tokens not readable' : t.tokens.toLocaleString('en-US') + ' tokens' + (t.tokens_unreadable ? ', ' + t.tokens_unreadable + ' task' + (t.tokens_unreadable === 1 ? '' : 's') + ' not readable' : '')); }
+function tsHarness(h) {
+  const d = el('details'); d.append(el('summary', 'What the harness was'));
+  const ul = el('ul'); const line = t => ul.append(el('li', t));
+  line('Agent: ' + h.agent + (h.model ? ', model ' + h.model : ', its own model'));
+  line(h.rules.length ? 'Rules files read: ' + h.rules.map(r => r.name + ' (' + r.size + ' bytes, ' + r.sha256.slice(0, 8) + ')').join(', ') : 'No rules file was read.');
+  line('Skills: ' + (h.skills.length ? h.skills.length + ' (' + h.skills.join(', ') + ')' : 'none'));
+  line('Rules and hooks switched on: ' + (h.hooks.length ? h.hooks.join(', ') : 'none'));
+  line('Start load switches that were off: ' + (h.off.length ? h.off.join(', ') : 'none'));
+  line('Automatic rounds: ' + (h.auto_rounds ? 'on' : 'off'));
+  d.append(ul); return d;
+}
+function tsRender() {
+  const d = ts.data;
+  $('tstasks').replaceChildren(...d.tasks.map(t => {
+    const li = el('li'); li.append(el('i', null, 'mark'), el('b', t.name), el('span', t.task.length > 140 ? t.task.slice(0, 140) + '...' : t.task, 'what'));
+    const act = el('span', null, 'act');
+    act.append(tsBtn('Edit', async () => { ts.edit = t.id; $('tsname').value = t.name; $('tstext').value = t.task; tsForm(); $('tsname').focus(); }));
+    act.append(tsBtn('Remove', async () => { if (await hiaiAsk('Remove the task ' + t.name + ' from the test set? Runs already made keep it.', { yes: 'Remove', no: 'Keep it', danger: true })) { await post('/testset/task/remove', { project: ts.project, id: t.id }); await tsLoad(); } }));
+    li.append(act); return li;
+  }));
+  if (!d.tasks.length) $('tstasks').append(el('li', 'No task yet. Add a few that show how well the agent works in this project.', 'sub'));
+  tsForm();
+  const st = $('tsstart'); st.replaceChildren();
+  if (d.running) {
+    st.append(tsBtn('Stop the run', async () => { await post('/testset/run/stop', {}); await tsLoad(); }), el('span', ' A run is going on. Each task ends when its check passes, when it runs out of rounds, or when you stop the run.', 'sub'));
+  } else if (!d.can_run) {
+    st.append(el('p', d.why || 'A run cannot start here.', 'sub err'));
+  } else {
+    st.append(el('p', 'A run starts ' + d.task_count + (d.task_count === 1 ? ' task' : ' tasks') + ', one after another, on ' + d.agent + '. Each task is a full agent session, so it uses tokens and time. Nothing starts until you press the button.', 'tsnote'));
+    const bar = el('div', null, 'tsbar'); const l = el('label', 'Name this run'); l.setAttribute('for', 'tslabel');
+    const inp = el('input'); inp.id = 'tslabel'; inp.maxLength = 60; inp.autocomplete = 'off'; inp.placeholder = 'before, or with the new skill';
+    bar.append(l, inp, tsBtn('Start run', async () => { await post('/testset/run', { project: ts.project, label: inp.value, from: ($('tsfrom') || {}).value || null }); await tsLoad(); }, 'go'));
+    const det = el('details'); det.append(el('summary', 'Start from another commit'));
+    const f = el('input'); f.id = 'tsfrom'; f.autocomplete = 'off'; f.spellcheck = false; f.placeholder = 'Default: the latest commit of the project';
+    det.append(f, el('p', 'Every task of the run starts from this one commit, so two runs on the same commit compare fairly.', 'sub'));
+    st.append(bar, det);
+  }
+  const live = d.runs.find(r => r.state === 'running'); const box = $('tsrunning'); box.replaceChildren();
+  if (live) {
+    box.append(el('h2', 'Running now: ' + live.label, 'tsh'));
+    box.append(el('p', live.baseline ? 'The check ran once on the starting commit alone: ' + (live.baseline.ok ? 'it passed, so no task can tell anything.' : 'it failed, as it should.') : 'The check is running on the starting commit alone.', 'sub'));
+    const ul = el('ul', null, 'rows'); const now = live.baseline ? live.tasks.findIndex(o => o.status === 'not_run') : -1; live.tasks.forEach((o, i) => { const li = el('li'); li.append(el('i', null, 'mark'), el('b', o.name)); const w = el('span', null, 'what'); w.append(o.status === 'not_run' ? el('span', i === now ? 'Running now' : 'Waiting', 'sub') : tsOutcome(o)); li.append(w); ul.append(li); }); box.append(ul);
+  }
+  const runs = d.runs.filter(r => r.state !== 'running');
+  $('tsruns').replaceChildren(...runs.map(r => {
+    const t = { ran: r.tasks.filter(o => !['not_run', 'not_telling'].includes(o.status)), };
+    const li = el('li'); li.append(el('i', null, 'mark'), el('b', r.label), el('span', tsWhen(r.started) + ' · ' + (r.state === 'done' ? t.ran.filter(o => o.status === 'passed').length + ' of ' + t.ran.length + ' passed' : r.state === 'stopped' ? 'stopped' : 'failed') + ' · commit ' + r.from.slice(0, 7), 'what'));
+    const rest = el('div', null, 'chk'); if (r.note) rest.append(el('span', r.note, 'sub')); rest.append(tsHarness(r.harness)); li.append(rest); return li;
+  }));
+  if (!runs.length) $('tsruns').append(el('li', 'No run yet.', 'sub'));
+  $('tspick').hidden = runs.length < 2;
+  for (const [id, i] of [['tsa', 1], ['tsb', 0]]) { const s = $(id), old = s.value; s.replaceChildren(...runs.map(r => { const o = el('option', r.label + ' · ' + tsWhen(r.started)); o.value = r.id; return o; })); s.value = runs.some(r => r.id === old) ? old : (runs[i] || runs[0] || {}).id || ''; }
+}
+function tsForm() { $('tssave').textContent = ts.edit ? 'Save task' : 'Add task'; $('tscancel').hidden = !ts.edit; }
+$('tscancel').onclick = () => { ts.edit = ''; $('tsname').value = ''; $('tstext').value = ''; tsForm(); };
+$('tssave').onclick = async () => {
+  const b = $('tssave'); b.disabled = true; $('tsmsg').textContent = '';
+  try { await post(ts.edit ? '/testset/task/edit' : '/testset/task', { project: ts.project, id: ts.edit, name: $('tsname').value, task: $('tstext').value }); ts.edit = ''; $('tsname').value = ''; $('tstext').value = ''; await tsLoad(); }
+  catch (e) { $('tsmsg').textContent = e.message; }
+  b.disabled = false;
+};
+$('tscmp').onclick = async () => {
+  $('tsmsg').textContent = '';
+  try {
+    const r = await fetch('/testset/compare?project=' + encodeURIComponent(ts.project) + '&a=' + encodeURIComponent($('tsa').value) + '&b=' + encodeURIComponent($('tsb').value));
+    const c = await r.json(); if (!r.ok) throw new Error(c.error || 'The runs could not be compared.');
+    const box = el('div', null, 'cmp');
+    box.append(el('h2', 'What differed in the harness'));
+    if (c.differences.length) { const ul = el('ul'); c.differences.forEach(x => ul.append(el('li', x))); box.append(ul); } else box.append(el('p', 'Nothing differed in what hi.ai keeps of the harness. Any difference between the results is then the model\'s own variation.', 'sub'));
+    const head = el('div', null, 'row head'); head.append(el('span', 'Task'), el('span', c.a.label), el('span', c.b.label)); box.append(head);
+    for (const row of c.rows) { const d = el('div', null, 'row'); d.append(el('span', row.name)); const x = el('span'); x.append(tsOutcome(row.a)); const y = el('span'); y.append(tsOutcome(row.b)); d.append(x, y); box.append(d); }
+    const tot = el('div', null, 'row tot'); tot.append(el('span', 'Total')); for (const s of [c.a, c.b]) tot.append(el('span', tsTotals(s.totals))); box.append(tot);
+    $('tscompare').replaceChildren(box);
+  } catch (e) { $('tsmsg').textContent = e.message; }
 };
 load();
 </script>

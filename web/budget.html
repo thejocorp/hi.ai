@@ -7,40 +7,39 @@
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
 header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
-h1{margin:0;font-size:28px}h1 b{color:var(--live)}
-.tag{color:var(--dim)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
-h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+h1{margin:0;font-size:28px}h1 b{color:var(--ink)}
+.tag{color:var(--ink);font:13px/1.4 var(--mono)}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
 .hero{font-size:44px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
-.hero small{font-size:18px;font-weight:400;color:var(--dim)}
-.hero .empty{display:block;font-size:20px;font-weight:500;color:var(--text)}
-.sub{color:var(--dim);font-size:14px;margin-top:6px}
+.hero small{font-size:18px;font-weight:400;color:var(--ink)}
+.hero .empty{display:block;font-size:20px;font-weight:500;color:var(--ink)}
+.sub{color:var(--ink);font-size:14px;margin-top:6px}
 .split{display:flex;gap:28px;flex-wrap:wrap;margin-top:14px}
-.split div{font-size:14px;color:var(--dim)}.split b{display:block;font-size:22px;color:var(--text);font-variant-numeric:tabular-nums}
-table{width:100%;border-collapse:collapse;font-size:15px}
-th{text-align:left;font-weight:500;color:var(--dim);font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:0 8px 8px 0}
-td{padding:7px 8px 7px 0;border-top:1px solid var(--line);vertical-align:middle}
+.split div{font-size:14px;color:var(--ink)}.split b{display:block;font-size:22px;color:var(--ink);font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:15px;border:1px solid var(--ink)}
+th{text-align:left;font-weight:500;color:var(--ink);font:500 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:8px 8px}
+td{padding:7px 8px;vertical-align:middle}
 td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 td.bar{width:34%}
-.track{height:10px;border-radius:4px;background:color-mix(in srgb,var(--line) 55%,transparent)}
-.fill{height:100%;border-radius:4px;background:var(--accent);min-width:2px}
-tr.agent .fill{background:var(--dim)}
-.from{display:block;color:var(--dim);font-size:12px;overflow-wrap:anywhere}
+.track{height:10px;border-radius:4px;background:var(--ground);border:1px solid var(--ink);overflow:hidden}
+.fill{height:100%;border-radius:2px;background:var(--ink);min-width:2px}
+.from{display:block;color:var(--ink);font:12px/1.4 var(--mono);overflow-wrap:anywhere}
 #conflicts td{vertical-align:top;line-height:1.35}#conflicts td:first-child{width:64%}#conflicts .from{margin-top:8px}#conflicts tr td:first-child br+.from{margin-top:12px}
-#hist{position:relative;height:190px;display:flex;align-items:flex-end;gap:2px;border-bottom:1px solid var(--line)}
-#hist div{flex:1;background:var(--accent);border-radius:4px 4px 0 0;min-height:2px;cursor:default}
-#hist div:hover,#hist div:focus{background:var(--text);outline:none}
-#hist div.here{background:var(--ok)}
-.axis{display:flex;justify-content:space-between;color:var(--dim);font-size:12px;margin-top:6px}
-#tip{position:fixed;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;display:none;z-index:2}
-.note{color:var(--dim);font-size:13px;margin-top:14px}
-.err{color:var(--warn)}
+#hist{position:relative;height:190px;display:flex;align-items:flex-end;gap:2px;border-bottom:1px solid var(--ink)}
+#hist div{flex:1;background:var(--ground);border:1px solid var(--ink);border-bottom:0;border-radius:4px 4px 0 0;min-height:2px;cursor:default}
+#hist div:hover,#hist div:focus{outline:1px solid var(--ink);outline-offset:1px}
+#hist div.here{background:var(--ink)}
+.axis{display:flex;justify-content:space-between;color:var(--ink);font:12px/1.4 var(--mono);margin-top:6px}
+#tip{position:fixed;pointer-events:none;background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 10px;font-size:13px;display:none;z-index:2}
+.note{color:var(--ink);font:13px/1.45 var(--mono);margin-top:14px}
+.err,.warn{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
 @media (max-width:640px){.hero{font-size:34px}td.bar{display:none}}
 .logo{display:block;width:371px;max-width:100%;height:auto}
-a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
+a{color:var(--ink)}
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
@@ -50,7 +49,7 @@ a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
   <!--menu-->
 </header>
 <main>
-<p class="sig"><code><span class="ri">session</span><span class="rp">.</span><span class="ri">start_load</span><span class="rp">(</span><span class="rp">)</span><span class="rp">.</span><span class="ri">count</span><span class="rp">(</span><span class="rp">"</span><span class="rs">tokens</span><span class="rp">"</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="sig"><code><!--line--></code></p>
 <p class="purpose">How much your agent reads before you type a word, and where it comes from.</p>
 
   <section class="card" aria-live="polite">
@@ -80,7 +79,7 @@ a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
   <section class="card">
     <h2>Start load of the last sessions <span id="hcount"></span></h2>
     <div id="hist" role="list"></div>
-    <div class="axis"><span id="oldest"></span><span>blue: this project</span><span id="newest"></span></div>
+    <div class="axis"><span id="oldest"></span><span>filled: this project</span><span id="newest"></span></div>
   </section>
   <section class="card">
     <h2>Rules that disagree <span id="ccount"></span></h2>
@@ -107,7 +106,7 @@ function draw(r) {
     $('hero').innerHTML = num(s.start) + ' <small>tokens</small>';
     const old = Date.now() - new Date(s.when) > 2 * 864e5;
     $('sub').innerHTML = esc('Measured from the ' + r.agent + ' session of ' + day(s.when) + ' in ' + r.project + '.') +
-      (old ? ' <span style="color:var(--warn)">That session is older than your files now: start a new one there for a fresh number.</span>' : '');
+      (old ? ' <span class="warn">That session is older than your files now: start a new one there for a fresh number.</span>' : '');
     const range = (a, b) => a === b ? num(a) : num(a) + ' to ' + num(b);
     const sum = (k, f) => r.parts.filter(f).reduce((n, p) => n + p[k], 0);
     const mine = p => p.kind !== 'agent', its = p => p.kind === 'agent';

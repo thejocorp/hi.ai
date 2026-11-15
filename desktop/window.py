@@ -6,7 +6,9 @@ launcher that claims 127.0.0.1 took every local app window). Minimise and close 
 icon of the server, or `hi-ai open`, shows it again. Close asks, then quits hi.ai. One copy runs, and it ends
 when the server stops.
 
-    python3 window.py <url>
+    python3 window.py <url> [<design> <ground> <ink> <signal>]
+
+The server passes the picked design and its three colours; a new pick shows in the title bar at the next start.
 """
 import http.cookiejar
 import json
@@ -49,12 +51,13 @@ class Page(QWebEnginePage):
 
 
 class Window(QWebEngineView):
-    def __init__(self, profile, url):
+    def __init__(self, profile, url, ground=None):
         super().__init__()
         u = QUrl(url)
         self.setPage(Page(profile, self, "%s://%s:%d/" % (u.scheme(), u.host(), u.port(80))))
-        # the app's own ground colour behind every page change, never a white flash
-        self.page().setBackgroundColor(QColor("#03203D" if LIGHT else "#090401"))
+        # the design's ground behind every page change, so no other colour flashes
+        if ground:
+            self.page().setBackgroundColor(QColor(ground))
         self.setWindowTitle("hi.ai")
         self.url = url
         self.quitting = False
@@ -114,24 +117,22 @@ class Window(QWebEngineView):
         self.activateWindow()
 
 
-# the mode hi.ai was in when it opened this window: the second argument, "light" or "dark"
-LIGHT = sys.argv[2:3] == ["light"]
-
-
-def colours(app):
-    """The app colours for hi.ai's own windows: KDE draws the title bar and its buttons from the scheme next to this
-    file, hi-ai.colors in dark mode and hi-ai-light.colors in light mode (the desktop's scheme stays as it is), and the
-    quit question uses the same ground, blue and text."""
-    scheme = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hi-ai-light.colors" if LIGHT else "hi-ai.colors")
+def colours(app, design):
+    """The design's colours for hi.ai's own windows: KDE draws the title bar and its buttons from
+    hi-ai-<design>.colors next to this file (the desktop's scheme stays as it is), and the quit question uses the
+    same ground and ink. Started without a design, the window keeps the system's colours."""
+    if not design:
+        return
+    name, ground, ink = design[0], QColor(design[1]), QColor(design[2])
+    scheme = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hi-ai-%s.colors" % name)
     if os.path.exists(scheme):
         app.setProperty("KDE_COLOR_SCHEME_PATH", scheme)
-    ground, panel, blue, text = [QColor(c) for c in (("#03203D", "#0B2A48", "#639CC5", "#E9F1F7") if LIGHT else ("#090401", "#171514", "#BEDEF3", "#F6FAFD"))]
     pal = QPalette()
     R = QPalette.ColorRole
-    for role, col in [(R.Window, ground), (R.WindowText, text), (R.Base, panel), (R.AlternateBase, ground),
-                      (R.Text, text), (R.Button, panel), (R.ButtonText, text), (R.Highlight, blue),
-                      (R.HighlightedText, ground), (R.ToolTipBase, panel), (R.ToolTipText, text),
-                      (R.PlaceholderText, blue), (R.Link, blue)]:
+    for role, col in [(R.Window, ground), (R.WindowText, ink), (R.Base, ground), (R.AlternateBase, ground),
+                      (R.Text, ink), (R.Button, ground), (R.ButtonText, ink), (R.Highlight, ink),
+                      (R.HighlightedText, ground), (R.ToolTipBase, ground), (R.ToolTipText, ink),
+                      (R.PlaceholderText, ink), (R.Link, ink)]:
         pal.setColor(role, col)
     app.setPalette(pal)
 
@@ -174,6 +175,7 @@ def answers(host, port):
 
 def main():
     url = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8650/"
+    design = sys.argv[2:6] if len(sys.argv) >= 6 else None
     QApplication.setApplicationName("hi-ai")
     QApplication.setDesktopFileName("hi-ai-window")
     app = QApplication(["hi-ai"])
@@ -186,13 +188,13 @@ def main():
         probe.waitForDisconnected(2000)
         return 0
     app.setQuitOnLastWindowClosed(False)
-    colours(app)
+    colours(app, design)
     data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     app.setWindowIcon(QIcon(os.path.join(data, "icons/hicolor/scalable/apps/hi-ai.svg")))
     profile = QWebEngineProfile("hi-ai", app)
     # no disk cache: a new hi.ai build shows its new pages at once
     profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
-    win = Window(profile, url)
+    win = Window(profile, url, design and design[1])
     server = QLocalServer()
     QLocalServer.removeServer(SOCKET)
     server.listen(SOCKET)

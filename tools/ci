@@ -1,11 +1,12 @@
 #!/bin/sh
-# The checks a commit must pass, the same here and in CI: format, clippy with warnings as errors, every test, the leak
+# The checks a commit must pass, the same here and in CI: format, the design files (when Python is installed), clippy with warnings as errors, every test, the leak
 # guard over every tracked file, every inline page script parses (with Node), and cargo deny on both crates (root deny.toml and desktop/window/deny.toml) when it is installed.
 # .github/workflows/ci.yml runs this file on every push on Linux, with cargo deny once;
 # .forgejo/workflows/ci.yml does the same on a Forgejo host that has an Actions runner.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 cargo fmt --check
+if python3 -c '' >/dev/null 2>&1; then python3 -I tools/designs.py --check; else echo "ci: python3 is not installed here, the designs were not checked"; fi
 cargo clippy --all-targets -q -- -D warnings
 cargo test -q
 tools/leak-guard --all

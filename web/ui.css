@@ -3,95 +3,92 @@
    on the right, a status line at the bottom. Narrow windows: the title on top, the pages in one row under it.
    The frame never moves; only the page content fades in. */
 
-/* Two looks; every other shade is mixed from the three colours of its mode. --ground, --blue and --red are roles:
-   the ground of every screen, the blue that carries text and accents, the one red.
-   Dark mode, the default: Raven Black, Powder Blue, Poppy Red. */
+/* Six designs live in designs.css (--ground, --ink, --signal, --mark). No mixes, no tints, no see-through. */
 :root{
-  --ground:#090401;--blue:#BEDEF3;--red:#CF2F2F;
-  --bg:var(--ground);--accent:var(--blue);--live:var(--red);
-  --panel:color-mix(in srgb,var(--blue) 8%,var(--ground));
-  --line:color-mix(in srgb,var(--blue) 22%,var(--ground));
-  --text:color-mix(in srgb,var(--blue) 14%,#fff);
-  --dim:var(--blue);
-  --ok:var(--blue);--warn:var(--red);--pass:var(--blue);--retry:var(--red);
-  --punct:color-mix(in srgb,var(--blue) 45%,var(--ground));
-  /* a terminal and a dialog veil take plain colours: this mode's text and selection, worked out from the mixes */
-  --term-fg:#F6FAFD;--term-sel:#515B62;--veil:rgba(9,4,1,.7);
   --mono:"Noto Sans Mono","DejaVu Sans Mono",ui-monospace,monospace;
   --rail:216px;--bar:66px;--status:26px;
+  accent-color:var(--ink);
 }
-/* Light mode: the first look exactly as it was. Egyptian Blue, Stone Blue, Scarlet Red. */
-:root[data-theme=light]{
-  --ground:#03203D;--blue:#639CC5;--red:#EB2F33;
-  --line:color-mix(in srgb,var(--blue) 26%,var(--ground));
-  --punct:color-mix(in srgb,var(--blue) 68%,var(--ground));
-  --term-fg:#E9F1F7;--term-sel:#295273;--veil:rgba(1,12,24,.7);
-}
-html{background:var(--ground)}
-body{font-variant-numeric:tabular-nums;padding-bottom:var(--status)}
-/* scrollbars in the app colours: thin, a blue thumb on a clear track */
-html{scrollbar-color:color-mix(in srgb,var(--blue) 38%,var(--ground)) transparent}
+html{background:var(--ground);scrollbar-color:var(--ink) var(--ground)}
+body{font-variant-numeric:tabular-nums;padding-bottom:var(--status);color:var(--ink)}
 *{scrollbar-width:thin}
-::selection{background:color-mix(in srgb,var(--red) 40%,var(--ground));color:var(--text)}
+::selection{background:var(--ink);color:var(--ground)}
+::placeholder{color:var(--ink);opacity:1;font-style:italic}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 
-header.top{display:block;padding:14px 20px 0;border-bottom:1px solid var(--line);background:var(--bg)}
+button{color:var(--ink);background:var(--ground);border:1px solid var(--ink);cursor:pointer}
+button:hover:not(:disabled),button[aria-pressed=true],button[aria-selected=true],button[aria-expanded=true]{background:var(--ink);color:var(--ground)}
+button.go,button.main,button.yes{background:var(--ink);color:var(--ground)}
+button.danger,dialog.ask button.danger{background:var(--ground);color:var(--ink);border-color:var(--mark)}
+button.danger:hover:not(:disabled),dialog.ask button.danger:hover:not(:disabled){background:var(--ink);color:var(--ground)}
+button:disabled{border-style:dashed;background:var(--ground);color:var(--ink);cursor:default}
+
+progress{appearance:none;height:8px;border:1px solid var(--ink);border-radius:4px;background:var(--ground);overflow:hidden}
+progress::-webkit-progress-bar{background:var(--ground);border-radius:4px}
+progress::-webkit-progress-value{background:var(--ink)}
+progress::-moz-progress-bar{background:var(--ink)}
+
+input[type=checkbox]{appearance:none;width:14px;height:14px;padding:0;border:1px solid var(--ink);background:var(--ground);border-radius:3px;cursor:pointer;vertical-align:middle}
+input[type=checkbox]:checked{background:var(--ink);box-shadow:inset 0 0 0 2px var(--ground)}
+input[type=checkbox]:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+
+input[type=number]{appearance:textfield}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{appearance:none;margin:0}
+
+header.top{display:block;padding:14px 20px 0;border-bottom:1px solid var(--ink);background:var(--ground)}
 header.top .title{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;min-height:32px}
 header.top h1{margin:0;line-height:0}
-header.top h1 a{display:block;border-radius:6px;color:var(--accent)}
-header.top .logo{display:block;width:420px;max-width:62vw;height:auto}
+header.top h1 a{display:block;border-radius:6px;color:var(--ink)}
+header.top .logo{display:block;height:min(calc(420px * 136 / 1800),calc(62vw * 136 / 1800));width:auto}
 header.top nav{position:relative;display:flex;align-items:stretch;gap:2px;margin:8px -10px 0;overflow-x:auto;scrollbar-width:none}
 header.top nav::-webkit-scrollbar{display:none}
-header.top nav a{color:var(--dim);text-decoration:none;font-size:14px;line-height:20px;padding:8px 10px 9px;border-bottom:2px solid transparent;white-space:nowrap;transition:color .15s ease,border-color .15s ease,background-color .15s ease}
-header.top nav a:hover{color:var(--text)}
-header.top nav a[aria-current=page]{color:var(--text);border-bottom-color:var(--accent)}
-header.top a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-header.top nav .rk{color:var(--accent)}
-/* in the row the first group name is left out and the second one becomes a thin divider */
+header.top nav a{color:var(--ink);text-decoration:none;font-size:14px;line-height:20px;padding:8px 10px 9px;border-bottom:2px solid transparent;white-space:nowrap}
+header.top nav a:hover{outline:1px solid var(--ink);outline-offset:-1px}
+header.top nav a[aria-current=page],header.top nav a[aria-current=true]{border-bottom-color:var(--mark);font-weight:500}
+header.top nav .rk{color:var(--ink)}
+/* in the row the first group name is left out and the second one keeps the gap between groups */
 header.top nav .group{display:none}
-header.top nav .group~.group{display:block;flex:none;width:1px;font-size:0;background:var(--line);margin:9px 8px 11px}
+header.top nav .group~.group{display:block;flex:none;width:1px;font-size:0;margin:9px 8px 11px}
 
 /* S72: the rail holds the project card, the pages in three modules and the terminal button. Narrow windows: the
    card on top, then the pages in one row with the terminal button at its end */
 header.top .rail{display:flex;flex-wrap:wrap;align-items:stretch}
 /* a real basis: with 0 the row would squeeze onto the card's line */
 header.top .rail nav{flex:1 1 200px;min-width:0;margin-right:0}
-header.top .switch{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-sizing:border-box}
-header.top .switch label{flex:1 1 100%;display:flex;align-items:center;gap:8px;min-width:0;font:12px/1 var(--mono);color:var(--dim)}
+header.top .switch{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 0 0;padding:10px 12px;border:1px solid var(--ink);border-radius:8px;background:var(--ground);box-sizing:border-box}
+header.top .switch label{flex:1 1 100%;display:flex;align-items:center;gap:8px;min-width:0;font:12px/1 var(--mono);color:var(--ink)}
 header.top .switch select{width:100%;min-width:0}
-header.top .switch select:focus-visible,header.top .termbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-/* One select for every page and both engines. WebKit (the app window, Safari) paints a native select white over the
+/* One select for every page and both engines. WebKit (the app window, Safari) paints a native select pale over the
    page's colours, and Chromium shows grey on a page that does not say color-scheme, so the box, its arrow and its list
    are drawn here, weighted to win over each page's own rule. */
-:root select:not([multiple]){color-scheme:dark;appearance:none;font:13px/1.2 var(--mono);color:var(--text);background-color:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 24px 7px 10px;max-width:100%;text-overflow:ellipsis;
-  background-image:linear-gradient(to top right,transparent calc(50% - 1px),var(--text) calc(50% - 1px) calc(50% + 1px),transparent calc(50% + 1px)),linear-gradient(to top left,transparent calc(50% - 1px),var(--text) calc(50% - 1px) calc(50% + 1px),transparent calc(50% + 1px));
+:root select:not([multiple]){color-scheme:dark;appearance:none;font:13px/1.2 var(--mono);color:var(--ink);background-color:var(--ground);border:1px solid var(--ink);border-radius:6px;padding:7px 24px 7px 10px;max-width:100%;text-overflow:ellipsis;
+  background-image:linear-gradient(to top right,transparent calc(50% - 1px),var(--ink) calc(50% - 1px) calc(50% + 1px),transparent calc(50% + 1px)),linear-gradient(to top left,transparent calc(50% - 1px),var(--ink) calc(50% - 1px) calc(50% + 1px),transparent calc(50% + 1px));
   background-size:5px 6px;background-position:right 9px center,right 4px center;background-repeat:no-repeat}
-select option{background:var(--bg);color:var(--text)}
-select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-header.top .switch .manage{font-size:13px;color:var(--dim);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
-header.top .switch .manage:hover,header.top .switch .manage[aria-current]{color:var(--text)}
-header.top .termbtn{flex:none;display:flex;align-items:center;gap:8px;margin:8px 0 0;padding:8px 4px 9px 12px;font:13px/20px var(--mono);color:var(--dim);background:none;border:0;border-left:1px solid var(--line);border-radius:0;cursor:pointer;text-align:left}
-header.top .termbtn:hover,header.top .termbtn[aria-expanded=true]{color:var(--text)}
+select option{background:var(--ground);color:var(--ink)}
+header.top .switch .manage{font-size:13px;color:var(--ink);text-decoration:underline;text-decoration-color:var(--ink);text-underline-offset:3px}
+header.top .switch .manage[aria-current]{font-weight:500}
+header.top .termbtn{flex:none;display:flex;align-items:center;gap:8px;margin:8px 0 0;padding:8px 4px 9px 12px;font:13px/20px var(--mono);color:var(--ink);background:var(--ground);border:0;border-left:1px solid var(--ink);border-radius:0;cursor:pointer;text-align:left}
+header.top .termbtn:hover,header.top .termbtn[aria-expanded=true]{background:var(--ink);color:var(--ground)}
+header.top .termbtn:hover .rk,header.top .termbtn:hover kbd,header.top .termbtn[aria-expanded=true] .rk,header.top .termbtn[aria-expanded=true] kbd{color:var(--ground)}
 header.top .termbtn .tl,header.top .termbtn kbd{display:none}
-header.top .termbtn kbd{margin-left:auto;font:11px/1 var(--mono);color:var(--punct)}
-/* a badge: counts in blue, the rare thing to act on in red */
-header.top nav .badge{margin-left:auto;padding:1px 7px;border-radius:9px;font:500 11px/16px var(--mono);color:var(--text);background:color-mix(in srgb,var(--blue) 30%,var(--ground))}
-header.top nav .badge.act{background:color-mix(in srgb,var(--red) 55%,var(--ground))}
-header.top nav .badge i{display:inline-block;width:6px;height:6px;margin-left:6px;border-radius:50%;background:var(--red);vertical-align:1px}
-header.top nav a[aria-current=true]{color:var(--text)}
+header.top .termbtn kbd{margin-left:auto;font:11px/1 var(--mono);color:var(--ink)}
+/* a badge: counts outlined in ink, the rare thing to act on outlined in mark with a signal dot */
+header.top nav .badge{margin-left:auto;padding:1px 7px;border-radius:9px;font:500 11px/16px var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink)}
+header.top nav .badge.act{border-color:var(--mark)}
+header.top nav .badge i{display:inline-block;width:6px;height:6px;margin-left:6px;border-radius:50%;background:var(--signal);vertical-align:1px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* a section's pages as tabs over the content, like the files open in an editor */
-main>nav.tabs{display:flex;gap:2px;margin:0 0 14px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
-main>nav.tabs a{padding:7px 12px 8px;font:13px/18px var(--mono);color:var(--dim);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap}
-main>nav.tabs a:hover{color:var(--text)}
-main>nav.tabs a[aria-current=page]{color:var(--text);border-bottom-color:var(--accent)}
-main>nav.tabs a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+main>nav.tabs{display:flex;gap:2px;margin:0 0 14px;border-bottom:1px solid var(--ink);overflow-x:auto;scrollbar-width:none}
+main>nav.tabs a{padding:7px 12px 8px;font:13px/18px var(--mono);color:var(--ink);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap}
+main>nav.tabs a:hover{outline:1px solid var(--ink);outline-offset:-1px}
+main>nav.tabs a[aria-current=page]{border-bottom-color:var(--mark);font-weight:500}
 
 /* the terminal drawer over any page (web/drawer.js) */
-.drawer{position:fixed;z-index:25;left:0;right:0;bottom:var(--status);height:min(46vh,440px);display:flex;flex-direction:column;background:var(--bg);border-top:1px solid var(--line)}
+.drawer{position:fixed;z-index:25;left:0;right:0;bottom:var(--status);height:min(46vh,440px);display:flex;flex-direction:column;background:var(--ground);border-top:1px solid var(--ink)}
 .drawer[hidden]{display:none}
-.drawer .dhead{display:flex;align-items:center;gap:12px;padding:6px 12px 6px 16px;font:12px/1.4 var(--mono);color:var(--dim);border-bottom:1px solid var(--line);background:var(--panel)}
-.drawer .dhead b{color:var(--text);font-weight:500}
+.drawer .dhead{display:flex;align-items:center;gap:12px;padding:6px 12px 7px 16px;font:12px/1.4 var(--mono);color:var(--ink);background:var(--ground)}
+.drawer .dhead b{color:var(--ink);font-weight:500}
 .drawer .dhead .state{flex:1}
 .drawer .dhead button{font:12px var(--mono);padding:4px 10px}
 .drawer .dterm{flex:1;min-height:0;padding:6px 0 0 12px}
@@ -105,20 +102,18 @@ main>nav.tabs a:focus-visible{outline:2px solid var(--accent);outline-offset:-2p
 @media (min-width:900px){
   body{padding:var(--bar) 0 var(--status) var(--rail)}
   header.top{padding:0;border:0;background:none}
-  header.top .title{position:fixed;z-index:20;top:0;left:0;right:0;height:var(--bar);min-height:0;padding:0 20px;flex-wrap:nowrap;background:var(--bg);border-bottom:1px solid var(--line)}
-  header.top .rail{position:fixed;z-index:10;top:var(--bar);left:0;bottom:var(--status);width:var(--rail);box-sizing:border-box;display:flex;flex-direction:column;flex-wrap:nowrap;background:var(--bg);border-right:1px solid var(--line)}
+  header.top .title{position:fixed;z-index:20;top:0;left:0;right:0;height:var(--bar);min-height:0;padding:0 20px;flex-wrap:nowrap;background:var(--ground);border-bottom:1px solid var(--ink)}
+  header.top .rail{position:fixed;z-index:10;top:var(--bar);left:0;bottom:var(--status);width:var(--rail);box-sizing:border-box;display:flex;flex-direction:column;flex-wrap:nowrap;background:var(--ground);border-right:1px solid var(--ink)}
   header.top .rail nav{flex:1;min-height:0;margin:0;padding:4px 10px 16px;flex-direction:column;gap:1px;overflow-y:auto}
-  header.top nav a{display:flex;align-items:center;gap:8px}
+  header.top nav a{display:flex;align-items:center;gap:8px;border:0;border-left:2px solid transparent;border-radius:0;padding:7px 10px}
   header.top .switch{flex:none;margin:12px 10px 6px;flex-direction:column;flex-wrap:nowrap;align-items:stretch}
   header.top .switch label{flex:none;flex-direction:column;align-items:stretch;gap:5px}
-  header.top .termbtn{width:100%;margin:0;padding:10px 20px;border:0;border-top:1px solid var(--line)}
+  header.top .termbtn{width:100%;margin:0;padding:10px 20px;border:0;border-top:1px solid var(--ink)}
   header.top .termbtn .tl,header.top .termbtn kbd{display:inline}
   .drawer{left:var(--rail)}
-  header.top nav .group,header.top nav .group~.group{display:block;width:auto;background:none;margin:0;padding:16px 10px 6px;font:500 12px/16px var(--mono);color:var(--text)}
+  header.top nav .group,header.top nav .group~.group{display:block;width:auto;background:none;margin:0;padding:16px 10px 6px;font:500 12px/16px var(--mono);color:var(--ink)}
   header.top nav .group:first-child{padding-top:6px}
-  header.top nav a{border:0;border-radius:6px;padding:7px 10px}
-  header.top nav a:hover{background:color-mix(in srgb,var(--blue) 8%,transparent)}
-  header.top nav a[aria-current]{background:color-mix(in srgb,var(--blue) 16%,transparent);font-weight:500}
+  header.top nav a[aria-current=page],header.top nav a[aria-current=true]{border-left-color:var(--mark);font-weight:500}
 }
 
 
@@ -127,114 +122,122 @@ main .sig{margin:6px 0 22px;font:500 17px/1.5 var(--mono);overflow-wrap:anywhere
 /* paths have few places to break; on a phone they must wrap, not widen the page */
 main{overflow-wrap:anywhere}
 main .sig code{font:inherit}
-.sig .rk{color:var(--accent)}
-.sig .rt{color:var(--accent);font-style:italic}
-.sig .ri{color:var(--text)}
-.sig .rp{color:var(--punct)}
-.sig .rs{color:var(--live)}
+.sig .rk{color:var(--ink)}
+.sig .rt{color:var(--ink);font-style:italic}
+.sig .ri{color:var(--ink)}
+.sig .rp{color:var(--ink)}
+.sig .rs{color:var(--signal)}
 
 /* under the code line, one plain sentence: what the page is for */
-main .purpose{margin:-12px 0 20px;max-width:76ch;color:var(--dim);font-size:15px;line-height:1.5}
+main .purpose{margin:-12px 0 20px;max-width:76ch;color:var(--ink);font-size:15px;line-height:1.5}
 
 /* section names are compact code labels; text an agent will read is edited in the code font */
 main h2{font-family:var(--mono);font-weight:500;letter-spacing:.06em}
 main textarea{font-family:var(--mono);font-size:14px;line-height:1.6}
 
 /* the status line, like an editor's: running tasks, the brain, the version */
-footer.status{position:fixed;z-index:30;left:0;right:0;bottom:0;height:var(--status);box-sizing:border-box;display:flex;align-items:center;gap:22px;padding:0 20px;font:12px/1 var(--mono);color:var(--dim);background:var(--panel);border-top:1px solid var(--line)}
+footer.status{position:fixed;z-index:30;left:0;right:0;bottom:0;height:var(--status);box-sizing:border-box;display:flex;align-items:center;gap:22px;padding:0 20px;font:12px/1 var(--mono);color:var(--ink);background:var(--ground);border-top:1px solid var(--ink)}
 footer.status .run{display:flex;align-items:center;gap:7px}
-footer.status .run i{width:7px;height:7px;border-radius:50%;background:var(--punct)}
-footer.status .run.on{color:var(--text)}
-footer.status .run.on i{background:var(--live);box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 22%,transparent)}
+footer.status .run,footer.status .ver{flex-shrink:0;white-space:nowrap}
+footer.status .run i{width:7px;height:7px;box-sizing:border-box;border-radius:50%;background:var(--ground);border:1px solid var(--ink)}
+footer.status .run.on{color:var(--ink)}
+footer.status .run.on i{border:0;background:var(--signal);box-shadow:0 0 0 2px var(--ground),0 0 0 3px var(--signal)}
+/* S89 part 6: Shell's "idle" is a prompt, $ and a block cursor that blinks (steady when motion is reduced) */
+:root[data-idle="$"] footer.status .run:not(.on) b::after{content:"";display:inline-block;width:.6em;height:1.1em;margin-left:.35em;vertical-align:-.2em;background:var(--signal);animation:hiai-cursor 1.06s steps(1) infinite}
+@keyframes hiai-cursor{50%{visibility:hidden}}
+@media (prefers-reduced-motion:reduce){:root[data-idle="$"] footer.status .run:not(.on) b::after{animation:none}}
 footer.status .ver{margin-left:auto}
-/* the mode switch: an icon in the status text's colour, whatever a page does to its own buttons */
-footer.status .mode{all:unset;margin-left:auto;display:flex;align-items:center;cursor:pointer}
-footer.status .mode+.ver{margin-left:0}
-footer.status .mode:hover{color:var(--text)}
-footer.status .mode:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+footer.status .designnote{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+footer.status button.design{all:unset;margin-left:auto;display:flex;align-items:center;padding:3px;border-radius:5px;color:var(--ink);cursor:pointer}
+footer.status .designnote:not([hidden])+button.design,footer.status button.design+.ver{margin-left:0}
+footer.status button.design:hover,footer.status button.design[aria-expanded=true]{outline:1px solid var(--ink);outline-offset:0}
+footer.status button.design:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+footer.status button.design circle{fill:var(--signal);stroke:none}
+/* the six designs, above the status line in the look of the question dialog */
+.designs{position:fixed;z-index:31;right:12px;bottom:calc(var(--status) + 8px);min-width:200px;box-sizing:border-box;padding:6px 6px 6px 12px;color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:14px;font:13px/1 var(--mono)}
+.designs [role=menuitemradio]{position:relative;display:flex;align-items:center;gap:12px;padding:9px 12px 9px 14px;border-radius:8px;cursor:pointer}
+.designs [aria-checked=true]{font-weight:500}
+.designs [aria-checked=true]::before{content:"";position:absolute;left:-7px;top:6px;bottom:6px;width:2px;background:var(--mark)}
+.designs [role=menuitemradio]:hover,.designs [role=menuitemradio]:focus{outline:0;background:var(--ink);color:var(--ground)}
+.designs .sw{display:flex;border:1px solid currentColor}
+.designs .sw i{width:10px;height:10px}
+/* a pick wipes the new design in from the status line upward; the old picture stays whole underneath */
+::view-transition-group(root),::view-transition-old(root){animation:none}
+::view-transition-old(root),::view-transition-new(root){mix-blend-mode:normal}
+::view-transition-new(root){animation:hi-wipe .42s cubic-bezier(.2,.7,.2,1)}
+@keyframes hi-wipe{from{clip-path:inset(100% 0 0 0)}to{clip-path:inset(0)}}
 
 body>main{animation:hi-in .2s ease-out both}
 body.term-open>main{animation:none}
-@keyframes hi-in{from{opacity:0;transform:translateY(4px)}}
+@keyframes hi-in{from{transform:translateY(4px)}}
 @media (prefers-reduced-motion:reduce){body>main{animation:none}}
 
 /* the guide: a switch in the title bar and one card under each page's title (web/guide.js) */
 header.top h1{margin-right:auto}
-header.top .guide-switch{order:3;display:flex;align-items:center;gap:8px;margin-left:6px;padding:4px 6px;font:12px/1 var(--mono);color:var(--dim);background:none;border:0;border-radius:6px;cursor:pointer}
-header.top .guide-switch:hover{color:var(--text)}
-header.top .guide-switch:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.guide-switch .track{position:relative;width:28px;height:16px;border-radius:8px;background:var(--line);transition:background-color .15s ease}
-.guide-switch .track::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--dim);transition:transform .15s ease,background-color .15s ease}
-.guide-switch[aria-checked=true] .track{background:color-mix(in srgb,var(--blue) 45%,var(--ground))}
-.guide-switch[aria-checked=true] .track::after{transform:translateX(12px);background:var(--text)}
-.guide-switch[aria-checked=true] .label{color:var(--text)}
+header.top .guide-switch{order:3;display:flex;align-items:center;gap:8px;margin-left:6px;padding:4px 6px;font:12px/1 var(--mono);color:var(--ink);background:var(--ground);border:0;border-radius:6px;cursor:pointer}
+header.top .guide-switch:hover{background:var(--ground);color:var(--ink);outline:1px solid var(--ink);outline-offset:-1px}
+.guide-switch .track{position:relative;width:28px;height:16px;box-sizing:border-box;border-radius:8px;background:var(--ground);border:1px solid var(--ink)}
+.guide-switch .track::after{content:"";position:absolute;top:1px;left:1px;width:12px;height:12px;border-radius:50%;background:var(--ink);transition:transform .15s ease}
+.guide-switch[aria-checked=true] .track{background:var(--ink)}
+.guide-switch[aria-checked=true] .track::after{transform:translateX(12px);background:var(--ground)}
+.guide-switch[aria-checked=true] .label{color:var(--ink)}
 
-main .guide{margin:0 0 22px;padding:18px 22px 16px;background:color-mix(in srgb,var(--blue) 5%,var(--ground));border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:12px;font-size:15px;line-height:1.55;color:var(--text)}
+main .guide{margin:0 0 22px;padding:18px 22px 16px;background:var(--ground);border:1px solid var(--ink);border-radius:12px;font-size:15px;line-height:1.55;color:var(--ink)}
 .guide .g-head{display:flex;align-items:center;justify-content:space-between;margin:-4px 0 10px}
-.guide .g-label{font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
-.guide button{font:13px/1.2 var(--mono);color:var(--dim);background:none;border:1px solid var(--line);border-radius:999px;padding:5px 11px;cursor:pointer;transition:color .15s ease,border-color .15s ease,background-color .15s ease}
-.guide button:hover{color:var(--text);border-color:var(--accent)}
-.guide button:focus-visible,.guide summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.guide .g-label{font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+.guide button{font:13px/1.2 var(--mono);border-radius:999px;padding:5px 11px}
 .guide .g-hide{border-color:transparent}
 .guide .g-head{gap:12px}
 .guide .g-label{flex:none}
-.guide .g-line{flex:1;min-width:0;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guide .g-line{flex:1;min-width:0;color:var(--ink);font:13px/1.4 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .guide .g-more{margin-left:auto;flex:none}
 .guide .g-line:not([hidden])+.g-more{margin-left:0}
 main .guide.short{padding-top:12px;padding-bottom:12px}
 .guide.short .g-head{margin:0}
-.guide h3{margin:0 0 4px;font:500 13px/1.4 var(--mono);color:var(--text)}
-.guide p{margin:0;color:var(--dim)}
+.guide h3{margin:0 0 4px;font:500 13px/1.4 var(--mono);color:var(--ink)}
+.guide p{margin:0;color:var(--ink)}
 .guide .g-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px 28px}
 .guide .g-how{margin-top:16px}
-.guide ol{margin:0;padding-left:20px;color:var(--dim)}
+.guide ol{margin:0;padding-left:20px;color:var(--ink)}
 .guide li{margin:2px 0;padding-left:4px}
-.guide li::marker{font:500 13px var(--mono);color:var(--accent)}
-.guide .g-try{margin-top:14px;padding:10px 14px;background:color-mix(in srgb,var(--blue) 9%,var(--ground));border-radius:8px;color:var(--text)}
-.guide .g-try b{margin-right:10px;font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--live)}
+.guide li::marker{font:500 13px var(--mono);color:var(--ink)}
+.guide .g-try{margin-top:14px;padding:10px 14px;background:var(--ground);border:1px solid var(--ink);border-radius:8px;color:var(--ink)}
+.guide .g-try b{margin-right:10px;font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
 .guide .g-terms{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:14px}
-.guide .g-tl{margin-right:4px;font:12px/1 var(--mono);color:var(--dim)}
-.guide .term[aria-expanded=true]{color:var(--text);border-color:var(--accent);background:color-mix(in srgb,var(--blue) 16%,transparent)}
-.guide .g-def{margin-top:10px;padding:10px 14px;border-left:2px solid var(--line)}
-.guide .g-def b{display:block;font:500 13px/1.4 var(--mono);color:var(--text)}
+.guide .g-tl{margin-right:4px;font:12px/1 var(--mono);color:var(--ink)}
+.guide .g-def{margin-top:10px;padding:10px 14px;border-left:2px solid var(--ink)}
+.guide .g-def b{display:block;font:500 13px/1.4 var(--mono);color:var(--ink)}
 .guide .g-def p,.guide dd{white-space:pre-line}
 .guide .g-all{margin-top:12px}
-.guide summary{display:inline-block;font:12px/1.4 var(--mono);color:var(--dim);cursor:pointer}
-.guide summary:hover{color:var(--text)}
+.guide summary{display:inline-block;font:12px/1.4 var(--mono);color:var(--ink);cursor:pointer}
 .guide dl{display:grid;grid-template-columns:minmax(120px,170px) 1fr;gap:8px 18px;margin:12px 0 0}
-.guide dt{font:500 13px/1.55 var(--mono);color:var(--text)}
-.guide dd{margin:0;color:var(--dim)}
+.guide dt{font:500 13px/1.55 var(--mono);color:var(--ink)}
+.guide dd{margin:0;color:var(--ink)}
 @media (max-width:720px){.guide .g-grid,.guide dl{grid-template-columns:1fr}.guide dd{margin-bottom:6px}}
 
 /* a new install with no model yet */
-main .firstrun{flex:none;margin:0 0 18px;padding:10px 14px;border:1px solid var(--live);border-radius:10px;color:var(--text);font-size:15px}
-main .firstrun a{color:var(--text);font-weight:500;text-decoration-color:var(--live);text-underline-offset:3px}
+main .firstrun{flex:none;margin:0 0 18px;padding:10px 14px;border:1px solid var(--mark);border-radius:10px;color:var(--ink);font-size:15px}
+main .firstrun a{color:var(--ink);font-weight:500;text-decoration-color:var(--mark);text-underline-offset:3px}
 
 /* the shared yes or no question (web/ui.js hiaiAsk) */
-dialog.ask{width:min(420px,calc(100vw - 32px));box-sizing:border-box;padding:20px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:14px;font:15px/1.45 var(--mono)}
-dialog.ask::backdrop{background:color-mix(in srgb,var(--ground) 72%,transparent)}
+dialog.ask{width:min(420px,calc(100vw - 32px));box-sizing:border-box;padding:20px;color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:14px;font:15px/1.45 var(--mono)}
+dialog.ask::backdrop{background:var(--ground)}
 dialog.ask p{margin:0 0 16px;overflow-wrap:anywhere}
 dialog.ask .askbar{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}
-dialog.ask button{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--accent);border-radius:10px;padding:6px 14px;cursor:pointer}
-dialog.ask button.danger{border-color:var(--live);color:var(--live)}
-dialog.ask button:hover{background:var(--line)}
-dialog.ask button:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+dialog.ask button{font:inherit;border-radius:10px;padding:6px 14px}
 #termtools,.dtools{display:inline-flex;gap:6px}
-button.tbtn,.phead button.tbtn,.drawer .dhead button.tbtn{display:inline-grid;place-items:center;flex:none;width:24px;height:22px;padding:0;color:var(--dim);background:none;border:1px solid var(--line);border-radius:6px;cursor:pointer}
-button.tbtn:hover{color:var(--text);border-color:var(--accent)}
-button.tbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.tbtn,.phead button.tbtn,.drawer .dhead button.tbtn{display:inline-grid;place-items:center;flex:none;width:24px;height:22px;padding:0;border-radius:6px}
 
 /* the enhance button at a text field (ui.js): a small icon in the field's top right corner, in the app's own colours */
 .enh{position:relative;display:block;min-width:0;flex:1 1 auto}
 html .enh>:is(textarea,input){width:100%;padding-right:38px;box-sizing:border-box}
-.enhbtn{position:absolute;top:6px;right:6px;display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--dim);cursor:pointer;transition:color .15s ease,border-color .15s ease,background-color .15s ease}
-.enhbtn:hover{color:var(--text);border-color:var(--line);background:var(--panel)}
-.enhbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.enhbtn.undo{color:var(--text);border-color:var(--line)}
-.enhbtn[aria-disabled=true]{opacity:.45;cursor:default}
+.enhbtn{position:absolute;top:6px;right:6px;display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:8px;background:var(--ground);color:var(--ink);cursor:pointer}
+.enhbtn:hover:not([aria-disabled=true]){background:var(--ink);color:var(--ground);border-color:var(--ink)}
+.enhbtn.undo{border-color:var(--ink)}
+.enhbtn[aria-disabled=true]{border:1px dashed var(--ink);background:var(--ground);color:var(--ink);cursor:default}
 .enhbtn.busy{cursor:progress}
-.enhbtn.busy svg{animation:enhpulse 1s ease-in-out infinite}
-@keyframes enhpulse{50%{opacity:.25}}
+.enhbtn.busy svg{animation:enhpulse 1s steps(1,end) infinite}
+@keyframes enhpulse{0%,49%{color:var(--ink)}50%,100%{color:var(--signal)}}
 @media(prefers-reduced-motion:reduce){.enhbtn.busy svg{animation:none}}
-.enherr{display:block;color:var(--live);font-size:13px;margin-top:4px}
+.enherr{display:block;color:var(--ink);font-size:13px;margin-top:4px;padding-left:8px;border-left:2px solid var(--mark)}
 .enherr:empty{display:none}

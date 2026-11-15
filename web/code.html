@@ -7,33 +7,30 @@
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
 header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 h1{margin:0;font-size:28px}
-.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
-h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-.sub{color:var(--dim);font-size:14px;margin-top:6px}
-.err{color:var(--warn)}
+.tag,a{color:var(--ink)}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.sub{color:var(--ink);font-size:14px;margin-top:6px}
+.err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
 .row{display:flex;gap:10px;flex-wrap:wrap}
-input{flex:1 1 220px;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:15px ui-monospace,monospace}
-input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-button{background:var(--panel);color:var(--text);border:1px solid var(--accent);border-radius:10px;padding:10px 16px;font:inherit;cursor:pointer}
-button.main{border-color:var(--live)}
-button:disabled{opacity:.5;cursor:wait}
+input{flex:1 1 220px;min-width:0;background:var(--ground);color:var(--ink);border:1px solid var(--ink);border-radius:10px;padding:10px 12px;font:15px var(--mono)}
+button{border-radius:10px;padding:10px 16px;font:inherit}
+button:disabled{cursor:wait}
 .wrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
-code{font:13px ui-monospace,monospace;color:var(--dim);word-break:break-all}
-td code{color:var(--text)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;border:1px solid var(--ink)}
+th,td{text-align:left;padding:8px 10px;vertical-align:top}
+th{font:400 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+code{font:13px var(--mono);color:var(--ink);word-break:break-all}
 .big{font-size:22px;font-variant-numeric:tabular-nums}
 @media (max-width:640px){
   table,tbody,tr,td{display:block}thead{display:none}
-  tr{padding:10px 0;border-bottom:1px solid var(--line)}
+  tr{padding:10px 0}
   td{border:0;padding:2px 0}
-  td[data-k]::before{content:attr(data-k) ": ";color:var(--dim)}
+  td[data-k]::before{content:attr(data-k) ": ";color:var(--ink)}
 }
 .logo{display:block;width:371px;max-width:100%;height:auto}
 </style>
@@ -45,7 +42,7 @@ td code{color:var(--text)}
   <!--menu-->
 </header>
 <main>
-<p class="sig"><code><span class="ri">code</span><span class="rp">:</span><span class="rp">:</span><span class="ri">graph</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your repo</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">map</span><span class="rp">(</span><span class="rp">|</span><span class="ri">f</span><span class="rp">|</span> <span class="ri">f</span><span class="rp">.</span><span class="ri">calls</span><span class="rp">(</span><span class="rp">)</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="sig"><code><!--line--></code></p>
 <p class="purpose">A map of your code: which function calls which, so an agent finds its way without reading every file.</p>
   <section class="card" id="missing" hidden>
     <h2>Tool missing</h2>

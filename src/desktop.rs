@@ -1,6 +1,6 @@
 //! The desktop part: plain `hi-ai` and `hi-ai open`, the tray icon and `hi-ai desktop install|remove`. Linux only.
 //! Two icons: `{hi}` marks the shortcut that starts the app, `{ai}` marks the running app (window and tray).
-use crate::{agent::state_dir, budget::home_dir, ICON_AI, ICON_HI};
+use crate::{agent::state_dir, budget::home_dir, look};
 use std::{
     io::Write,
     net::{TcpStream, ToSocketAddrs},
@@ -13,8 +13,15 @@ use std::{
 const MARK: &str = "X-hi-ai=1";
 /// the Qt app window (needs python3 with PyQt6 WebEngine); without it the window is a Chromium app window
 const WINDOW_PY: &str = include_str!("../desktop/window.py");
-const COLORS: &str = include_str!("../desktop/hi-ai.colors");
-const COLORS_LIGHT: &str = include_str!("../desktop/hi-ai-light.colors");
+/// the title bar colours of each design for KDE, written by tools/designs.py; the window names the picked one
+const SCHEMES: &[(&str, &str)] = &[
+    ("css", include_str!("../desktop/hi-ai-css.colors")),
+    ("html", include_str!("../desktop/hi-ai-html.colors")),
+    ("javascript", include_str!("../desktop/hi-ai-javascript.colors")),
+    ("python", include_str!("../desktop/hi-ai-python.colors")),
+    ("rust", include_str!("../desktop/hi-ai-rust.colors")),
+    ("shell", include_str!("../desktop/hi-ai-shell.colors")),
+];
 /// The tray's Quit asks the server to stop the same way Ctrl-C does.
 pub static QUIT: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
@@ -275,10 +282,10 @@ fn qt_window(url: &str) -> Option<Command> {
     let py = data_home().join("hi.ai/window.py");
     let ok = py.is_file() && Command::new("python3").args(["-c", "import PyQt6.QtWebEngineWidgets"]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     ok.then(|| {
-        let mut c = Command::new("python3");
-        // the window draws its title bar in the mode picked when it opens
-        c.arg(py).arg(url).arg(if crate::look::light() { "light" } else { "dark" });
-        c
+        let (id, c) = (look::design(), look::colours());
+        let mut cmd = Command::new("python3");
+        cmd.arg(py).arg(url).args([&id, &c.ground, &c.ink, &c.signal]);
+        cmd
     })
 }
 
@@ -288,12 +295,12 @@ fn find_window(next_to: Option<&Path>, path: &[PathBuf]) -> Option<PathBuf> {
     next_to.into_iter().chain(path.iter().map(PathBuf::as_path)).map(|d| d.join(name)).find(|p| p.is_file())
 }
 
-/// The app window: the Tauri one when its program is found, else the Qt one; both take the address and the mode.
+/// The app window: the Tauri one when its program is found, else the Qt one; both take the address.
 fn app_window(url: &str, tauri: Option<PathBuf>, qt: impl FnOnce(&str) -> Option<Command>) -> Option<Command> {
     match tauri {
         Some(p) => {
             let mut c = Command::new(p);
-            c.arg(url).arg(if crate::look::light() { "light" } else { "dark" });
+            c.arg(url);
             Some(c)
         }
         None => qt(url),
@@ -404,8 +411,9 @@ impl ksni::Tray for Tray {
     fn icon_theme_path(&self) -> String {
         tray_icon_root().display().to_string()
     }
+    /// one icon per design, so a tray host that keeps icons by name shows the new one at once
     fn icon_name(&self) -> String {
-        "hi-ai".into()
+        format!("hi-ai-{}", look::design())
     }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip { title: "hi.ai is running".into(), ..Default::default() }
@@ -441,22 +449,43 @@ fn spawn_reaped(mut c: Command) -> std::io::Result<u32> {
     Ok(pid)
 }
 
-/// Shows the tray icon. Without a D-Bus session or a tray host it logs one line and returns None; the server never stops for it.
-pub async fn tray() -> Option<ksni::Handle<impl ksni::Tray>> {
+static TRAY: std::sync::OnceLock<ksni::Handle<Tray>> = std::sync::OnceLock::new();
+
+/// Shows the tray icon. Without a D-Bus session or a tray host it logs one line and returns false; the server never stops for it.
+pub async fn tray() -> bool {
     use ksni::TrayMethods;
     let dir = tray_icon_root().join("hicolor/scalable/apps");
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("hi-ai.svg"), ICON_AI)) {
+    let write = || -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        look::ICONS.iter().try_for_each(|(id, svg)| std::fs::write(dir.join(format!("hi-ai-{id}.svg")), svg))
+    };
+    if let Err(e) = write() {
         eprintln!("hi.ai: no tray icon, cannot write the icon: {e}");
-        return None;
+        return false;
     }
     // assume_sni_available: a host that starts later (panel still loading at login) picks the icon up
     match Tray.assume_sni_available(true).spawn().await {
-        Ok(h) => Some(h),
+        Ok(h) => TRAY.set(h).is_ok(),
         Err(e) => {
             eprintln!("hi.ai: no tray: {e}");
-            None
+            false
         }
     }
+}
+
+/// After a new design is kept: the tray shows its icon, and the launcher and task manager icons that `hi-ai desktop
+/// install` wrote take its colours (only files that carry our mark, so nothing else in the person's icons changes).
+pub async fn follow_design(id: String) {
+    if let Some(h) = TRAY.get() {
+        h.update(|_| {}).await;
+    }
+    let data = data_home();
+    let _ = tokio::task::spawn_blocking(move || {
+        if repaint_icons(&data, &id) {
+            refresh_icons(&data);
+        }
+    })
+    .await;
 }
 
 // ---------- install and remove ----------
@@ -491,9 +520,6 @@ fn is_ours(p: &Path) -> bool {
     std::fs::read_to_string(p).is_ok_and(|t| t.contains(MARK))
 }
 
-/// `{ai}` without its tile, for the title bar and other 16 and 22 px places: on the dark bar the tile vanished and the signs were tiny
-const ICON_AI_SMALL: &str = include_str!("../web/icon-ai-small.svg");
-
 /// The Qt window listens on its own socket in the temp folder (QLocalServer, "hi-ai-window-<uid>"): when hi.ai
 /// stops, the window closes at once instead of noticing seconds later that the server is gone.
 /// shortcut: only the Qt window has this socket; the Tauri window notices a stopped server by itself within about 6 seconds, upgrade with a message to it
@@ -513,31 +539,47 @@ fn tell(sock: &Path, msg: &[u8]) -> bool {
     std::os::unix::net::UnixStream::connect(sock).and_then(|mut s| s.write_all(msg)).is_ok()
 }
 
-/// every file install writes: path and text
-fn files(data: &Path, exe: &Path, desktop_dir: Option<&Path>) -> Vec<(PathBuf, String)> {
+/// the launcher and task manager icons in design `id`: `{ai}` for the running app (16 and 22 px without its tile), `{hi}`
+/// for the shortcut that starts it
+fn icon_files(data: &Path, id: &str) -> Vec<(PathBuf, String)> {
     let icons = data.join("icons/hicolor/scalable/apps");
     let small = |px: &str| data.join(format!("icons/hicolor/{px}/apps/hi-ai.svg"));
+    vec![
+        (icons.join("hi-ai.svg"), svg(look::icon(look::ICONS, id))),
+        (icons.join("hi-ai-start.svg"), svg(look::icon(look::ICONS_HI, id))),
+        (small("16x16"), svg(look::icon(look::ICONS_SMALL, id))),
+        (small("22x22"), svg(look::icon(look::ICONS_SMALL, id))),
+    ]
+}
+
+/// every file install writes: path and text
+fn files(data: &Path, exe: &Path, desktop_dir: Option<&Path>, id: &str) -> Vec<(PathBuf, String)> {
     let apps = data.join("applications");
-    let mut v = vec![
-        (icons.join("hi-ai.svg"), svg(ICON_AI)),
-        (icons.join("hi-ai-start.svg"), svg(ICON_HI)),
-        (small("16x16"), svg(ICON_AI_SMALL)),
-        (small("22x22"), svg(ICON_AI_SMALL)),
-        (apps.join("hi-ai.desktop"), entry_text(exe)),
-        (apps.join("hi-ai-window.desktop"), window_entry_text()),
-        (data.join("hi.ai/window.py"), WINDOW_PY.to_string()),
-        (data.join("hi.ai/hi-ai.colors"), COLORS.to_string()),
-        (data.join("hi.ai/hi-ai-light.colors"), COLORS_LIGHT.to_string()),
-    ];
+    let mut v = icon_files(data, id);
+    v.extend([(apps.join("hi-ai.desktop"), entry_text(exe)), (apps.join("hi-ai-window.desktop"), window_entry_text()), (data.join("hi.ai/window.py"), WINDOW_PY.to_string())]);
+    v.extend(SCHEMES.iter().map(|(id, text)| (data.join(format!("hi.ai/hi-ai-{id}.colors")), text.to_string())));
     if let Some(d) = desktop_dir {
         v.push((d.join("hi-ai.desktop"), entry_text(exe)));
     }
     v
 }
 
+/// Rewrites the installed icons in design `id`; only files that exist and carry our mark, so a person who never ran
+/// install (or replaced an icon) gets nothing new. True when a file changed.
+fn repaint_icons(data: &Path, id: &str) -> bool {
+    let mut changed = false;
+    for (p, text) in icon_files(data, id) {
+        if is_ours(&p) && std::fs::read_to_string(&p).is_ok_and(|t| t != text) {
+            let tmp = p.with_extension("svg.tmp");
+            changed |= std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &p)).is_ok();
+        }
+    }
+    changed
+}
+
 /// Writes the files, all or none: a file without our mark stops everything before the first write.
 fn install(data: &Path, exe: &Path, desktop_dir: Option<&Path>) -> Result<Vec<PathBuf>, String> {
-    let all = files(data, exe, desktop_dir);
+    let all = files(data, exe, desktop_dir, &look::design());
     if let Some((p, _)) = all.iter().find(|(p, _)| p.exists() && !is_ours(p)) {
         return Err(format!("{} exists and was not written by hi.ai, so it stays as it is", p.display()));
     }
@@ -555,10 +597,11 @@ fn install(data: &Path, exe: &Path, desktop_dir: Option<&Path>) -> Result<Vec<Pa
     Ok(all.into_iter().map(|(p, _)| p).collect())
 }
 
-/// removes only files that carry the mark
+/// removes only files that carry the mark, also the one title bar scheme of older installs
 fn remove(data: &Path, desktop_dir: Option<&Path>) -> Vec<PathBuf> {
-    let all = files(data, Path::new("hi-ai"), desktop_dir);
-    all.into_iter().map(|(p, _)| p).filter(|p| is_ours(p) && std::fs::remove_file(p).is_ok()).collect()
+    let all = files(data, Path::new("hi-ai"), desktop_dir, "");
+    let old = ["hi-ai.colors", "hi-ai-light.colors"].map(|n| data.join("hi.ai").join(n));
+    all.into_iter().map(|(p, _)| p).chain(old).filter(|p| is_ours(p) && std::fs::remove_file(p).is_ok()).collect()
 }
 
 fn desktop_dir() -> Option<PathBuf> {
@@ -577,7 +620,23 @@ fn quiet(prog: &str, args: &[&std::ffi::OsStr]) {
 
 fn refresh(data: &Path) {
     quiet("update-desktop-database", &[data.join("applications").as_os_str()]);
-    quiet("gtk-update-icon-cache", &["-f".as_ref(), "-t".as_ref(), data.join("icons/hicolor").as_os_str()]);
+    refresh_icons(data);
+}
+
+/// What a running desktop needs to show a changed icon, as Council does it: the GTK icon cache, KDE's service cache, and
+/// KIconLoader's change signal (Plasma keeps icons in memory until it hears it). Missing tools are skipped.
+fn refresh_icons(data: &Path) {
+    let hicolor = data.join("icons/hicolor");
+    // a theme folder whose time changed is read again
+    let _ = std::fs::File::open(&hicolor).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    quiet("gtk-update-icon-cache", &["-q".as_ref(), "-f".as_ref(), "-t".as_ref(), hicolor.as_os_str()]);
+    let kde = ["kbuildsycoca6", "kbuildsycoca5"].into_iter().find(|t| which(t).is_some());
+    if let Some(t) = kde {
+        quiet(t, &["--noincremental".as_ref()]);
+    }
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+        quiet("dbus-send", &["--session", "--type=signal", "/KIconLoader", "org.kde.KIconLoader.iconChanged", "int32:0"].map(std::ffi::OsStr::new));
+    }
 }
 
 pub fn cli(args: &[String]) -> i32 {
@@ -630,8 +689,15 @@ pub fn cli(args: &[String]) -> i32 {
             refresh(&data);
             done(format!("removed {} files{}", gone.len(), gone.iter().map(|p| format!("\n  {}", p.display())).collect::<String>()))
         }
+        // what a new design does to the installed icons, by hand: after an update, or to check it on a desktop
+        Some("icons") => {
+            let id = look::design();
+            let changed = repaint_icons(&data, &id);
+            refresh_icons(&data);
+            done(format!("{} in design {id}", if changed { "icons repainted" } else { "icons already" }))
+        }
         _ => {
-            eprintln!("usage: hi-ai desktop install [--desktop-icon] | hi-ai desktop remove");
+            eprintln!("usage: hi-ai desktop install [--desktop-icon] | hi-ai desktop icons | hi-ai desktop remove");
             2
         }
     }
@@ -688,13 +754,14 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (d, desk, exe) = (tmp("inst"), tmp("desk"), Path::new("/x/hi-ai"));
         let list = install(&d, exe, Some(&desk)).unwrap();
-        assert_eq!(list.len(), 10);
-        assert!(std::fs::read_to_string(d.join("icons/hicolor/16x16/apps/hi-ai.svg")).unwrap().contains("no tile"));
+        assert_eq!(list.len(), 14);
+        assert!(!std::fs::read_to_string(d.join("icons/hicolor/16x16/apps/hi-ai.svg")).unwrap().contains("<rect"), "16 px has no tile");
         for p in &list {
             assert!(is_ours(p), "{}", p.display());
         }
         let icon = std::fs::read_to_string(d.join("icons/hicolor/scalable/apps/hi-ai.svg")).unwrap();
-        assert!(icon.contains("<svg") && icon.contains(&ICON_AI[..40]));
+        assert!(icon.contains("<svg") && icon.contains("<rect") && look::ICONS.iter().any(|(_, i)| icon.ends_with(i)));
+        assert!(look::ids().all(|id| d.join(format!("hi.ai/hi-ai-{id}.colors")).is_file()), "a title bar scheme per design");
         assert_ne!(icon, std::fs::read_to_string(d.join("icons/hicolor/scalable/apps/hi-ai-start.svg")).unwrap());
         assert_eq!(std::fs::metadata(desk.join("hi-ai.desktop")).unwrap().permissions().mode() & 0o111, 0o111);
         assert!(install(&d, exe, Some(&desk)).is_ok(), "own files are updated");
@@ -705,7 +772,7 @@ mod tests {
         assert!(e.contains("hi-ai-window.desktop"));
         assert!(std::fs::read_to_string(d.join("applications/hi-ai.desktop")).unwrap().contains("/x/hi-ai"));
         let gone = remove(&d, Some(&desk));
-        assert_eq!(gone.len(), 9);
+        assert_eq!(gone.len(), 13);
         assert!(foreign.exists() && !desk.join("hi-ai.desktop").exists());
         assert_eq!(std::fs::read_to_string(&foreign).unwrap(), "[Desktop Entry]\nName=mine\n");
     }
@@ -801,16 +868,41 @@ mod tests {
         assert_eq!(url("0.0.0.0:8650"), "http://127.0.0.1:8650/idea");
     }
 
+    #[cfg(unix)]
     #[test]
-    fn the_window_title_bar_takes_the_app_colours_without_touching_the_desktop_scheme() {
+    fn a_new_design_repaints_only_installed_icons_of_ours() {
+        let (d, exe) = (tmp("repaint"), Path::new("/x/hi-ai"));
+        assert!(!repaint_icons(&d, "rust"), "nothing installed, nothing written");
+        assert!(!d.join("icons").exists());
+        install(&d, exe, None).unwrap();
+        let other = if look::design() == "rust" { "shell" } else { "rust" };
+        assert!(repaint_icons(&d, other));
+        let read = |p: &str| std::fs::read_to_string(d.join("icons/hicolor").join(p)).unwrap();
+        assert_eq!(read("scalable/apps/hi-ai.svg"), svg(look::icon(look::ICONS, other)));
+        assert_eq!(read("scalable/apps/hi-ai-start.svg"), svg(look::icon(look::ICONS_HI, other)));
+        assert_eq!(read("22x22/apps/hi-ai.svg"), svg(look::icon(look::ICONS_SMALL, other)));
+        assert!(!repaint_icons(&d, other), "the same design changes nothing");
+        // an icon the person put there stays
+        std::fs::write(d.join("icons/hicolor/16x16/apps/hi-ai.svg"), "<svg>mine</svg>").unwrap();
+        repaint_icons(&d, "css");
+        assert_eq!(read("16x16/apps/hi-ai.svg"), "<svg>mine</svg>");
+        assert_eq!(read("scalable/apps/hi-ai.svg"), svg(look::icon(look::ICONS, "css")));
+    }
+
+    #[test]
+    fn the_window_title_bar_takes_the_design_colours_without_touching_the_desktop_scheme() {
         assert!(WINDOW_PY.contains("app.setProperty(\"KDE_COLOR_SCHEME_PATH\", scheme)"));
-        assert!(COLORS.contains(MARK), "the scheme carries our mark, so install and remove know it");
-        for must in ["activeBackground=9,4,1", "BackgroundNormal=9,4,1", "DecorationFocus=190,222,243", "ForegroundNegative=207,47,47"] {
-            assert!(COLORS.contains(must), "hi-ai.colors lost {must}");
-        }
-        assert!(COLORS_LIGHT.contains(MARK) && WINDOW_PY.contains("\"hi-ai-light.colors\" if LIGHT else \"hi-ai.colors\""));
-        for must in ["activeBackground=3,32,61", "BackgroundNormal=3,32,61", "DecorationFocus=99,156,197", "ForegroundNegative=235,47,51"] {
-            assert!(COLORS_LIGHT.contains(must), "hi-ai-light.colors lost {must}");
+        assert_eq!(SCHEMES.len(), look::ids().count());
+        for (id, text) in SCHEMES {
+            assert!(text.contains(MARK), "the scheme carries our mark, so install and remove know it");
+            let c = look::colours_for(id);
+            let three: Vec<String> = [&c.ground, &c.ink, &c.signal].map(|h| look::channels(h).map(|(r, g, b)| format!("{r},{g},{b}")).unwrap()).to_vec();
+            assert!(text.contains(&format!("activeBackground={}\n", three[0])), "{id}: title bar ground");
+            assert!(text.contains(&format!("activeForeground={}\n", three[1])), "{id}: title bar ink");
+            for line in text.lines().filter(|l| !l.starts_with('#') && l.contains('=') && l.chars().last().is_some_and(|c| c.is_ascii_digit())) {
+                let v = line.split_once('=').unwrap().1;
+                assert!(three.iter().any(|t| t == v), "{id}: {line} is not one of the design's three colours");
+            }
         }
     }
 
@@ -839,9 +931,7 @@ mod tests {
         let first = app_window("http://x/", Some(a.join(name)), |_| panic!("the Tauri window is found, Qt must not be tried")).unwrap();
         assert_eq!(first.get_program(), a.join(name).as_os_str());
         let args: Vec<_> = first.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
-        assert_eq!(args.len(), 2);
-        assert_eq!(args[0], "http://x/");
-        assert!(args[1] == "light" || args[1] == "dark");
+        assert_eq!(args, ["http://x/"]);
         assert_eq!(app_window("http://x/", None, qt).unwrap().get_program(), "qt");
         assert!(app_window("http://x/", None, |_| None).is_none(), "neither: the browser takes over");
     }

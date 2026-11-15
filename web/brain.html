@@ -6,62 +6,53 @@
 <title>hi.ai brain</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
-:root{color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
 header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 h1{margin:0;font-size:28px}
-.tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
-h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-.sub{color:var(--dim);font-size:14px;margin-top:6px}
-.note{color:var(--dim);font-size:13px;margin-top:14px}
-.err{color:var(--warn)}
+.tag,a{color:var(--ink)}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.sub{color:var(--ink);font-size:14px;margin-top:6px}
+.note{color:var(--ink);font:13px/1.45 var(--mono);margin-top:14px}
+.err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
 .wrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;border:1px solid var(--ink)}
+th,td{text-align:left;padding:8px 10px;vertical-align:top}
+th{font:400 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
 td.n,th.n{text-align:right}
-.use{color:var(--dim);font-size:14px;white-space:nowrap}
-.mark{color:var(--warn);font-size:13px;white-space:nowrap}
-code{font:13px ui-monospace,monospace;color:var(--dim);word-break:break-all}
+.use{color:var(--ink);font:13px var(--mono);white-space:nowrap}
+.mark{color:var(--ink);padding-left:6px;border-left:2px solid var(--mark);font:13px var(--mono);white-space:nowrap}
+code{font:13px var(--mono);color:var(--ink);word-break:break-all}
 .big{font-size:22px;font-variant-numeric:tabular-nums}
 @media (max-width:640px){
   table,tbody,tr,td{display:block}thead{display:none}
-  tr{padding:10px 0;border-bottom:1px solid var(--line)}
+  tr{padding:10px 0}
   td{border:0;padding:2px 0;text-align:left!important}
-  td[data-k]::before{content:attr(data-k) ": ";color:var(--dim)}
+  td[data-k]::before{content:attr(data-k) ": ";color:var(--ink)}
 }
-.prop{border-top:1px solid var(--line);padding:14px 0}.prop:first-of-type{border-top:0;padding-top:0}
+.prop{padding:14px 0}.prop:first-of-type{padding-top:0}
 .prop h3{margin:0;font-size:16px}
-.diff{margin:10px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:13px/1.4 ui-monospace,monospace;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word}
-.diff .a{color:var(--ok)}.diff .d{color:var(--warn)}.diff .c{color:var(--dim)}
+.diff{margin:10px 0;padding:8px 10px;border:1px solid var(--ink);border-radius:8px;font:13px/1.4 var(--mono);max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.diff .a{color:var(--ink);padding-left:6px;border-left:2px solid var(--ink)}.diff .d{color:var(--ink);padding-left:6px;border-left:2px solid var(--mark)}.diff .c{color:var(--ink);padding-left:8px}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px}
-button.yes{border-color:var(--live)}
-button:hover,button:focus-visible{border-color:var(--accent)}button.yes:hover,button.yes:focus-visible{border-color:var(--live);outline:2px solid var(--live);outline-offset:2px}
-button:disabled{opacity:.5;cursor:default}
+button{font:inherit;border-radius:10px;padding:8px 18px;min-height:40px}
 button.lvl{font:13px/1.2 var(--mono);padding:4px 8px;min-height:0;border-radius:6px;white-space:nowrap}
-button.lvl[aria-expanded=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
 [hidden]{display:none!important}
-tr.levels td{padding:10px 12px;background:var(--bg)}
-.tier b{display:block;font:500 12px/1.4 var(--mono);color:var(--dim);letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px}
-.tier pre{margin:0;font:13px/1.45 var(--mono);color:var(--text);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;max-height:260px;overflow:auto}
-.tier:not([hidden])~.tier:not([hidden]){border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+tr.levels td{padding:10px 12px;background:var(--ground)}
+.tier b{display:block;font:500 12px/1.4 var(--mono);color:var(--ink);letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px}
+.tier pre{margin:0;font:13px/1.45 var(--mono);color:var(--ink);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;max-height:260px;overflow:auto}
+.tier:not([hidden])~.tier:not([hidden]){margin-top:8px;padding-top:8px}
 .logo{display:block;width:371px;max-width:100%;height:auto}
 form.find{display:flex;gap:10px;margin-top:4px}
-form.find input{flex:1;min-width:0;font:15px/1.4 inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-height:40px}
-form.find input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-form.find button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 18px;cursor:pointer;min-height:40px}
-form.find button:hover{border-color:var(--accent)}
-form.find button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+form.find input{flex:1;min-width:0;font:15px/1.4 inherit;color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:9px 12px;min-height:40px}
+form.find button{font:inherit;border-radius:10px;padding:8px 18px;min-height:40px}
 ol.hits{list-style:none;margin:6px 0 0;padding:0;counter-reset:hit}
-ol.hits li{display:grid;grid-template-columns:28px minmax(140px,240px) 1fr;gap:4px 14px;padding:10px 0;border-top:1px solid var(--line);counter-increment:hit}
-ol.hits li:first-child{border-top:0}
-ol.hits li::before{content:counter(hit);font:500 13px/1.5 var(--mono);color:var(--accent)}
-ol.hits b{font:500 14px/1.5 var(--mono);color:var(--text);overflow-wrap:anywhere}
-ol.hits span{color:var(--dim);font-size:14px;line-height:1.5}
+ol.hits li{display:grid;grid-template-columns:28px minmax(140px,240px) 1fr;gap:4px 14px;padding:10px 0;counter-increment:hit}
+ol.hits li::before{content:counter(hit);font:500 13px/1.5 var(--mono);color:var(--ink)}
+ol.hits b{font:500 14px/1.5 var(--mono);color:var(--ink);overflow-wrap:anywhere}
+ol.hits span{color:var(--ink);font-size:14px;line-height:1.5}
 @media (max-width:640px){ol.hits li{grid-template-columns:28px 1fr}ol.hits span{grid-column:2}}
 </style>
 <link rel="stylesheet" href="/ui.css">
@@ -72,7 +63,7 @@ ol.hits span{color:var(--dim);font-size:14px;line-height:1.5}
   <!--menu-->
 </header>
 <main>
-<p class="sig"><code><span class="ri">brain</span><span class="rp">.</span><span class="ri">notes</span><span class="rp">(</span><span class="rp">)</span><span class="rp">.</span><span class="ri">find</span><span class="rp">(</span><span class="rp">"</span><span class="rs">what you know</span><span class="rp">"</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="sig"><code><!--line--></code></p>
 <p class="purpose">Your notes, which agents can read. An agent can only propose a change; nothing is saved without your yes.</p>
   <section class="card">
     <h2>Vault</h2>

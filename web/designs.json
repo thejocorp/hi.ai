@@ -1,0 +1,19 @@
+{
+  "default": "html",
+  "languages": [
+    {"id": "css", "name": "CSS", "palette": "track-black"},
+    {"id": "html", "name": "HTML", "palette": "raven-black"},
+    {"id": "javascript", "name": "JavaScript", "palette": "midnight-burgundy"},
+    {"id": "python", "name": "Python", "palette": "navy"},
+    {"id": "rust", "name": "Rust", "palette": "court-blue"},
+    {"id": "shell", "name": "Shell", "palette": "spruce-green"}
+  ],
+  "palettes": {
+    "court-blue": {"ground": {"name": "Court Blue", "hex": "#0D56CA"}, "ink": {"name": "Frost White", "hex": "#F4EEF5"}, "signal": {"name": "Coral Pink", "hex": "#FD8270"}},
+    "navy": {"ground": {"name": "Navy", "hex": "#03203D"}, "ink": {"name": "Blue", "hex": "#639CC5"}, "signal": {"name": "Red", "hex": "#EB2F33"}},
+    "midnight-burgundy": {"ground": {"name": "Midnight Burgundy", "hex": "#430107"}, "ink": {"name": "Powder White", "hex": "#FFEFEF"}, "signal": {"name": "Amber Yellow", "hex": "#FECD00"}},
+    "raven-black": {"ground": {"name": "Raven Black", "hex": "#090401"}, "ink": {"name": "Powder Blue", "hex": "#BEDEF3"}, "signal": {"name": "Poppy Red", "hex": "#CF2F2F"}},
+    "spruce-green": {"ground": {"name": "Spruce Green", "hex": "#17411B"}, "ink": {"name": "Tennis Yellow", "hex": "#ECF665"}, "signal": {"name": "Court Green", "hex": "#0FA241"}},
+    "track-black": {"ground": {"name": "Track Black", "hex": "#17191B"}, "ink": {"name": "Chalk Grey", "hex": "#E4E3DE"}, "signal": {"name": "Electric Purple", "hex": "#8B3DFF"}}
+  }
+}
