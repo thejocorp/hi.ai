@@ -42,6 +42,8 @@
     'quantization': ['4-bit', 'Model weights stored with fewer bits so a model needs far less memory, at a small cost in quality. At 4-bit a model needs about 0.6 GB per billion parameters.'],
     'openai-api': ['OpenAI compatible API', 'The common way to talk to a model server: the same requests work with local servers and most paid providers. hi.ai uses it for every model you add under Models.'],
     'mesh': ['Private mesh network', 'An encrypted network between your own devices, such as this computer and your phone, that works from anywhere. The phone link uses it, so the board is never open to the internet.'],
+    'git': ['Git and host', 'Git tracks the history of changes in a folder. A git host (such as GitHub, GitLab, Gitea or Forgejo) holds a copy of that repository on a server so you can back it up and collaborate.'],
+    'ssh-key': ['SSH key', 'A pair of files on your computer used to prove who you are to a git host without typing a password. You keep the private key on this computer and paste the public key (.pub) at the host.'],
   };
 
   const PAGES = {
@@ -88,10 +90,10 @@
       terms: ['claim-check', 'judge', 'rag'],
     },
     '/seat': {
-      what: 'Brings an answer from a web AI site into hi.ai, where its sources are checked like any report.',
-      why: 'Web AI sites search well but rarely prove their claims. Your browser does the asking, where you are signed in; hi.ai does the checking. It never sees or stores a password.',
-      how: ['Write the question and press "Ask in your browser".', 'Copy the answer from the site.', 'Paste it here and press "Save and check".'],
-      try: 'Ask a short factual question, paste the answer back, and see which of its sources hold.',
+      what: 'Where you choose how to research: on a site in your own browser, with your own key, or with a model on this computer.',
+      why: 'Web research sites search well but rarely prove their claims. hi.ai\'s own engine shows every page it read. Pick the way you have the means for; the sources are checked either way.',
+      how: ['Pick one of the three ways. hi.ai remembers it.', 'In your browser: write the question, open the site, copy the answer and paste it here.', 'With a key or a model on this computer: set the model up in Setup, then research on the Research page.'],
+      try: 'Pick "In my own browser", ask a short factual question, paste the answer back, and see which of its sources hold.',
       terms: ['claim-check', 'deep-research'],
     },
     '/brain': {
@@ -109,10 +111,10 @@
       terms: ['code-graph', 'tool-server', 'token'],
     },
     '/agents': {
-      what: 'Your agents and models: how fast they answer, what a call costs, and what their usage line says.',
-      why: 'The cheapest agent that can do the job is the right one. These figures come from real calls, so the choice rests on data.',
-      how: ['Every call hi.ai makes is logged: time, agent, model, seconds and tokens. The prompt text is never stored.', 'Seconds and tokens are the median of the last 20 calls.', 'Before a run, the usage command is read; a STOP refuses the run.'],
-      try: 'Run one graph, then come back and compare the agents\' seconds and cost.',
+      what: 'Your agents and models: what each entry runs, how to add or change it, how fast it answers, and what a call costs.',
+      why: 'Each entry shows the agent\'s real name and the model id it gets. The cheapest agent that can do the job is the right one, and these figures come from real calls.',
+      how: ['Add an agent from the catalogue or by hand, set its model flag and models (blank runs the agent\'s own default), or remove one.', 'Every change writes agents.json safely after keeping one copy from before the first edit, and shows across every page on its next load.', 'Every call hi.ai makes is logged without the prompt text; seconds and tokens are the median of the last 20 calls.'],
+      try: 'Add an agent or a model above, then check Setup or Cockpit to see it there too.',
       terms: ['agent', 'model', 'token'],
     },
     '/budget': {
@@ -134,7 +136,7 @@
       why: 'Each job needs a different strength. A fast, cheap model is enough for the idea box; research needs strong reasoning and an agent that searches the web. Picking well here sets the quality and cost of everything else.',
       how: ['First pick your system: Linux, macOS or Windows. Install commands follow it.', 'Get started: pick subscription agents, API keys or local models, and follow its three steps.', 'Models adds a model from a server on this computer or a paid API; Connections picks the agent and model for each job.', 'The check lists each tool as ok, to check or missing, each with a fix. Extras such as the brain server and dictation are optional.'],
       try: 'Open Connections and see which agent does research. Press Check again after any change.',
-      terms: ['agent', 'model', 'local-model', 'quantization', 'openai-api', 'judge', 'search-agent', 'openviking'],
+      terms: ['agent', 'model', 'local-model', 'quantization', 'openai-api', 'judge', 'search-agent', 'openviking', 'git', 'ssh-key'],
     },
   };
 
@@ -209,6 +211,7 @@
   const set = on => {
     sw.setAttribute('aria-checked', String(on));
     write(on);
+    document.documentElement.dataset.guide = on ? 'on' : 'off';
     if (!page) return;
     if (on && !card) build();
     if (card) card.hidden = !on;

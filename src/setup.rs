@@ -16,7 +16,7 @@ use std::{
     fs,
     io::Read,
     path::{Path as FsPath, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -520,13 +520,11 @@ fn find(t: &Tool, path: &OsStr) -> Option<PathBuf> {
     t.bins.iter().find_map(|b| on_path(b, path))
 }
 
-/// runs a command with a time limit; its stdout and stderr, or None when it cannot start or runs too long
-pub(crate) fn run_capture(bin: &FsPath, args: &[&str], limit: Duration) -> Option<(String, String)> {
-    let mut c = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+fn wait_child(c: &mut Child, limit: Duration) -> Option<ExitStatus> {
     let start = Instant::now();
     loop {
-        if c.try_wait().ok()?.is_some() {
-            break;
+        if let Some(s) = c.try_wait().ok()? {
+            return Some(s);
         }
         if start.elapsed() > limit {
             let _ = c.kill();
@@ -535,14 +533,31 @@ pub(crate) fn run_capture(bin: &FsPath, args: &[&str], limit: Duration) -> Optio
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let (mut out, mut err) = (String::new(), String::new());
-    if let Some(p) = c.stdout.take() {
-        let _ = p.take(64 * 1024).read_to_string(&mut out);
-    }
-    if let Some(p) = c.stderr.take() {
-        let _ = p.take(64 * 1024).read_to_string(&mut err);
-    }
+}
+
+fn read_limited(r: impl Read) -> String {
+    let mut s = String::new();
+    let _ = r.take(64 * 1024).read_to_string(&mut s);
+    s
+}
+
+/// runs a command with a time limit; its stdout and stderr, or None when it cannot start or runs too long
+pub(crate) fn run_capture(bin: &FsPath, args: &[&str], limit: Duration) -> Option<(String, String)> {
+    let mut c = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    wait_child(&mut c, limit)?;
+    let out = c.stdout.take().map(read_limited).unwrap_or_default();
+    let err = c.stderr.take().map(read_limited).unwrap_or_default();
     Some((out, err))
+}
+
+/// reads the first non-empty line from standard output, only when the command exited with code 0
+fn tool_version(bin: &FsPath, args: &[&str]) -> Option<String> {
+    let mut c = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let status = wait_child(&mut c, VERSION_LIMIT)?;
+    if !status.success() {
+        return None;
+    }
+    c.stdout.take().and_then(|p| first_line(&read_limited(p)))
 }
 
 fn first_line(s: &str) -> Option<String> {
@@ -574,7 +589,7 @@ fn tool_item(t: &Tool, f: Family, path: &OsStr, wait: Duration) -> Item {
     let found = find(t, path);
     let install = (t.install)(f).map(String::from);
     let (status, line, p) = match &found {
-        Some(p) => match retry(TRIES, wait, || run_capture(p, t.version, VERSION_LIMIT).and_then(|(o, e)| first_line(&o).or_else(|| first_line(&e)))) {
+        Some(p) => match retry(TRIES, wait, || tool_version(p, t.version)) {
             Some(v) => (Status::Ok, v, Some(tilde(p))),
             None => (Status::Warn, "Found, but its version command did not answer.".into(), Some(tilde(p))),
         },
@@ -626,8 +641,8 @@ pub struct Report {
 
 /// name, command, model flag, terminal command, hooks; each CLI's own help says how it takes a prompt
 // shortcut: claude, hermes and agy were checked with a real run (14 Nov 2026, stream-json read by stream.rs), the rest from their docs; check them with a real run, then edit the file
-type Starter = (&'static str, &'static [&'static str], &'static str, &'static [&'static str], &'static str);
-const STARTERS: &[Starter] = &[
+pub(crate) type Starter = (&'static str, &'static [&'static str], &'static str, &'static [&'static str], &'static str);
+pub(crate) const STARTERS: &[Starter] = &[
     ("claude", &["claude", "-p", "--output-format", "stream-json", "--verbose"], "--model", &["claude"], "claude"),
     ("agy", &["agy", "--output-format", "stream-json", "-p"], "--model", &["agy"], ""),
     ("codex", &["codex", "exec"], "-m", &["codex"], ""),
@@ -994,7 +1009,7 @@ fn fail(code: StatusCode, msg: &str) -> Response {
 // ---------- connections: which agent does which job (the model, the CLI agent, the connections) ----------
 
 /// the jobs an agent does for hi.ai: key in agents.json, name on the page, what it is for
-const ROLES: &[(&str, &str, &str)] = &[
+pub(crate) const ROLES: &[(&str, &str, &str)] = &[
     ("idea", "Idea box", "Turns a rough idea into a clear task for an agent."),
     ("judge", "Reports and research", "Checks the claims in a report and runs the research steps. Not set: the idea box agent does it."),
     ("search", "Web search", "Answers the web searches of a research run. Pick an agent that can search the web."),
@@ -1004,7 +1019,7 @@ fn found_clis(path: &OsStr) -> Vec<String> {
     TOOLS.iter().filter(|t| t.group == Group::Agent && find(t, path).is_some()).map(|t| t.id.to_string()).collect()
 }
 
-fn starter_entry((name, cmd, flag, inter, hooks): &Starter) -> Value {
+pub(crate) fn starter_entry((name, cmd, flag, inter, hooks): &Starter) -> Value {
     let mut a = json!({"name": name, "command": cmd, "model_flag": flag, "interactive": inter, "models": [{"name": "default"}]});
     if !hooks.is_empty() {
         a["hooks"] = json!(hooks);
@@ -1051,6 +1066,8 @@ pub fn connections_view(cfg_path: &FsPath, path: &OsStr) -> Value {
 
 /// changes agents.json through `f`; the new file must load, the old one stays as agents.json.bak
 pub(crate) fn edit_config(p: &FsPath, f: impl FnOnce(&mut serde_json::Map<String, Value>) -> Result<(), String>) -> Result<(), String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut v: Value = if p.exists() {
         serde_json::from_slice(&fs::read(p).map_err(|e| format!("cannot read {}: {e}", tilde(p)))?).map_err(|e| format!("{} is not valid JSON: {e}", tilde(p)))?
     } else {
@@ -1604,6 +1621,439 @@ pub async fn signin(State(app): State<Arc<App>>, Path(id): Path<String>, headers
     }
 }
 
+// ---------- git and code hosts: read-only checks, open project remotes, self-hosted kind ----------
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct GitTool {
+    pub installed: bool,
+    pub version: Option<String>,
+    pub path: Option<String>,
+    pub install: Option<String>,
+    pub needs_root: bool,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct GitHostCli {
+    pub id: &'static str,
+    pub host: &'static str,
+    pub name: &'static str,
+    pub installed: bool,
+    pub version: Option<String>,
+    pub path: Option<String>,
+    pub page: &'static str,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct GitRemote {
+    pub name: String,
+    pub url: String,
+    pub host: Option<String>,
+    /// "github", "gitlab", "self_hosted", or "local"
+    pub detected: &'static str,
+    /// user-picked kind for self_hosted ("gitlab", "gitea", "forgejo"); never guessed
+    pub picked_kind: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct GitProject {
+    pub name: String,
+    pub folder: String,
+    pub is_repo: bool,
+    pub remotes: Vec<GitRemote>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct GitReport {
+    pub git: GitTool,
+    pub user_name: Option<String>,
+    pub user_email: Option<String>,
+    pub ssh_keys: Vec<String>,
+    pub host_clis: Vec<GitHostCli>,
+    pub project: Option<GitProject>,
+}
+
+struct HostCliDef {
+    id: &'static str,
+    host: &'static str,
+    page: &'static str,
+}
+
+// Each binary name and source URL confirmed at the tool's own repository (14 Nov 2026):
+// - gh: https://github.com/cli/cli (GitHub CLI)
+// - glab: https://gitlab.com/gitlab-org/cli (GitLab CLI)
+// - gt: https://gitea.com/gitea/cli (Gitea CLI, replaced tea)
+// - fj: https://codeberg.org/forgejo-contrib/forgejo-cli (Forgejo CLI)
+const HOST_CLIS: &[HostCliDef] = &[
+    HostCliDef { id: "gh", host: "GitHub", page: "https://cli.github.com/" },
+    HostCliDef { id: "glab", host: "GitLab", page: "https://gitlab.com/gitlab-org/cli" },
+    HostCliDef { id: "gt", host: "Gitea", page: "https://gitea.com/gitea/cli" },
+    HostCliDef { id: "fj", host: "Forgejo", page: "https://codeberg.org/forgejo-contrib/forgejo-cli" },
+];
+
+/// checks only file names in ~/.ssh for public key files; never opens or reads any key file
+fn ssh_pub_files(home: &FsPath) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(home.join(".ssh")) else { return vec![] };
+    let mut out: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let name = e.file_name().into_string().ok()?;
+            (p.is_file() && name.ends_with(".pub")).then(|| format!("~/.ssh/{name}"))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// extracts the hostname from a git remote URL in https, ssh://, git:// or scp-like form; None for local paths
+pub fn remote_host(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let host = if let Some((scheme, rest)) = s.split_once("://") {
+        if scheme.eq_ignore_ascii_case("file") {
+            return None;
+        }
+        let auth = rest.split(['/', '?', '#']).next()?;
+        let after_at = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
+        strip_port(after_at)?
+    } else {
+        let b = s.as_bytes();
+        if s.starts_with('/') || s.starts_with("./") || s.starts_with("../") || s.starts_with('~') {
+            return None;
+        }
+        if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b.get(2).is_none_or(|&c| c == b'\\' || c == b'/') {
+            return None;
+        }
+        let (before_colon, _) = s.split_once(':')?;
+        if before_colon.contains('/') || before_colon.contains('\\') {
+            return None;
+        }
+        let after_at = before_colon.rsplit_once('@').map_or(before_colon, |(_, h)| h);
+        strip_bracketed(after_at)?
+    };
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    (!h.is_empty()).then_some(h)
+}
+
+fn strip_bracketed(s: &str) -> Option<&str> {
+    if let Some(rest) = s.strip_prefix('[') {
+        rest.split_once(']').map(|(h, _)| h)
+    } else {
+        Some(s)
+    }
+}
+
+fn strip_port(s: &str) -> Option<&str> {
+    if let Some(rest) = s.strip_prefix('[') {
+        return rest.split_once(']').map(|(h, _)| h);
+    }
+    Some(s.split_once(':').map_or(s, |(h, _)| h))
+}
+
+/// redacts embedded password/token in scheme://user:secret@host remote URLs so secrets are never shown
+pub fn redact_remote_url(raw: &str) -> String {
+    let Some((scheme, rest)) = raw.split_once("://") else { return raw.to_string() };
+    let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (auth, tail) = rest.split_at(auth_end);
+    let Some((user_info, host)) = auth.rsplit_once('@') else { return raw.to_string() };
+    let Some((user, _)) = user_info.split_once(':') else { return raw.to_string() };
+    format!("{scheme}://{user}:***@{host}{tail}")
+}
+
+/// classifies a parsed remote host without guessing self-hosted kinds or touching the network
+pub fn classify_host(host: Option<&str>) -> &'static str {
+    match host {
+        None => "local",
+        Some("github.com" | "ssh.github.com") => "github",
+        Some("gitlab.com" | "altssh.gitlab.com") => "gitlab",
+        Some(_) => "self_hosted",
+    }
+}
+
+fn resolve_git_dir(project: &FsPath) -> Option<PathBuf> {
+    let dot = project.join(".git");
+    if dot.is_dir() {
+        return Some(dot);
+    }
+    if dot.is_file() {
+        let text = fs::read_to_string(&dot).ok()?;
+        let rel = text.lines().find_map(|l| l.trim().strip_prefix("gitdir:"))?.trim();
+        let target = if FsPath::new(rel).is_absolute() { PathBuf::from(rel) } else { project.join(rel) };
+        if target.is_dir() {
+            return Some(target);
+        }
+    }
+    None
+}
+
+fn repo_config_path(git_dir: &FsPath) -> PathBuf {
+    let direct = git_dir.join("config");
+    if direct.is_file() {
+        return direct;
+    }
+    if let Ok(common) = fs::read_to_string(git_dir.join("commondir")) {
+        let rel = common.trim();
+        if !rel.is_empty() {
+            let base = if FsPath::new(rel).is_absolute() { PathBuf::from(rel) } else { git_dir.join(rel) };
+            let cfg = base.join("config");
+            if cfg.is_file() {
+                return cfg;
+            }
+        }
+    }
+    direct
+}
+
+fn clean_ini_value(raw: &str) -> String {
+    let mut out = String::new();
+    let mut in_quotes = false;
+    let mut escape = false;
+    for ch in raw.trim().chars() {
+        if escape {
+            out.push(ch);
+            escape = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escape = true,
+            '"' => in_quotes = !in_quotes,
+            '#' | ';' if !in_quotes => break,
+            _ => out.push(ch),
+        }
+    }
+    out.trim().to_string()
+}
+
+fn parse_git_config(text: &str) -> (Option<String>, Option<String>, Vec<(String, String)>) {
+    enum Sec {
+        Other,
+        User,
+        Remote(String),
+    }
+    let (mut name, mut email) = (None, None);
+    let mut remotes: Vec<(String, String)> = vec![];
+    let mut sec = Sec::Other;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') || t.starts_with(';') {
+            continue;
+        }
+        if let Some(inner) = t.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let inner = inner.trim();
+            if inner.eq_ignore_ascii_case("user") {
+                sec = Sec::User;
+            } else if let Some(rest) = inner.get(..6).filter(|p| p.eq_ignore_ascii_case("remote")).and_then(|_| inner[6..].trim().strip_prefix('"')).and_then(|r| r.strip_suffix('"')) {
+                sec = Sec::Remote(rest.to_string());
+            } else {
+                sec = Sec::Other;
+            }
+            continue;
+        }
+        let Some((k, v)) = t.split_once('=') else { continue };
+        let k = k.trim();
+        let v = clean_ini_value(v);
+        if v.is_empty() {
+            continue;
+        }
+        match &sec {
+            Sec::User if k.eq_ignore_ascii_case("name") => name = Some(v),
+            Sec::User if k.eq_ignore_ascii_case("email") => email = Some(v),
+            Sec::Remote(r) if k.eq_ignore_ascii_case("url") && !remotes.iter().any(|(rn, ru)| rn == r && ru == &v) => {
+                remotes.push((r.clone(), v));
+            }
+            _ => {}
+        }
+    }
+    (name, email, remotes)
+}
+
+fn parse_git_remote_v(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    for line in text.lines() {
+        let Some((name, rest)) = line.split_once('\t') else { continue };
+        let name = name.trim();
+        let url = rest.trim().strip_suffix(" (fetch)").or_else(|| rest.trim().strip_suffix(" (push)")).unwrap_or(rest.trim()).trim();
+        if !name.is_empty() && !url.is_empty() && !out.iter().any(|(n, u)| n == name && u == url) {
+            out.push((name.to_string(), url.to_string()));
+        }
+    }
+    out
+}
+
+fn git_cmd_out(bin: &FsPath, dir: Option<&FsPath>, args: &[&str], home: &FsPath, isolated: bool) -> Option<String> {
+    let mut c = Command::new(bin);
+    if let Some(d) = dir {
+        c.arg("-C").arg(d);
+    }
+    c.args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stderr(Stdio::null());
+    if isolated {
+        c.env("HOME", home).env("XDG_CONFIG_HOME", home.join(".config")).env("GIT_CONFIG_NOSYSTEM", "1");
+    }
+    let out = output_within(c, 5)?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn git_hosts_path() -> PathBuf {
+    crate::agent::config_dir().join("git-hosts.json")
+}
+
+fn read_git_hosts(path: &FsPath) -> std::collections::BTreeMap<String, String> {
+    let Ok(bytes) = fs::read(path) else { return Default::default() };
+    let Ok(Value::Object(map)) = serde_json::from_slice(&bytes) else { return Default::default() };
+    map.into_iter()
+        .filter_map(|(k, v)| {
+            let kind = v.as_str()?;
+            matches!(kind, "gitlab" | "gitea" | "forgejo").then(|| (k.to_ascii_lowercase(), kind.to_string()))
+        })
+        .collect()
+}
+
+fn valid_git_host(host: &str) -> Option<String> {
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if h.is_empty() || h.len() > 253 || h.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '@')) {
+        return None;
+    }
+    Some(h)
+}
+
+pub fn set_git_host_in(path: &FsPath, host: &str, kind: &str) -> Result<Option<String>, String> {
+    let Some(host) = valid_git_host(host) else {
+        return Err("Invalid host name.".into());
+    };
+    let kind = kind.trim().to_ascii_lowercase();
+    if !matches!(kind.as_str(), "" | "gitlab" | "gitea" | "forgejo") {
+        return Err("Pick GitLab, Gitea or Forgejo.".into());
+    }
+    let mut map = read_git_hosts(path);
+    let saved = if kind.is_empty() {
+        map.remove(&host);
+        None
+    } else {
+        map.insert(host, kind.clone());
+        Some(kind)
+    };
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let body = format!("{}\n", serde_json::to_string_pretty(&map).unwrap_or_default());
+    fs::write(&tmp, body).and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("Cannot save git host choice: {e}"))?;
+    Ok(saved)
+}
+
+pub fn git_report_in(home: &FsPath, project: Option<(&str, &FsPath)>, hosts_file: &FsPath, f: Family, path: &OsStr, isolated: bool) -> GitReport {
+    let git_bin = on_path("git", path);
+    let version = git_bin.as_ref().and_then(|b| tool_version(b, &["--version"]));
+    let install = git_cmd(f).map(String::from);
+    let git = GitTool { installed: git_bin.is_some(), version, path: git_bin.as_ref().map(|b| tilde(b)), needs_root: install.as_deref().is_some_and(|c| c.starts_with("sudo ")), install };
+
+    let proj_dir = project.map(|(_, d)| d);
+    let git_dir = proj_dir.and_then(resolve_git_dir);
+    let cli_repo = proj_dir.is_some_and(|dir| git_bin.as_ref().and_then(|b| git_cmd_out(b, Some(dir), &["rev-parse", "--git-dir"], home, isolated)).is_some());
+
+    // read global + local config files directly as a fallback when git is missing or a temp folder has a bare .git/config
+    let mut ini_name = None;
+    let mut ini_email = None;
+    let mut ini_remotes = vec![];
+    for (is_proj, cfg) in [(false, Some(home.join(".config/git/config"))), (false, Some(home.join(".gitconfig"))), (true, git_dir.as_deref().map(repo_config_path))] {
+        let Some(cfg) = cfg else { continue };
+        if let Ok(text) = fs::read_to_string(&cfg) {
+            let (n, e, r) = parse_git_config(&text);
+            if n.is_some() {
+                ini_name = n;
+            }
+            if e.is_some() {
+                ini_email = e;
+            }
+            if is_proj {
+                ini_remotes = r;
+            }
+        }
+    }
+
+    let git_val = |args: &[&str]| git_bin.as_ref().and_then(|b| git_cmd_out(b, cli_repo.then_some(proj_dir).flatten(), args, home, isolated)).and_then(|s| first_line(&s));
+    let (user_name, user_email) = if proj_dir.is_some() && !cli_repo && git_dir.is_some() {
+        (ini_name.or_else(|| git_val(&["config", "--get", "user.name"])), ini_email.or_else(|| git_val(&["config", "--get", "user.email"])))
+    } else {
+        (git_val(&["config", "--get", "user.name"]).or(ini_name), git_val(&["config", "--get", "user.email"]).or(ini_email))
+    };
+
+    let host_clis = HOST_CLIS
+        .iter()
+        .map(|c| {
+            let bin = on_path(c.id, path);
+            let ver = bin.as_ref().and_then(|b| tool_version(b, &["--version"]));
+            GitHostCli { id: c.id, host: c.host, name: c.id, installed: bin.is_some(), version: ver, path: bin.as_ref().map(|b| tilde(b)), page: c.page }
+        })
+        .collect();
+
+    let hosts_map = read_git_hosts(hosts_file);
+    let project = project.map(|(proj_name, dir)| {
+        let is_repo = cli_repo || git_dir.is_some();
+        let raw_remotes = if is_repo {
+            git_bin.as_ref().filter(|_| cli_repo).and_then(|b| git_cmd_out(b, Some(dir), &["remote", "-v"], home, isolated)).map(|s| parse_git_remote_v(&s)).unwrap_or(ini_remotes)
+        } else {
+            vec![]
+        };
+        let remotes = raw_remotes
+            .into_iter()
+            .map(|(name, url)| {
+                let host = remote_host(&url);
+                let detected = classify_host(host.as_deref());
+                let picked_kind = (detected == "self_hosted").then(|| host.as_ref().and_then(|h| hosts_map.get(h).cloned())).flatten();
+                GitRemote { name, url: redact_remote_url(&url), host, detected, picked_kind }
+            })
+            .collect();
+        GitProject { name: proj_name.to_string(), folder: tilde(dir), is_repo, remotes }
+    });
+
+    GitReport { git, user_name, user_email, ssh_keys: ssh_pub_files(home), host_clis, project }
+}
+
+pub async fn git_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(e) = board::guard_read(&app, &headers) {
+        return e.into_response();
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let f = family();
+    let report = tokio::task::spawn_blocking(move || {
+        let home = crate::budget::home_dir();
+        let proj = crate::projects::here_named().or_else(|| {
+            std::env::var_os("HI_AI_PROJECT").filter(|v| !v.is_empty()).map(|v| {
+                let p = PathBuf::from(v);
+                let n = p.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
+                (n, p)
+            })
+        });
+        let p_ref = proj.as_ref().map(|(n, d)| (n.as_str(), d.as_path()));
+        git_report_in(&home, p_ref, &git_hosts_path(), f, &path, false)
+    })
+    .await;
+    match report {
+        Ok(r) => Json(r).into_response(),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "Reading git setup failed."),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct GitHostReq {
+    host: String,
+    #[serde(default)]
+    kind: String,
+}
+
+pub async fn set_git_host(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<GitHostReq>) -> Response {
+    if let Err(e) = board::guard(&app, &headers) {
+        return e.into_response();
+    }
+    match set_git_host_in(&git_hosts_path(), &r.host, &r.kind) {
+        Ok(kind) => Json(json!({"host": r.host.trim().trim_end_matches('.').to_ascii_lowercase(), "kind": kind})).into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1993,5 +2443,195 @@ mod tests {
         let r = json!({"data": [{"id": "a:free", "pricing": {"prompt": "0", "completion": "0"}}, {"id": "b", "pricing": {"prompt": "0.000001", "completion": "0.000002"}}]});
         let v = model_counts(&r).unwrap();
         assert_eq!((v["models"].as_u64(), v["free"].as_u64()), (Some(2), Some(1)));
+    }
+
+    #[test]
+    fn remote_host_and_classification_cover_ssh_and_https_spellings() {
+        let cases = [
+            ("https://github.com/owner/repo.git", Some("github.com"), "github"),
+            ("https://user@github.com/owner/repo.git", Some("github.com"), "github"),
+            ("git@github.com:owner/repo.git", Some("github.com"), "github"),
+            ("ssh://git@github.com/owner/repo.git", Some("github.com"), "github"),
+            ("ssh://git@ssh.github.com:443/owner/repo.git", Some("ssh.github.com"), "github"),
+            ("https://gitlab.com/group/sub/repo.git", Some("gitlab.com"), "gitlab"),
+            ("git@gitlab.com:group/repo.git", Some("gitlab.com"), "gitlab"),
+            ("ssh://git@altssh.gitlab.com:443/group/repo.git", Some("altssh.gitlab.com"), "gitlab"),
+            ("https://codeberg.org/owner/repo.git", Some("codeberg.org"), "self_hosted"),
+            ("git@codeberg.org:owner/repo.git", Some("codeberg.org"), "self_hosted"),
+            ("ssh://forgejo@git.example.com:2222/owner/repo", Some("git.example.com"), "self_hosted"),
+            ("https://gitlab.internal.example:8443/team/app.git", Some("gitlab.internal.example"), "self_hosted"),
+            ("ssh://git@[::1]:2222/owner/repo.git", Some("::1"), "self_hosted"),
+            ("/tmp/bare.git", None, "local"),
+            ("./rel.git", None, "local"),
+            ("file:///tmp/bare.git", None, "local"),
+            (r"C:\code\repo", None, "local"),
+        ];
+        for (url, want_host, want_kind) in cases {
+            let h = remote_host(url);
+            assert_eq!(h.as_deref(), want_host, "url: {url}");
+            assert_eq!(classify_host(h.as_deref()), want_kind, "url: {url}");
+        }
+        assert_eq!(redact_remote_url("https://oauth2:secret-token@gitlab.example.com/a/b.git"), "https://oauth2:***@gitlab.example.com/a/b.git");
+        assert_eq!(redact_remote_url("ssh://git@git.example.com:2222/a/b.git"), "ssh://git@git.example.com:2222/a/b.git");
+        assert_eq!(redact_remote_url("git@github.com:a/b.git"), "git@github.com:a/b.git");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_detection_reads_temp_config_remotes_ssh_and_host_clis() {
+        let d = tmp("git-detect");
+        let home = d.join("home");
+        let ssh = home.join(".ssh");
+        let proj = d.join("proj");
+        let bin = d.join("bin");
+        fs::create_dir_all(&ssh).unwrap();
+        fs::create_dir_all(proj.join(".git")).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+
+        fs::write(home.join(".gitconfig"), "[user]\n\tname = Ada Lovelace\n\temail = ada@example.org\n").unwrap();
+        // private and public key placeholders; neither file's contents may ever be read or returned
+        fs::write(ssh.join("id_ed25519"), "PRIVATE_DO_NOT_READ_MARKER\n").unwrap();
+        fs::write(ssh.join("id_ed25519.pub"), "ssh-ed25519 PUBLIC_KEY_BODY_MARKER ada@example.org\n").unwrap();
+        fs::write(proj.join(".git/config"), "[remote \"origin\"]\n\turl = git@git.example.org:ada/app.git\n[remote \"upstream\"]\n\turl = https://github.com/org/app.git\n").unwrap();
+
+        crate::write_script(&bin.join("git"), "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'git version 2.99.0'; exit 0; fi\nexit 1\n");
+        crate::write_script(&bin.join("gh"), "#!/bin/sh\necho 'gh version 2.60.0'\n");
+        crate::write_script(&bin.join("fj"), "#!/bin/sh\necho 'fj 0.8.0'\n");
+        let path = std::env::join_paths([&bin]).unwrap();
+
+        let hosts_file = d.join("git-hosts.json");
+        set_git_host_in(&hosts_file, "git.example.org", "forgejo").unwrap();
+
+        let r = git_report_in(&home, Some(("app", &proj)), &hosts_file, Family::Debian, &path, true);
+        assert!(r.git.installed);
+        assert_eq!(r.git.version.as_deref(), Some("git version 2.99.0"));
+        assert_eq!(r.user_name.as_deref(), Some("Ada Lovelace"));
+        assert_eq!(r.user_email.as_deref(), Some("ada@example.org"));
+        assert_eq!(r.ssh_keys, vec!["~/.ssh/id_ed25519.pub"]);
+
+        let json_out = serde_json::to_string(&r).unwrap();
+        assert!(!json_out.contains("PRIVATE_DO_NOT_READ_MARKER") && !json_out.contains("PUBLIC_KEY_BODY_MARKER"), "must never read or expose key contents");
+
+        let cli = |id: &str| r.host_clis.iter().find(|c| c.id == id).unwrap();
+        assert!(cli("gh").installed && cli("gh").version.as_deref() == Some("gh version 2.60.0"));
+        assert!(cli("fj").installed && cli("fj").version.as_deref() == Some("fj 0.8.0"));
+        assert!(!cli("glab").installed && !cli("gt").installed);
+
+        let p = r.project.unwrap();
+        assert!(p.is_repo && p.remotes.len() == 2);
+        assert_eq!(
+            (&p.remotes[0].name, p.remotes[0].host.as_deref(), p.remotes[0].detected, p.remotes[0].picked_kind.as_deref()),
+            (&"origin".into(), Some("git.example.org"), "self_hosted", Some("forgejo"))
+        );
+        assert_eq!((&p.remotes[1].name, p.remotes[1].host.as_deref(), p.remotes[1].detected, p.remotes[1].picked_kind.as_deref()), (&"upstream".into(), Some("github.com"), "github", None));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_detection_handles_missing_git_and_real_git_repo() {
+        let d = tmp("git-real");
+        let (home, proj, empty_path) = (d.join("home"), d.join("proj"), d.join("empty"));
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&proj).unwrap();
+        fs::create_dir_all(&empty_path).unwrap();
+        let hosts_file = d.join("git-hosts.json");
+
+        // without git installed and with no config or ssh keys
+        let r0 = git_report_in(&home, Some(("proj", &proj)), &hosts_file, Family::Ubuntu, empty_path.as_os_str(), true);
+        assert!(!r0.git.installed && r0.git.install.as_deref() == Some("sudo apt-get install git"));
+        assert!(r0.user_name.is_none() && r0.user_email.is_none() && r0.ssh_keys.is_empty());
+        assert!(!r0.project.as_ref().unwrap().is_repo && r0.project.as_ref().unwrap().remotes.is_empty());
+
+        // with real git on PATH if present on this machine
+        let sys_path = std::env::var_os("PATH").unwrap_or_default();
+        if let Some(git) = on_path("git", &sys_path) {
+            assert!(Command::new(&git).arg("-C").arg(&proj).args(["init", "-q"]).status().unwrap().success());
+            assert!(Command::new(&git).arg("-C").arg(&proj).args(["config", "user.name", "Grace Hopper"]).status().unwrap().success());
+            assert!(Command::new(&git).arg("-C").arg(&proj).args(["config", "user.email", "grace@example.org"]).status().unwrap().success());
+            assert!(Command::new(&git).arg("-C").arg(&proj).args(["remote", "add", "origin", "https://gitlab.company.example/team/repo.git"]).status().unwrap().success());
+            let r1 = git_report_in(&home, Some(("proj", &proj)), &hosts_file, Family::Debian, &sys_path, true);
+            assert!(r1.git.installed);
+            assert_eq!((r1.user_name.as_deref(), r1.user_email.as_deref()), (Some("Grace Hopper"), Some("grace@example.org")));
+            let p1 = r1.project.unwrap();
+            assert!(p1.is_repo && p1.remotes.len() == 1);
+            assert_eq!((p1.remotes[0].detected, p1.remotes[0].picked_kind.as_deref()), ("self_hosted", None), "must never guess gitlab from hostname");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn git_host_choice_validates_and_persists() {
+        let d = tmp("git-host-pick");
+        let f = d.join("git-hosts.json");
+        assert_eq!(set_git_host_in(&f, "Codeberg.org.", "Forgejo").unwrap().as_deref(), Some("forgejo"));
+        assert_eq!(read_git_hosts(&f).get("codeberg.org").map(String::as_str), Some("forgejo"));
+        assert_eq!(set_git_host_in(&f, "codeberg.org", "").unwrap(), None);
+        assert!(read_git_hosts(&f).is_empty());
+        assert!(set_git_host_in(&f, "codeberg.org", "bitbucket").is_err());
+        assert!(set_git_host_in(&f, "bad host/path", "gitea").is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tool_version_ignores_stderr_and_nonzero_exit() {
+        let d = tmp("git-err-ver");
+        let home = d.join("home");
+        let bin = d.join("bin");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        let hosts_file = d.join("git-hosts.json");
+
+        // mimics a failing wrapper printing an error and home path on stderr and exiting 1
+        crate::write_script(&bin.join("git"), "#!/bin/sh\necho 'mise ERROR error parsing config file: /home/someone/.config/mise/config.toml' >&2\nexit 1\n");
+        crate::write_script(&bin.join("gh"), "#!/bin/sh\necho 'mise ERROR error parsing config file: /home/someone/.config/mise/config.toml' >&2\nexit 1\n");
+        // failing tool that prints an error to stdout and exits non-zero
+        crate::write_script(&bin.join("glab"), "#!/bin/sh\necho 'fatal: bad config'\nexit 2\n");
+        // exits 0 but writes only to stderr, nothing to stdout
+        crate::write_script(&bin.join("gt"), "#!/bin/sh\necho 'stderr-only warning' >&2\nexit 0\n");
+        // exits 0 with a real version on stdout and noise on stderr
+        crate::write_script(&bin.join("fj"), "#!/bin/sh\necho 'stderr noise' >&2\necho 'fj 0.8.0'\n");
+
+        let path = std::env::join_paths([&bin]).unwrap();
+        let r = git_report_in(&home, None, &hosts_file, Family::Debian, &path, true);
+        assert!(r.git.installed && r.git.version.is_none());
+
+        let cli = |id: &str| r.host_clis.iter().find(|c| c.id == id).unwrap();
+        assert!(cli("gh").installed && cli("gh").version.is_none());
+        assert!(cli("glab").installed && cli("glab").version.is_none());
+        assert!(cli("gt").installed && cli("gt").version.is_none());
+        assert!(cli("fj").installed && cli("fj").version.as_deref() == Some("fj 0.8.0"));
+
+        let json_out = serde_json::to_string(&r).unwrap();
+        for leaked in ["mise ERROR", "/home/someone/", "fatal: bad config", "stderr-only warning", "stderr noise"] {
+            assert!(!json_out.contains(leaked), "leaked error text: {leaked}");
+        }
+
+        let full = report_sync(&files(&d), Family::Debian, &path, Duration::ZERO, false);
+        let git_item = item(&full, "git");
+        assert_eq!(git_item.status, Status::Warn);
+        assert!(!git_item.line.contains("mise ERROR") && !git_item.line.contains("/home/someone/"));
+
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn setup_page_has_git_section_manual_step_and_no_native_prompts() {
+        let html = include_str!("../web/setup.html");
+        let guide = include_str!("../web/guide.js");
+        assert!(html.contains("id=\"git\"") && html.contains("{ id: 'git', title: 'Git', show: ['git'] }"));
+        assert!(html.contains("class=\"git-guide\"") && html.contains("data-guide=off"));
+        assert!(html.contains("found, version not read"));
+        assert!(!html.contains("d.git.path") && !html.contains("c.path"));
+        for host in ["GitHub", "GitLab", "Gitea", "Forgejo"] {
+            assert!(html.contains(host), "setup.html missing {host}");
+        }
+        assert!(guide.contains("dataset.guide"));
+        for src in [html, guide] {
+            for bad in ["confirm(", "alert(", "prompt("] {
+                assert!(!src.contains(bad), "forbidden {bad}");
+            }
+        }
     }
 }

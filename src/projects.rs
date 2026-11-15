@@ -130,10 +130,15 @@ pub fn folder() -> PathBuf {
 }
 
 pub fn here() -> Option<PathBuf> {
+    here_named().map(|(_, p)| p)
+}
+
+/// the current project's display name and folder (or chosen worktree); None when no project is picked
+pub fn here_named() -> Option<(String, PathBuf)> {
     let s = load(&path());
     let p = s.projects.iter().find(|p| s.current.as_deref() == Some(p.id.as_str()))?;
     let w = s.worktree.as_deref().filter(|w| worktrees(&expand(&p.folder)).iter().skip(1).any(|t| t["folder"] == *w));
-    Some(w.map_or_else(|| expand(&p.folder), PathBuf::from))
+    Some((p.name.clone(), w.map_or_else(|| expand(&p.folder), PathBuf::from)))
 }
 
 /// the checkouts of a git repo: its own folder first, then each linked worktree, with the branch

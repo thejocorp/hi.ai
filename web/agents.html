@@ -6,6 +6,7 @@
 <title>hi.ai agents</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
+:root{color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
@@ -14,16 +15,56 @@ h1{margin:0;font-size:28px}
 .tag,a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:16px}
 h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+h3{margin:16px 0 8px;font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
 .sub{color:var(--dim);font-size:14px;margin-top:6px}
 .note{color:var(--dim);font-size:13px;margin-top:14px}
 .err{color:var(--warn)}
+button,input{font:13px/1.3 var(--mono);color:var(--text);border:1px solid var(--line);border-radius:8px;min-height:36px}
+button{background:transparent;padding:6px 12px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--accent)}
+button.go{border-color:var(--live)}
+button.danger{border-color:var(--live);color:var(--live)}
+button.danger:hover:not(:disabled){background:color-mix(in srgb,var(--live) 14%,transparent)}
+button:disabled{opacity:.45;cursor:default}
+input{background:var(--bg);padding:6px 10px;min-width:0;max-width:100%}
+button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.entry{padding:14px 0;border-top:1px solid var(--line)}
+.entry:first-child{border-top:0;padding-top:4px}
+.ehead{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+.etitle{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;min-width:0}
+.etitle b{font:600 16px/1.3 var(--mono);color:var(--text);overflow-wrap:anywhere}
+.etitle .meta{font:13px/1.3 var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.epills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{font:12px/1.3 var(--mono);padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
+.chip.ok{border-color:var(--accent);color:var(--text)}
+.chip.warn{border-color:var(--live);color:var(--live)}
+.cmdrow{margin:8px 0 0;font:12px/1.5 var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.flagform{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.flagform label{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font:12px var(--mono);color:var(--dim)}
+.flagform input{width:11em}
+.mlist{list-style:none;margin:10px 0 0;padding:0}
+.mlist li{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.mmain{flex:1 1 220px;min-width:0;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;overflow-wrap:anywhere}
+.mmain b{font:500 14px/1.4 var(--mono);color:var(--text)}
+.mmain .meta{font:12px/1.4 var(--mono);color:var(--dim)}
+.macts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mform{display:grid;grid-template-columns:minmax(110px,1fr) minmax(160px,2fr) auto auto;gap:8px;align-items:end;width:100%;margin-top:8px}
+.mform label,.cform label{display:flex;flex-direction:column;gap:4px;font:12px/1.3 var(--mono);color:var(--dim);min-width:0}
+.addbox{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+details summary{cursor:pointer;font:13px/1.4 var(--mono);color:var(--dim);margin-top:10px}
+details summary:hover{color:var(--text)}
+.cform{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.cform .act{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#editmsg:empty,#msg:empty{display:none}
 .wrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
 th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
 td.n,th.n{text-align:right}
 .use{color:var(--dim);font-size:14px}
 @media (max-width:640px){
+  .mform,.cform{grid-template-columns:1fr}
   table,tbody,tr,td{display:block}thead{display:none}
   tr{padding:10px 0;border-bottom:1px solid var(--line)}
   td{border:0;padding:2px 0;text-align:left!important}
@@ -40,9 +81,30 @@ td.n,th.n{text-align:right}
 </header>
 <main>
 <p class="sig"><code><span class="ri">agents</span><span class="rp">.</span><span class="ri">get</span><span class="rp">(</span><span class="rp">"</span><span class="rs">coder</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">model</span><span class="rp">(</span><span class="rt">Size</span><span class="rp">:</span><span class="rp">:</span><span class="rt">Small</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
-<p class="purpose">Your agents: how fast they answer, what a call costs and what their usage line says.</p>
-  <section class="card">
+<p class="purpose">Your agents and models, what each entry runs, and how fast it answers.</p>
+  <section class="card" id="yours">
     <h2>Your agents</h2>
+    <p class="sub" id="cfgline">Reading your agents.</p>
+    <p class="sub" id="editmsg" role="status"></p>
+    <div id="entries"></div>
+    <div class="addbox" id="catbox" hidden>
+      <h3>Add from the catalogue</h3>
+      <div class="btns" id="catbtns"></div>
+      <details id="catmore" hidden><summary>More agents from the catalogue</summary><div class="btns" id="catrest"></div></details>
+    </div>
+    <details class="addbox" id="custombox">
+      <summary>Add your own command</summary>
+      <form class="cform" id="customform">
+        <label>Short name<input id="cname" required maxlength="40" placeholder="my-agent" autocomplete="off"></label>
+        <label>One-shot command<input id="ccmd" required maxlength="1000" placeholder="tool -p" autocomplete="off"></label>
+        <label>Terminal command (optional)<input id="cterm" maxlength="1000" placeholder="tool" autocomplete="off"></label>
+        <label>Model flag (optional)<input id="cflag" maxlength="40" placeholder="--model" autocomplete="off"></label>
+        <div class="act"><button type="submit" class="go">Add command</button></div>
+      </form>
+    </details>
+  </section>
+  <section class="card">
+    <h2>Calls and cost</h2>
     <div class="wrap"><table>
       <thead><tr><th>Agent</th><th>Model</th><th class="n">Calls</th><th class="n">Seconds per call</th><th class="n">Tokens per call</th><th class="n">Cost per call</th><th>Last usage</th></tr></thead>
       <tbody id="rows"></tbody>
@@ -58,26 +120,190 @@ td.n,th.n{text-align:right}
 </main>
 <script>
 const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const dash = '–';
-const cell = (tr, text, k, cls) => { const td = document.createElement('td'); td.textContent = text; if (k) td.dataset.k = k; if (cls) td.className = cls; tr.append(td); };
+const OWN_DEFAULT = "the agent's own default";
+const sayEdit = (text, bad) => { $('editmsg').className = 'sub' + (bad ? ' err' : ''); $('editmsg').textContent = text; };
+const cell = (tr, text, k, cls) => { const td = el('td', cls, text); if (k) td.dataset.k = k; tr.append(td); };
+const inp = (val, ph, label, max) => { const i = el('input'); i.type = 'text'; i.value = val || ''; i.placeholder = ph || ''; i.setAttribute('aria-label', label); if (max) i.maxLength = max; i.autocomplete = 'off'; return i; };
+const field = (title, input) => { const l = el('label', '', title); l.append(input); return l; };
+
+async function sendChange(body, okText) {
+  sayEdit('Saving.');
+  try {
+    const r = await fetch('/agents/change', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { sayEdit(d.error || 'The change was not saved.', true); return false; }
+    draw(d);
+    sayEdit(okText || 'Saved.');
+    return true;
+  } catch {
+    sayEdit('hi.ai is not reachable. Is the server running?', true);
+    return false;
+  }
+}
+
+function modelForm(agentName, oldModel, curName, curId, onCancel) {
+  const f = el('form', 'mform');
+  const n = inp(curName, 'short name', 'Model short name', 40);
+  const id = inp(curId, "blank = agent's own default", 'Real model id', 200);
+  const save = el('button', 'go', oldModel ? 'Save' : 'Add model'); save.type = 'submit';
+  f.append(field('Short name', n), field('Real model id', id), save);
+  if (onCancel) {
+    const cancel = el('button', '', 'Cancel'); cancel.type = 'button'; cancel.onclick = onCancel;
+    f.append(cancel);
+  }
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    save.disabled = true;
+    const ok = await sendChange({ op: 'set_model', agent: agentName, model: oldModel || '', name: n.value, id: id.value }, oldModel ? 'Model saved.' : 'Model added.');
+    save.disabled = false;
+    if (ok && !oldModel) { n.value = ''; id.value = ''; }
+  };
+  return f;
+}
+
+function renderEntry(e) {
+  const box = el('div', 'entry');
+  const head = el('div', 'ehead');
+  const title = el('div', 'etitle');
+  title.append(el('b', '', e.real || e.name));
+  const sub = [];
+  if (e.real && e.name !== e.program) sub.push(e.name);
+  if (e.program) sub.push(e.program);
+  if (sub.length) title.append(el('span', 'meta', sub.join(' · ')));
+
+  const pills = el('div', 'epills');
+  pills.append(el('span', 'chip ' + (e.found ? 'ok' : 'warn'), e.found ? 'on PATH' : 'not found on PATH'));
+  if (e.terminal) pills.append(el('span', 'chip', 'terminal'));
+  if (e.jobs && e.jobs.length) pills.append(el('span', 'chip ok', 'for ' + e.jobs.join(', ')));
+  const rm = el('button', 'danger', 'Remove'); rm.type = 'button';
+  rm.onclick = async () => {
+    const label = e.real ? `${e.real} (${e.name})` : e.name;
+    if (!await hiaiAsk(`Remove ${label} from agents.json?`, { yes: 'Remove', no: 'Keep', danger: true })) return;
+    await sendChange({ op: 'remove_agent', agent: e.name }, `Removed ${label}.`);
+  };
+  pills.append(rm);
+  head.append(title, pills);
+  box.append(head);
+
+  const cmd = el('div', 'cmdrow');
+  cmd.textContent = 'Command: ' + (e.command || []).join(' ') + (e.interactive && e.interactive.length ? ' · Terminal: ' + e.interactive.join(' ') : '');
+  box.append(cmd);
+
+  const ff = el('form', 'flagform');
+  const fi = inp(e.flag, 'none (e.g. --model or -m)', 'Model flag for ' + e.name, 40);
+  const fs = el('button', '', 'Save flag'); fs.type = 'submit';
+  ff.append(field('Model flag', fi), fs);
+  if (!e.flag) ff.append(el('span', 'sub', 'No model flag set; every model runs ' + OWN_DEFAULT + '.'));
+  ff.onsubmit = async ev => {
+    ev.preventDefault();
+    fs.disabled = true;
+    await sendChange({ op: 'set_flag', agent: e.name, flag: fi.value }, 'Model flag saved.');
+    fs.disabled = false;
+  };
+  box.append(ff);
+
+  const ul = el('ul', 'mlist');
+  for (const m of e.models || []) {
+    const li = el('li');
+    const main = el('div', 'mmain');
+    main.append(el('b', '', m.runs || OWN_DEFAULT));
+    if (m.name && m.name !== m.runs) main.append(el('span', 'meta', 'short name: ' + m.name));
+    if (m.not_passed && m.id) main.append(el('span', 'chip warn', 'id "' + m.id + '" is not passed: no model flag'));
+    if (m.jobs && m.jobs.length) main.append(el('span', 'chip ok', 'for ' + m.jobs.join(', ')));
+
+    const acts = el('div', 'macts');
+    const editBtn = el('button', '', 'Edit'); editBtn.type = 'button';
+    const delBtn = el('button', 'danger', 'Remove'); delBtn.type = 'button';
+    if ((e.models || []).length < 2) {
+      delBtn.disabled = true;
+      delBtn.title = 'An agent needs at least one model. Remove the agent instead.';
+    }
+    acts.append(editBtn, delBtn);
+    li.append(main, acts);
+
+    let editor = null;
+    editBtn.onclick = () => {
+      if (editor) { editor.remove(); editor = null; return; }
+      editor = modelForm(e.name, m.name, m.name, m.id || '', () => { editor.remove(); editor = null; });
+      li.append(editor);
+    };
+    delBtn.onclick = async () => {
+      const shown = m.runs || m.name;
+      if (!await hiaiAsk(`Remove model ${shown} from ${e.real || e.name}?`, { yes: 'Remove', no: 'Keep', danger: true })) return;
+      await sendChange({ op: 'remove_model', agent: e.name, model: m.name }, `Removed ${shown}.`);
+    };
+    ul.append(li);
+  }
+  box.append(ul, modelForm(e.name, '', '', '', null));
+  return box;
+}
+
+function drawCatalogue(list) {
+  const avail = (list || []).filter(c => !c.listed);
+  const installed = avail.filter(c => c.installed);
+  const rest = avail.filter(c => !c.installed);
+  $('catbox').hidden = !avail.length;
+  const mkBtn = c => {
+    const b = el('button', c.installed ? 'go' : '', 'Add ' + c.name + ' (' + c.bin + ')');
+    b.type = 'button';
+    b.onclick = async () => { b.disabled = true; const ok = await sendChange({ op: 'add_catalogue', bin: c.bin }, 'Added ' + c.name + '.'); if (!ok) b.disabled = false; };
+    return b;
+  };
+  $('catbtns').replaceChildren(...(installed.length ? installed.map(mkBtn) : [el('span', 'sub', 'No uninstalled catalogue agent found on PATH.')]));
+  $('catmore').hidden = !rest.length;
+  $('catrest').replaceChildren(...rest.map(mkBtn));
+}
+
+function drawRows(d) {
+  const tb = $('rows');
+  tb.replaceChildren();
+  const byName = new Map((d.entries || []).map(e => [e.name, e]));
+  for (const r of d.rows || []) {
+    const e = byName.get(r.agent);
+    const m = e && (e.models || []).find(x => x.name === r.model);
+    const agentText = e && e.real ? (r.agent !== e.program ? `${e.real} (${r.agent})` : e.real) : (e && e.program && e.program !== r.agent ? `${r.agent} (${e.program})` : r.agent);
+    const modelText = m && m.runs ? (r.model !== m.runs ? `${m.runs} (${r.model})` : m.runs) : (r.model && r.model !== 'default' ? `${OWN_DEFAULT} (${r.model})` : OWN_DEFAULT);
+    const tr = el('tr');
+    cell(tr, agentText, 'Agent');
+    cell(tr, modelText, 'Model');
+    cell(tr, r.calls, 'Calls', 'n');
+    cell(tr, r.secs == null ? dash : r.secs.toFixed(1), 'Seconds per call', 'n');
+    cell(tr, r.tokens == null ? dash : Math.round(r.tokens).toLocaleString('en-US'), 'Tokens per call', 'n');
+    cell(tr, r.cost == null ? dash : '$' + r.cost.toFixed(4), 'Cost per call', 'n');
+    cell(tr, r.usage || dash, 'Last usage', 'use');
+    tb.append(tr);
+  }
+  $('msg').replaceChildren(...((d.rows || []).length ? [] : ['No calls yet. Add an agent above or run a graph.']));
+}
+
+function draw(d) {
+  $('cfgline').replaceChildren('Saved in ', el('code', '', d.file || d.config), '. A copy from before the first change here stays as ', el('code', '', 'agents.json.first.bak'), '.');
+  const box = $('entries');
+  if ((d.entries || []).length) box.replaceChildren(...d.entries.map(renderEntry));
+  else box.replaceChildren(el('p', 'sub', 'No agents in ' + (d.file || d.config) + ' yet. Add one below.'));
+  drawCatalogue(d.catalogue);
+  drawRows(d);
+}
+
+$('customform').onsubmit = async ev => {
+  ev.preventDefault();
+  const btn = ev.submitter; if (btn) btn.disabled = true;
+  const ok = await sendChange({ op: 'add_custom', name: $('cname').value, command: $('ccmd').value, terminal: $('cterm').value, flag: $('cflag').value }, 'Command added.');
+  if (btn) btn.disabled = false;
+  if (ok) $('customform').reset();
+};
+
 (async () => {
   try {
     const d = await (await fetch('/agents.json')).json();
-    if (d.error) { $('msg').className = 'sub err'; $('msg').textContent = d.error; return; }
-    const tb = $('rows');
-    for (const r of d.rows) {
-      const tr = document.createElement('tr');
-      cell(tr, r.agent);
-      cell(tr, r.model);
-      cell(tr, r.calls, 'Calls', 'n');
-      cell(tr, r.secs == null ? dash : r.secs.toFixed(1), 'Seconds per call', 'n');
-      cell(tr, r.tokens == null ? dash : Math.round(r.tokens).toLocaleString('en-US'), 'Tokens per call', 'n');
-      cell(tr, r.cost == null ? dash : '$' + r.cost.toFixed(4), 'Cost per call', 'n');
-      cell(tr, r.usage || dash, 'Last usage', 'use');
-      tb.append(tr);
-    }
-    $('msg').replaceChildren(...(d.rows.length ? [] : ['No agents yet. List them in ', Object.assign(document.createElement('code'), { textContent: d.config }), '.']));
-  } catch { $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?'; }
+    if (d.error) { $('msg').className = 'sub err'; $('msg').textContent = d.error; sayEdit(d.error, true); return; }
+    draw(d);
+  } catch {
+    $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?';
+    sayEdit('hi.ai is not reachable. Is the server running?', true);
+  }
 })();
 </script>
 <script src="/catalog.js"></script>

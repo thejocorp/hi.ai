@@ -246,11 +246,17 @@ Every page has a guide under its title: what the page is, why it matters, how it
 
 A project is a name and its folder (`/projects`). The title bar of every page shows the open project; pick another there, or All projects. The board then shows the tasks whose folder lies inside the project's folder and fills that folder in for a new task. New project makes the folder when it does not exist yet; the page also offers the git repos in `~/src` that are not a project yet. Removing a project forgets the entry only: its folder and its tasks stay. Kept in `$XDG_STATE_HOME/hi.ai/projects.json`.
 
-## Browser seat
+## Research setup
 
-The seat (`/seat`) brings answers from web AI sites into hi.ai. **Ask in your browser** opens your question on the site in your own default browser, where you are already signed in (Perplexity through its own search link). Copy the answer there, paste it on the page, and hi.ai saves it as markdown in `$XDG_STATE_HOME/hi.ai/seat/` and hands it to the report checker. No extra browser is needed, and human checks and Google sign in work as usual.
+Research setup (`/seat`) starts with one choice of three ways to do deep research. hi.ai remembers it in `~/.config/hi.ai/research-way.json`.
 
-The **automatic seat** (folded on the page, or `hi-ai seat open [site]` and `hi-ai seat ask <site> "<prompt>"`) is one Chromium profile in `$XDG_DATA_HOME/hi.ai/seat` that hi.ai types into and reads from. Many sites block a browser driven this way (a "verify you are human" check that never passes, a refused Google sign in): use your own browser for those. You sign in there once, by hand. hi.ai never reads, keeps or logs a password or cookie.
+- **In my own browser.** hi.ai opens your question on a research site you pick, in your default browser, where you are already signed in. Copy the answer there, paste it on the page, and hi.ai saves it as markdown in `$XDG_STATE_HOME/hi.ai/seat/` and hands it to the report checker. No extra browser is needed, and human checks and Google sign in work as usual. The sites are a name and an address each (Perplexity, Gemini, ChatGPT and Claude to start); edit the list on the page, saved in `~/.config/hi.ai/research-sites.json`. An address with `{q}` in it carries the question in the link. An address without it opens the start page and copies the question for you to paste. No built in site has `{q}`, because none could be confirmed at the site's own documentation.
+- **With my own key.** hi.ai's own research engine on the Research page, with a model server you added under Models in Setup (an address, a model and a key).
+- **With a model on this computer.** The same engine, with a model server on this computer from Models in Setup.
+
+The page shows what the two engine ways have now: the model servers Setup added, the model that does the research steps (the judge, else the idea box model) and the web search, each by its name, or "not set". Models and web search are set under Connections in Setup.
+
+**Advanced: automatic seat** (folded on the page, or `hi-ai seat open [site]` and `hi-ai seat ask <site> "<prompt>"`) is one Chromium profile in `$XDG_DATA_HOME/hi.ai/seat` that hi.ai types into and reads from. Many sites block a browser driven this way (a "verify you are human" check that never passes, a refused Google sign in): use your own browser for those. You sign in there once, by hand. hi.ai never reads, keeps or logs a password or cookie.
 
 - hi.ai starts it with DevTools on 127.0.0.1 only, on a port Chromium picks itself; the profile folder is readable by you alone.
 - Fill types your prompt into the site's box. hi.ai never presses send: you do, because fully automatic use of a consumer AI site can break its terms.
@@ -259,11 +265,11 @@ The **automatic seat** (folded on the page, or `hi-ai seat open [site]` and `hi-
 - Agents will use the seat too. That is planned, not built.
 - `xvfb-run -a cargo test seat_round_trip -- --ignored` runs a whole round trip against a fake chat site on 127.0.0.1 (needs Chromium and xvfb; no internet).
 
-The first real round trip, with your own Perplexity account:
+The first real round trip of the automatic seat, with your own Perplexity account:
 
-1. Open hi.ai, go to Seat, press Open seat.
+1. Open hi.ai, go to Research setup, open Advanced and press Open seat.
 2. Sign in to Perplexity once in the window that opens.
-3. On the Seat page pick Perplexity, type a question, press Fill, then press send in the seat window.
+3. Pick Perplexity, type a prompt, press Fill, then press send in the seat window.
 4. Press Take answer if the answer does not come by itself.
 5. Open the checked report from the link under Progress.
 

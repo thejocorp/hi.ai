@@ -261,10 +261,11 @@ function render() {
     d.append(h); mine.forEach(c => d.append(card(c))); cols.append(d);
   }
   const sel = $('agent'), keep = sel.value;
-  if (sel.options.length !== data.agents.length) {
+  const want = data.agents.map(a => [a.key, a.key + (a.ok ? '' : ' (no terminal command)')]);
+  if (sel.options.length !== want.length || want.some(([v, t], i) => sel.options[i].value !== v || sel.options[i].textContent !== t)) {
     sel.replaceChildren();
-    for (const a of data.agents) { const o = el('option', '', a.key + (a.ok ? '' : ' (no terminal command)')); o.value = a.key; sel.append(o); }
-    if (keep) sel.value = keep;
+    for (const [v, t] of want) { const o = el('option', '', t); o.value = v; sel.append(o); }
+    if (keep && want.some(([v]) => v === keep)) sel.value = keep;
   }
   // the folders of earlier cards, so the next card on the same repo is one pick
   const dirs = [...new Set(data.cards.map(c => c.folder).filter(Boolean))];

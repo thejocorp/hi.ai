@@ -18,6 +18,7 @@ use std::{
 };
 
 mod agent;
+mod agentedit;
 mod agentsmd;
 mod board;
 mod brain;
@@ -962,16 +963,8 @@ fn routes(app: Arc<App>) -> Router {
         .route("/voice/start", post(voice_start))
         .route("/voice/stop", post(voice_stop))
         .route("/agents", get(|| async { page(AGENTS_PAGE, "/agents") }))
-        .route(
-            "/agents.json",
-            get(|State(a): State<Arc<App>>| async move {
-                let usage = a.usage.lock().unwrap().clone();
-                match agent::Config::load(&a.files.config) {
-                    Ok(c) => Json(json!({"rows": agent::rows(&c, &a.files.log, &usage), "config": a.files.config.display().to_string()})).into_response(),
-                    Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response(),
-                }
-            }),
-        )
+        .route("/agents.json", get(agentedit::list))
+        .route("/agents/change", post(agentedit::change_route))
         .route("/brain", get(|| async { page(BRAIN_PAGE, "/brain") }))
         .route(
             "/brain.json",
@@ -1000,6 +993,9 @@ fn routes(app: Arc<App>) -> Router {
         .route("/research/{id}/files/{file}", get(research_file))
         .route("/seat", get(|| async { page(SEAT_PAGE, "/seat") }))
         .route("/seat.json", get(seat::state))
+        .route("/seat/way.json", get(seat::way_state))
+        .route("/seat/way", post(seat::way_route))
+        .route("/seat/web-sites", post(seat::web_sites_route))
         .route("/seat/open", post(seat::open_route))
         .route("/seat/fill", post(seat::fill_route))
         .route("/seat/take", post(seat::take_route))
@@ -1032,6 +1028,8 @@ fn routes(app: Arc<App>) -> Router {
         .route("/setup/local-picks.json", get(local::picks_route))
         .route("/setup/cloud.json", get(setup::cloud))
         .route("/setup/first-answer", post(setup::first_answer))
+        .route("/setup/git.json", get(setup::git_state))
+        .route("/setup/git-host", post(setup::set_git_host))
         .route("/board", get(|| async { page(BOARD_PAGE, "/board") }))
         .route("/board.json", get(board::state))
         .route("/board/new", post(board::new_card))
@@ -1187,7 +1185,7 @@ async fn write_gate(State(h): State<Arc<Hosts>>, req: Request, next: Next) -> Re
 /// The menu's sections that hold more than one page; their pages show as tabs over the content (S72). Each old
 /// address still opens its own page, so links and the guide keep working.
 const TABS: &[(&str, &[(&str, &str)])] =
-    &[("Research", &[("/research", "Research"), ("/reports", "Reports"), ("/seat", "Seat")]), ("Brain & Context", &[("/brain", "Brain"), ("/code", "Code"), ("/budget", "Start load")])];
+    &[("Research", &[("/research", "Research"), ("/reports", "Reports"), ("/seat", "Research setup")]), ("Brain & Context", &[("/brain", "Brain"), ("/code", "Code"), ("/budget", "Start load")])];
 
 /// a page with the one shared menu (web/menu.html): its own item marked, and its section's tabs over the content
 fn page(html: &str, path: &str) -> Html<String> {
@@ -1835,5 +1833,62 @@ mod tests {
         let starter = |h: HeaderMap, yes: bool| setup::write_starter_route(State(app.clone()), h, Json(serde_json::from_value(json!({"yes": yes})).unwrap()));
         assert_eq!(code(starter(from(Some("http://evil.example")), true).await), StatusCode::FORBIDDEN);
         assert_eq!(code(starter(from(Some(own)), false).await), StatusCode::BAD_REQUEST);
+        assert_eq!(code(setup::git_state(State(app.clone()), from(Some("http://evil.example"))).await), StatusCode::FORBIDDEN);
+        assert_eq!(
+            code(setup::set_git_host(State(app.clone()), from(Some("http://evil.example")), Json(serde_json::from_value(json!({"host": "git.example.com", "kind": "forgejo"})).unwrap())).await),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            code(setup::set_git_host(State(app.clone()), from(None), Json(serde_json::from_value(json!({"host": "git.example.com", "kind": "forgejo"})).unwrap())).await),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_changes_show_across_all_routes_without_restarting() {
+        let dir = agent::tests::tmp("route-sync");
+        let files = agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") };
+        std::fs::write(
+            &files.config,
+            json!({"agents": [{"name": "coder", "command": ["claude", "-p"], "model_flag": "--model", "interactive": ["claude"], "models": [{"name": "default"}]}]}).to_string(),
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut app = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files);
+        app.brain = Brain::Writer;
+        app.board = Arc::new(board::Board::load(dir.join("board.json"), &addr.to_string()));
+        let app = Arc::new(app);
+        let base = format!("http://{addr}");
+        let router = gated(routes(app), &addr.to_string());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let c = reqwest::Client::new();
+        let page_res = c.get(format!("{base}/agents")).send().await.unwrap();
+        let cookie = page_res.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+        assert_eq!(c.post(format!("{base}/agents/change")).json(&json!({"op": "add_custom", "name": "x", "command": "echo"})).send().await.unwrap().status(), 403);
+        let ch = c
+            .post(format!("{base}/agents/change"))
+            .header("cookie", &cookie)
+            .header("origin", &base)
+            .json(&json!({"op": "set_model", "agent": "coder", "model": "", "name": "fast", "id": "m-1"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ch.status(), 200);
+        let a: Value = c.get(format!("{base}/agents.json")).send().await.unwrap().json().await.unwrap();
+        assert!(a["entries"][0]["models"].as_array().unwrap().iter().any(|m| m["runs"] == "m-1"));
+        let b: Value = c.get(format!("{base}/board.json")).send().await.unwrap().json().await.unwrap();
+        assert!(b["agents"].as_array().unwrap().iter().any(|x| x["key"] == "coder/fast"));
+        let s: Value = c.get(format!("{base}/setup/connections.json")).send().await.unwrap().json().await.unwrap();
+        assert!(s["choices"].as_array().unwrap().iter().any(|x| x == "coder/fast"));
+        let g0: Value = c.get(format!("{base}/graph")).send().await.unwrap().json().await.unwrap();
+        if std::env::var("HI_AI_AGENT").ok().filter(|v| !v.trim().is_empty()).is_none() {
+            assert_eq!(g0["brain"], "dry run");
+        }
+        let sc = c.post(format!("{base}/setup/connection")).header("cookie", &cookie).header("origin", &base).json(&json!({"key": "idea", "value": "coder/fast"})).send().await.unwrap();
+        assert_eq!(sc.status(), 200);
+        let g1: Value = c.get(format!("{base}/graph")).send().await.unwrap().json().await.unwrap();
+        assert_eq!(g1["brain"], "live model");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

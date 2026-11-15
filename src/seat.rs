@@ -629,6 +629,218 @@ fn site_of(files: &Files, id: &str) -> Result<Site, String> {
     found.ok_or_else(|| format!("There is no site called {id}."))
 }
 
+// ---------- the way to research, and the sites of the browser way ----------
+
+/// the three ways the Seat page offers; the page words them
+pub const WAYS: [&str; 3] = ["browser", "key", "local"];
+
+// shortcut: no site has a direct question address, since none could be confirmed at the site's own documentation, so hi.ai opens the start page and copies the question; the person writes {q} into an address, or a site gets one here once its own documentation shows the pattern
+const WEB_SITES: &str = r#"[
+  {"name": "Perplexity", "url": "https://www.perplexity.ai/"},
+  {"name": "Gemini", "url": "https://gemini.google.com/"},
+  {"name": "ChatGPT", "url": "https://chatgpt.com/"},
+  {"name": "Claude", "url": "https://claude.ai/"}
+]"#;
+
+const MAX_WEB_SITES: usize = 12;
+const MAX_NAME_CHARS: usize = 40;
+const MAX_ADDRESS_CHARS: usize = 300;
+
+/// a research site of the browser way: a name and an address. {q} in the address stands for the question.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+pub struct WebSite {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub url: String,
+}
+
+pub fn way_path(files: &Files) -> PathBuf {
+    files.config.with_file_name("research-way.json")
+}
+
+pub fn web_sites_path(files: &Files) -> PathBuf {
+    files.config.with_file_name("research-sites.json")
+}
+
+/// the remembered way, when the file names one of the three
+pub fn load_way(path: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    v["way"].as_str().filter(|w| WAYS.contains(w)).map(String::from)
+}
+
+/// writes a small JSON file through a temporary file, so a crash never leaves half of it
+fn write_json(path: &Path, v: &Value) -> Result<(), String> {
+    let tmp = path.with_extension("json.new");
+    let put = || -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&tmp, format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default()))?;
+        fs::rename(&tmp, path)
+    };
+    put().map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Cannot save {}: {e}", path.display())
+    })
+}
+
+pub fn save_way(path: &Path, way: &str) -> Result<(), String> {
+    if !WAYS.contains(&way) {
+        return Err("Pick one of the three ways.".into());
+    }
+    write_json(path, &json!({"way": way}))
+}
+
+/// the id a name gets: lower case letters and digits joined by -
+fn slug(name: &str) -> String {
+    let s: String = name.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+    let s = s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
+    if s.is_empty() {
+        "site".into()
+    } else {
+        s
+    }
+}
+
+/// the list a person saved, checked: names and addresses a page can use safely. Ids are made here, the page never sends them.
+pub fn check_web_sites(list: Vec<WebSite>) -> Result<Vec<WebSite>, String> {
+    if list.is_empty() || list.len() > MAX_WEB_SITES {
+        return Err(format!("Keep 1 to {MAX_WEB_SITES} sites."));
+    }
+    let mut out: Vec<WebSite> = vec![];
+    for (i, s) in list.into_iter().enumerate() {
+        let (name, url) = (s.name.trim().to_string(), s.url.trim().to_string());
+        let n = i + 1;
+        if name.is_empty() || name.chars().count() > MAX_NAME_CHARS || name.chars().any(char::is_control) {
+            return Err(format!("Site {n} needs a name of 1 to {MAX_NAME_CHARS} characters."));
+        }
+        if out.iter().any(|o| o.name.to_lowercase() == name.to_lowercase()) {
+            return Err(format!("The name {name} is there twice."));
+        }
+        let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
+        let Some(rest) = rest else { return Err(format!("{name}: the address must start with https://")) };
+        if url.chars().count() > MAX_ADDRESS_CHARS || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(format!("{name}: the address must be one line of at most {MAX_ADDRESS_CHARS} characters, with no spaces."));
+        }
+        // the question may ride in the path or the query, never in the host
+        let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let host = &rest[..host_end];
+        if host.is_empty() || host.contains(['@', '{', '}']) {
+            return Err(format!("{name}: the address needs a plain host name."));
+        }
+        if url.matches("{q}").count() > 1 || rest.replace("{q}", "").contains(['{', '}']) {
+            return Err(format!("{name}: {{q}} may stand once in the address, and no other braces."));
+        }
+        let mut id = slug(&name);
+        let base = id.clone();
+        let mut k = 2;
+        while out.iter().any(|o| o.id == id) {
+            id = format!("{base}-{k}");
+            k += 1;
+        }
+        out.push(WebSite { id, name, url });
+    }
+    Ok(out)
+}
+
+/// The person's research-sites.json when it is there and valid, else the built in list; a broken file falls back and says why.
+pub fn load_web_sites(path: &Path) -> (Vec<WebSite>, Option<String>) {
+    let builtin = || check_web_sites(serde_json::from_str(WEB_SITES).expect("the built in sites parse")).expect("the built in sites are valid");
+    match fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (builtin(), None),
+        Err(e) => (builtin(), Some(format!("{} could not be read ({e}), so the built in list is used.", path.display()))),
+        Ok(t) => match serde_json::from_str(&t).map_err(|e| e.to_string()).and_then(check_web_sites) {
+            Ok(v) => (v, None),
+            Err(e) => (builtin(), Some(format!("{} is not valid ({e}), so the built in list is used.", path.display()))),
+        },
+    }
+}
+
+/// "local" or "remote" for an agent that is a model server (`hi-ai ask --endpoint <address>`), None for any other agent
+fn server_kind(a: &crate::agent::AgentCfg) -> Option<&'static str> {
+    if a.command.get(1).map(String::as_str) != Some("ask") {
+        return None;
+    }
+    let i = a.command.iter().position(|c| c == "--endpoint")?;
+    let base = a.command.get(i + 1)?;
+    Some(if board::on_this_computer(base) { "local" } else { "remote" })
+}
+
+/// what the two engine ways have to work with, as set up now: the model servers Setup added, the model that does the
+/// stages and the web search, each by its real name. Nothing is guessed: an empty value means it is not set.
+pub fn engine_view(cfg: Option<&crate::agent::Config>, searx: Option<String>) -> Value {
+    let Some(c) = cfg else {
+        return json!({"judge": "", "judge_kind": null, "search": searx.map(|u| format!("SearXNG at {u}")).unwrap_or_default(), "local": [], "remote": []});
+    };
+    let named = |kind: &str| c.agents.iter().filter(|a| server_kind(a) == Some(kind)).map(|a| a.name.clone()).collect::<Vec<_>>();
+    let judge = if c.judge.is_empty() { c.idea.clone() } else { c.judge.clone() };
+    let kind = c.agent(judge.split('/').next().unwrap_or("")).map(|a| server_kind(a).unwrap_or("agent"));
+    let search = searx.map(|u| format!("SearXNG at {u}")).unwrap_or_else(|| c.search.clone());
+    json!({"judge": judge, "judge_kind": kind, "search": search, "local": named("local"), "remote": named("remote")})
+}
+
+/// the site the paste names; no name means the person's own browser, an unknown name is refused
+fn web_site_name(files: &Files, id: &str) -> Result<String, String> {
+    if id.is_empty() {
+        return Ok("my own browser".into());
+    }
+    let (sites, _) = load_web_sites(&web_sites_path(files));
+    sites.into_iter().find(|s| s.id == id).map(|s| s.name).ok_or_else(|| format!("There is no site called {id}."))
+}
+
+#[derive(Deserialize)]
+pub struct WayReq {
+    #[serde(default)]
+    way: String,
+}
+
+#[derive(Deserialize)]
+pub struct SitesReq {
+    #[serde(default)]
+    sites: Vec<WebSite>,
+}
+
+pub async fn way_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    Json(json!({"way": load_way(&way_path(&app.files))})).into_response()
+}
+
+pub async fn way_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<WayReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    match save_way(&way_path(&app.files), &r.way) {
+        Ok(()) => Json(json!({"way": r.way})).into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+/// saves the list of sites; an empty list removes the file, so the built in list is back
+pub async fn web_sites_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<SitesReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    let path = web_sites_path(&app.files);
+    if r.sites.is_empty() {
+        return match fs::remove_file(&path) {
+            Ok(()) => Json(json!({"sites": load_web_sites(&path).0})).into_response(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Json(json!({"sites": load_web_sites(&path).0})).into_response(),
+            Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, format!("Cannot remove {}: {e}", path.display())),
+        };
+    }
+    let sites = match check_web_sites(r.sites) {
+        Ok(v) => v,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, e),
+    };
+    match write_json(&path, &json!(sites.iter().map(|s| json!({"name": s.name, "url": s.url})).collect::<Vec<_>>())) {
+        Ok(()) => Json(json!({"sites": sites})).into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
 /// the browser the seat would start, or why not, and the browsers the person may pick from
 fn browser_json() -> Value {
     let (b, usable) = crate::browsers::current();
@@ -643,7 +855,22 @@ pub async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response 
     let v = tokio::task::spawn_blocking(move || {
         let path = sites_path(&files);
         let (sites, note) = load_sites(&path);
-        json!({"sites": sites, "file": path.display().to_string(), "note": note, "browser": browser_json(), "open": running(&profile()).is_some(), "job": job().lock().unwrap().clone()})
+        let (web, web_note) = load_web_sites(&web_sites_path(&files));
+        let loaded = crate::agent::Config::load(&files.config);
+        let cfg = loaded.as_ref().ok();
+        json!({
+            "way": load_way(&way_path(&files)),
+            "web": web,
+            "web_note": web_note,
+            "engine": engine_view(cfg, crate::research::searx_url()),
+            "config_error": loaded.as_ref().err(),
+            "sites": sites,
+            "file": path.display().to_string(),
+            "note": note,
+            "browser": browser_json(),
+            "open": running(&profile()).is_some(),
+            "job": job().lock().unwrap().clone(),
+        })
     });
     match v.await {
         Ok(v) => Json(v).into_response(),
@@ -735,15 +962,15 @@ pub async fn paste_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r
     if text.is_empty() || text.chars().count() > MAX_ANSWER_CHARS {
         return fail(StatusCode::BAD_REQUEST, format!("Paste the answer first (up to {MAX_ANSWER_CHARS} characters)."));
     }
-    let site = match site_of(&app.files, &r.site) {
+    let site = match web_site_name(&app.files, &r.site) {
         Ok(s) => s,
         Err(e) => return fail(StatusCode::BAD_REQUEST, e),
     };
-    let md = pasted_markdown(&site.name, r.prompt.trim(), &format!("{}Z", calls::iso(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64))), text);
+    let md = pasted_markdown(&site, r.prompt.trim(), &format!("{}Z", calls::iso(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64))), text);
     let gen = {
         let mut j = job().lock().unwrap();
         let gen = j.gen + 1;
-        *j = Job { gen, site: site.id.clone(), phase: "taking", lines: vec!["Saving the pasted answer.".into()], ..Default::default() };
+        *j = Job { gen, site: r.site.clone(), phase: "taking", lines: vec!["Saving the pasted answer.".into()], ..Default::default() };
         gen
     };
     let files = app.files.clone();
@@ -994,12 +1221,16 @@ mod tests {
     }
 
     fn test_app() -> Arc<App> {
+        test_app_with(PathBuf::from("/nonexistent/agents.json"))
+    }
+
+    fn test_app_with(config: PathBuf) -> Arc<App> {
         let board = crate::board::Board::load(std::env::temp_dir().join(format!("hiai-seat-board-{}.json", std::process::id())), "127.0.0.1:1");
         Arc::new(App {
             graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
             brain: crate::Brain::Dry(Duration::ZERO),
             run: Default::default(),
-            files: Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
+            files: Files { config, log: PathBuf::from("/nonexistent/log") },
             usage: Default::default(),
             board: Arc::new(board),
             phone: Default::default(),
@@ -1032,6 +1263,174 @@ mod tests {
         assert_eq!(open_route(State(app.clone()), from(own), req("nope", "")).await.status(), StatusCode::BAD_REQUEST);
         assert_eq!(take_route(State(app.clone()), from(own), req("nope", "")).await.status(), StatusCode::BAD_REQUEST);
         assert!(job().lock().unwrap().phase.is_empty(), "nothing started");
+    }
+
+    fn site(name: &str, url: &str) -> WebSite {
+        WebSite { id: String::new(), name: name.into(), url: url.into() }
+    }
+
+    #[test]
+    fn the_built_in_sites_open_a_start_page_because_no_question_address_is_confirmed() {
+        let (v, note) = load_web_sites(Path::new("/nonexistent/research-sites.json"));
+        assert!(note.is_none());
+        assert_eq!(v.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["perplexity", "gemini", "chatgpt", "claude"]);
+        assert!(v.iter().all(|s| s.url.starts_with("https://") && !s.url.contains("{q}")), "{v:?}");
+    }
+
+    #[test]
+    fn a_saved_list_is_checked_and_gets_its_ids_from_the_names() {
+        let twice = check_web_sites(vec![site("Mine", "https://a.example/"), site(" mine ", "https://b.example/")]).unwrap_err();
+        assert!(twice.contains("twice"), "{twice}");
+        let v = check_web_sites(vec![site(" My Site ", "https://a.example/search?q={q}"), site("my site 2", "http://b.example/"), site("---", "https://c.example")]).unwrap();
+        assert_eq!(v.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["my-site", "my-site-2", "site"]);
+        assert_eq!(v[0].name, "My Site");
+        let bad = [
+            site("", "https://a.example/"),
+            site(&"n".repeat(MAX_NAME_CHARS + 1), "https://a.example/"),
+            site("a", "ftp://a.example/"),
+            site("a", "file:///etc/passwd"),
+            site("a", "javascript:alert(1)"),
+            site("a", "https://"),
+            site("a", "https://a.example/ x"),
+            site("a", &format!("https://a.example/{}", "x".repeat(MAX_ADDRESS_CHARS))),
+            site("a", "https://{q}.example/"),
+            site("a", "https://user@a.example/"),
+            site("a", "https://a.example/?q={q}&r={q}"),
+            site("a", "https://a.example/?q={x}"),
+        ];
+        for b in bad {
+            assert!(check_web_sites(vec![b.clone()]).is_err(), "{b:?}");
+        }
+        assert!(check_web_sites(vec![]).is_err());
+        assert!(check_web_sites((0..=MAX_WEB_SITES).map(|i| site(&format!("s{i}"), "https://a.example/")).collect()).is_err());
+    }
+
+    #[test]
+    fn the_sites_file_is_used_when_valid_and_a_broken_one_falls_back_and_says_why() {
+        let d = tmp("websites");
+        let p = d.join("research-sites.json");
+        fs::write(&p, r#"[{"name": "Mine", "url": "https://chat.example/new?q={q}"}]"#).unwrap();
+        let (v, note) = load_web_sites(&p);
+        assert!(note.is_none() && v.len() == 1 && v[0].id == "mine" && v[0].url.contains("{q}"));
+        for b in ["not json", "[]", r#"[{"name": "x", "url": "file:///x"}]"#] {
+            fs::write(&p, b).unwrap();
+            let (v, note) = load_web_sites(&p);
+            assert_eq!(v[0].id, "perplexity", "{b}");
+            assert!(note.is_some_and(|n| n.contains("built in list") && n.contains("research-sites.json")), "{b}");
+        }
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_way_is_remembered_and_only_one_of_the_three() {
+        let d = tmp("way");
+        let p = d.join("sub/research-way.json");
+        assert_eq!(load_way(&p), None);
+        for w in WAYS {
+            save_way(&p, w).unwrap();
+            assert_eq!(load_way(&p).as_deref(), Some(w));
+        }
+        for bad in ["", "browsers", "KEY", "../x"] {
+            assert!(save_way(&p, bad).is_err(), "{bad}");
+        }
+        assert_eq!(load_way(&p).as_deref(), Some("local"), "a refused way leaves the old one");
+        fs::write(&p, r#"{"way": "somewhere"}"#).unwrap();
+        assert_eq!(load_way(&p), None);
+        fs::write(&p, "not json").unwrap();
+        assert_eq!(load_way(&p), None);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_engine_view_names_what_is_set_up_and_tells_local_from_remote() {
+        let cfg: crate::agent::Config = serde_json::from_str(
+            r#"{"idea": "ollama/qwen", "search": "coder/default", "agents": [
+              {"name": "ollama", "command": ["/x/hi-ai", "ask", "--endpoint", "http://127.0.0.1:11434/v1"], "models": [{"name": "qwen"}]},
+              {"name": "lan", "command": ["/x/hi-ai", "ask", "--endpoint", "http://localhost.evil.example/v1"], "models": [{"name": "m"}]},
+              {"name": "router", "command": ["/x/hi-ai", "ask", "--endpoint", "https://openrouter.ai/api/v1", "--key-in", "keyring:router"], "models": [{"name": "m"}]},
+              {"name": "v6", "command": ["/x/hi-ai", "ask", "--endpoint", "http://[::1]:8080/v1"], "models": [{"name": "m"}]},
+              {"name": "coder", "command": ["coder", "-p"], "models": [{"name": "default"}]}
+            ]}"#,
+        )
+        .unwrap();
+        let v = engine_view(Some(&cfg), None);
+        assert_eq!(v["local"], json!(["ollama", "v6"]));
+        assert_eq!(v["remote"], json!(["lan", "router"]));
+        assert_eq!((v["judge"].as_str(), v["judge_kind"].as_str(), v["search"].as_str()), (Some("ollama/qwen"), Some("local"), Some("coder/default")));
+        // a judge set on its own wins over the idea agent; SearXNG wins over the search agent; a command line agent is no server
+        let cfg: crate::agent::Config =
+            serde_json::from_str(r#"{"idea": "ollama/qwen", "judge": "coder/default", "agents": [{"name": "coder", "command": ["coder"], "models": [{"name": "default"}]}]}"#).unwrap();
+        let v = engine_view(Some(&cfg), Some("http://127.0.0.1:8888".into()));
+        assert_eq!((v["judge"].as_str(), v["judge_kind"].as_str(), v["search"].as_str()), (Some("coder/default"), Some("agent"), Some("SearXNG at http://127.0.0.1:8888")));
+        assert_eq!(v["local"], json!([]));
+        // nothing set up says so with empty values, never a guess
+        let v = engine_view(None, None);
+        assert_eq!((v["judge"].as_str(), v["search"].as_str(), v["judge_kind"].is_null()), (Some(""), Some(""), true));
+    }
+
+    #[tokio::test]
+    async fn the_way_and_site_routes_keep_the_write_guard_and_save_only_what_is_valid() {
+        let d = tmp("wayroutes");
+        let app = test_app_with(d.join("agents.json"));
+        let from = |o: Option<&str>| {
+            let mut h = HeaderMap::new();
+            if let Some(o) = o {
+                h.insert(header::ORIGIN, o.parse().unwrap());
+            }
+            h
+        };
+        let way = |w: &str| Json(WayReq { way: w.into() });
+        let sites = |l: Vec<WebSite>| Json(SitesReq { sites: l });
+        for o in [Some("http://evil.example"), Some("http://127.0.0.1:2"), None] {
+            assert_eq!(way_route(State(app.clone()), from(o), way("key")).await.status(), StatusCode::FORBIDDEN, "{o:?}");
+            assert_eq!(web_sites_route(State(app.clone()), from(o), sites(vec![site("a", "https://a.example/")])).await.status(), StatusCode::FORBIDDEN, "{o:?}");
+            assert_eq!(web_sites_route(State(app.clone()), from(o), sites(vec![])).await.status(), StatusCode::FORBIDDEN, "{o:?}");
+        }
+        assert_eq!(way_state(State(app.clone()), from(Some("http://evil.example"))).await.status(), StatusCode::FORBIDDEN);
+        assert!(!d.join("research-way.json").exists() && !d.join("research-sites.json").exists(), "a refused request writes nothing");
+        let own = Some("http://127.0.0.1:1");
+        assert_eq!(way_route(State(app.clone()), from(own), way("nowhere")).await.status(), StatusCode::BAD_REQUEST);
+        assert!(!d.join("research-way.json").exists());
+        assert_eq!(way_route(State(app.clone()), from(own), way("local")).await.status(), StatusCode::OK);
+        assert_eq!(load_way(&way_path(&app.files)).as_deref(), Some("local"));
+        assert_eq!(web_sites_route(State(app.clone()), from(own), sites(vec![site("a", "gopher://a")])).await.status(), StatusCode::BAD_REQUEST);
+        assert!(!d.join("research-sites.json").exists());
+        assert_eq!(web_sites_route(State(app.clone()), from(own), sites(vec![site("Mine", "https://m.example/?q={q}")])).await.status(), StatusCode::OK);
+        assert_eq!(load_web_sites(&web_sites_path(&app.files)).0[0].id, "mine");
+        // an empty list gives the built in list back
+        assert_eq!(web_sites_route(State(app.clone()), from(own), sites(vec![])).await.status(), StatusCode::OK);
+        assert!(!d.join("research-sites.json").exists());
+        assert_eq!(load_web_sites(&web_sites_path(&app.files)).0[0].id, "perplexity");
+        // a pasted answer names one of the listed sites, or none, and never an unknown one
+        assert_eq!(web_site_name(&app.files, "gemini").as_deref(), Ok("Gemini"));
+        assert_eq!(web_site_name(&app.files, "").as_deref(), Ok("my own browser"));
+        assert!(web_site_name(&app.files, "nope").is_err());
+        let paste = |site: &str| Json(Req { site: site.into(), prompt: String::new(), text: "an answer".into(), browser: String::new() });
+        assert_eq!(paste_route(State(app.clone()), from(own), paste("nope")).await.status(), StatusCode::BAD_REQUEST);
+        assert!(job().lock().unwrap().phase.is_empty(), "nothing started");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// the owner asked for one simple choice: no table of sites with selectors, no wording built around one site
+    #[test]
+    fn the_seat_page_starts_with_the_three_ways_and_folds_the_automatic_seat_under_advanced() {
+        let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let page = fs::read_to_string(web.join("seat.html")).unwrap();
+        for w in ["In my own browser", "With my own key", "With a model on this computer"] {
+            assert!(page.contains(w), "{w}");
+        }
+        for w in ["/setup#models", "/research", "/seat/way", "/seat/web-sites", "Needs"] {
+            assert!(page.contains(w), "{w}");
+        }
+        for gone in ["<table", "<th>", "Prompt box", "selector", "Perplexity"] {
+            assert!(!page.contains(gone), "the page still has {gone}");
+        }
+        let (before, after) = page.split_once("id=\"auto\"").expect("the automatic seat is there");
+        assert!(after.contains("Advanced") && after.contains("/seat/open") && after.contains("/seat/fill") && after.contains("/seat/take"));
+        assert!(page.contains("/seat/paste") && before.contains("id=\"answer\""), "the paste box belongs to the browser way, above Advanced");
+        assert!(!page.contains("id=\"auto\" open"), "Advanced starts folded");
+        let research = fs::read_to_string(web.join("research.html")).unwrap();
+        assert!(!research.contains("Ask in the browser seat") && research.contains("/seat/way.json") && research.contains("Choose how to research"));
     }
 
     #[cfg(unix)]

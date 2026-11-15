@@ -69,9 +69,10 @@ ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;border-bottom:
       <button class="go" id="go">Start</button>
       <button type="button" id="speak" hidden>Speak</button>
       <label class="sub" for="max">Depth</label><select id="max" title="How many sources the run reads and checks"><option value="6">Quick, 6 sources</option><option value="12" selected>Standard, 12 sources</option><option value="30">Deep, 30 sources</option></select>
-      <a href="/seat" id="toseat">Ask in the browser seat</a>
+      <a href="/seat" id="toseat">Choose how to research</a>
       <span class="sub" id="msg" role="status"></span>
     </div>
+    <p class="sub" id="waynow" hidden></p>
     <p class="sub" id="wiring"></p>
     <p class="sub">Your agent plans the questions, hi.ai searches, fetches and keeps each page, and every claim in the report links to a stored passage. Each stage is saved, so a stopped run goes on where it stopped.</p>
   </section>
@@ -111,6 +112,15 @@ fetch('/setup/connections.json').then(r => r.ok ? r.json() : null).then(d => {
   const w = document.getElementById('wiring'), a = document.createElement('a');
   a.href = '/setup#conn'; a.textContent = 'Change under Setup';
   w.append('Judge: ' + (v('judge') || v('idea') || 'not set') + '. Web search: ' + (v('search') || 'not set') + '. ', a, '.');
+}).catch(() => {});
+
+// the way the person chose on the Seat page; this page always runs hi.ai's own engine
+fetch('/seat/way.json').then(r => r.ok ? r.json() : null).then(d => {
+  const names = { browser: 'In my own browser', key: 'With my own key', local: 'With a model on this computer' };
+  if (!d || !names[d.way]) return;
+  const p = document.getElementById('waynow');
+  p.textContent = 'Your choice: ' + names[d.way].toLowerCase() + '. ' + (d.way === 'browser' ? 'Start runs hi.ai\'s own engine; to ask on a site in your browser, use Choose how to research.' : 'Start runs the engine with the models set in Setup.');
+  p.hidden = false;
 }).catch(() => {});
 
 const $ = id => document.getElementById(id);

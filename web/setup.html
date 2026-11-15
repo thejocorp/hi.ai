@@ -46,7 +46,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var
 .paths{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
 .distros{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.distros[hidden]{display:none}
 .distros button{font:13px var(--mono);padding:6px 12px}
-.distros button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--blue) 12%,var(--ground))}
+.distros button[aria-pressed=true],.distros button[aria-selected=true]{border-color:var(--accent);background:color-mix(in srgb,var(--blue) 12%,var(--ground))}
 .path{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px 16px;border-radius:12px;background:var(--bg)}
 .path b{font:500 14px/1.3 var(--mono);color:var(--text)}
 .path span{color:var(--dim);font-size:14px;line-height:1.45}
@@ -129,11 +129,33 @@ ul.checks li{display:grid;grid-template-columns:8px minmax(110px,180px) 1fr auto
 ul.checks li:first-child{border-top:0}
 ul.checks .mark{margin-top:6px}
 ul.checks b{font:500 13px/20px var(--mono);color:var(--text);overflow-wrap:anywhere}
-ul.checks .what{color:var(--dim);overflow-wrap:anywhere}
+ul.checks .what{color:var(--dim);overflow-wrap:anywhere;min-width:0}
 ul.checks .st{font:12px/20px var(--mono);color:var(--dim)}
 ul.checks li.missing .st,ul.checks li.warn .st{color:var(--live)}
 ul.checks a{color:inherit;text-decoration:none}ul.checks a:hover b,ul.checks a:focus-visible b{text-decoration:underline}
 @media (max-width:620px){ul.checks li{grid-template-columns:8px 1fr auto}ul.checks .st{grid-area:1/3}ul.checks .what{grid-area:2/2/3/4}.side{align-items:flex-start}}
+:root[data-guide=off] .git-guide{display:none}
+.git-explain{display:grid;grid-template-columns:1fr 1fr;gap:12px 24px;margin-top:8px}
+.git-explain h4{margin:0 0 4px;font:500 13px/1.4 var(--mono);color:var(--text)}
+.git-explain p{margin:0}
+.cmdrow{display:flex;align-items:center;gap:8px;margin-top:6px;min-width:0}
+.cmdrow code{flex:1 1 auto;min-width:0;font:13px/1.4 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;overflow-wrap:anywhere}
+.cmdrow button{min-height:32px;padding:4px 12px;font-size:13px;flex:none}
+ul.git-rem{list-style:none;margin:8px 0 0;padding:0}
+ul.git-rem li{padding:10px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+ul.git-rem li:first-child{border-top:0}
+.git-rem-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
+.git-rem-head b{font:500 13px/1.4 var(--mono);color:var(--text)}
+.git-rem-head .url{font:13px/1.4 var(--mono);color:var(--dim);overflow-wrap:anywhere;min-width:0}
+.git-rem-head .chip{margin-left:auto}
+.git-pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font:13px var(--mono);color:var(--dim)}
+.git-pick button{min-height:30px;padding:3px 10px;font-size:12px}
+.git-pick button[aria-pressed=true]{border-color:var(--accent);color:var(--text);background:color-mix(in srgb,var(--blue) 12%,var(--ground))}
+.git-steps{margin:10px 0 0;padding-left:20px;line-height:1.55}
+.git-steps li{margin-top:10px}
+.git-steps li::marker{font:500 13px var(--mono);color:var(--accent)}
+.git-steps .sub{margin-top:4px}
+@media (max-width:620px){.git-explain{grid-template-columns:1fr}.cmdrow{flex-wrap:wrap}}
 .logo{display:block;width:371px;max-width:100%;height:auto}
 @media (max-width:520px){dl{grid-template-columns:1fr}dt{margin-top:6px}}
 </style>
@@ -153,7 +175,7 @@ ul.checks a{color:inherit;text-decoration:none}ul.checks a:hover b,ul.checks a:f
       <p class="lead">How do you want to set up? You can skip any step; what you skip waits on this page as a card.</p>
       <div class="paths" role="group" aria-label="How to set up">
         <button type="button" class="path" data-mode="express"><b>Express</b><span>One summary of what fits this computer and one yes. hi.ai does the rest and ends with its first answer.</span></button>
-        <button type="button" class="path" data-mode="manual"><b>Manual</b><span>One step at a time: your computer, cloud and subscriptions, agent, local AI, voice, brain, first answer.</span></button>
+        <button type="button" class="path" data-mode="manual"><b>Manual</b><span>One step at a time: your computer, cloud and subscriptions, agent, local AI, voice, git, brain, first answer.</span></button>
         <button type="button" class="path" data-mode="skip"><b>Skip for now</b><span>Show the whole page and set things up yourself.</span></button>
       </div>
     </div>
@@ -326,6 +348,31 @@ ul.checks a{color:inherit;text-decoration:none}ul.checks a:hover b,ul.checks a:f
     <progress id="voicebar" hidden></progress>
     <p class="sub" id="voicemsg" role="status"></p>
   </section>
+  <section class="card" id="git">
+    <h2>Git and hosts</h2>
+    <p class="lead">What hi.ai finds on this computer and in the open project. Copy any command you need into your own terminal; hi.ai runs none of them.</p>
+    <ul class="checks" id="gitrows"></ul>
+    <h3 class="minor">Open project remotes</h3>
+    <div id="gitremotes"><p class="sub">Checking.</p></div>
+    <p class="sub" id="gitmsg" role="status"></p>
+    <div class="git-guide" id="gitguide">
+      <h3 class="minor">Guide: git and code hosts</h3>
+      <div class="git-explain">
+        <div>
+          <h4>What git is</h4>
+          <p class="sub">Git tracks every change you save to a folder as a history of commits. hi.ai uses it so each board task gets its own branch and working copy, and agents never overwrite your files.</p>
+        </div>
+        <div>
+          <h4>What a host is</h4>
+          <p class="sub">A git host is a server that holds a copy of your project so you can back it up, share it, and review pull requests. GitHub and GitLab are public hosts; GitLab, Gitea and Forgejo also run on your own server.</p>
+        </div>
+      </div>
+      <h3 class="minor">Connect to a host</h3>
+      <p class="sub">Pick a host to see the three steps to connect with SSH.</p>
+      <div class="distros" id="githosts" role="tablist" aria-label="Git host"></div>
+      <div id="githoststeps" role="tabpanel"></div>
+    </div>
+  </section>
   <div id="starter"></div>
   <div id="cards"></div>
   <section class="card" id="checks" hidden></section>
@@ -374,6 +421,7 @@ const STEPS = [
   { id: 'agent', title: 'Agent', show: ['agentdir', 'starter', 'cards'] },
   { id: 'local', title: 'Local AI', show: ['start'] },
   { id: 'voice', title: 'Voice', show: ['voice'] },
+  { id: 'git', title: 'Git', show: ['git'] },
   { id: 'brain', title: 'Brain', show: [] },
   { id: 'answer', title: 'First answer', show: [] },
 ];
@@ -474,6 +522,7 @@ function renderLater() {
   if (d.first) cards.push(card('#start', 'A model to think with', 'hi.ai needs one model: a subscription agent, an API key, or a free model on this computer.'));
   if (item('agents').status && item('agents').status !== 'ok') cards.push(card('#agentdir', 'A command line agent', 'Board tasks need one that edits files and runs commands.'));
   if (voiceData && !voiceData.choice) cards.push(card('#voice', 'Voice', 'Speak instead of typing. Off until you pick how speech becomes text.'));
+  if (gitData && (!gitData.git.installed || !gitData.user_name || !gitData.user_email)) cards.push(card('#git', 'Git', 'Name, email, SSH key and host remotes for your projects.'));
   if (item('viking').status === 'missing') cards.push(card('#checks', 'Brain server', 'Optional: summaries and search by meaning over your notes.'));
   $('laterlist').replaceChildren(...cards); $('later').hidden = !cards.length;
 }
@@ -689,7 +738,7 @@ document.querySelectorAll('[data-os]').forEach(b => b.onclick = async () => {
   try {
     const j = await post('/setup/system', {system: id}); picks++;
     showOs({system_id: j.system, system: j.name, detected: found, chosen: true}); $('sys').textContent = j.name;
-    load();
+    load(); loadGit();
   } catch (x) { $('osmsg').textContent = x.message; }
 });
 
@@ -977,6 +1026,186 @@ fetch('/voice/options.json').then(r => r.json()).then(d => {
   // a download that runs on after a reload keeps its progress here
   return fetch('/voice/setup.json').then(r => r.json()).then(j => j.running && followVoice());
 }).catch(x => { $('voicemsg').textContent = x.message; $('voicemsg').className = 'sub err'; });
+
+// Git and hosts: compact read-only status + copyable commands, open project remotes with self-hosted kind picker,
+// and the plain-language guide (shown only when the Guide switch is on).
+try { document.documentElement.dataset.guide = localStorage.getItem('hi.ai.guide') === 'off' ? 'off' : 'on'; } catch {}
+let gitData = null, gitHostTab = null;
+const HOST_GUIDE = {
+  github: {
+    label: 'GitHub',
+    add: 'On GitHub, open Settings -> SSH and GPG keys -> New SSH key, paste the line, and save.',
+    url: 'https://github.com/settings/keys',
+    urlLabel: 'GitHub SSH keys',
+    testHost: 'github.com',
+    cli: 'gh',
+    cliCmd: 'gh auth login',
+  },
+  gitlab: {
+    label: 'GitLab',
+    add: 'On GitLab, open Preferences -> SSH Keys -> Add new key, paste the line, and save.',
+    url: 'https://gitlab.com/-/user_settings/ssh_keys',
+    urlLabel: 'GitLab SSH keys',
+    testHost: 'gitlab.com',
+    cli: 'glab',
+    cliCmd: 'glab auth login',
+  },
+  gitea: {
+    label: 'Gitea',
+    add: 'On your Gitea server, open Settings -> SSH / GPG Keys -> Add Key, paste the line, and save.',
+    testHost: 'your-gitea-host',
+    cli: 'gt',
+    cliCmd: 'gt auth login --host https://your-gitea-host',
+  },
+  forgejo: {
+    label: 'Forgejo',
+    add: 'On your Forgejo server, open Settings -> SSH / GPG Keys -> Add Key, paste the line, and save.',
+    testHost: 'your-forgejo-host',
+    cli: 'fj',
+    cliCmd: 'fj auth login',
+  },
+};
+const KIND_LABEL = { github: 'GitHub', gitlab: 'GitLab', self_hosted: 'self hosted', local: 'local folder' };
+function copyRow(cmd) {
+  const row = el('div', null, 'cmdrow');
+  row.append(el('code', cmd));
+  const b = el('button', 'Copy'); b.type = 'button';
+  b.onclick = async () => {
+    await window.hiaiCopy(cmd);
+    b.textContent = 'Copied';
+    setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+  };
+  row.append(b);
+  return row;
+}
+function matchRemoteFor(kind, d) {
+  const rems = (d && d.project && d.project.remotes) || [];
+  return rems.find(r => r.detected === kind || (r.detected === 'self_hosted' && r.picked_kind === kind)) || null;
+}
+function sshTestFor(kind, d) {
+  const match = matchRemoteFor(kind, d);
+  if (!match || !match.host) return 'ssh -T git@' + HOST_GUIDE[kind].testHost;
+  const m = match.url.match(/^ssh:\/\/(?:([^@]+)@)?(?:\[([^\]]+)\]|([^:/]+))(?::(\d+))?/i);
+  if (m) return 'ssh -T ' + (m[4] ? '-p ' + m[4] + ' ' : '') + (m[1] || 'git') + '@' + (m[2] || m[3]);
+  const scp = match.url.match(/^([^@:/]+)@/);
+  return 'ssh -T ' + (scp ? scp[1] : 'git') + '@' + match.host;
+}
+function cliLoginFor(kind, d) {
+  const match = matchRemoteFor(kind, d);
+  if (kind === 'gitea' && match && match.host) return 'gt auth login --host https://' + match.host;
+  if (kind === 'forgejo' && match && match.host) return 'fj auth login --host https://' + match.host;
+  return HOST_GUIDE[kind].cliCmd;
+}
+function renderGitGuide(d) {
+  const kinds = ['github', 'gitlab', 'gitea', 'forgejo'];
+  if (!gitHostTab || !HOST_GUIDE[gitHostTab]) {
+    const rems = (d.project && d.project.remotes) || [];
+    const hit = rems.find(r => r.detected === 'github' || r.detected === 'gitlab') || rems.find(r => r.detected === 'self_hosted' && r.picked_kind);
+    gitHostTab = hit ? (hit.picked_kind || hit.detected) : 'github';
+  }
+  $('githosts').replaceChildren(...kinds.map(k => {
+    const b = el('button', HOST_GUIDE[k].label); b.type = 'button';
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(k === gitHostTab)); b.setAttribute('aria-controls', 'githoststeps');
+    b.onclick = () => { gitHostTab = k; renderGitGuide(gitData); };
+    return b;
+  }));
+  const g = HOST_GUIDE[gitHostTab], hasKey = d.ssh_keys && d.ssh_keys.length > 0;
+  const pubPath = hasKey ? d.ssh_keys[0] : '~/.ssh/id_ed25519.pub';
+  const email = (d.user_email || '').replace(/["\r\n]/g, '') || 'you@example.com';
+  const ol = el('ol', null, 'git-steps');
+  const s1 = el('li');
+  s1.append(el('strong', 'Make an SSH key'), el('div', hasKey ? 'Found ' + pubPath + ' on this computer. You can use it and skip this step, or make a new one:' : 'Run this in your terminal and press Enter for the default file:', 'sub'), copyRow('ssh-keygen -t ed25519 -C "' + email + '"'));
+  const s2 = el('li');
+  const addNote = el('div', g.add + ' ', 'sub');
+  if (g.url) addNote.append(link(g.url, g.urlLabel));
+  s2.append(el('strong', 'Add the public key at ' + g.label), el('div', 'Print the public key and copy that line (never share the private file without .pub):', 'sub'), copyRow('cat ' + pubPath), addNote);
+  const s3 = el('li');
+  s3.append(el('strong', 'Test the connection'), copyRow(sshTestFor(gitHostTab, d)), el('div', 'Optional host CLI (' + g.cli + '):', 'sub'), copyRow(cliLoginFor(gitHostTab, d)));
+  ol.append(s1, s2, s3);
+  $('githoststeps').replaceChildren(ol);
+}
+function renderGit(d) {
+  gitData = d; renderLater();
+  const row = (markCls, name, what, stText, cmd, extraNode) => {
+    const li = el('li', null, markCls);
+    const w = el('span', null, 'what');
+    if (what) w.append(what);
+    if (extraNode) w.append(extraNode);
+    if (cmd) w.append(copyRow(cmd));
+    li.append(el('i', null, 'mark'), el('b', name), w, el('span', stText, 'st'));
+    return li;
+  };
+  const rows = [];
+  rows.push(d.git.installed
+    ? row('ok', 'git', d.git.version || 'found, version not read', 'found')
+    : row('missing', 'git', d.git.install ? 'not found' : 'not found · see git-scm.com', 'missing', d.git.install || null));
+  rows.push(d.user_name
+    ? row('ok', 'user.name', d.user_name, 'found')
+    : row('missing', 'user.name', 'not set', 'missing', 'git config --global user.name "Your Name"'));
+  rows.push(d.user_email
+    ? row('ok', 'user.email', d.user_email, 'found')
+    : row('missing', 'user.email', 'not set', 'missing', 'git config --global user.email "you@example.com"'));
+  rows.push(d.ssh_keys.length
+    ? row('ok', 'SSH public key', d.ssh_keys.join(', '), 'found')
+    : row('missing', 'SSH public key', 'no .pub file in ~/.ssh', 'missing', 'ssh-keygen -t ed25519 -C "you@example.com"'));
+  for (const c of d.host_clis) {
+    if (c.installed) {
+      rows.push(row('ok', c.name + ' (' + c.host + ' CLI)', c.version || 'found, version not read', 'found'));
+    } else {
+      const info = el('span'); info.append('optional · ', link(c.page, c.page.replace(/^https:\/\//, '').replace(/\/$/, '')));
+      rows.push(row('unknown', c.name + ' (' + c.host + ' CLI)', null, 'missing', null, info));
+    }
+  }
+  $('gitrows').replaceChildren(...rows);
+
+  const remBox = $('gitremotes');
+  if (!d.project) {
+    remBox.replaceChildren(el('p', 'No project is open. Pick one in the title bar to check its remotes.', 'sub'));
+  } else if (!d.project.is_repo) {
+    remBox.replaceChildren(el('p', d.project.name + ' (' + d.project.folder + ') is not a git repository yet.', 'sub'), copyRow('git init'));
+  } else if (!d.project.remotes.length) {
+    remBox.replaceChildren(el('p', d.project.name + ' (' + d.project.folder + ') has no remotes yet.', 'sub'));
+  } else {
+    const ul = el('ul', null, 'git-rem');
+    for (const r of d.project.remotes) {
+      const li = el('li');
+      const head = el('div', null, 'git-rem-head');
+      head.append(el('b', r.name), el('span', r.url, 'url'), el('span', KIND_LABEL[r.detected] || r.detected, 'chip'));
+      li.append(head);
+      if (r.detected === 'self_hosted' && r.host) {
+        const pick = el('div', null, 'git-pick');
+        pick.append(el('span', 'Kind for ' + r.host + ':'));
+        for (const [k, label] of [['gitlab', 'GitLab'], ['gitea', 'Gitea'], ['forgejo', 'Forgejo']]) {
+          const b = el('button', label); b.type = 'button';
+          b.setAttribute('aria-pressed', String(r.picked_kind === k));
+          b.onclick = async () => {
+            const next = r.picked_kind === k ? '' : k;
+            $('gitmsg').textContent = '';
+            try {
+              const res = await post('/setup/git-host', { host: r.host, kind: next });
+              r.picked_kind = res.kind || null;
+              if (res.kind) gitHostTab = res.kind;
+              renderGit(gitData);
+            } catch (x) { $('gitmsg').textContent = x.message; $('gitmsg').className = 'sub err'; }
+          };
+          pick.append(b);
+        }
+        li.append(pick);
+      }
+      ul.append(li);
+    }
+    remBox.replaceChildren(el('p', d.project.name + ' (' + d.project.folder + ')', 'sub'), ul);
+  }
+  renderGitGuide(d);
+}
+async function loadGit() {
+  try {
+    const r = await fetch('/setup/git.json'), d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'The git check failed.');
+    renderGit(d);
+  } catch (x) { $('gitmsg').textContent = x.message; $('gitmsg').className = 'sub err'; }
+}
+loadGit();
 </script>
 <script src="/ui.js" defer></script>
 </body>

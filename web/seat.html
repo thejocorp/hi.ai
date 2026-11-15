@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai seat</title>
+<title>hi.ai research setup</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 :root{color-scheme:dark}
@@ -35,17 +35,24 @@ details.card[open]>summary{margin-bottom:10px}
 .lead{margin:0 0 12px}
 label.step{display:block;margin-top:18px;color:var(--text);font-size:14px}
 details pre{margin-top:8px;max-height:420px;color:var(--text)}
-.wrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:400}
 code{font:13px/1.4 ui-monospace,monospace;color:var(--dim);word-break:break-word}
 .logo{display:block;width:371px;max-width:100%;height:auto}
-@media (max-width:700px){
-  table,tbody,tr,td{display:block}thead{display:none}
-  tr{padding:12px 0;border-bottom:1px solid var(--line)}
-  td{border:0;padding:3px 0}
-}
+.ways{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+.way{display:flex;flex-direction:column;gap:8px;min-width:0}
+.way .pick{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px 16px;border-radius:12px;background:var(--bg);flex:1}
+.way .pick b{font:500 14px/1.3 var(--mono);color:var(--text)}
+.way .pick span{color:var(--dim);font-size:14px;line-height:1.45}
+.way .pick[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--blue) 12%,var(--ground))}
+.need{margin:0;color:var(--dim);font-size:14px;line-height:1.45}
+.field{font:14px/1.3 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0;width:100%}
+.field:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.rows{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;gap:10px;align-items:center}
+.btnlink{display:inline-flex;align-items:center;min-height:40px;padding:8px 18px;border:1px solid var(--live);border-radius:10px;color:var(--text);text-decoration:none}
+.btnlink:hover,.btnlink:focus-visible{color:var(--text);border-color:var(--live)}
+.btnlink:focus-visible{outline-color:var(--live)}
+@media (max-width:900px){.ways{grid-template-columns:1fr}}
+@media (max-width:620px){.row{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
@@ -55,17 +62,49 @@ code{font:13px/1.4 ui-monospace,monospace;color:var(--dim);word-break:break-word
   <!--menu-->
 </header>
 <main>
-<p class="sig"><code><span class="ri">seat</span><span class="rp">.</span><span class="ri">open</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your browser</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">check</span><span class="rp">(</span><span class="rp">&amp;</span><span class="ri">answer</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
-<p class="purpose">Bring an answer from a web AI site, such as Perplexity, into hi.ai and check its sources.</p>
-  <section class="card">
+<p class="sig"><code><span class="ri">research</span><span class="rp">::</span><span class="ri">way</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your choice</span><span class="rp">"</span><span class="rp">)</span><span class="rp">?</span><span class="rp">;</span></code></p>
+<p class="purpose">Choose how you do deep research: on a site in your browser, with your own key, or with a model on this computer.</p>
+  <section class="card" id="ways">
+    <h2>How do you want to research?</h2>
+    <div class="ways" role="group" aria-label="How to research">
+      <div class="way">
+        <button type="button" class="pick" data-way="browser" aria-pressed="false"><b>In my own browser</b><span>hi.ai opens your question on a research site you pick in your default browser, you paste the answer back, and hi.ai checks its sources.</span></button>
+        <p class="need">Needs: a site you can use in your browser. <a href="#sitelist" id="editlink">Edit the sites</a></p>
+      </div>
+      <div class="way">
+        <button type="button" class="pick" data-way="key" aria-pressed="false"><b>With my own key</b><span>hi.ai runs its own research engine on the Research page, with a model you reach through an API and its key.</span></button>
+        <p class="need">Needs: an API address, a model and a key. <a href="/setup#models">Models in Setup</a></p>
+      </div>
+      <div class="way">
+        <button type="button" class="pick" data-way="local" aria-pressed="false"><b>With a model on this computer</b><span>The same engine, with a model server that runs on this computer.</span></button>
+        <p class="need">Needs: a model server on this computer. <a href="/setup#models">Models in Setup</a></p>
+      </div>
+    </div>
+    <p class="sub" id="waymsg" role="status">Pick one to go on. hi.ai remembers it.</p>
+  </section>
+  <section class="card" id="browser" hidden>
     <h2>Ask in your browser</h2>
-    <p class="sub lead">hi.ai opens your question on the site in your own browser, where you are already signed in. Copy the answer there, paste it below, and hi.ai saves it and checks its sources.</p>
+    <p class="sub lead">Pick a site, write the question, and hi.ai opens the site in your default browser, where you are already signed in. Copy the answer there, paste it below, and hi.ai saves it and checks its sources.</p>
     <div class="btns"><label class="sub" for="site">Site</label><select id="site"></select></div>
-    <textarea id="prompt" data-enhance="web-question" aria-label="Prompt" maxlength="20000" placeholder="Type or paste a question."></textarea>
+    <p class="sub" id="where"></p>
+    <textarea id="prompt" data-enhance="web-question" aria-label="Question" maxlength="20000" placeholder="Type or paste a question."></textarea>
     <div class="btns"><button class="go" id="ask" type="button">Ask in your browser</button><span class="sub" id="askmsg" role="status"></span></div>
     <label class="step" for="answer">Then paste the answer here</label>
     <textarea id="answer" placeholder="Paste the whole answer, with its sources."></textarea>
     <div class="btns"><button id="paste" type="button">Save and check</button><span class="sub" id="msg" role="status"></span></div>
+    <details id="sitelist">
+      <summary>Edit the sites</summary>
+      <p class="sub">A name and an address for each site. Put {q} in the address where the question goes, if the site takes the question in its address. Without {q}, hi.ai opens the address and copies the question for you to paste.</p>
+      <div class="rows" id="rows"></div>
+      <div class="btns"><button id="addrow" type="button">Add a site</button><button id="savesites" type="button">Save the list</button><button id="resetsites" type="button">Back to the built in list</button></div>
+      <p class="sub" id="sitemsg" role="status"></p>
+      <p class="sub err" id="webnote"></p>
+    </details>
+  </section>
+  <section class="card" id="engine" hidden>
+    <h2 id="etitle">Research</h2>
+    <div id="eline"></div>
+    <div class="btns"><a class="btnlink" href="/research">Open Research</a></div>
   </section>
   <section class="card" id="prog" hidden>
     <h2><span class="dot" id="rdot"></span>Progress</h2>
@@ -75,16 +114,13 @@ code{font:13px/1.4 ui-monospace,monospace;color:var(--dim);word-break:break-word
     <details id="ans" hidden><summary>The answer as markdown</summary><pre id="md"></pre></details>
   </section>
   <details class="card" id="auto">
-    <summary>Automatic seat, for sites that allow it</summary>
-    <p class="sub">A separate window of your default browser, with its own profile, that hi.ai types into and reads from, so you do not copy by hand. Sites with a "verify you are human" check or a Google sign in usually block it: use your browser for those. hi.ai never sees, keeps or logs a password.</p>
+    <summary>Advanced: automatic seat</summary>
+    <p class="sub">A separate window of your default browser, with its own profile, that hi.ai types into and reads from, so you do not copy by hand. Sites with a "verify you are human" check or a Google sign in usually block it: use your own browser for those. hi.ai never sees, keeps or logs a password.</p>
     <p class="sub err" id="bnote" hidden></p>
-    <div class="btns"><select id="pick" aria-label="Browser for the seat" hidden></select><button id="open" type="button">Open seat</button><span class="state"><span class="dot" id="dot"></span><span id="seat" role="status">Checking the seat.</span></span></div>
-    <div class="btns"><button id="fill" type="button">Fill</button><button id="take" type="button">Take answer</button></div>
+    <div class="btns"><label class="sub" for="asite">Site</label><select id="asite"></select><select id="pick" aria-label="Browser for the seat" hidden></select><button id="open" type="button">Open seat</button><span class="state"><span class="dot" id="dot"></span><span id="seat" role="status">Checking the seat.</span></span></div>
+    <textarea id="aprompt" aria-label="Prompt for the seat" maxlength="20000" placeholder="Type or paste a prompt."></textarea>
+    <div class="btns"><button id="fill" type="button">Fill</button><button id="take" type="button">Take answer</button><span class="sub" id="amsg" role="status"></span></div>
     <p class="sub" id="how"></p>
-    <div class="wrap"><table>
-      <thead><tr><th>Site</th><th>Start page</th><th>Prompt box</th><th>Answer</th></tr></thead>
-      <tbody id="sites"></tbody>
-    </table></div>
     <p class="sub" id="file"></p>
     <p class="sub err" id="note"></p>
   </details>
@@ -95,30 +131,123 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const busy = p => ['filling', 'waiting', 'taking'].includes(p);
 const q = new URLSearchParams(location.search);
 if (q.get('prompt')) $('prompt').value = q.get('prompt');
-let sites = [], timer = null;
+// {q} in a site's address stands for the question; the server checks that it stands once and never in the host
+const ASKED = '{q}', URL_LIMIT = 6000;
+let web = [], autoSites = [], engine = {}, configError = null, way = null, timer = null, drawn = false;
 function say(text, bad) { $('msg').className = 'sub' + (bad ? ' err' : ''); $('msg').textContent = text || ''; }
 async function post(url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'That failed.'); return j;
 }
+const link = (href, text) => { const a = el('a', text); a.href = href; return a; };
+function line(...parts) { const p = el('p', null, 'sub'); for (const x of parts) p.append(typeof x === 'string' ? document.createTextNode(x) : x); return p; }
+
+// ---- the choice
+function drawWay() {
+  document.querySelectorAll('.pick').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.way === way)));
+  $('browser').hidden = way !== 'browser';
+  $('engine').hidden = way !== 'key' && way !== 'local';
+  $('waymsg').className = 'sub';
+  $('waymsg').textContent = way ? '' : 'Pick one to go on. hi.ai remembers it.';
+  if (!$('engine').hidden) drawEngine();
+}
+async function choose(w) {
+  way = w; drawWay();
+  try { await post('/seat/way', { way: w }); } catch (e) { $('waymsg').className = 'sub err'; $('waymsg').textContent = 'The choice was not saved: ' + e.message; }
+}
+document.querySelectorAll('.pick').forEach(b => { b.onclick = () => choose(b.dataset.way); });
+$('editlink').onclick = e => { e.preventDefault(); choose('browser').then(() => { $('sitelist').open = true; $('sitelist').scrollIntoView({ block: 'nearest' }); }); };
+
+// what the two engine ways have to work with, as set up now; an empty value is said to be not set
+const KIND = { local: 'a model on this computer', remote: 'an API model', agent: 'a command line agent' };
+function drawEngine() {
+  const key = way === 'key', e = engine, mine = (key ? e.remote : e.local) || [], want = key ? 'remote' : 'local';
+  $('etitle').textContent = key ? 'Research with my own key' : 'Research with a model on this computer';
+  const out = [];
+  if (configError) out.push(line(configError + ' ', link('/setup#conn', 'Connections in Setup')));
+  out.push(line(key ? 'API models added in Setup: ' : 'Model servers on this computer added in Setup: ', mine.length ? mine.join(', ') + '. ' : 'none yet. ', link('/setup#models', 'Models in Setup')));
+  const j = e.judge ? e.judge + (e.judge_kind ? ' (' + KIND[e.judge_kind] + ')' : '') : 'not set';
+  const off = e.judge && e.judge_kind !== want ? (key ? ' It is not an API model.' : ' It is not a model on this computer.') : '';
+  out.push(line('Model for the research steps: ' + j + '.' + off + ' ', link('/setup#conn', 'Connections in Setup')));
+  out.push(line('Web search: ' + (e.search || 'not set') + '.' + (e.search ? '' : ' A run stops at its search step without one. ') + ' ', link('/setup#conn', 'Connections in Setup')));
+  $('eline').replaceChildren(...out);
+}
+
+// ---- the browser way
+function whereText() {
+  const s = web.find(x => x.id === $('site').value);
+  $('where').textContent = !s ? '' : s.url.includes(ASKED) ? 'Opens ' + s.name + ' with your question in the address.' : 'Opens the start page of ' + s.name + ' and copies your question. Paste it into the site.';
+}
+function showWeb(s) {
+  web = s.web;
+  const ids = web.map(x => x.id + ':' + x.name).join('\n'), have = Array.from($('site').options).map(o => o.value + ':' + o.textContent).join('\n');
+  if (ids !== have) {
+    const keep = $('site').value;
+    $('site').replaceChildren(...web.map(x => { const o = el('option', x.name); o.value = x.id; return o; }));
+    $('site').value = web.some(x => x.id === keep) ? keep : web.some(x => x.id === q.get('site')) ? q.get('site') : web[0].id;
+  }
+  whereText();
+  $('webnote').textContent = s.web_note || '';
+  if (!drawn) { drawn = true; drawRows(); }
+}
+function rowOf(name, url) {
+  const r = el('div', null, 'row'), n = el('input', null, 'field'), u = el('input', null, 'field'), x = el('button', 'Remove');
+  n.value = name; n.maxLength = 40; n.placeholder = 'Name'; n.setAttribute('aria-label', 'Site name'); n.autocomplete = 'off';
+  u.value = url; u.maxLength = 300; u.placeholder = 'https://...'; u.setAttribute('aria-label', 'Site address'); u.autocomplete = 'off';
+  x.type = 'button'; x.onclick = () => r.remove();
+  r.append(n, u, x); return r;
+}
+function drawRows() { $('rows').replaceChildren(...web.map(x => rowOf(x.name, x.url))); }
+$('addrow').onclick = () => { const r = rowOf('', ''); $('rows').append(r); r.firstChild.focus(); };
+async function sendSites(sites) {
+  $('sitemsg').className = 'sub'; $('sitemsg').textContent = '';
+  try { const j = await post('/seat/web-sites', { sites }); web = j.sites; $('sitemsg').textContent = sites.length ? 'Saved.' : 'The built in list is back.'; drawn = false; showWeb({ web }); }
+  catch (e) { $('sitemsg').className = 'sub err'; $('sitemsg').textContent = e.message; }
+}
+$('savesites').onclick = () => {
+  const list = Array.from($('rows').children).map(r => ({ name: r.children[0].value.trim(), url: r.children[1].value.trim() })).filter(x => x.name || x.url);
+  if (!list.length) { $('sitemsg').className = 'sub err'; $('sitemsg').textContent = 'Keep 1 to 12 sites, or press Back to the built in list.'; return; }
+  sendSites(list);
+};
+$('resetsites').onclick = () => sendSites([]);
+$('site').onchange = whereText;
+// the site's own address carries the question only when the person wrote {q} into it; hi.ai never types into the site
+$('ask').onclick = async () => {
+  const s = web.find(x => x.id === $('site').value), prompt = $('prompt').value.trim(), direct = s && s.url.includes(ASKED);
+  if (!s) return;
+  if (!prompt) { $('askmsg').className = 'sub err'; $('askmsg').textContent = 'Type or paste a question first.'; return; }
+  const url = direct ? s.url.replace(ASKED, encodeURIComponent(prompt)) : s.url;
+  if (url.length > URL_LIMIT) { $('askmsg').className = 'sub err'; $('askmsg').textContent = 'The question is too long for the address. Shorten it, or take {q} out of the address.'; return; }
+  $('askmsg').className = 'sub';
+  const cp = navigator.clipboard?.writeText ? navigator.clipboard.writeText(prompt).then(() => true, () => false) : Promise.resolve(false);
+  window.open(url, '_blank', 'noopener');
+  const copied = await cp;
+  $('askmsg').textContent = direct
+    ? 'Opened in your browser. When the answer is done, copy it and paste it below.'
+    : copied ? 'Opened in your browser. Your question is copied: paste it into the site, then copy the answer back here.' : 'Opened in your browser. The question could not be copied: copy it from the box above, paste it into the site, then copy the answer back here.';
+};
+$('paste').onclick = () => {
+  const text = $('answer').value.trim();
+  if (!text) { say('Paste the answer first.', true); return; }
+  act($('paste'), '/seat/paste', { site: $('site').value, prompt: $('prompt').value.trim(), text }, 'msg');
+};
+
+// ---- the automatic seat, folded under Advanced; its behaviour is the one it always had
 function pickSite() {
-  const s = sites.find(x => x.id === $('site').value);
+  const s = autoSites.find(x => x.id === $('asite').value);
   const fills = s && s.prompt.length > 0;
   $('fill').disabled = !fills;
   $('how').textContent = fills
     ? 'hi.ai types the prompt into the site\'s box. You press send in the seat window. When the answer is done, hi.ai takes it with its links and hands it to the report checker.'
     : 'Open any page in the seat window, then press Take answer. hi.ai takes the page text and its links and hands them to the report checker.';
 }
-function code(list) { const td = el('td'); if (!list.length) td.append(el('span', 'none', 'sub')); else td.append(el('code', list.join(', '))); return td; }
-function showSites(s) {
-  sites = s.sites;
-  if (!$('site').options.length) {
-    for (const x of sites) { const o = el('option', x.name); o.value = x.id; $('site').append(o); }
-    if (sites.some(x => x.id === q.get('site'))) $('site').value = q.get('site');
+function showAuto(s) {
+  autoSites = s.sites;
+  if (!$('asite').options.length) {
+    for (const x of autoSites) { const o = el('option', x.name); o.value = x.id; $('asite').append(o); }
     pickSite();
   }
-  $('sites').replaceChildren(...sites.map(x => { const tr = el('tr'); tr.append(el('td', x.name), el('td', x.url || 'the page in front'), code(x.prompt), code(x.answer)); return tr; }));
-  $('file').textContent = 'The selectors come from ' + s.file + ' when that file exists, else from the list built into hi.ai. When a site changes its page, copy the list there and fix it. The progress says which selector matched.';
+  $('file').textContent = 'The sites the automatic seat knows are listed in ' + s.file + ' when that file exists, else in the list built into hi.ai.';
   $('note').textContent = s.note || '';
 }
 function showSeat(s) {
@@ -146,39 +275,30 @@ async function load() {
   try {
     const r = await fetch('/seat.json'); const s = await r.json();
     if (!r.ok) throw new Error(s.error || 'The seat could not be read.');
-    showSites(s); showSeat(s); showJob(s.job);
+    if (way === null) way = s.way;
+    engine = s.engine; configError = s.config_error || null;
+    showWeb(s); showAuto(s); showSeat(s); showJob(s.job); drawWay();
     if (busy(s.job.phase)) { if (!timer) timer = setInterval(load, 1000); } else { clearInterval(timer); timer = null; }
-  } catch (e) { clearInterval(timer); timer = null; say(e.message || 'hi.ai is not reachable.', true); }
+  } catch (e) {
+    clearInterval(timer); timer = null;
+    const t = e.message || 'hi.ai is not reachable.';
+    if ($('browser').hidden) { $('waymsg').className = 'sub err'; $('waymsg').textContent = t; } else say(t, true);
+  }
 }
-async function act(btn, url, body) {
+async function act(btn, url, body, out) {
+  const say = (t, bad) => { $(out).className = 'sub' + (bad ? ' err' : ''); $(out).textContent = t || ''; };
   say(''); btn.disabled = true;
   try { const j = await post(url, body); if (j.message) say(j.message); } catch (e) { say(e.message, true); }
   btn.disabled = false; pickSite(); load();
 }
-$('site').onchange = pickSite;
-$('open').onclick = () => act($('open'), '/seat/open', { site: $('site').value, browser: $('pick').hidden ? '' : $('pick').value });
+$('asite').onchange = pickSite;
+$('open').onclick = () => act($('open'), '/seat/open', { site: $('asite').value, browser: $('pick').hidden ? '' : $('pick').value }, 'amsg');
 $('fill').onclick = () => {
-  const prompt = $('prompt').value.trim();
-  if (!prompt) { say('Type or paste a prompt first.', true); return; }
-  act($('fill'), '/seat/fill', { site: $('site').value, prompt });
+  const prompt = $('aprompt').value.trim();
+  if (!prompt) { $('amsg').className = 'sub err'; $('amsg').textContent = 'Type or paste a prompt first.'; return; }
+  act($('fill'), '/seat/fill', { site: $('asite').value, prompt }, 'amsg');
 };
-$('take').onclick = () => act($('take'), '/seat/take', { site: $('site').value });
-// the site's own search link opens the question in the person's browser; hi.ai never types into it
-$('ask').onclick = async () => {
-  const s = sites.find(x => x.id === $('site').value), prompt = $('prompt').value.trim();
-  if (!s) return;
-  if (!prompt && s.ask) { $('askmsg').textContent = 'Type or paste a question first.'; return; }
-  const url = s.ask ? s.ask.replace('{q}', encodeURIComponent(prompt)) : s.url;
-  if (prompt) { try { await navigator.clipboard.writeText(prompt); } catch (e) { /* the link carries the question anyway */ } }
-  if (!url) { $('askmsg').textContent = 'Open the page you want in your browser, copy its text and paste it below.' + (prompt ? ' Your question is copied.' : ''); return; }
-  window.open(url, '_blank', 'noopener');
-  $('askmsg').textContent = s.ask ? 'Opened in your browser. When the answer is done, copy it and paste it below.' : 'Opened in your browser. Your question is copied: paste it into the site, then copy the answer back here.';
-};
-$('paste').onclick = () => {
-  const text = $('answer').value.trim();
-  if (!text) { say('Paste the answer first.', true); return; }
-  act($('paste'), '/seat/paste', { site: $('site').value, prompt: $('prompt').value.trim(), text });
-};
+$('take').onclick = () => act($('take'), '/seat/take', { site: $('asite').value }, 'amsg');
 load();
 </script>
 <script src="/ui.js" defer></script>
