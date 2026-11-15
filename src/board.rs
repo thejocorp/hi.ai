@@ -329,6 +329,8 @@ pub struct Board {
     /// set when board.json could not be read: what happened, for the board page
     notice: Option<String>,
     frozen: bool,
+    /// bumps after every card edit or terminal registration so waiters wake without polling
+    changed: tokio::sync::watch::Sender<u64>,
 }
 
 impl Board {
@@ -405,6 +407,7 @@ impl Board {
             config: Default::default(),
             notice,
             frozen,
+            changed: tokio::sync::watch::channel(0).0,
         };
         board.end_cut_off_runs();
         if had_test {
@@ -433,6 +436,8 @@ impl Board {
         let mut cards = self.cards.lock().unwrap();
         let out = f(&mut cards);
         self.save(&cards);
+        drop(cards);
+        self.changed.send_modify(|n| *n = n.wrapping_add(1));
         out
     }
 
@@ -483,12 +488,12 @@ impl Board {
         for s in stops {
             let _ = s.await;
         }
-        for _ in 0..20 {
-            if live.iter().all(|t| t.exit_code().is_some()) {
-                break;
+        let _ = tokio::time::timeout(Duration::from_secs(10), async {
+            for t in &live {
+                t.wait_done().await;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        })
+        .await;
     }
 
     /// the agent's work as a commit on the card's own branch, under the board's git lock like a merge
@@ -516,6 +521,7 @@ impl Board {
     /// a terminal that is not a card (the setup page's installs); the same socket route and stop_all serve it
     pub(crate) fn put_term(&self, id: &str, t: Arc<Term>) {
         self.terms.lock().unwrap().insert(id.into(), t);
+        self.changed.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -901,20 +907,56 @@ fn http(root: &str, method: &str, path: &str, token: &str, body: &str, until: st
     };
     let rest = root.strip_prefix("http://")?;
     let (host, prefix) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
-    let at = if host.contains(':') { host.to_string() } else { format!("{host}:80") };
+    let has_port = host.rsplit_once(':').is_some_and(|(_, p)| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    let at = if has_port { host.to_string() } else { format!("{host}:80") };
     let left = until.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero())?;
     let mut s = TcpStream::connect_timeout(&at.to_socket_addrs().ok()?.next()?, left.min(Duration::from_secs(1))).ok()?;
     s.set_read_timeout(Some(left)).ok()?;
     let path = if prefix.is_empty() { path.to_string() } else { format!("{prefix}/{path}") };
-    let head = format!(
-        "{method} /{path} HTTP/1.0\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nx-api-key: {token}\r\nanthropic-version: 2023-06-01\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
-        body.len()
-    );
+    let auth = if token.is_empty() { String::new() } else { format!("Authorization: Bearer {token}\r\nx-api-key: {token}\r\nanthropic-version: 2023-06-01\r\n") };
+    let head = format!("{method} /{path} HTTP/1.0\r\nHost: {host}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len());
     s.write_all(format!("{head}{body}").as_bytes()).ok()?;
     let mut out = String::new();
     s.read_to_string(&mut out).ok()?;
     let code = out.split_whitespace().nth(1)?.parse().ok()?;
     Some((code, out.split_once("\r\n\r\n").map_or("", |b| b.1).to_string()))
+}
+
+fn list_entry_window(listed: &Value, model: &str) -> Option<u64> {
+    listed["data"].as_array()?.iter().find(|m| m["id"] == model).and_then(|m| m["context_length"].as_u64().or_else(|| m["max_model_len"].as_u64())).filter(|&n| n > 0)
+}
+
+/// Context window for `model` from a model server's `GET <base>/models`, read-only and plain HTTP (2 s timeout),
+/// cached per base + model so polling never wakes a sleeping model or stalls on an unreachable server.
+// shortcut: reads only `context_length` / `max_model_len` from GET <base>/models over plain HTTP; does not probe /props or wake sleeping models
+pub(crate) fn models_window(base: &str, model: &str) -> Option<u64> {
+    let base = base.trim().trim_end_matches('/');
+    if !base.starts_with("http://") || model.is_empty() {
+        return None;
+    }
+    type Seen = HashMap<(String, String), (Instant, Option<u64>)>;
+    static CACHE: std::sync::OnceLock<Mutex<Seen>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let key = (base.to_string(), model.to_string());
+    if let Some((at, w)) = cache.lock().unwrap().get(&key) {
+        let ttl = if w.is_some() { Duration::from_secs(60) } else { Duration::from_secs(15) };
+        if at.elapsed() < ttl {
+            return *w;
+        }
+    }
+    let w = models_window_at(base, model, Duration::from_secs(2));
+    cache.lock().unwrap().insert(key, (Instant::now(), w));
+    w
+}
+
+fn models_window_at(base: &str, model: &str, wait: Duration) -> Option<u64> {
+    let until = Instant::now() + wait;
+    let (code, body) = http(base, "GET", "models", "", "", until)?;
+    if code >= 400 {
+        return None;
+    }
+    let v = serde_json::from_str::<Value>(&body).ok()?;
+    list_entry_window(&v, model)
 }
 
 /// the context window a model server runs `model` with, and a note when its model list does not name `model`.
@@ -942,8 +984,7 @@ fn server_window(root: &str, model: &str, token: &str, wait: Duration) -> (Windo
     }
     // a llama.cpp server serves its one model under any name; a gate with several picks by name
     let list = if ids.is_empty() || ids.iter().any(|i| i == model) { String::new() } else { format!(" Its model list has {}, not {model}.", ids.join(", ")) };
-    let entry = json_of(&listed).and_then(|v| v["data"].as_array()?.iter().find(|m| m["id"] == model).cloned());
-    if let Some(n) = entry.filter(|_| !several).and_then(|m| m["context_length"].as_u64().or(m["max_model_len"].as_u64())).filter(|n| *n > 0) {
+    if let Some(n) = json_of(&listed).filter(|_| !several).and_then(|v| list_entry_window(&v, model)) {
         return (Window::Known(n), list);
     }
     let wake = json!({"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}).to_string();
@@ -2467,7 +2508,7 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
             return Err(fail(StatusCode::BAD_REQUEST, e));
         }
     };
-    app.board.terms.lock().unwrap().insert(id.into(), t.clone());
+    app.board.put_term(id, t.clone());
     if !text.is_empty() {
         t.arm();
     }
@@ -2479,7 +2520,7 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
         tokio::spawn(watch_limit(t.clone(), spec.agent.clone(), program));
     }
     if !spec.task_arg && !text.is_empty() {
-        let (agent, model) = card.agent.split_once('/').unwrap_or((&card.agent, ""));
+        let (agent, model) = crate::record::split_agent_model(&card.agent);
         let rec = crate::record::begin(&crate::record::file_of(&app.board.path), &format!("start {id}"), agent, model, card.folder.as_deref(), text, "waiting");
         tokio::spawn(type_task(t, text.to_string(), rec));
     }
@@ -2718,12 +2759,8 @@ async fn round_to_fallback(app: &Arc<App>, c: &Card, fallback: &str, projects_pa
     let id = c.id.as_str();
     if let Some(t) = app.board.term(id) {
         t.stop().await;
-    }
-    for _ in 0..100 {
-        if app.board.cards().iter().any(|k| k.id == id && k.column != Column::Running) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // wait for on_exit to move the card out of Running before take_round / start_at checks it
+        let _ = tokio::time::timeout(Duration::from_secs(30), t.wait_done()).await;
     }
     let (ck, n) = match app.board.take_round(id) {
         Ok(r) => r,
@@ -4020,6 +4057,44 @@ mod tests {
     }
 
     #[test]
+    fn models_window_reads_models_without_waking_and_caches_per_base_and_model() {
+        let hits = Arc::new(AtomicU64::new(0));
+        let woke = Arc::new(AtomicBool::new(false));
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let hits_bg = hits.clone();
+        let woke_bg = woke.clone();
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = std::io::Read::read(&mut c, &mut buf).unwrap_or(0);
+                let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string();
+                if line.starts_with("POST ") {
+                    woke_bg.store(true, Ordering::SeqCst);
+                }
+                hits_bg.fetch_add(1, Ordering::SeqCst);
+                let (status, body) = if line.starts_with("GET /v1/models") {
+                    ("200 OK", r#"{"data": [{"id": "q", "context_length": 65536, "status": "sleeping"}, {"id": "other", "context_length": 32768}]}"#)
+                } else {
+                    ("404 Not Found", "{}")
+                };
+                let _ = std::io::Write::write_all(&mut c, format!("HTTP/1.0 {status}\r\nContent-Type: application/json\r\n\r\n{body}").as_bytes());
+            }
+        });
+        let base = format!("http://127.0.0.1:{port}/v1");
+        assert_eq!(models_window(&base, "q"), Some(65536));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(models_window(&format!("{base}/"), "q"), Some(65536), "cached by trimmed base + model");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(models_window(&base, "other"), Some(32768));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(models_window(&base, "missing"), None);
+        assert!(!woke.load(Ordering::SeqCst), "models_window must never POST to wake a sleeping model");
+        assert_eq!(models_window("https://example.com/v1", "q"), None, "plain http only");
+        assert_eq!(models_window("", "q"), None);
+    }
+
+    #[test]
     fn cards_survive_a_restart_and_a_dead_terminal_means_review() {
         let dir = agent::tests::tmp("board");
         let path = dir.join("state/board.json");
@@ -4547,6 +4622,55 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("did not happen in time: {what}");
+    }
+
+    /// waits until `ok()` holds, waking on every board edit or terminal registration
+    #[cfg(unix)]
+    async fn wait_board(b: &Board, what: &str, mut ok: impl FnMut() -> bool) {
+        let mut rx = b.changed.subscribe();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let _ = rx.borrow_and_update();
+            if ok() {
+                return;
+            }
+            if tokio::time::timeout_at(deadline, rx.changed()).await.is_err() {
+                assert!(ok(), "did not happen in time: {what}");
+                return;
+            }
+        }
+    }
+
+    /// waits until `t`'s plain output contains `needle`, waking on each output chunk
+    #[cfg(unix)]
+    async fn wait_term_output(t: &Term, needle: &str) {
+        let (mut buf, mut rx) = t.attach();
+        if plain(&buf).contains(needle) {
+            return;
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            match tokio::time::timeout_at(deadline, rx.recv()).await {
+                Ok(Ok(Some(chunk))) => {
+                    buf.extend_from_slice(&chunk);
+                    if plain(&buf).contains(needle) {
+                        return;
+                    }
+                }
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
+                    buf = t.attach().0;
+                    if plain(&buf).contains(needle) {
+                        return;
+                    }
+                }
+                Ok(Ok(None)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
+                    buf = t.attach().0;
+                    assert!(plain(&buf).contains(needle), "terminal ended before {needle:?}");
+                    return;
+                }
+                Err(_) => panic!("did not happen in time: {needle}"),
+            }
+        }
     }
 
     /// the agent's hook says its turn ended, then the board acts on it
@@ -6698,13 +6822,13 @@ mod tests {
         follow_usage(&app, &pfile, t0 + 599).await;
         assert!(board.cards().iter().any(|c| c.id == id && c.hold.is_some() && c.column == Column::Backlog));
         follow_usage(&app, &pfile, t0 + 601).await;
-        wait_for("the held card starts", || board.cards().iter().any(|c| c.id == id && c.column == Column::Running && c.hold.is_none())).await;
+        wait_board(&board, "the held card starts", || board.cards().iter().any(|c| c.id == id && c.column == Column::Running && c.hold.is_none()) && board.term(&id).is_some()).await;
 
         // slow down and not known start at once
         for a in ["us_slow/m", "us_none/m"] {
             let id = mk(a);
             start_at(&app, &id, &pfile, t0).await.unwrap_or_else(|e| panic!("{a} was refused: {:?}", e.1));
-            wait_for("it runs", || board.cards().iter().any(|c| c.id == id && c.column == Column::Running)).await;
+            wait_board(&board, "it runs", || board.cards().iter().any(|c| c.id == id && c.column == Column::Running) && board.term(&id).is_some()).await;
         }
         board.stop_all().await;
         let _ = fs::remove_dir_all(dir);
@@ -6713,11 +6837,14 @@ mod tests {
     /// a card whose agent has hit its limit, with its failing check and a running stand-in terminal
     #[cfg(unix)]
     async fn paused_round(tag: &str, agent: &str, fallback: &str, agents: &[(&str, Option<&str>)]) -> (PathBuf, PathBuf, Arc<App>, Arc<Board>, String, Arc<Term>) {
-        let (r, pfile, b, id, wt, _) = running_card(tag, "echo nope; exit 1", true);
-        let mut store = projects::load(&pfile);
+        let (r, pfile, mut store, b, id, wt, _) = review_card_repo(tag, "echo nope; exit 1");
+        store.projects[0].auto_rounds = true;
         store.projects[0].roles = projects::Roles { builder: agent.into(), fallback: fallback.into(), ..Default::default() };
         fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
-        b.edit(|cards| cards[0].agent = agent.to_string());
+        b.edit(|cards| {
+            cards[0].column = Column::Running;
+            cards[0].agent = agent.to_string();
+        });
         // the same end as a real card's terminal: the exit moves the card out of Running
         let b2 = b.clone();
         let t = Term::spawn(&["cat".into()], Some(&wt), 1 << 16, move |_| b2.edit(|cards| cards[0].column = Column::Review)).unwrap();
@@ -6734,7 +6861,7 @@ mod tests {
         // a usable agent exists, but the project names no fallback: the round never goes to it
         let (r, pfile, app, b, id, t) = paused_round("usage-pause", "pz_main/m", "", &[("pz_main", None), ("pz_other", None)]).await;
         turn_end(&b, &id, pfile.clone(), Duration::from_secs(20)).await;
-        wait_for("the round is held", || b.cards()[0].hold.is_some()).await;
+        wait_board(&b, "the round is held", || b.cards()[0].hold.is_some()).await;
         let c = b.cards().remove(0);
         assert_eq!((c.rounds, c.column, c.agent.as_str()), (0, Column::Running, "pz_main/m"));
         assert!(c.note.as_deref().is_some_and(|n| n.starts_with("Round paused: ") && n.ends_with("It goes on by itself.")), "{:?}", c.note);
@@ -6745,8 +6872,8 @@ mod tests {
         follow_usage(&app, &pfile, t0 + 601).await;
         let c = b.cards().remove(0);
         assert_eq!((c.rounds, c.hold.is_none(), c.note.is_none()), (1, true, true));
-        wait_for("the round reaches the agent", || plain(&t.attach().0).contains("Round 1 of 3")).await;
-        t.stop().await;
+        wait_term_output(&t, "Round 1 of 3").await;
+        b.stop_all().await;
         let _ = fs::remove_dir_all(r);
     }
 
@@ -6759,7 +6886,7 @@ mod tests {
         let agents = [("pf_main", None), ("pf_fb", None), ("pf_other", None)];
         let (r, pfile, app, b, id, _t) = paused_round("usage-fallback", "pf_main/m", "pf_fb/m", &agents).await;
         turn_end(&b, &id, pfile.clone(), Duration::from_secs(20)).await;
-        wait_for("the round is held", || b.cards()[0].hold.is_some()).await;
+        wait_board(&b, "the round is held", || b.cards()[0].hold.is_some()).await;
         assert!(b.cards()[0].note.as_deref().is_some_and(|n| n.contains("pf_fb/m takes it when its usage allows")), "{:?}", b.cards()[0].note);
         // the fallback is stopped too: nothing moves
         follow_usage(&app, &pfile, t0 + 10).await;
@@ -6767,7 +6894,7 @@ mod tests {
         assert_eq!((c.rounds, c.agent.as_str(), c.hold.is_some()), (0, "pf_main/m", true));
         // its limit ends first: the round goes to it, and to no other agent
         follow_usage(&app, &pfile, t0 + 60).await;
-        wait_for("the fallback runs the card", || b.cards().iter().any(|c| c.agent == "pf_fb/m" && c.column == Column::Running)).await;
+        wait_board(&b, "the fallback runs the card", || b.cards().iter().any(|c| c.agent == "pf_fb/m" && c.column == Column::Running) && b.term(&id).is_some_and(|t| t.exit_code().is_none())).await;
         let c = b.cards().remove(0);
         assert_eq!((c.rounds, c.hold.is_none()), (1, true));
         assert!(c.note.as_deref().is_some_and(|n| n.starts_with("Round 1 went to pf_fb/m")), "{:?}", c.note);

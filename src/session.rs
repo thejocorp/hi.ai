@@ -59,6 +59,9 @@ pub struct Session {
     /// that model runs on this computer
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub local: bool,
+    /// the context window of the session's model, when known
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
 }
 
 fn chars(v: &Value) -> usize {
@@ -143,7 +146,7 @@ fn agy_step(d: &Value, open: &mut VecDeque<String>) -> Option<Value> {
                 })
                 .collect();
             let usage = json!({"input_tokens": d["input_tokens"], "cache_read_input_tokens": d["cache_read_tokens"], "output_tokens": d["output_tokens"]});
-            Some(json!({"type": "assistant", "timestamp": d["created_at"], "message": {"id": format!("agy-{step}"), "content": uses, "usage": usage}}))
+            Some(json!({"type": "assistant", "timestamp": d["created_at"], "message": {"id": format!("agy-{step}"), "model": d["model"], "content": uses, "usage": usage}}))
         }
         "GENERIC" => Some(json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": open.pop_front(), "content": d["content"]}]}})),
         _ => None,
@@ -152,7 +155,9 @@ fn agy_step(d: &Value, open: &mut VecDeque<String>) -> Option<Value> {
 
 pub fn read_agy(path: &Path) -> Result<Session, String> {
     let mut open = VecDeque::new();
-    Ok(from_lines(path, lines(path)?.filter_map(move |d| agy_step(&d, &mut open))))
+    let mut s = from_lines(path, lines(path)?.filter_map(move |d| agy_step(&d, &mut open)));
+    s.window = s.model.as_deref().and_then(crate::catalog::agy_window);
+    Ok(s)
 }
 
 /// a Hermes session as `hermes sessions export` writes it. Hermes keeps exact totals per session but not the prompt
@@ -195,6 +200,14 @@ pub fn from_hermes(v: &Value) -> Session {
     (s.fresh, s.output, s.cache_read, s.cache_new) = (n("input_tokens"), n("output_tokens"), n("cache_read_tokens"), n("cache_write_tokens"));
     s.model = v["model"].as_str().filter(|m| !m.is_empty()).map(String::from);
     s.local = v["billing_base_url"].as_str().is_some_and(crate::board::on_this_computer);
+    let anchor = &v["model_config"]["_usage_anchor"];
+    if let Some(p) = anchor["prompt_tokens"].as_u64() {
+        let sum = p.saturating_add(anchor["completion_tokens"].as_u64().unwrap_or(0));
+        if sum > 0 {
+            s.context_now = sum;
+            s.peak = s.peak.max(sum);
+        }
+    }
     s.estimated = Some(
         "Hermes keeps exact totals per session but not the size of each turn: each turn is estimated from its length, plus an even share of what Hermes counted beyond the text (its tool list)."
             .into(),
@@ -209,7 +222,14 @@ pub fn from_hermes(v: &Value) -> Session {
 /// tty number is used again by later terminals.
 /// A pane on a profile (`hermes -p`) keeps both in that profile's home; without one, Hermes uses its sticky default.
 pub fn hermes(program: &str, profile: Option<&str>, tty: &Path, folder: &Path, since: i64) -> Result<Option<Session>, String> {
-    Ok(hermes_raw(program, profile, tty, folder, since, false)?.map(|v| from_hermes(&v)))
+    let Some(v) = hermes_raw(program, profile, tty, folder, since, false)? else {
+        return Ok(None);
+    };
+    let mut s = from_hermes(&v);
+    if let (Some(base), Some(model)) = (v["billing_base_url"].as_str(), s.model.as_deref()) {
+        s.window = crate::board::models_window(base, model);
+    }
+    Ok(Some(s))
 }
 
 /// exports the raw Hermes session JSON for this terminal; `fresh` skips the short cache used by 4 s polling
@@ -1126,6 +1146,61 @@ mod tests {
         assert_eq!(hermes_id(&h_root, Path::new("/dev/pts/10"), &work, 1000), None);
         fs::write(h_root.join("terminal-sessions/tty-dev-pts-10"), json!({"session_id": "old-session", "cwd": work, "ts": 900.0}).to_string()).unwrap();
         assert_eq!(hermes_id(&h_root, Path::new("/dev/pts/10"), &work, 1000), None);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn hermes_anchor_count_sets_context_now_and_falls_back_to_estimate() {
+        let with_anchor = json!({
+            "id": "h1",
+            "model": "q",
+            "input_tokens": 5000,
+            "output_tokens": 50,
+            "model_config": {"_usage_anchor": {"prompt_tokens": 3666, "completion_tokens": 9}},
+            "messages": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
+        });
+        let s = from_hermes(&with_anchor);
+        assert_eq!(s.context_now, 3675);
+        assert!(s.window.is_none());
+        assert!(serde_json::to_value(&s).unwrap().get("window").is_none());
+
+        let without_anchor = json!({
+            "id": "h2",
+            "model": "q",
+            "input_tokens": 2000,
+            "output_tokens": 20,
+            "messages": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
+        });
+        let est = from_hermes(&without_anchor);
+        assert_eq!(est.context_now, 2000);
+    }
+
+    #[test]
+    fn agy_session_sets_model_and_window_from_table() {
+        let dir = std::env::temp_dir().join(format!("hi-ai-session-agy-win-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("agy.jsonl");
+        let lines = [
+            json!({"type": "USER_INPUT", "step_index": 0, "content": "hi"}).to_string(),
+            json!({"type": "PLANNER_RESPONSE", "step_index": 1, "model": "gemini-3.8-flash-low", "input_tokens": 11747, "cache_read_tokens": 0, "output_tokens": 20, "tool_calls": []}).to_string(),
+        ];
+        fs::write(&f, lines.join("\n")).unwrap();
+        let s = read_agy(&f).unwrap();
+        assert_eq!(s.model.as_deref(), Some("gemini-3.8-flash-low"));
+        assert_eq!(s.context_now, 11747);
+        assert_eq!(s.window, Some(1_048_576));
+
+        let unknown = dir.join("agy-unknown.jsonl");
+        let lines = [
+            json!({"type": "USER_INPUT", "step_index": 0, "content": "hi"}).to_string(),
+            json!({"type": "PLANNER_RESPONSE", "step_index": 1, "model": "unknown-model", "input_tokens": 500, "cache_read_tokens": 100, "output_tokens": 10, "tool_calls": []}).to_string(),
+        ];
+        fs::write(&unknown, lines.join("\n")).unwrap();
+        let u = read_agy(&unknown).unwrap();
+        assert_eq!(u.model.as_deref(), Some("unknown-model"));
+        assert_eq!(u.context_now, 600);
+        assert_eq!(u.window, None);
 
         fs::remove_dir_all(&dir).unwrap();
     }

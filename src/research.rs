@@ -668,6 +668,11 @@ fn mark_of(marks: &[Value], n: u64) -> Option<&Value> {
     marks.iter().find(|m| m["n"] == n)
 }
 
+/// a counter passage is a confirmed conflict only when the second pass (with both passages) still marks the claim contradicted or partly
+fn conflict_confirmed(marks: &[Value], n: u64) -> bool {
+    mark_of(marks, n).and_then(|m| m["mark"].as_str()).is_some_and(|m| m == "contradicted" || m == "partly")
+}
+
 async fn counter(r: &mut Run<'_>) -> Result<(Value, String), String> {
     let cs = r.stage("claims")["claims"].as_array().cloned().unwrap_or_default();
     let marks = r.stage("check")["marks"].as_array().cloned().unwrap_or_default();
@@ -736,7 +741,13 @@ Answer with only JSON: [{{\"n\": 1, \"q\": \"the query\"}}], using the claim num
         again.push((n, ctext(n), clip(&format!("{own}\n\nA passage from another page that may conflict:\n{against}"), 3600)));
     }
     let remarked = if again.is_empty() { vec![] } else { mark(r, &again).await? };
-    let note = format!("{} counter passages, {} claims in conflict.", out.len(), conflicts.len());
+    let confirmed = conflicts.iter().filter(|c| conflict_confirmed(&remarked, c["n"].as_u64().unwrap_or(0))).count();
+    let flagged = conflicts.len() - confirmed;
+    let note = if flagged == 0 {
+        format!("{} counter passages, {confirmed} claims in conflict.", out.len())
+    } else {
+        format!("{} counter passages, {confirmed} claims in conflict, {flagged} flagged.", out.len())
+    };
     let qj: Vec<Value> = queries.iter().map(|(n, q)| json!({"n": n, "q": q})).collect();
     Ok((json!({"queries": qj, "passages": out, "conflicts": conflicts, "marks": remarked}), note))
 }
@@ -755,7 +766,8 @@ fn refs(ids: &[Value]) -> String {
 fn report_stage(r: &Run<'_>) -> Result<(Value, String), String> {
     let (sc, cl, ck, co) = (r.stage("scope"), r.stage("claims"), r.stage("check"), r.stage("counter"));
     let (marks, ps) = (ck["marks"].as_array().cloned().unwrap_or_default(), all_passages(r));
-    let mark_for = |n: u64| co["marks"].as_array().and_then(|m| mark_of(m, n)).or_else(|| mark_of(&marks, n)).cloned().unwrap_or(json!({"mark": "not_checked", "why": ""}));
+    let co_marks = co["marks"].as_array().map_or(&[][..], Vec::as_slice);
+    let mark_for = |n: u64| mark_of(co_marks, n).or_else(|| mark_of(&marks, n)).cloned().unwrap_or(json!({"mark": "not_checked", "why": ""}));
     let mut md = format!("# {}\n\n{}\n", r.question(), sc["scope"].as_str().unwrap_or(""));
     let (mut found, mut against) = (String::new(), String::new());
     for c in cl["claims"].as_array().into_iter().flatten() {
@@ -764,7 +776,12 @@ fn report_stage(r: &Run<'_>) -> Result<(Value, String), String> {
         let text = c["text"].as_str().unwrap_or("").trim_end_matches(['.', '!', '?']);
         let mut line = format!("- {text} {}.", refs(c["passages"].as_array().map_or(&[][..], Vec::as_slice)));
         if let Some(x) = co["conflicts"].as_array().and_then(|a| a.iter().find(|x| x["n"] == n)) {
-            line.push_str(&format!(" A counter search found a conflicting passage {}.", refs(x["passages"].as_array().map_or(&[][..], Vec::as_slice))));
+            let p = refs(x["passages"].as_array().map_or(&[][..], Vec::as_slice));
+            if conflict_confirmed(co_marks, n) {
+                line.push_str(&format!(" A counter search found a conflicting passage {p}."));
+            } else {
+                line.push_str(&format!(" A counter search flagged {p}; checked with both passages, the claim holds."));
+            }
         }
         let word = m["mark"].as_str().unwrap_or("not_checked").replace('_', " ");
         line.push_str(&format!(" ({word})\n"));
@@ -1217,5 +1234,49 @@ printf '%s\n' "$p" | grep -E '^[0-9]+\. ' | sed -E 's|^([0-9]+)\. (.*)|{{"q":"\2
         assert_eq!(strip_refs("An array a[p] stays."), "An array a[p] stays.");
         assert_eq!(pid_of(&json!(3)).unwrap(), "p3");
         assert_eq!(pid_of(&json!("[P4]")).unwrap(), "p4");
+    }
+
+    #[test]
+    fn confirmed_conflict_rule_holds_for_each_second_pass_mark() {
+        let m = |mark: &str| vec![json!({"n": 1, "mark": mark, "why": ""})];
+        assert!(conflict_confirmed(&m("contradicted"), 1));
+        assert!(conflict_confirmed(&m("partly"), 1));
+        assert!(!conflict_confirmed(&m("supported"), 1));
+        assert!(!conflict_confirmed(&m("not_checked"), 1));
+        assert!(!conflict_confirmed(&[], 1));
+    }
+
+    async fn run_counter(tag: &str, extra: &str) -> (Value, String) {
+        let dir = agent::tests::tmp(tag);
+        let (port, _) = site().await;
+        let spec = script(&dir, port, extra);
+        let e = env(&dir, spec.clone(), Search::Agent(spec));
+        let id = new_run(&e);
+        run(&e, &id).await.unwrap();
+        let s = state(&e.ctx.root, &id).unwrap();
+        let cid = s["passages"].as_array().unwrap().iter().find(|p| p["counter"] == true).unwrap()["id"].as_str().unwrap().to_string();
+        (s, cid)
+    }
+
+    #[tokio::test]
+    async fn counter_flagged_claim_that_holds_is_not_called_conflicting() {
+        let extra = r#"case "$p" in *"A passage from another page that may conflict:"*) echo '[{"n":1,"mark":"supported","why":"The claim holds."}]'; exit 0;; esac"#;
+        let (s, cid) = run_counter("rs-counter-holds", extra).await;
+        let md = s["report"].as_str().unwrap();
+        assert!(!md.contains("conflicting"), "{md}");
+        assert!(!md.contains("## Claims the sources contradict"), "{md}");
+        assert!(md.contains(&format!("A counter search flagged [{cid}]; checked with both passages, the claim holds. (supported)")), "{md}");
+        let note = s["stages"][7]["note"].as_str().unwrap();
+        assert!(note.contains("0 claims in conflict, 1 flagged."), "{note}");
+    }
+
+    #[tokio::test]
+    async fn counter_confirmed_conflict_is_called_conflicting() {
+        let (s, cid) = run_counter("rs-counter-confirmed", "").await;
+        let md = s["report"].as_str().unwrap();
+        assert!(md.contains("## Claims the sources contradict"), "{md}");
+        assert!(md.contains(&format!("A counter search found a conflicting passage [{cid}]. (contradicted)")), "{md}");
+        let note = s["stages"][7]["note"].as_str().unwrap();
+        assert!(note.contains("1 claims in conflict.") && !note.contains("flagged"), "{note}");
     }
 }

@@ -586,6 +586,8 @@ pub struct Keys {
     /// typed without Enter: the person writes the task after it
     pub plan: Option<&'static str>,
     pub compact: &'static str,
+    /// key sequence pressed directly when /compact + Enter misbehaves (opencode)
+    pub compact_key: Option<&'static str>,
     pub context: Option<&'static str>,
     /// the side question command; the question follows it and stays out of the main conversation. None: the page
     /// opens a second session with the question instead
@@ -605,6 +607,7 @@ pub fn keys(bin: &str) -> Option<Keys> {
         "claude" => Some(Keys {
             plan,
             compact: "/compact",
+            compact_key: None,
             context,
             side,
             interrupt: "\x1b",
@@ -614,6 +617,7 @@ pub fn keys(bin: &str) -> Option<Keys> {
         "agy" => Some(Keys {
             plan,
             compact: "/compact",
+            compact_key: None,
             context,
             side,
             interrupt: "\x1b",
@@ -624,6 +628,7 @@ pub fn keys(bin: &str) -> Option<Keys> {
         "hermes" => Some(Keys {
             plan,
             compact: "/compress",
+            compact_key: None,
             context,
             side,
             interrupt: "\x03",
@@ -634,6 +639,7 @@ pub fn keys(bin: &str) -> Option<Keys> {
         "codex" => Some(Keys {
             plan,
             compact: "/compact",
+            compact_key: None,
             context: Some("/status"),
             side,
             interrupt: "\x1b",
@@ -644,6 +650,7 @@ pub fn keys(bin: &str) -> Option<Keys> {
         "gemini" => Some(Keys {
             plan,
             compact: "/compress",
+            compact_key: None,
             context: Some("/stats"),
             side: None,
             interrupt: "\x1b",
@@ -654,16 +661,18 @@ pub fn keys(bin: &str) -> Option<Keys> {
         "opencode" => Some(Keys {
             plan: None,
             compact: "/compact",
+            compact_key: Some("\x18c"),
             context: None,
             side,
             interrupt: "\x1b\x1b",
             interrupt_ask: None,
-            checked: "OpenCode 2.0.32, the command table in the installed program (/compact, /btw) and a live run: the first Esc shows \"esc again to interrupt\", a second one stops the turn, both in one write do not, 14 Nov 2026",
+            checked: "OpenCode 2.0.32, the command table in the installed program (/compact, /btw) and live runs: ctrl+x c checked live 15 Nov 2026, /compact + Enter is wrong on a session without messages; the first Esc shows \"esc again to interrupt\", a second one stops the turn, both in one write do not, 14 Nov 2026",
         }),
         // pi: no plan mode and no side question command; /session prints the session's token totals
         "pi" => Some(Keys {
             plan: None,
             compact: "/compact",
+            compact_key: None,
             context: Some("/session"),
             side: None,
             interrupt: "\x1b",
@@ -672,6 +681,14 @@ pub fn keys(bin: &str) -> Option<Keys> {
         }),
         _ => None,
     }
+}
+
+/// Context window for agy's models, keyed by model prefix.
+// shortcut: fixed prefix table for Gemini 3 and 4 (1,048,576 tokens as agy /context prints "1.0M"); upgrade when agy writes the window in its transcript or adds models with another size
+pub fn agy_window(model: &str) -> Option<u64> {
+    const WINDOWS: &[(&str, u64)] = &[("gemini-3", 1_048_576), ("gemini-4", 1_048_576)];
+    let low = model.to_ascii_lowercase();
+    WINDOWS.iter().find(|(prefix, _)| low.starts_with(prefix)).map(|(_, w)| *w)
 }
 
 /// How hi.ai starts an agent in plan, build or review mode (S94). Checked 15 Nov 2026 against each tool's `--help`
@@ -999,6 +1016,28 @@ mod tests {
         }
         assert!(keys("hermes").unwrap().interrupt_ask.is_some());
         assert!(keys("aider").is_none());
+    }
+
+    #[test]
+    fn agy_window_table_matches_gemini_prefixes_and_leaves_unknown_none() {
+        assert_eq!(agy_window("gemini-3.8-flash-low"), Some(1_048_576));
+        assert_eq!(agy_window("gemini-3-pro"), Some(1_048_576));
+        assert_eq!(agy_window("gemini-4-hydrogen-high"), Some(1_048_576));
+        assert_eq!(agy_window("Gemini-3.8-Flash"), Some(1_048_576));
+        assert_eq!(agy_window("claude-sonnet-4"), None);
+        assert_eq!(agy_window(""), None);
+    }
+
+    #[test]
+    fn opencode_has_the_only_compact_key() {
+        let oc = keys("opencode").unwrap();
+        assert_eq!(oc.compact_key, Some("\x18c"));
+        assert!(oc.checked.contains("ctrl+x c checked live 15 Nov 2026, /compact + Enter is wrong on a session without messages"));
+        for bin in CHECKED {
+            if bin != "opencode" {
+                assert!(keys(bin).unwrap().compact_key.is_none(), "{bin} unexpectedly has compact_key");
+            }
+        }
     }
 
     #[test]

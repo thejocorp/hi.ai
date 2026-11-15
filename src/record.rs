@@ -133,9 +133,19 @@ impl Drop for Rec {
     }
 }
 
+/// a card's agent key as agent and model, as `agent::Config::resolve_with` reads it: `cli/<bin>` is the
+/// directory's agent `<bin>` with its default model, any other key is `agent/model`
+// shortcut: a person's own agent named "cli" makes resolve_with read `cli/x` as that agent, the record still says x; pass the config in if such an agent appears
+pub fn split_agent_model(key: &str) -> (&str, &str) {
+    if let Some(bin) = key.strip_prefix("cli/") {
+        return (bin, "default");
+    }
+    key.split_once('/').unwrap_or((key, ""))
+}
+
 /// a text put into a running terminal: the state is "sent", because what the agent does next is not told
 pub fn sent(path: &Path, who: &str, agent_model: &str, folder: Option<&str>, text: &str) {
-    let (agent, model) = agent_model.split_once('/').unwrap_or((agent_model, ""));
+    let (agent, model) = split_agent_model(agent_model);
     begin(path, who, agent, model, folder, text, "sent");
 }
 
@@ -217,6 +227,36 @@ mod tests {
         let f = file_of(&d.join("agent-calls.jsonl"));
         begin(&f, "idea", "claude", "", None, "hello", "sent");
         assert_eq!(fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_cli_agent_key_is_recorded_as_its_agent_not_cli() {
+        let d = std::env::temp_dir().join(format!("hiai-record-cli-{}", std::process::id()));
+        let f = file_of(&d.join("agent-calls.jsonl"));
+        sent(&f, "send c1", "cli/claude", None, "go");
+        let r = &list(&f)[0];
+        assert_eq!((r["agent"].as_str(), r["model"].as_str()), (Some("claude"), Some("default")));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_agent_model_key_is_recorded_split_at_the_first_slash() {
+        let d = std::env::temp_dir().join(format!("hiai-record-am-{}", std::process::id()));
+        let f = file_of(&d.join("agent-calls.jsonl"));
+        sent(&f, "send c1", "big/qwen-3.5-4b", None, "go");
+        let r = &list(&f)[0];
+        assert_eq!((r["agent"].as_str(), r["model"].as_str()), (Some("big"), Some("qwen-3.5-4b")));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_lone_agent_key_is_recorded_with_no_model() {
+        let d = std::env::temp_dir().join(format!("hiai-record-lone-{}", std::process::id()));
+        let f = file_of(&d.join("agent-calls.jsonl"));
+        sent(&f, "send c1", "solo", None, "go");
+        let r = &list(&f)[0];
+        assert_eq!((r["agent"].as_str(), r["model"].as_str()), (Some("solo"), Some("")));
         let _ = fs::remove_dir_all(&d);
     }
 }

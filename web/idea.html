@@ -506,10 +506,11 @@ function drawMacros(c) {
   box.replaceChildren(); box.hidden = !e;
   if (!e) return;
   const btn = (text, title, fn) => { const b = h('button', '', text); b.type = 'button'; b.title = title + (k && k.checked ? ' Checked in ' + k.checked + '.' : ''); b.onclick = fn; box.append(b); };
+  const keysIn = (c, seq) => [...seq].forEach((key, i) => setTimeout(() => keyIn(c, key), i * 400));
   if (k) {
     if (k.plan) btn('Plan', 'Types ' + k.plan.trim() + ' into the terminal. Write the task after it.', () => keyIn(c, k.plan));
-    btn('Compact', 'Runs ' + k.compact + ': the agent sums up the conversation to free context.', () => sendIn(c, k.compact));
-    if (k.context) btn('Context', 'Runs ' + k.context + ': how many tokens the session holds now.', () => sendIn(c, k.context));
+    btn('Compact', (k.compact_key ? 'Presses ctrl+x c' : 'Runs ' + k.compact) + ': the agent sums up the conversation to free context' + (e.bin === 'hermes' ? ' (needs 4 messages).' : '.'), () => k.compact_key ? keysIn(c, k.compact_key) : sendIn(c, k.compact));
+    if (k.context) btn('Context', 'Runs ' + k.context + ': how many tokens the session holds now' + (e.bin === 'hermes' ? ' (needs a first answer).' : '.'), () => sendIn(c, k.context));
   }
   const side = k && k.side;
   const q = h('input'); q.type = 'text'; q.placeholder = 'Side question'; q.setAttribute('aria-label', 'Side question');
@@ -517,7 +518,7 @@ function drawMacros(c) {
   q.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ask(); } };
   box.append(hiaiEnhance(q, 'side-question'));
   btn('Ask', side ? 'Asks with ' + side.trim() + '. The answer stays out of the main conversation.' : 'Opens a second ' + e.name + ' in the same folder with the question, so this session stays clean.', ask);
-  if (k) btn('Interrupt', 'Stops the turn that runs now. The session stays open.', async () => { if (!k.interrupt_ask || await hiaiAsk(k.interrupt_ask, {yes: 'Interrupt', no: 'Keep going'})) [...k.interrupt].forEach((key, i) => setTimeout(() => keyIn(c, key), i * 400)); });
+  if (k) btn('Interrupt', 'Stops the turn that runs now. The session stays open.', async () => { if (!k.interrupt_ask || await hiaiAsk(k.interrupt_ask, {yes: 'Interrupt', no: 'Keep going'})) keysIn(c, k.interrupt); });
   if (c.folder) btn('Lesson for AGENTS.md', 'Asks the agent: what one line in AGENTS.md would have prevented the mistake it made today? You see the line and decide whether it goes in.', () => lessonAsk(c));
   if (c.folder) btn('Review in another agent', 'Sends what changed in this folder to an agent that runs another program. Its findings show below; nothing is merged.', async () => {
     const r = await post('/board/' + c.id + '/review', {agent: ''}), d = await r.json().catch(() => ({}));
@@ -572,10 +573,10 @@ function drawPaneHead(p) {
   drawUse(p, c);
   const where = c.worktree ? 'worktree ' + (c.branch || c.worktree.split('/').pop()) : c.branch ? 'branch ' + c.branch : '';
   // the model the agent itself recorded for its last answer; before that, the one hi.ai started it with
-  const m = p.seen || {model: c.runs, local: c.local};
+  const m = (p.seen && p.seen.model) ? p.seen : {model: c.runs, local: c.local};
   const model = m.model ? 'on ' + m.model + (m.local ? ' (local)' : '') : '';
   p.info.append(h('b', '', exeOf(c.agent)), document.createTextNode([c.mode ? c.mode + ' mode' : '', model, c.profile ? 'profile ' + c.profile : '', c.folder ? c.folder.split('/').filter(Boolean).pop() : '', where, c.live ? (c.idle ? 'waits for you (' + (c.wait_by === 'hook' ? 'hook' : 'quiet 3 s') + ')' : '') : 'ended'].filter(Boolean).map(x => ' · ' + x).join('')));
-  p.info.title = [c.agent, c.mode && c.mode + ' mode', model && (p.seen ? 'model as the agent recorded it' : 'model hi.ai started it with'), c.folder, c.worktree].filter(Boolean).join('\n');
+  p.info.title = [c.agent, c.mode && c.mode + ' mode', model && (p.seen && p.seen.model ? 'model as the agent recorded it' : 'model hi.ai started it with'), p.seen && p.seen.unknownWin && 'window unknown', c.folder, c.worktree].filter(Boolean).join('\n');
   p.el.classList.toggle('waits', !!(c.live && c.idle));
 }
 // a path with a line number in the output, like src/auth/jwt.rs:42 or ./web/idea.html:120:5; groups: before, link, path, line
@@ -603,21 +604,30 @@ async function openFile(id, path, line) {
 }
 $('fvclose').onclick = () => $('fileview').close();
 $('fileview').addEventListener('close', focusTerm);
-// shortcut: Claude Code's window is taken as 200k tokens (1M when the agent key names 1m); agy and Hermes show their tokens below the terminal but no bar, since hi.ai does not know their windows
+// shortcut: Claude Code keeps 200k tokens (1M when the agent key names 1m) when session.window is absent; other agents show the bar only when session.window is known
 async function paneContext(p) {
   const c = cards.find(c => c.id === p.id);
   if (!c) return;
   let s = null;
   try { s = await (await fetch('/board/' + c.id + '/session.json')).json(); } catch {}
-  if (s && s.model && p.id === c.id && !(p.seen && p.seen.model === s.model && p.seen.local === !!s.local)) { p.seen = {model: s.model, local: !!s.local}; drawPaneHead(p); }
-  const used = s && !s.none && !s.error && exeOf(c.agent) === 'claude' ? s.context_now : 0;
-  p.ctx.hidden = p.pct.hidden = !used;
-  if (!used) return;
-  const share = used / (/1m/i.test(c.agent) ? 1e6 : 2e5);
+  const ok = s && !s.none && !s.error;
+  const exe = exeOf(c.agent);
+  const used = ok ? s.context_now : 0;
+  const win = ok ? (s.window || (exe === 'claude' ? (/1m/i.test(c.agent) ? 1e6 : 2e5) : 0)) : 0;
+  const unknownWin = !!(ok && !win);
+  if (ok && p.id === c.id && (!p.seen || p.seen.model !== (s.model || '') || p.seen.local !== !!s.local || p.seen.unknownWin !== unknownWin)) {
+    p.seen = {model: s.model || '', local: !!s.local, unknownWin};
+    drawPaneHead(p);
+  }
+  p.ctx.hidden = p.pct.hidden = !(used && win);
+  if (!(used && win)) return;
+  const share = used / win;
   p.ctx.firstChild.style.width = Math.min(100, share * 100).toFixed(1) + '%';
   p.ctx.firstChild.className = share > mark() / 100 ? 'over' : '';
   p.pct.textContent = Math.round(share * 100) + ' %';
-  p.pct.title = num(used) + ' tokens in context';
+  const ofWin = num(used) + ' tokens of ' + num(win) + (exe === 'agy' ? ' (agy own count adds its skills and subagents)' : '');
+  p.ctx.title = ofWin + '. The line is your mark, set next to Split.';
+  p.pct.title = ofWin;
 }
 // closed: the card whose pane the person closed; its agent keeps running
 function paneShow(p, id, closed) {

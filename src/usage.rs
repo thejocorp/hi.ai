@@ -364,7 +364,9 @@ impl Watch {
     /// the limit message of this agent that is still in force
     pub fn hit(&self, agent: &str, now: u64) -> Option<(u64, Option<String>)> {
         let mut h = self.hits.lock().ok()?;
-        h.retain(|_, (e, _)| *e > now);
+        if h.get(agent).is_some_and(|(e, _)| *e <= now) {
+            h.remove(agent);
+        }
         h.get(agent).cloned()
     }
 
@@ -679,7 +681,10 @@ mod tests {
         assert_eq!(w.hit("a", NOW + 1).map(|h| h.0), Some(NOW + 600));
         w.note_hit("a", Reset::In(900), NOW);
         assert_eq!(w.hit("a", NOW + 1).map(|h| h.0), Some(NOW + 900));
+        w.note_hit("d", Reset::In(800), NOW);
         assert_eq!(w.hit("a", NOW + 900), None);
+        // checking one agent past its reset must not drop another agent's active hit
+        assert_eq!(w.hit("d", NOW + 700).map(|h| h.0), Some(NOW + 800));
         // a huge time is cut, a clock time holds an hour
         w.note_hit("b", Reset::In(u64::MAX), NOW);
         assert_eq!(w.hit("b", NOW).map(|h| h.0), Some(NOW + MAX_HIT));

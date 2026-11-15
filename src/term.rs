@@ -114,9 +114,18 @@ pub struct Term {
     master: Mutex<Box<dyn MasterPty + Send>>,
     pid: u32,
     exit: Mutex<Option<i32>>,
+    done: tokio::sync::watch::Receiver<bool>,
     activity: Mutex<Activity>,
     /// the program's own name, for notices: "claude", "hermes"
     pub exe: String,
+}
+
+struct NotifyOnDrop(tokio::sync::watch::Sender<bool>);
+
+impl Drop for NotifyOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
 }
 
 /// signal a whole process group; true when the group had a member to signal
@@ -209,6 +218,7 @@ impl Term {
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let (tx, _) = broadcast::channel(1024);
+        let (done_tx, done_rx) = tokio::sync::watch::channel(false);
         let t = Arc::new(Term {
             ring: Mutex::new(Ring::new(cap)),
             tx,
@@ -216,6 +226,7 @@ impl Term {
             master: Mutex::new(pair.master),
             pid: child.process_id().ok_or("The process has no id.")?,
             exit: Mutex::new(None),
+            done: done_rx,
             activity: Mutex::default(),
             exe: cmd.first().map(|c| c.rsplit(['/', '\\']).next().unwrap_or(c).to_string()).unwrap_or_default(),
         });
@@ -247,6 +258,7 @@ impl Term {
         });
         let w = t.clone();
         std::thread::spawn(move || {
+            let _done = NotifyOnDrop(done_tx);
             let code = child.wait().map_or(-1, |s| s.exit_code() as i32);
             // let the reader drain what the process wrote last
             std::thread::sleep(Duration::from_millis(200));
@@ -317,6 +329,16 @@ impl Term {
 
     pub fn group_alive(&self) -> bool {
         killpg("0", self.pid)
+    }
+
+    /// waits until the child has exited and its exit handler has finished
+    pub async fn wait_done(&self) {
+        let mut rx = self.done.clone();
+        while !*rx.borrow_and_update() {
+            if rx.changed().await.is_err() {
+                break;
+            }
+        }
     }
 }
 
@@ -392,6 +414,20 @@ mod tests {
         assert!(ui_css.contains("body.term-open>main{animation:none}"), "ui.css does not stop main's transform animation when a terminal is open");
         let head = board.split("</head>").next().unwrap_or("");
         assert!(head.contains("--vv-h") && head.contains("--vv-top"), "board.html does not set --vv-h and --vv-top before first paint");
+    }
+
+    /// E26: cockpit action buttons send compact_key per character and show Hermes prerequisites in button titles
+    #[test]
+    fn cockpit_page_uses_compact_key_and_hermes_button_hints() {
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let idea = std::fs::read_to_string(web.join("idea.html")).unwrap_or_default();
+        assert!(idea.contains("k.compact_key") && idea.contains("keysIn(c, k.compact_key)"), "idea.html does not send compact_key via keysIn");
+        assert!(idea.contains("Presses ctrl+x c"), "idea.html lacks ctrl+x c Compact title");
+        assert!(idea.contains("needs 4 messages") && idea.contains("needs a first answer"), "idea.html lacks Hermes Compact/Context notes");
+        assert!(
+            idea.contains("s.window") && idea.contains("tokens of ") && idea.contains("agy own count adds its skills and subagents") && idea.contains("window unknown"),
+            "idea.html lacks E20 context bar and window titles"
+        );
     }
 
     #[test]
@@ -602,6 +638,21 @@ mod tests {
         let out = until(&t, |s| s.contains("|END")).await;
         let want = "corp.example,other.example,127.0.0.1,localhost,::1";
         assert!(out.contains(&format!("U={want}|")) && out.contains(&format!("L={want}|END")), "{out:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wait_done_waits_for_the_exit_handler() {
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r2 = ran.clone();
+        let t = Term::spawn(&sh("sleep 60"), None, 4096, move |_| {
+            std::thread::sleep(Duration::from_millis(150));
+            r2.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
+        .unwrap();
+        t.stop().await;
+        tokio::time::timeout(Duration::from_secs(10), t.wait_done()).await.expect("wait_done timed out");
+        assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
     }
 }
 
