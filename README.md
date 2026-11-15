@@ -1,41 +1,42 @@
 # hi.ai
 
-hi.ai takes you from prompt engineering to harness engineering.
+### From `"Hello, World!"` to `hi.ai`
+
+*Built for AI professionals and newcomers ready to use AI like a pro.*
+
+**Go from Prompt Engineering to Harness Engineering, all within a single app.**
 
 <img src="docs/hero.svg" width="880" alt="The line fn main() {println!(&quot;hello world&quot;);} is retyped until it prints hi ai. Then two agents work side by side in their own terminals: one builds a change, the other reviews it, the tests pass and the change is merged.">
 
-Most people start with hello world. hi.ai is for the step after it: a prompt, an agent, and everything around them. It is one window for the command line AI agents you already use. They run in terminals side by side, and hi.ai shows what surrounds each prompt: what the session loaded, what every turn cost, which agent works on which files, and what the agents have learned so far.
+## Why hi.ai?
 
-| At a glance | |
-| --- | --- |
-| Written in | Rust, as one program |
-| Runs on | Linux, macOS and Windows, on your own computer |
-| Your agents | Any command line agent you name, with its own sign-in and subscription. Buttons for seven of them, a catalogue of 31 |
-| Your data | Notes, settings and usage stay on your computer. The server listens on 127.0.0.1. The phone link is off until you switch it on; then it also listens on this computer's address in your private mesh network |
-| Licence | MIT or Apache-2.0, at your choice |
-| Build it with | git, Rust 1.89 or newer and a C compiler |
+For years, working with AI meant prompt engineering: typing into a chat box, or juggling scattered terminal windows, and hoping the model guessed right.
 
-## Who it is for
+Reliability comes from harness engineering. A harness is the software around a model: the loop that runs it, its access to files and the terminal, its permissions, its memory and its checks. Agent = Model + Harness. Claude Code, Codex and OpenCode are agents of this kind that you run in a terminal, which is why they are called CLI agents.
 
-hi.ai is for people who run agents every day and for people who start today. The features of your agents sit on buttons and are explained where you use them: plan mode, compact, context, side questions, worktrees, hooks and skills. Graph prompting, a shared brain of notes and a start load you can measure are part of the same window. With them you take your projects to a new level.
-
-If AI is new to you, the setup wizard gets you to a first answer, and every page carries a short guide: what the page is, why it matters, one thing to try, and each term explained in a sentence or two. You use current techniques from your first day, and the catalogue of agents and models is updated as new ones appear.
+Whether you are just starting your AI journey or running several agents every day, hi.ai gives you one window to rule them all, built on the latest proven techniques.
 
 ## What it does
 
-| Part | What it does |
-| --- | --- |
-| Cockpit | Up to four terminals side by side, each with its own agent, folder and model. One row of buttons (plan, compact, context, side question, stop) types the right command for the agent in that terminal. A terminal lights up when its agent waits for you. |
-| Tokens | Under each terminal: what the session loaded at the start and what each turn added, read from the agent's own session records. An estimate is marked "about". |
-| Start load | Every skill, tool server and rules file a session loads, with its token count. Keep what a job needs and switch off the rest. On my setup this took a new session from 73,732 tokens to 50,515. |
-| Board | Each task gets its own git worktree, so every agent works on its own copy of the files. You read the diff, let a second agent review it, and merge. |
-| Graph | A prompt graph of builder, critic and gate that you watch while it runs. On the canvas the parts of a session are nodes: switch them off and on, and save the result as a recipe. |
-| Brain | Markdown notes in git that every agent can read in three sizes: one line, an overview, or the full text. An agent proposes a change and your yes writes it. A code graph answers "where is this used" from its index. |
-| Rules | Block reading `.env` files, require passing tests before an agent stops, format after each edit, check commits for keys. Each rule is a hook. hi.ai shows the change to your settings first and puts the old file back when you switch the rule off. |
-| Research | A question becomes a report with sources. Each claim is checked against the page it cites. |
-| Voice | Speak instead of typing. A small speech model runs on your computer, and the text lands in the box for you to edit. |
-| Enhance | A button at the text fields rewrites what you typed for the job at hand. Undo gives your own words back. |
-| Setup | A wizard reads your computer, proposes a local model that fits it, and gets you to a first answer. Keys go to the system keyring. |
+| Capability | What it does | Why it matters |
+| --- | --- | --- |
+| Parallel sessions (Cockpit) | Runs up to four AI agents side by side, each in its own terminal with its own folder and model. One row of buttons (plan, compact, context, side question, stop) types the right command for the agent in that terminal. | Compare answers, split a job between agents and stop switching windows. A terminal lights up when its agent waits for you. |
+| Git worktree isolation (Board) | Gives each task its own git worktree and branch. A worktree is a second working copy of your project folder. You read the diff, let another agent review it, and merge. | Each agent edits its own copy, so agents do not overwrite each other's files. |
+| Shared memory (Brain) | Markdown notes in git that every agent can read in three sizes: one line, an overview, or the full text. An agent proposes a change and your yes writes it. A code graph answers "where is this used" from its index. | Agents share context and decisions without you repeating prompts. |
+| Per-turn token telemetry (Tokens) | Under each terminal: the tokens the session loaded at the start and the tokens each turn added, cached ones included, read from the agent's own session records. A token is the unit a model reads and is billed by. An estimate is marked "about". | You see cost and context use before a session grows past your budget. |
+| Start load | Every skill, tool server and rules file a session loads, with its token count. Keep what a job needs and switch off the rest. On my setup this took a new session from 73,732 tokens to 50,515. | A smaller start for every session. |
+| Lifecycle hooks (Rules) | A hook is a command that runs at a set moment of an agent's work. Rules built on hooks: block reading `.env` files, require passing tests before an agent stops, format after each edit, check commits for keys. hi.ai shows the change to your settings first and puts the old file back when you switch the rule off. | Mistakes are caught before your review. |
+| Graph | A prompt graph of builder, critic and gate that you watch while it runs. On the canvas the parts of a session are nodes: switch them off and on, and save the result as a recipe. | You see what each step of a prompt does. |
+| Research | A question becomes a report with sources. Each claim is checked against the page it cites. | Every claim comes with its source. |
+| Voice | Speak instead of typing. A small speech model runs on your computer, and the text lands in the box for you to edit. | Long prompts without the typing. |
+| Enhance | A button at the text fields rewrites what you typed for the job at hand. Undo gives your own words back. | A better prompt from your own draft. |
+| Setup | A wizard reads your computer, proposes a local model that fits it, and gets you to a first answer. Keys go to the system keyring. | A first answer without writing configuration. |
+
+## From prompting to harness engineering
+
+**For newcomers.** Start hi.ai and the setup wizard takes you to a first answer. Every page carries a short guide: what the page is, why it matters, one thing to try, and each term explained in a sentence or two. You use current techniques from your first day, and the catalogue of agents and models is updated as new ones appear.
+
+**For professionals.** Run agents on separate branches, enforce checks with hooks, read the token counts of every turn and keep decisions in one shared memory. The buttons for plan mode, compact, side questions, worktrees and skills, graph prompting and a start load you can measure sit in the same window.
 
 ## A look
 
@@ -59,9 +60,9 @@ The first start asks one question.
 
 <img src="docs/screens/setup-dark.png" width="880" alt="The first screen of Setup: Express, Manual, or Skip for now.">
 
-## Install
+## Quick start
 
-Download the package for your system from the [releases page](../../releases) and start hi.ai. The setup wizard takes it from there.
+hi.ai runs on Linux, macOS and Windows. Download the package for your system from the [releases page](../../releases) and start hi.ai. The setup wizard takes it from there.
 
 To build it yourself you need git, Rust 1.89 or newer and a C compiler:
 
@@ -86,11 +87,11 @@ The manual is [docs/USING.md](docs/USING.md).
 
 Your agents run as their own programs in terminals, so their sign-in, their settings and their slash commands work as they do in your own terminal. hi.ai keeps its notes and state as plain files in your home folder.
 
-The server listens on 127.0.0.1 and takes changes from its own pages alone. Starting, typing and installing stay with you: other browser tabs and other computers on your network are kept out.
+The server listens on 127.0.0.1. The phone link is off until you switch it on; then the server also listens on this computer's address in your private mesh network. It takes changes from its own pages alone. Starting, typing and installing stay with you: other browser tabs and other computers on your network are kept out.
 
 ## Agents
 
-hi.ai starts any command line agent you name. For seven of them its row of buttons knows the keys, each checked in a named version of the tool: [Claude Code](https://github.com/anthropics/claude-code), [Codex CLI](https://github.com/openai/codex), [Gemini CLI](https://github.com/google-gemini/gemini-cli), [OpenCode](https://github.com/anomalyco/opencode), [Antigravity](https://antigravity.google), [Hermes Agent](https://github.com/NousResearch/hermes-agent) and [Pi](https://github.com/earendil-works/pi). Its catalogue lists 31 agents with the install command for your system, the way to sign in, and the commands for plan mode, resume and one-shot runs. A fact I could not confirm at the tool's own source stays empty, and a button whose key is not confirmed stays off.
+hi.ai starts any CLI agent you name. For seven of them its row of buttons knows the keys, each checked in a named version of the tool: [Claude Code](https://github.com/anthropics/claude-code), [Codex CLI](https://github.com/openai/codex), [Gemini CLI](https://github.com/google-gemini/gemini-cli), [OpenCode](https://github.com/anomalyco/opencode), [Antigravity](https://antigravity.google), [Hermes Agent](https://github.com/NousResearch/hermes-agent) and [Pi](https://github.com/earendil-works/pi). Its catalogue lists 31 agents with the install command for your system, the way to sign in, and the commands for plan mode, resume and one-shot runs. A fact I could not confirm at the tool's own source stays empty, and a button whose key is not confirmed stays off.
 
 <!-- agents: written by tools/readme-agents.py -->
 <details>

@@ -232,7 +232,7 @@ ul.git-rem li:first-child{border-top:0}
     <h2>Get started</h2>
     <p class="lead">hi.ai needs a model to think with. Pick the way that suits you; you can mix them later, one job at a time.</p>
     <div class="paths" role="group" aria-label="How hi.ai thinks">
-      <button type="button" class="path" data-path="sub" aria-pressed="false"><b>Subscription agents</b><span>Command line coding agents you already pay for and sign into.</span><i>Any computer · a monthly plan</i></button>
+      <button type="button" class="path" data-path="sub" aria-pressed="false"><b>Subscription agents</b><span>AI coding agents you already pay for and sign into.</span><i>Any computer · a monthly plan</i></button>
       <button type="button" class="path" data-path="api" aria-pressed="false"><b>API keys</b><span>Pay per use through any OpenAI compatible API.</span><i>Any computer · cents per task</i></button>
       <button type="button" class="path" data-path="local" aria-pressed="false"><b>Local models</b><span>Everything runs on this computer. Private, no account, no running cost.</span><i>A graphics card helps · see Models</i></button>
     </div>
@@ -390,7 +390,7 @@ ul.git-rem li:first-child{border-top:0}
   <nav class="btns" id="wiznav" aria-label="Setup steps" hidden><button type="button" id="wizback">Back</button><button type="button" id="wizskip">Skip this step</button><button type="button" class="go" id="wiznext">Next</button></nav>
   <section class="card" id="agentdir">
     <h2>Agents for the terminal</h2>
-    <p class="sub">Every command line agent hi.ai knows. Install one here; it then opens in the Cockpit with one click. Most need a sign-in the first time you start them.</p>
+    <p class="sub">Every CLI agent hi.ai knows. Install one here; it then opens in the Cockpit with one click. Most need a sign-in the first time you start them.</p>
     <div id="dirbox"><p class="sub">Loading.</p></div>
   </section>
 </main>
@@ -469,7 +469,7 @@ async function express() {
   let d;
   try { d = await (await fetch('/setup/local-picks.json')).json(); } catch { $('exmsg').textContent = 'hi.ai does not answer.'; return; }
   exPick = d.picks.find(m => m.id === d.recommended) || null;
-  const later = 'Left for later, as cards on this page: a command line agent, cloud offers, voice, and the brain server.';
+  const later = 'Left for later, as cards on this page: a CLI agent, cloud offers, voice, and the brain server.';
   if (!exPick) {
     $('explan').replaceChildren(el('li', 'This computer has ' + (d.ram_gb || '?') + ' GB of memory, too little for a local model.'), el('li', 'Express cannot set one up here. Manual, step Cloud and subscriptions, shows offers that think in the cloud.'));
     $('exgo').textContent = 'Nothing to set up'; return;
@@ -531,7 +531,7 @@ function renderLater() {
   const item = id => (d.items || []).find(i => i.id === id) || {};
   const cards = [];
   if (d.first) cards.push(card('#start', 'A model to think with', 'hi.ai needs one model: a subscription agent, an API key, or a free model on this computer.'));
-  if (item('agents').status && item('agents').status !== 'ok') cards.push(card('#agentdir', 'A command line agent', 'Board tasks need one that edits files and runs commands.'));
+  if (item('agents').status && item('agents').status !== 'ok') cards.push(card('#agentdir', 'A CLI agent', 'Board tasks need one that edits files and runs commands.'));
   if (voiceData && !voiceData.choice) cards.push(card('#voice', 'Voice', 'Speak instead of typing. Off until you pick how speech becomes text.'));
   if (gitData && (!gitData.git.installed || !gitData.user_name || !gitData.user_email)) cards.push(card('#git', 'Git', 'Name, email, SSH key and host remotes for your projects.'));
   if (item('viking').status === 'missing') cards.push(card('#checks', 'Brain server', 'Optional: summaries and search by meaning over your notes.'));

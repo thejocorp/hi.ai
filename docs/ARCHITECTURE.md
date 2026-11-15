@@ -14,7 +14,7 @@ One Rust binary, `hi-ai`. `src/main.rs` reads the command line. A subcommand (`d
 | `src/conflicts.rs` | finds rules that disagree across rule files, read only |
 | `src/canvas.rs` | the start load parts as a JSON Canvas document |
 | `src/board.rs` | board cards and columns, starts agents in terminals, turns hook calls into question cards |
-| `src/term.rs` | real terminals (portable-pty), the replay buffer, the websocket, the origin check |
+| `src/term.rs` | terminals (portable-pty), the replay buffer, the websocket, the origin check |
 | `src/work.rs` | one git worktree per card, the diff and the merge |
 | `src/brain.rs` | the vault index in three levels and `hi-ai brain` |
 | `src/proposal.rs` | a change to the vault waits as a proposal; a yes writes and commits one path |

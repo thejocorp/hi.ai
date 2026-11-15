@@ -1,4 +1,4 @@
-//! The board (step S13): task cards that run as real terminals. Cards are saved to board.json,
+//! The board (step S13): task cards that run as terminals. Cards are saved to board.json,
 //! terminals live in memory only (the supervisor in term.rs).
 
 use crate::{

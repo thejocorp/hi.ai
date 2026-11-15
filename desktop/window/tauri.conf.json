@@ -11,7 +11,7 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "category": "DeveloperTool",
     "shortDescription": "Better results from the AI coding agents you already use",
-    "longDescription": "hi.ai does not replace your agent. It runs your own command line agents in real terminals and adds what they lack: a view of what loads into each session and what it costs, one memory they all share, and guards that end every run with proof.",
+    "longDescription": "hi.ai does not replace your agent. It runs your own CLI agents in terminals and adds what they lack: a view of what loads into each session and what it costs, one memory they all share, and guards that end every run with proof.",
     "license": "MIT OR Apache-2.0",
     "externalBin": ["binaries/hi-ai"],
     "linux": { "deb": { "postInstallScript": "linux/postinst", "preRemoveScript": "linux/prerm" } }

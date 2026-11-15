@@ -75,7 +75,7 @@ pub struct AgentCfg {
     #[serde(default)]
     pub models: Vec<ModelCfg>,
     pub cwd: Option<String>,
-    /// the command for a real terminal on the board; without it a card cannot start. The model flag is added.
+    /// the command for a terminal on the board; without it a card cannot start. The model flag is added.
     pub interactive: Option<Vec<String>>,
     /// the task is the last argument of the interactive command instead of being typed into it
     #[serde(default)]
@@ -133,7 +133,7 @@ impl Config {
     }
 
     fn resolve_with(&self, key: &str, interactive: bool) -> Result<Spec, String> {
-        // a plain shell is always there, for any command line agent the person starts by hand
+        // a plain shell is always there, for any CLI agent the person starts by hand
         if key == SHELL && self.agent("shell").is_none() {
             if !interactive {
                 return Err("The shell only runs in a terminal.".into());

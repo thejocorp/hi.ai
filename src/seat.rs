@@ -1357,7 +1357,7 @@ mod tests {
         assert_eq!(v["local"], json!(["ollama", "v6"]));
         assert_eq!(v["remote"], json!(["lan", "router"]));
         assert_eq!((v["judge"].as_str(), v["judge_kind"].as_str(), v["search"].as_str()), (Some("ollama/qwen"), Some("local"), Some("coder/default")));
-        // a judge set on its own wins over the idea agent; SearXNG wins over the search agent; a command line agent is no server
+        // a judge set on its own wins over the idea agent; SearXNG wins over the search agent; a CLI agent is no server
         let cfg: crate::agent::Config =
             serde_json::from_str(r#"{"idea": "ollama/qwen", "judge": "coder/default", "agents": [{"name": "coder", "command": ["coder"], "models": [{"name": "default"}]}]}"#).unwrap();
         let v = engine_view(Some(&cfg), Some("http://127.0.0.1:8888".into()));

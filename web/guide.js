@@ -4,7 +4,7 @@
 // terms it uses. The switch in the title bar turns it on and off for every page; the choice stays in this browser.
 (() => {
   const TERMS = {
-    'agent': ['Agent', 'A program that takes a task and works on it in a loop: a language model decides the next step, then uses tools such as reading files, running commands or searching the web, until the task is done. hi.ai drives the command line agents installed on this computer.'],
+    'agent': ['Agent', 'A program that takes a task and works on it in a loop: a language model decides the next step, then uses tools such as reading files, running commands or searching the web, until the task is done. hi.ai drives the CLI agents installed on this computer.'],
     'model': ['Model', 'The language model an agent runs on. Larger models reason better and cost more; small ones are fast and cheap. In hi.ai each job can use its own model, so you pay for strength only where it counts.'],
     'token': ['Token', 'The unit a model reads and writes, about four characters of English text. Price, speed and the size limit of the context are all counted in tokens.'],
     'context': ['Context', 'Everything the model sees when it writes one answer: its instructions, rules, files, tool descriptions and the conversation so far. It has a fixed size limit, and every token in it is paid for again on every turn.'],
@@ -55,7 +55,7 @@
       terms: ['worktree', 'agent'],
     },
     '/idea': {
-      what: 'Your workspace. Your agent (Claude Code, agy, Hermes or a plain shell) runs in a real terminal on this page, and hi.ai writes the prompts you send it.',
+      what: 'Your workspace. Your agent (Claude Code, agy, Hermes or a plain shell) runs in a terminal on this page, and hi.ai writes the prompts you send it.',
       why: 'An agent does better work with a clear prompt and only the context that matters. Here you see that context as a graph, switch parts off, and watch what every turn of the session costs.',
       how: ['Open an agent with one click. It starts in the project folder, like in your own terminal, and also shows on the Board.', 'Write the idea. hi.ai searches your brain notes, skills, repos and code graph, and a model writes the prompt. Each part shows its tokens; click one to leave it out.', 'Send puts the prompt into the open terminal; Copy takes it anywhere else. Tokens of the session shows, turn by turn, what filled the context.'],
       try: 'Open claude, write one sentence about a small change, press Write the prompt, then Send.',

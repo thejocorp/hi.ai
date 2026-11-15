@@ -1,4 +1,4 @@
-// The directory of command line agents (/catalog.json), drawn on the Agents and Setup pages.
+// The directory of CLI agents (/catalog.json), drawn on the Agents and Setup pages.
 // agentDirectory(box, {install}) : install(agent, askBox, button) is given on Setup only; there an install runs in its terminal after a yes.
 (function () {
   const GROUPS = [['maker', 'Coding agents by the model makers'], ['open', 'Open and bring-your-own-key agents'], ['shell', 'Shell helpers (pipes and one-liners, they do not edit a repo)']];

@@ -1,4 +1,4 @@
-//! The directory of command line AI agents hi.ai knows: who makes each one, its licence and repo, what it is best at,
+//! The directory of CLI agents hi.ai knows: who makes each one, its licence and repo, what it is best at,
 //! how to install it on each system, and how it takes a prompt. Facts come from each tool's own README or --help,
 //! checked on 14 Nov 2026; a field the sources did not confirm is None, never a guess. claude, agy and hermes were
 //! checked against their own --help; the flags of the others come from their official docs, gathered by a research agent.

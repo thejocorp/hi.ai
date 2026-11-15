@@ -159,7 +159,7 @@ document.querySelectorAll('.pick').forEach(b => { b.onclick = () => choose(b.dat
 $('editlink').onclick = e => { e.preventDefault(); choose('browser').then(() => { $('sitelist').open = true; $('sitelist').scrollIntoView({ block: 'nearest' }); }); };
 
 // what the two engine ways have to work with, as set up now; an empty value is said to be not set
-const KIND = { local: 'a model on this computer', remote: 'an API model', agent: 'a command line agent' };
+const KIND = { local: 'a model on this computer', remote: 'an API model', agent: 'a CLI agent' };
 function drawEngine() {
   const key = way === 'key', e = engine, mine = (key ? e.remote : e.local) || [], want = key ? 'remote' : 'local';
   $('etitle').textContent = key ? 'Research with my own key' : 'Research with a model on this computer';

@@ -223,7 +223,7 @@ hi.ai runs `start` at startup when OpenViking fails to answer. `HI_AI_VIKING` an
 
 ## Models: local, API or subscription
 
-The Setup page starts with **Get started**: subscription agents (command line agents you sign into), API keys (pay per use), or local models (everything on this computer). Each way shows its three steps, and a table shows what each feature needs and whether it runs fully local.
+The Setup page starts with **Get started**: subscription agents (CLI agents you sign into), API keys (pay per use), or local models (everything on this computer). Each way shows its three steps, and a table shows what each feature needs and whether it runs fully local.
 
 **Models** on the Setup page shows this computer's memory and graphics cards, which model size fits, and the model servers that answer on this computer (Ollama, llama.cpp, LM Studio, vLLM). One click adds a model as an agent; a paid API needs its address, model and key. The key is kept in `~/.config/api-keys/hi-ai-<name>` (mode 600); `agents.json` names the file, never the key.
 
