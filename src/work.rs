@@ -10,14 +10,81 @@ use std::{
 // shortcut: the page gets the first 200 KB of the diff only; a paged or per-file diff when someone reviews bigger changes
 pub const DIFF_CAP: usize = 200_000;
 
-pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let o = Command::new("git").arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").output().map_err(|e| format!("git could not start: {e}"))?;
+#[cfg(unix)]
+pub const NO_PUSH_MSG: &str =
+    "hi.ai: a card's agent may only edit and commit, so an ordinary git push stops here. Push from your own checkout, or merge the card on the board. This does not stop git push --no-verify.";
+
+#[cfg(unix)]
+static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(unix)]
+const PASS_THROUGH_HOOKS: &[&str] = &[
+    "applypatch-msg",
+    "pre-applypatch",
+    "post-applypatch",
+    "pre-commit",
+    "pre-merge-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "pre-rebase",
+    "post-checkout",
+    "post-merge",
+    "pre-receive",
+    "update",
+    "proc-receive",
+    "post-receive",
+    "post-update",
+    "reference-transaction",
+    "push-to-checkout",
+    "pre-auto-gc",
+    "post-rewrite",
+    "sendemail-validate",
+    "fsmonitor-watchman",
+    "p4-changelist",
+    "p4-prepare-changelist",
+    "p4-post-changelist",
+    "p4-pre-submit",
+    "post-index-change",
+];
+
+#[cfg(unix)]
+const PASS_THROUGH_SCRIPT: &str = r#"#!/bin/sh
+case "$0" in
+    */*) self_dir=${0%/*}; self_dir=${self_dir:-/} ;;
+    *) self_dir=. ;;
+esac
+self_dir=$(cd -P -- "$self_dir" 2>/dev/null && pwd -P) || exit 0
+if real_dir=$(unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; git config --path --get core.hooksPath 2>/dev/null); then
+    [ -n "$real_dir" ] || exit 0
+else
+    common=$(unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+    real_dir="$common/hooks"
+fi
+real_abs=$(cd -P -- "$real_dir" 2>/dev/null && pwd -P) || exit 0
+[ "$real_abs" = "$self_dir" ] && exit 0
+target="$real_abs/${0##*/}"
+[ -f "$target" ] && [ -x "$target" ] || exit 0
+exec "$target" "$@"
+"#;
+
+fn git_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String, String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let o = cmd.output().map_err(|e| format!("git could not start: {e}"))?;
     let (out, err) = (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).trim().to_string());
     if o.status.success() {
         Ok(out)
     } else {
         Err(if err.is_empty() { out.trim().to_string() } else { err })
     }
+}
+
+pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    git_env(dir, args, &[])
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +122,59 @@ pub fn make_tree(folder: &str, id: &str) -> Result<Option<Tree>, String> {
     Ok(Some(Tree { repo, base, branch, path, cwd }))
 }
 
+#[cfg(unix)]
+fn default_hooks_dir() -> PathBuf {
+    crate::desktop::data_home().join("hi.ai/no-push-hooks")
+}
+
+#[cfg(unix)]
+fn pre_push_script() -> String {
+    format!("#!/bin/sh\nprintf '%s\\n' \"{NO_PUSH_MSG}\" >&2\nexit 1\n")
+}
+
+#[cfg(unix)]
+fn ensure_hook_file(hooks_dir: &Path, name: &str, script: &str) -> Result<(), String> {
+    use std::{os::unix::fs::PermissionsExt, sync::atomic::Ordering};
+    let hook = hooks_dir.join(name);
+    let ready = fs::read_to_string(&hook).is_ok_and(|t| t == script) && fs::metadata(&hook).ok().is_some_and(|m| (m.permissions().mode() & 0o777) == 0o755);
+    if ready {
+        return Ok(());
+    }
+    let n = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let tmp = hooks_dir.join(format!(".{name}.{}.{n}", std::process::id()));
+    fs::write(&tmp, script).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    if let Err(e) = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("cannot mark {} executable: {e}", tmp.display()));
+    }
+    if let Err(e) = fs::rename(&tmp, &hook) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("cannot install {}: {e}", hook.display()));
+    }
+    Ok(())
+}
+
+/// Writes `pre-push` (stops `git push`) and pass-throughs for all other git hooks into `hooks_dir`,
+/// rewriting only files whose content or mode differs, and returns the absolute folder path.
+#[cfg(unix)]
+pub fn prepare_no_push_hooks_in(hooks_dir: &Path) -> Result<PathBuf, String> {
+    let abs = if hooks_dir.is_relative() { std::env::current_dir().map_err(|e| format!("cwd: {e}"))?.join(hooks_dir) } else { hooks_dir.to_path_buf() };
+    fs::create_dir_all(&abs).map_err(|e| format!("cannot make {}: {e}", abs.display()))?;
+    ensure_hook_file(&abs, "pre-push", &pre_push_script())?;
+    for name in PASS_THROUGH_HOOKS {
+        ensure_hook_file(&abs, name, PASS_THROUGH_SCRIPT)?;
+    }
+    Ok(abs)
+}
+
+/// Prepares hi.ai's card hooks folder once per process so card terminals can point `core.hooksPath` at it via
+/// `GIT_CONFIG_COUNT` without modifying the person's repository.
+#[cfg(unix)]
+pub fn no_push_hooks_dir() -> Result<PathBuf, String> {
+    static HOOKS_DIR: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+    HOOKS_DIR.get_or_init(|| prepare_no_push_hooks_in(&default_hooks_dir())).clone()
+}
+
 fn in_tree(path: &str, prefix: &str) -> String {
     if prefix.is_empty() {
         path.into()
@@ -72,6 +192,11 @@ pub fn cwd_in(path: &str, folder: Option<&str>) -> String {
 fn subject(task: &str) -> String {
     let line: String = task.lines().next().unwrap_or("").trim().chars().take(72).collect();
     format!("hi.ai: {line}")
+}
+
+/// current HEAD commit hash in `dir`, or None when not a git repo or HEAD cannot be read
+pub fn head(dir: &Path) -> Option<String> {
+    git(dir, &["rev-parse", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 /// commits whatever the agent left, with the person's own git identity; returns the branch tip
@@ -258,8 +383,9 @@ pub mod tests {
         fs::create_dir_all(Path::new(&t.path).join("sub")).unwrap();
         fs::write(Path::new(&t.path).join("sub/new.txt"), "n\n").unwrap();
         assert!(worktree_dirty(&t.path));
-        commit_all(&t.path, "Add new").unwrap();
+        let tip = commit_all(&t.path, "Add new").unwrap();
         assert!(!worktree_dirty(&t.path));
+        assert_eq!(head(Path::new(&t.path)).as_deref(), Some(tip.as_str()));
         let _ = fs::remove_dir_all(r);
     }
 
@@ -268,6 +394,181 @@ pub mod tests {
         let d = std::env::temp_dir().join(format!("hiai-work-plain-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         assert!(make_tree(&d.display().to_string(), "c1").unwrap().is_none());
+        assert!(head(&d).is_none());
         let _ = fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    pub fn repo_with_remote(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("hiai-work-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let remote = base.join("remote.git");
+        let r = base.join("repo");
+        fs::create_dir_all(&remote).unwrap();
+        fs::create_dir_all(&r).unwrap();
+        git(&remote, &["init", "-q", "--bare"]).unwrap();
+        for a in [vec!["init", "-q", "-b", "main"], vec!["config", "core.autocrlf", "false"], vec!["config", "user.name", "Test Person"], vec!["config", "user.email", "person@example.com"]] {
+            git(&r, &a).unwrap();
+        }
+        fs::write(r.join("a.txt"), "one\n").unwrap();
+        git(&r, &["add", "-A"]).unwrap();
+        git(&r, &["commit", "-q", "-m", "first"]).unwrap();
+        let remote_str = remote.display().to_string();
+        git(&r, &["remote", "add", "origin", &remote_str]).unwrap();
+        git(&r, &["push", "-q", "-u", "origin", "main"]).unwrap();
+        (base, r, remote)
+    }
+
+    #[cfg(unix)]
+    fn write_marker_hook(path: &Path, marker: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(p) = path.parent() {
+            fs::create_dir_all(p).unwrap();
+        }
+        fs::write(path, format!("#!/bin/sh\necho ran >> \"{}\"\n", marker.display())).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn hook_env(hooks_dir: &Path) -> Vec<(&'static str, String)> {
+        let abs = prepare_no_push_hooks_in(hooks_dir).unwrap();
+        vec![("GIT_CONFIG_COUNT", "1".into()), ("GIT_CONFIG_KEY_0", "core.hooksPath".into()), ("GIT_CONFIG_VALUE_0", abs.display().to_string())]
+    }
+
+    #[cfg(unix)]
+    fn git_in_env(dir: &Path, args: &[&str], env: &[(&str, String)]) -> Result<String, String> {
+        let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        git_env(dir, args, &pairs)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worktree_with_hook_env_stops_push_while_checkout_and_its_hook_push() {
+        let (base, r, remote) = repo_with_remote("nopush-env");
+        let env = hook_env(&base.join("hooks"));
+        let marker = base.join("marker.txt");
+        write_marker_hook(&r.join(".git/hooks/pre-push"), &marker);
+
+        let rs = r.display().to_string();
+        let t = make_tree(&rs, "c1").unwrap().unwrap();
+        fs::write(Path::new(&t.path).join("x.txt"), "x\n").unwrap();
+        commit_all(&t.path, "Work").unwrap();
+
+        let err = git_in_env(Path::new(&t.path), &["push", "origin", &t.branch], &env).unwrap_err();
+        assert!(err.contains(NO_PUSH_MSG), "expected refuse message in: {err}");
+        assert!(!NO_PUSH_MSG.to_lowercase().contains("cannot"));
+        assert!(!marker.exists(), "repo's own pre-push hook must not run when hi.ai stops push");
+        let refs = git(&remote, &["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).unwrap();
+        assert_eq!(refs.lines().collect::<Vec<_>>(), vec!["main"]);
+
+        // the person's own checkout pushes without variables and still runs its own pre-push hook
+        fs::write(r.join("b.txt"), "two\n").unwrap();
+        git(&r, &["add", "b.txt"]).unwrap();
+        git(&r, &["commit", "-q", "-m", "second"]).unwrap();
+        git(&r, &["push", "-q", "origin", "main"]).unwrap();
+        assert!(marker.exists(), "repo's own pre-push hook must still run on main checkout");
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn make_and_drop_tree_do_not_modify_git_config() {
+        let (base, r, _) = repo_with_remote("unchanged-cfg");
+        let cfg_path = r.join(".git/config");
+        let before = fs::read(&cfg_path).unwrap();
+
+        let _ = prepare_no_push_hooks_in(&base.join("hooks")).unwrap();
+        let rs = r.display().to_string();
+        let t = make_tree(&rs, "c1").unwrap().unwrap();
+        assert_eq!(fs::read(&cfg_path).unwrap(), before);
+        assert!(git(&r, &["config", "--get", "extensions.worktreeConfig"]).is_err());
+
+        fs::write(Path::new(&t.path).join("x.txt"), "x\n").unwrap();
+        commit_all(&t.path, "Work").unwrap();
+        merge(&rs, &t.branch).ok().unwrap();
+        drop_tree(&rs, &t.path, &t.branch, false).unwrap();
+
+        assert_eq!(fs::read(&cfg_path).unwrap(), before);
+        let wt_cfg = Command::new("git").arg("-C").arg(&r).args(["config", "--get", "extensions.worktreeConfig"]).output().unwrap();
+        assert!(!wt_cfg.status.success());
+        assert!(wt_cfg.stdout.is_empty());
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn passthrough_runs_repo_pre_commit_and_custom_hooks_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let (base, r, _) = repo_with_remote("pass-hooks");
+        let env = hook_env(&base.join("hooks"));
+        let marker = base.join("marker.txt");
+        write_marker_hook(&r.join(".git/hooks/pre-commit"), &marker);
+
+        let rs = r.display().to_string();
+        let t1 = make_tree(&rs, "c1").unwrap().unwrap();
+        fs::write(Path::new(&t1.path).join("x.txt"), "x\n").unwrap();
+        git_in_env(Path::new(&t1.path), &["add", "x.txt"], &env).unwrap();
+        git_in_env(Path::new(&t1.path), &["commit", "-q", "-m", "work1"], &env).unwrap();
+        assert!(marker.exists(), "repo .git/hooks/pre-commit must run via pass-through");
+
+        // husky style: repo configures relative core.hooksPath = .githooks
+        let husky_marker = base.join("husky.txt");
+        let msg_marker = base.join("msg.txt");
+        write_marker_hook(&r.join(".githooks/pre-commit"), &husky_marker);
+        fs::write(r.join(".githooks/commit-msg"), format!("#!/bin/sh\ncat \"$1\" > \"{}\"\n", msg_marker.display())).unwrap();
+        fs::set_permissions(r.join(".githooks/commit-msg"), fs::Permissions::from_mode(0o755)).unwrap();
+        git(&r, &["add", ".githooks"]).unwrap();
+        git(&r, &["commit", "-q", "-m", "add husky hooks"]).unwrap();
+        git(&r, &["config", "core.hooksPath", ".githooks"]).unwrap();
+
+        let t2 = make_tree(&rs, "c2").unwrap().unwrap();
+        fs::write(Path::new(&t2.path).join("y.txt"), "y\n").unwrap();
+        git_in_env(Path::new(&t2.path), &["add", "y.txt"], &env).unwrap();
+        git_in_env(Path::new(&t2.path), &["commit", "-q", "-m", "husky work"], &env).unwrap();
+        assert!(husky_marker.exists(), "repo core.hooksPath pre-commit must run via pass-through");
+        assert!(fs::read_to_string(&msg_marker).unwrap().contains("husky work"), "hook args must pass through");
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn passthrough_for_missing_hook_exits_zero_and_is_idempotent() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let (base, r, _) = repo_with_remote("pass-missing");
+        let hooks = base.join("hooks");
+        let abs_hooks = prepare_no_push_hooks_in(&hooks).unwrap();
+        assert!(abs_hooks.is_absolute());
+        let env = hook_env(&hooks);
+
+        for name in PASS_THROUGH_HOOKS.iter().chain(["pre-push"].iter()) {
+            let p = abs_hooks.join(name);
+            let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755, "{name} must have mode 0755");
+        }
+        let ino_before = fs::metadata(abs_hooks.join("post-commit")).unwrap().ino();
+        let _ = prepare_no_push_hooks_in(&hooks).unwrap();
+        assert_eq!(fs::metadata(abs_hooks.join("post-commit")).unwrap().ino(), ino_before);
+
+        let t = make_tree(&r.display().to_string(), "c1").unwrap().unwrap();
+        let mut cmd = Command::new(abs_hooks.join("post-commit"));
+        cmd.current_dir(&t.path);
+        for (k, v) in &env {
+            cmd.env(k, v);
+        }
+        assert!(cmd.status().unwrap().success(), "missing hook must exit 0");
+
+        // even if the repo itself points core.hooksPath to hi.ai's hooks folder, pass-through exits 0 without looping
+        git(&r, &["config", "core.hooksPath", &abs_hooks.display().to_string()]).unwrap();
+        let mut loop_cmd = Command::new(abs_hooks.join("post-commit"));
+        loop_cmd.current_dir(&t.path);
+        for (k, v) in &env {
+            loop_cmd.env(k, v);
+        }
+        assert!(loop_cmd.status().unwrap().success(), "loop guard must exit 0");
+
+        let _ = fs::remove_dir_all(base);
     }
 }

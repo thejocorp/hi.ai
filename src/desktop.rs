@@ -45,6 +45,60 @@ pub(crate) fn add_local_bin() {
     }
 }
 
+const LOCAL_NO_PROXY: &str = "127.0.0.1,localhost,::1";
+
+fn has_wildcard(items: &str) -> bool {
+    items.split(',').map(str::trim).any(|s| s == "*")
+}
+
+fn push_unique(out: &mut Vec<String>, items: &str) {
+    for item in items.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if !out.iter().any(|x| x.eq_ignore_ascii_case(item)) {
+            out.push(item.to_string());
+        }
+    }
+}
+
+/// Merges comma-separated entries from `extra` onto `base` without duplicates, returning the joined value and
+/// whether `extra` added any entry.
+fn merge_csv(base: &str, extra: &str) -> (String, bool) {
+    let mut out = Vec::new();
+    push_unique(&mut out, base);
+    let before = out.len();
+    push_unique(&mut out, extra);
+    (out.join(","), out.len() > before)
+}
+
+fn with_local_no_proxy(existing: &str) -> String {
+    if has_wildcard(existing) {
+        return "*".into();
+    }
+    merge_csv(existing, LOCAL_NO_PROXY).0
+}
+
+fn merge_no_proxy_vars(upper: Option<&str>, lower: Option<&str>) -> String {
+    if upper.is_some_and(has_wildcard) || lower.is_some_and(has_wildcard) {
+        return "*".into();
+    }
+    let base = upper.unwrap_or_default();
+    let combined = match lower {
+        Some(l) => merge_csv(base, l).0,
+        None => base.to_string(),
+    };
+    with_local_no_proxy(&combined)
+}
+
+/// Loopback traffic (local model servers, the board relay, OpenViking, SearXNG) must bypass corporate proxies,
+/// both in hi.ai's own reqwest clients and in the terminals it spawns. Called first thing in main before the runtime
+/// starts, and again after `login_env`.
+// shortcut: the system proxy of macOS and Windows is not read from these variables, so it is not covered; add it when someone on those systems reports it
+pub(crate) fn no_proxy_local() {
+    let merged = merge_no_proxy_vars(std::env::var("NO_PROXY").ok().as_deref(), std::env::var("no_proxy").ok().as_deref());
+    // reqwest checks NO_PROXY first and curl checks no_proxy first, so keep both variables carrying every host
+    std::env::set_var("NO_PROXY", &merged);
+    std::env::set_var("no_proxy", &merged);
+}
+
 /// S64: a start from a launcher (or from Finder on macOS, PATH=/usr/bin:/bin) lacks what the login shell sets up, so
 /// agents installed by Homebrew, nvm or a shell rc are not found. hi.ai reads `$SHELL -ilc env` once at the server's
 /// start, before anything probes for agents, and fills in what is missing. HI_AI_LOGIN_ENV=0 skips it.
@@ -110,6 +164,19 @@ fn login_vars(now: &[(String, String)], login: &str) -> Vec<(String, String)> {
                 if let Some(p) = std::env::join_paths(all).ok().and_then(|p| p.into_string().ok()) {
                     set.push((k.to_string(), p));
                 }
+            }
+        } else if k == "NO_PROXY" || k == "no_proxy" {
+            let mine = now.iter().find(|(n, _)| n == k).map(|(_, p)| p.as_str()).unwrap_or_default();
+            if has_wildcard(mine) {
+                continue;
+            }
+            if has_wildcard(v) {
+                set.push((k.to_string(), "*".to_string()));
+                continue;
+            }
+            let (merged, added) = merge_csv(mine, v);
+            if added {
+                set.push((k.to_string(), merged));
             }
         } else if !has(k) {
             set.push((k.to_string(), v.to_string()));
@@ -781,5 +848,125 @@ mod tests {
         let c = window_cmd(&["/b/chromium".to_string()], "http://127.0.0.1:1/", Path::new("/p/window"));
         let a: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(a, ["--app=http://127.0.0.1:1/", "--class=hi-ai", "--user-data-dir=/p/window"]);
+    }
+
+    #[test]
+    fn no_proxy_local_appends_loopback_hosts_without_duplicating() {
+        assert_eq!(with_local_no_proxy(""), "127.0.0.1,localhost,::1");
+        assert_eq!(with_local_no_proxy("corp.local, 10.0.0.0/8"), "corp.local,10.0.0.0/8,127.0.0.1,localhost,::1");
+        assert_eq!(with_local_no_proxy("localhost,corp.local"), "localhost,corp.local,127.0.0.1,::1");
+        assert_eq!(with_local_no_proxy("LOCALHOST, 127.0.0.1, ::1"), "LOCALHOST,127.0.0.1,::1");
+        assert_eq!(with_local_no_proxy("*"), "*");
+        assert_eq!(merge_no_proxy_vars(None, None), "127.0.0.1,localhost,::1");
+        assert_eq!(merge_no_proxy_vars(Some("corp.local"), None), "corp.local,127.0.0.1,localhost,::1");
+        assert_eq!(merge_no_proxy_vars(None, Some("corp.local")), "corp.local,127.0.0.1,localhost,::1");
+        assert_eq!(merge_no_proxy_vars(Some("a.local"), Some("b.local,localhost")), "a.local,b.local,localhost,127.0.0.1,::1");
+        assert_eq!(merge_no_proxy_vars(Some("*"), None), "*");
+        assert_eq!(merge_no_proxy_vars(None, Some("*")), "*");
+        assert_eq!(merge_no_proxy_vars(Some("*"), Some("corp.local")), "*");
+        assert_eq!(merge_no_proxy_vars(Some("corp.local"), Some("*")), "*");
+    }
+
+    #[test]
+    fn login_vars_merges_no_proxy_variables() {
+        let now = vec![("NO_PROXY".to_string(), "127.0.0.1,localhost,::1".to_string()), ("no_proxy".to_string(), "127.0.0.1,localhost,::1".to_string())];
+        let login = "NO_PROXY=corp.local,localhost\0no_proxy=other.local\0";
+        assert_eq!(login_vars(&now, login), [("NO_PROXY".to_string(), "127.0.0.1,localhost,::1,corp.local".to_string()), ("no_proxy".to_string(), "127.0.0.1,localhost,::1,other.local".to_string()),]);
+        assert!(login_vars(&now, "NO_PROXY=localhost\n").is_empty());
+        assert_eq!(login_vars(&now, "NO_PROXY=*\0"), [("NO_PROXY".to_string(), "*".to_string())]);
+        let star = vec![("NO_PROXY".to_string(), "*".to_string()), ("no_proxy".to_string(), "*".to_string())];
+        assert!(login_vars(&star, "NO_PROXY=corp.local\0no_proxy=other.local\0").is_empty());
+    }
+
+    #[test]
+    fn no_proxy_local_extends_both_vars_and_preserves_wildcard() {
+        if std::env::var_os("HIAI_NOPROXY_CASES_SUBTEST").is_none() {
+            let exe = std::env::current_exe().unwrap();
+            let name = format!("{}::no_proxy_local_extends_both_vars_and_preserves_wildcard", module_path!().split_once("::").map_or("", |x| x.1));
+            for case in ["both", "star_upper", "star_lower", "star_mixed"] {
+                let mut cmd = Command::new(&exe);
+                cmd.args(["--exact", &name, "--nocapture"]).env("HIAI_NOPROXY_CASES_SUBTEST", case).env_remove("NO_PROXY").env_remove("no_proxy");
+                match case {
+                    "both" => {
+                        cmd.env("NO_PROXY", "corp.example");
+                        cmd.env("no_proxy", "other.example,10.0.0.0/8");
+                    }
+                    "star_upper" => {
+                        cmd.env("NO_PROXY", "*");
+                    }
+                    "star_lower" => {
+                        cmd.env("no_proxy", "*");
+                    }
+                    "star_mixed" => {
+                        cmd.env("NO_PROXY", "*");
+                        cmd.env("no_proxy", "corp.example");
+                    }
+                    _ => unreachable!(),
+                }
+                let out = cmd.output().unwrap();
+                assert!(out.status.success(), "{case} failed:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            }
+            return;
+        }
+        no_proxy_local();
+        let want = match std::env::var("HIAI_NOPROXY_CASES_SUBTEST").unwrap().as_str() {
+            "both" => "corp.example,other.example,10.0.0.0/8,127.0.0.1,localhost,::1",
+            "star_upper" | "star_lower" | "star_mixed" => "*",
+            other => panic!("unexpected case: {other}"),
+        };
+        assert_eq!(std::env::var("NO_PROXY").as_deref(), Ok(want));
+        assert_eq!(std::env::var("no_proxy").as_deref(), Ok(want));
+    }
+
+    fn serve_200(listener: tokio::net::TcpListener) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let _ = s.read(&mut buf).await;
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await;
+                    let _ = s.shutdown().await;
+                });
+            }
+        });
+    }
+
+    #[tokio::test]
+    async fn local_requests_bypass_proxy_when_proxy_env_set() {
+        if std::env::var_os("HIAI_PROXY_SUBTEST").is_none() {
+            let exe = std::env::current_exe().unwrap();
+            let name = format!("{}::local_requests_bypass_proxy_when_proxy_env_set", module_path!().split_once("::").map_or("", |x| x.1));
+            let out = Command::new(exe).args(["--exact", &name, "--nocapture"]).env("HIAI_PROXY_SUBTEST", "1").env_remove("NO_PROXY").env_remove("no_proxy").output().unwrap();
+            assert!(out.status.success(), "subtest failed:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        let v4 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = v4.local_addr().unwrap().port();
+        serve_200(v4);
+        let v6_port = match tokio::net::TcpListener::bind("[::1]:0").await {
+            Ok(v6) => {
+                let p = v6.local_addr().unwrap().port();
+                serve_200(v6);
+                Some(p)
+            }
+            Err(_) => None,
+        };
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let proxy = format!("http://127.0.0.1:{closed}");
+        for k in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+            std::env::set_var(k, &proxy);
+        }
+        std::env::remove_var("NO_PROXY");
+        std::env::remove_var("no_proxy");
+        // Proves the test fails without no_proxy_local(): a client built beforehand hits the closed proxy and fails.
+        assert!(reqwest::Client::new().get(format!("http://127.0.0.1:{port}/")).send().await.is_err());
+        no_proxy_local();
+        let client = reqwest::Client::new();
+        assert_eq!(client.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap().status(), 200);
+        assert_eq!(client.get(format!("http://localhost:{port}/")).send().await.unwrap().status(), 200);
+        if let Some(p) = v6_port {
+            assert_eq!(client.get(format!("http://[::1]:{p}/")).send().await.unwrap().status(), 200);
+        }
     }
 }

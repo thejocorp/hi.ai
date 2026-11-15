@@ -139,6 +139,9 @@ pub struct CheckResult {
     /// card.rounds when this check finished, so the UI knows whether a check failed after the 3rd round
     #[serde(default)]
     pub after_round: u32,
+    /// HEAD commit hash when the check started, or None when it could not be read
+    #[serde(default)]
+    pub commit: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -215,6 +218,7 @@ fn clears(event: &str) -> bool {
 const PERMISSION_CHOICES: [(&str, &str); 2] = [("Yes", "1"), ("No", "\x1b")];
 
 struct CheckRun {
+    command: String,
     stop: tokio::sync::watch::Sender<bool>,
     done: tokio::sync::watch::Receiver<bool>,
 }
@@ -350,6 +354,10 @@ impl Board {
 
     pub fn check_running(&self, id: &str) -> bool {
         self.checks.lock().unwrap().contains_key(id)
+    }
+
+    pub fn check_running_command(&self, id: &str) -> Option<String> {
+        self.checks.lock().unwrap().get(id).map(|r| r.command.clone())
     }
 
     pub(crate) fn term(&self, id: &str) -> Option<Arc<Term>> {
@@ -892,9 +900,16 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
         .flat_map(|(a, local)| a.models.iter().map(move |m| json!({"key": format!("{}/{}", a.name, m.name), "id": m.id.as_deref().unwrap_or(&m.name), "local": local})))
         .collect();
     let proj_store = projects::load(&projects::path());
-    let cards: Vec<Value> = app
-        .board
-        .cards()
+    let raw_cards = app.board.cards();
+    // read each active worktree's real HEAD so the board spots commits made since the last check
+    // shortcut: one git rev-parse per card per poll; cache the head when a board has dozens of cards
+    let dirs: Vec<(String, String)> = raw_cards.iter().filter_map(|c| c.worktree.as_ref().filter(|w| FsPath::new(w).is_dir()).map(|w| (c.id.clone(), w.clone()))).collect();
+    let heads: HashMap<String, String> = if dirs.is_empty() {
+        HashMap::new()
+    } else {
+        tokio::task::spawn_blocking(move || dirs.into_iter().filter_map(|(id, w)| work::head(FsPath::new(&w)).map(|h| (id, h))).collect()).await.unwrap_or_default()
+    };
+    let cards: Vec<Value> = raw_cards
         .iter()
         .map(|c| {
             let spec = cfg.resolve_interactive(&c.agent);
@@ -907,13 +922,20 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
             let named = spec.as_ref().ok().filter(|s| exe_of(&s.command) == "hermes").and_then(|s| flag(&s.command, "-p").or_else(|| flag(&s.command, "--profile")));
             let live = app.board.term(&c.id).is_some_and(|t| t.exit_code().is_none());
             let has_term = app.board.term(&c.id).is_some();
-            let check_running = app.board.check_running(&c.id);
+            let check_running_command = app.board.check_running_command(&c.id);
+            let check_running = check_running_command.is_some();
             let proj = card_project(&proj_store, c);
             let mut v = serde_json::to_value(c).unwrap_or(Value::Null);
+            if let Some(h) = heads.get(&c.id) {
+                v["head"] = json!(h);
+            }
             v["why_not"] = json!(spec.err());
             v["live"] = json!(live);
             v["has_term"] = json!(has_term);
             v["check_running"] = json!(check_running);
+            if let Some(cmd) = check_running_command {
+                v["check_running_command"] = json!(cmd);
+            }
             v["round_limit"] = json!(ROUND_LIMIT);
             if let Some(p) = proj {
                 v["project_id"] = json!(p.id);
@@ -1078,43 +1100,105 @@ pub async fn diff(State(app): State<Arc<App>>, Path(id): Path<String>) -> Respon
     }
 }
 
+#[derive(Deserialize, Default)]
+struct MergeReq {
+    #[serde(default)]
+    confirm: bool,
+}
+
+enum MergeOutcome {
+    Merged,
+    NeedConfirm(String),
+    Refused(StatusCode, String),
+    Failed(StatusCode, String),
+}
+
+fn merge_confirm_reason(ck: &CheckResult, head_now: Option<&str>) -> Option<String> {
+    let moved = matches!((&ck.commit, head_now), (Some(c), Some(h)) if c != h);
+    if !ck.ok {
+        let base = if ck.stopped {
+            "The last check was stopped"
+        } else if ck.timed_out {
+            "The last check timed out"
+        } else {
+            "The last check failed"
+        };
+        return Some(if moved { format!("{base}, and the branch moved since then.") } else { format!("{base}.") });
+    }
+    match (&ck.commit, head_now) {
+        (Some(c), Some(h)) if c == h => None,
+        (Some(_), Some(_)) => Some("The branch moved since the last check.".into()),
+        (None, Some(_)) => Some("The commit of the last check is not known.".into()),
+        (_, None) => Some("The current commit of the branch could not be read.".into()),
+    }
+}
+
 /// merges the card's branch into the person's checkout, then removes the worktree and the branch
-pub async fn merge_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+pub async fn merge_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
     if let Err(r) = guard(&app, &headers) {
         return r.into_response();
     }
-    let Some(c) = app.board.cards().into_iter().find(|c| c.id == id) else { return fail(StatusCode::NOT_FOUND, "No such card.").into_response() };
-    if c.column != Column::Review {
-        return fail(StatusCode::CONFLICT, "Only a card in Review can be merged.").into_response();
-    }
-    if app.board.check_running(&id) {
-        return fail(StatusCode::CONFLICT, "Stop the card's check first.").into_response();
-    }
-    let (Some(repo), Some(branch), Some(path)) = (c.repo, c.branch, c.worktree) else { return fail(StatusCode::BAD_REQUEST, "This card has no branch to merge.").into_response() };
+    let confirm = !body.is_empty() && serde_json::from_slice::<MergeReq>(&body).is_ok_and(|r| r.confirm);
+    merge_card_with(&app, &id, &projects::path(), confirm).await
+}
+
+pub(crate) async fn merge_card_with(app: &Arc<App>, id: &str, projects_path: &FsPath, confirm: bool) -> Response {
     let b = app.board.clone();
-    let r = tokio::task::spawn_blocking(move || -> Result<(), (StatusCode, String)> {
+    let card_id = id.to_string();
+    let projects_path = projects_path.to_path_buf();
+    let r = tokio::task::spawn_blocking(move || {
         let _one = b.git_lock.lock().unwrap();
+        let Some(c) = b.cards().into_iter().find(|c| c.id == card_id) else {
+            return MergeOutcome::Refused(StatusCode::NOT_FOUND, "No such card.".into());
+        };
+        if c.column != Column::Review {
+            return MergeOutcome::Refused(StatusCode::CONFLICT, "Only a card in Review can be merged.".into());
+        }
+        if b.check_running(&card_id) {
+            return MergeOutcome::Refused(StatusCode::CONFLICT, "Stop the card's check first.".into());
+        }
+        let (Some(repo), Some(branch), Some(path)) = (c.repo.clone(), c.branch.clone(), c.worktree.clone()) else {
+            return MergeOutcome::Refused(StatusCode::BAD_REQUEST, "This card has no branch to merge.".into());
+        };
         if work::worktree_dirty(&path) {
-            return Err((StatusCode::CONFLICT, "The agent's work is not saved as a commit yet, so it cannot be merged.".into()));
+            return MergeOutcome::Failed(StatusCode::CONFLICT, "The agent's work is not saved as a commit yet, so it cannot be merged.".into());
+        }
+        if !confirm {
+            if let Some(ck) = &c.check {
+                let head_now = work::head(FsPath::new(&path));
+                if let Some(reason) = merge_confirm_reason(ck, head_now.as_deref()) {
+                    return MergeOutcome::NeedConfirm(reason);
+                }
+            } else {
+                let store = projects::load(&projects_path);
+                if card_project(&store, &c).is_some_and(|p| !p.check_command.trim().is_empty()) {
+                    return MergeOutcome::NeedConfirm("No check ran on this card.".into());
+                }
+            }
         }
         match work::merge(&repo, &branch) {
-            Ok(()) => work::drop_tree(&repo, &path, &branch, false).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Merged, but the cleanup failed: {e}"))),
-            Err(work::MergeErr::Dirty) => Err((StatusCode::CONFLICT, "Your checkout has uncommitted changes. Commit or stash them, then merge again.".into())),
-            Err(work::MergeErr::Conflict(f)) => Err((StatusCode::CONFLICT, format!("The merge was stopped and undone. These files clash with your checkout: {}.", f.join(", ")))),
-            Err(work::MergeErr::Other(e)) => Err((StatusCode::INTERNAL_SERVER_ERROR, e)),
+            Ok(()) => match work::drop_tree(&repo, &path, &branch, false) {
+                Ok(()) => {
+                    b.edit(|cards| {
+                        for c in cards.iter_mut().filter(|c| c.id == card_id) {
+                            (c.column, c.worktree, c.branch, c.note) = (Column::Done, None, None, Some("Merged into your checkout.".into()));
+                        }
+                    });
+                    MergeOutcome::Merged
+                }
+                Err(e) => MergeOutcome::Failed(StatusCode::INTERNAL_SERVER_ERROR, format!("Merged, but the cleanup failed: {e}")),
+            },
+            Err(work::MergeErr::Dirty) => MergeOutcome::Failed(StatusCode::CONFLICT, "Your checkout has uncommitted changes. Commit or stash them, then merge again.".into()),
+            Err(work::MergeErr::Conflict(f)) => MergeOutcome::Failed(StatusCode::CONFLICT, format!("The merge was stopped and undone. These files clash with your checkout: {}.", f.join(", "))),
+            Err(work::MergeErr::Other(e)) => MergeOutcome::Failed(StatusCode::INTERNAL_SERVER_ERROR, e),
         }
     })
     .await;
     match r {
-        Ok(Ok(())) => {
-            app.board.edit(|cards| {
-                for c in cards.iter_mut().filter(|c| c.id == id) {
-                    (c.column, c.worktree, c.branch, c.note) = (Column::Done, None, None, Some("Merged into your checkout.".into()));
-                }
-            });
-            StatusCode::NO_CONTENT.into_response()
-        }
-        Ok(Err((code, msg))) => {
+        Ok(MergeOutcome::Merged) => StatusCode::NO_CONTENT.into_response(),
+        Ok(MergeOutcome::NeedConfirm(reason)) => (StatusCode::CONFLICT, Json(json!({"error": reason, "needs_confirm": true}))).into_response(),
+        Ok(MergeOutcome::Refused(code, msg)) => fail(code, msg).into_response(),
+        Ok(MergeOutcome::Failed(code, msg)) => {
             app.board.edit(|cards| cards.iter_mut().filter(|c| c.id == id).for_each(|c| c.note = Some(msg.clone())));
             fail(code, msg).into_response()
         }
@@ -1546,7 +1630,9 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
     // Run again goes back into the same worktree; a first start makes one when the folder is a git repo
     let (mut fresh, mut cwd, mut tree) = (false, folder.clone(), None);
     match (&card.worktree, &card.repo, &card.branch, &card.base) {
-        (Some(p), Some(_), Some(_), Some(_)) if std::path::Path::new(p).is_dir() => cwd = Some(work::cwd_in(p, folder.as_deref())),
+        (Some(p), Some(_), Some(_), Some(_)) if std::path::Path::new(p).is_dir() => {
+            cwd = Some(work::cwd_in(p, folder.as_deref()));
+        }
         _ if card.session => {}
         _ => {
             if let Some(t) = folder.as_deref().map(|f| work::make_tree(f, &card.id)).transpose().map_err(|e| fail(StatusCode::BAD_REQUEST, e))?.flatten() {
@@ -1615,7 +1701,7 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
         }
     });
     app.board.tokens.lock().unwrap().insert(id.into(), tok);
-    let env: Vec<(&str, String)> = [("HI_AI_HOOK", hook)].into_iter().chain(model_vars).collect();
+    let env = card_env(hook, model_vars, wt.is_some());
     let t = Term::spawn_env(&command, cwd.as_deref(), &env, term::RING_CAP, move |code| {
         // the agent's work becomes a commit on its branch, so Review has something to diff
         let (head, note) = match &exit_wt {
@@ -1662,6 +1748,33 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
         tokio::spawn(type_task(t, card.task.clone()));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn card_env_with(hook: String, model_vars: Vec<(&'static str, String)>, has_worktree: bool, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Vec<(&'static str, String)> {
+    // shortcut: if the person already has GIT_CONFIG_COUNT in their environment, setting GIT_CONFIG_COUNT=1 replaces it for the card terminal
+    let mut env = vec![("HI_AI_HOOK", hook)];
+    env.extend(model_vars);
+    if has_worktree {
+        match hooks_dir() {
+            Ok(dir) => env.extend([("GIT_CONFIG_COUNT", "1".into()), ("GIT_CONFIG_KEY_0", "core.hooksPath".into()), ("GIT_CONFIG_VALUE_0", dir.display().to_string())]),
+            Err(e) => eprintln!("hi.ai: could not prepare card no-push hooks ({e}); starting card without GIT_CONFIG_COUNT"),
+        }
+    }
+    env
+}
+
+#[cfg(unix)]
+fn card_env(hook: String, model_vars: Vec<(&'static str, String)>, has_worktree: bool) -> Vec<(&'static str, String)> {
+    card_env_with(hook, model_vars, has_worktree, work::no_push_hooks_dir)
+}
+
+#[cfg(not(unix))]
+fn card_env(hook: String, model_vars: Vec<(&'static str, String)>, _has_worktree: bool) -> Vec<(&'static str, String)> {
+    // shortcut: git pre-push hooks need a POSIX shell and executable bit, so card worktree push blocking is Unix only; add a Windows hook wrapper when hi.ai runs board agents there
+    let mut env = vec![("HI_AI_HOOK", hook)];
+    env.extend(model_vars);
+    env
 }
 
 /// told to an agent in a worktree, so its own rules (merge yourself, push) do not bypass the review on the board
@@ -1820,6 +1933,7 @@ async fn run_check_cmd(cmd: &str, dir: &FsPath, timeout: Duration, mut stop: tok
                 command: cmd.to_string(),
                 output: format!("Cannot start check command: {e}"),
                 after_round: 0,
+                commit: None,
             };
         }
     };
@@ -1854,12 +1968,26 @@ async fn run_check_cmd(cmd: &str, dir: &FsPath, timeout: Duration, mut stop: tok
         let _ = tokio::time::timeout(Duration::from_millis(500), t).await;
     }
     let raw = ring.lock().unwrap().bytes();
-    CheckResult { ok, stopped, timed_out, exit, ran_at, duration_ms: started.elapsed().as_millis() as u64, command: cmd.to_string(), output: format_check_output(&raw, words), after_round: 0 }
+    CheckResult {
+        ok,
+        stopped,
+        timed_out,
+        exit,
+        ran_at,
+        duration_ms: started.elapsed().as_millis() as u64,
+        command: cmd.to_string(),
+        output: format_check_output(&raw, words),
+        after_round: 0,
+        commit: None,
+    }
 }
 
 impl Board {
-    /// starts the project's check command on `id`; refuses if one is already running on the same card
+    /// starts the project's check command on `id`; refuses if one is already running on the same card or a merge is running
     pub(crate) fn start_check_with(self: &Arc<Board>, id: &str, projects_path: &FsPath, timeout: Duration, words: Option<Vec<String>>) -> Result<(), Reply> {
+        let Ok(_git) = self.git_lock.try_lock() else {
+            return Err(fail(StatusCode::CONFLICT, "A merge is running on the board."));
+        };
         let card = self.cards().into_iter().find(|c| c.id == id).ok_or_else(|| fail(StatusCode::NOT_FOUND, "No such card."))?;
         if self.check_running(id) {
             return Err(fail(StatusCode::CONFLICT, "A check is already running on this card."));
@@ -1879,17 +2007,25 @@ impl Board {
             if checks.contains_key(id) {
                 return Err(fail(StatusCode::CONFLICT, "A check is already running on this card."));
             }
-            checks.insert(id.into(), CheckRun { stop: stop_tx, done: done_rx });
+            checks.insert(id.into(), CheckRun { command: cmd.clone(), stop: stop_tx, done: done_rx });
         }
         let board = Arc::clone(self);
         let card_id = id.to_string();
         tokio::spawn(async move {
+            let commit = tokio::task::spawn_blocking({
+                let dir = cwd.clone();
+                move || work::head(&dir)
+            })
+            .await
+            .ok()
+            .flatten();
             let words = words.unwrap_or_else(rules::private_words);
             let res = run_check_cmd(&cmd, &cwd, timeout, stop_rx, &words).await;
             board.edit(|cards| {
                 if let Some(c) = cards.iter_mut().find(|c| c.id == card_id) {
                     let mut saved = res;
                     saved.after_round = c.rounds;
+                    saved.commit = commit;
                     c.check = Some(saved);
                 }
             });
@@ -1940,7 +2076,7 @@ pub(crate) fn round_message(check: &CheckResult, next_round: u32, words: &[Strin
     let tail = lines[lines.len().saturating_sub(CHECK_OUTPUT_LINES)..].join("\n");
     let clean = session::sanitize_text(&tail, words);
     let output = truncate_tail(clean.trim(), MAX_ROUND_OUTPUT_CHARS);
-    let round_note = if next_round <= ROUND_LIMIT { format!("Round {next_round} of {ROUND_LIMIT}") } else { format!("Round {next_round}; three rounds did not fix it") };
+    let round_note = format!("Round {next_round} of {ROUND_LIMIT}");
     let head = if check.command.is_empty() { format!("The project's check failed ({round_note}).") } else { format!("The project's check ({}) failed ({round_note}).", check.command) };
     if output.is_empty() {
         format!("{head}\n\n{ROUND_SUFFIX}")
@@ -1954,6 +2090,9 @@ pub async fn round_card(State(app): State<Arc<App>>, Path(id): Path<String>, hea
     if let Err(r) = guard(&app, &headers) {
         return r.into_response();
     }
+    if app.board.cards().iter().find(|c| c.id == id).is_some_and(|c| c.rounds >= ROUND_LIMIT) {
+        return fail(StatusCode::CONFLICT, "Three rounds did not fix it. A person should look.").into_response();
+    }
     if app.board.check_running(&id) {
         return fail(StatusCode::CONFLICT, "Wait for the running check to finish.").into_response();
     }
@@ -1964,6 +2103,9 @@ pub async fn round_card(State(app): State<Arc<App>>, Path(id): Path<String>, hea
         let Some(c) = cards.iter_mut().find(|c| c.id == id) else {
             return Err(fail(StatusCode::NOT_FOUND, "No such card."));
         };
+        if c.rounds >= ROUND_LIMIT {
+            return Err(fail(StatusCode::CONFLICT, "Three rounds did not fix it. A person should look."));
+        }
         let Some(ck) = c.check.clone() else {
             return Err(fail(StatusCode::CONFLICT, "Run the check first."));
         };
@@ -2710,6 +2852,7 @@ mod tests {
             command: "cargo test".into(),
             output: format!("{}\nKEY={aws_secret}\nHOST=bluefjord.internal\nbroken: failed test", "x".repeat(5000)),
             after_round: 1,
+            commit: None,
         };
         let msg = round_message(&ck, 2, &["bluefjord".into()]);
         assert!(msg.contains("check") && msg.contains("failed"), "{msg}");
@@ -2720,9 +2863,6 @@ mod tests {
         assert!(msg.ends_with("Fix the cause, then say when you are done."), "{msg}");
         assert!(msg.chars().count() < MAX_ROUND_OUTPUT_CHARS + 300, "round output should be capped");
 
-        let over = round_message(&ck, 4, &[]);
-        assert!(over.contains("Round 4; three rounds did not fix it"), "{over}");
-
         // attach a short-lived pty and send round 1 through round_card
         b.edit(|cards| {
             cards[0].check = Some(CheckResult { output: "broken: unit failure".into(), ..ck });
@@ -2730,15 +2870,7 @@ mod tests {
         let t = Term::spawn(&["cat".into()], Some(&dir.display().to_string()), 4096, |_| {}).unwrap();
         b.put_term(&card.id, t.clone());
 
-        let app = Arc::new(App {
-            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
-            brain: crate::Brain::Dry(Duration::ZERO),
-            run: Default::default(),
-            files: agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
-            usage: Default::default(),
-            board: Arc::new(b),
-            phone: Default::default(),
-        });
+        let app = test_app(Arc::new(b));
 
         let mut foreign = HeaderMap::new();
         foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
@@ -2748,9 +2880,7 @@ mod tests {
             assert_eq!(round_card(State(app.clone()), Path(card.id.clone()), headers).await.status(), StatusCode::FORBIDDEN);
         }
 
-        let mut own = HeaderMap::new();
-        own.insert(header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        let res = round_card(State(app.clone()), Path(card.id.clone()), own).await;
+        let res = round_card(State(app.clone()), Path(card.id.clone()), own_origin()).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert_eq!(body["rounds"].as_u64(), Some(1));
@@ -2768,6 +2898,378 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[cfg(unix)]
+    fn test_app(board: Arc<Board>) -> Arc<App> {
+        Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
+            usage: Default::default(),
+            board,
+            phone: Default::default(),
+        })
+    }
+
+    #[cfg(unix)]
+    async fn resp_json(res: Response) -> Value {
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn own_origin() -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
+        h
+    }
+
+    #[cfg(unix)]
+    fn review_card_repo(tag: &str, check_cmd: &str) -> (PathBuf, PathBuf, projects::Store, Arc<Board>, String, String, String) {
+        let r = work::tests::repo(tag);
+        let rs = r.display().to_string();
+        let t = work::make_tree(&rs, "c1").unwrap().unwrap();
+        fs::write(FsPath::new(&t.path).join("work.txt"), "work\n").unwrap();
+        let h = work::commit_all(&t.path, "Work").unwrap();
+        let pfile = r.join(".hi-ai/projects.json");
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &rs, check_cmd).unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        let b = Arc::new(Board::load(r.join(".hi-ai/board.json"), "127.0.0.1:1"));
+        let c = b.add("Do work", "shell/default", Some(rs.clone()), false);
+        b.edit(|cards| {
+            cards[0].column = Column::Review;
+            cards[0].worktree = Some(t.path.clone());
+            cards[0].branch = Some(t.branch.clone());
+            cards[0].repo = Some(rs);
+            cards[0].base = Some(t.base.clone());
+            cards[0].head = Some(h.clone());
+        });
+        (r, pfile, store, b, c.id, t.path, h)
+    }
+
+    #[test]
+    fn old_board_json_without_check_commit_loads() {
+        let dir = agent::tests::tmp("old-check");
+        let path = dir.join("board.json");
+        let old = json!([{
+            "id": "c1",
+            "task": "Old task",
+            "agent": "tool/small",
+            "folder": null,
+            "column": "review",
+            "exit": 0,
+            "created": 100,
+            "check": {
+                "ok": true,
+                "ran_at": 200,
+                "duration_ms": 42,
+                "command": "true",
+                "output": ""
+            }
+        }]);
+        fs::write(&path, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
+        let b = Board::load(path, "127.0.0.1:1");
+        let cards = b.cards();
+        assert_eq!(cards.len(), 1);
+        let ck = cards[0].check.as_ref().unwrap();
+        assert!(ck.ok && ck.commit.is_none() && ck.after_round == 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn check_stores_head_and_state_reports_moved_branch() {
+        let (r, pfile, mut store, board, id, wt, h1) = review_card_repo("check-commit", "true");
+        board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+        let pass = wait_check_done(&board, &id).await;
+        assert!(pass.ok && pass.commit.as_deref() == Some(h1.as_str()), "{pass:?}");
+
+        projects::set_check(&mut store, "proj", r#"sh -c "echo bad; exit 2""#).unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+        let fail = wait_check_done(&board, &id).await;
+        assert!(!fail.ok && fail.exit == Some(2) && fail.commit.as_deref() == Some(h1.as_str()), "{fail:?}");
+
+        fs::write(FsPath::new(&wt).join("next.txt"), "next\n").unwrap();
+        let h2 = work::commit_all(&wt, "Next").unwrap();
+        assert_ne!(h1, h2);
+
+        let app = test_app(board);
+        let resp = state(State(app), None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp_json(resp).await;
+        assert_eq!(body["cards"][0]["head"].as_str(), Some(h2.as_str()));
+        assert_eq!(body["cards"][0]["check"]["commit"].as_str(), Some(h1.as_str()));
+
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn merge_checks_commit_and_requires_confirm_when_failed_or_moved() {
+        // passed check on current head merges without asking
+        {
+            let (r, pfile, _, board, id, _, h1) = review_card_repo("merge-pass", "true");
+            board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+            let ck = wait_check_done(&board, &id).await;
+            assert!(ck.ok && ck.commit.as_deref() == Some(h1.as_str()));
+            let app = test_app(board);
+            let res = merge_card(State(app.clone()), Path(id), own_origin(), axum::body::Bytes::new()).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert_eq!(app.board.cards()[0].column, Column::Done);
+            assert!(r.join("work.txt").exists());
+            let _ = fs::remove_dir_all(r);
+        }
+
+        // moved head after a passing check asks, then merges with confirm
+        {
+            let (r, pfile, _, board, id, wt, _) = review_card_repo("merge-moved", "true");
+            board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+            assert!(wait_check_done(&board, &id).await.ok);
+            fs::write(FsPath::new(&wt).join("later.txt"), "later\n").unwrap();
+            work::commit_all(&wt, "Later").unwrap();
+            let app = test_app(board);
+            let res = merge_card(State(app.clone()), Path(id.clone()), own_origin(), axum::body::Bytes::new()).await;
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            let body = resp_json(res).await;
+            assert_eq!(body["needs_confirm"].as_bool(), Some(true));
+            assert!(body["error"].as_str().unwrap_or("").contains("moved"), "{body}");
+            assert_eq!(app.board.cards()[0].column, Column::Review);
+            assert!(app.board.cards()[0].note.is_none());
+
+            let res = merge_card(State(app.clone()), Path(id), own_origin(), axum::body::Bytes::from_static(br#"{"confirm":true}"#)).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert_eq!(app.board.cards()[0].column, Column::Done);
+            assert!(r.join("later.txt").exists());
+            let _ = fs::remove_dir_all(r);
+        }
+
+        // failed check asks and merges only with confirm
+        {
+            let (r, pfile, _, board, id, _, _) = review_card_repo("merge-fail", "false");
+            board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+            assert!(!wait_check_done(&board, &id).await.ok);
+            let app = test_app(board);
+            let res = merge_card(State(app.clone()), Path(id.clone()), own_origin(), axum::body::Bytes::new()).await;
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            let body = resp_json(res).await;
+            assert_eq!(body["needs_confirm"].as_bool(), Some(true));
+            assert!(body["error"].as_str().unwrap_or("").contains("failed"), "{body}");
+
+            let no = merge_card(State(app.clone()), Path(id.clone()), own_origin(), axum::body::Bytes::from_static(br#"{"confirm":false}"#)).await;
+            assert_eq!(no.status(), StatusCode::CONFLICT);
+            assert_eq!(app.board.cards()[0].column, Column::Review);
+
+            let yes = merge_card(State(app.clone()), Path(id), own_origin(), axum::body::Bytes::from_static(br#"{"confirm":true}"#)).await;
+            assert_eq!(yes.status(), StatusCode::NO_CONTENT);
+            assert_eq!(app.board.cards()[0].column, Column::Done);
+            assert!(r.join("work.txt").exists());
+            let _ = fs::remove_dir_all(r);
+        }
+
+        // card outside any project without a check merges as before
+        {
+            let (r, _, _, board, id, _, _) = review_card_repo("merge-outside", "true");
+            let empty_pfile = r.join(".hi-ai/empty-projects.json");
+            let app = test_app(board);
+            let res = merge_card_with(&app, &id, &empty_pfile, false).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert_eq!(app.board.cards()[0].column, Column::Done);
+            assert!(r.join("work.txt").exists());
+            let _ = fs::remove_dir_all(r);
+        }
+
+        // project without a check command and no check result merges without asking
+        {
+            let (r, pfile, _, board, id, _, _) = review_card_repo("merge-empty-cmd", "");
+            let app = test_app(board);
+            let res = merge_card_with(&app, &id, &pfile, false).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert_eq!(app.board.cards()[0].column, Column::Done);
+            assert!(r.join("work.txt").exists());
+            let _ = fs::remove_dir_all(r);
+        }
+
+        // project with a check command and no check result asks, then merges with confirm
+        {
+            let (r, pfile, _, board, id, _, _) = review_card_repo("merge-missing-check", "true");
+            let app = test_app(board);
+            let res = merge_card_with(&app, &id, &pfile, false).await;
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            let body = resp_json(res).await;
+            assert_eq!(body["needs_confirm"].as_bool(), Some(true));
+            assert_eq!(body["error"].as_str(), Some("No check ran on this card."));
+            assert_eq!(app.board.cards()[0].column, Column::Review);
+            assert!(app.board.cards()[0].note.is_none());
+
+            let no = merge_card_with(&app, &id, &pfile, false).await;
+            assert_eq!(no.status(), StatusCode::CONFLICT);
+            assert_eq!(app.board.cards()[0].column, Column::Review);
+
+            let yes = merge_card_with(&app, &id, &pfile, true).await;
+            assert_eq!(yes.status(), StatusCode::NO_CONTENT);
+            assert_eq!(app.board.cards()[0].column, Column::Done);
+            assert!(r.join("work.txt").exists());
+            let _ = fs::remove_dir_all(r);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn merge_and_check_serialize_on_git_lock() {
+        // 1) while a merge holds git_lock, starting a check is refused and the merge completes once released
+        {
+            let (r, pfile, _, board, id, _, _) = review_card_repo("lock-check-refused", "true");
+            board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+            assert!(wait_check_done(&board, &id).await.ok);
+            let app = test_app(board.clone());
+
+            let lock = board.git_lock.lock().unwrap();
+            let merge_task = tokio::spawn({
+                let app = app.clone();
+                let id = id.clone();
+                let pfile = pfile.clone();
+                async move { merge_card_with(&app, &id, &pfile, false).await }
+            });
+
+            let (code, Json(body)) = board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap_err();
+            assert_eq!(code, StatusCode::CONFLICT);
+            assert!(body["error"].as_str().unwrap_or("").contains("merge"), "{body}");
+
+            drop(lock);
+            let res = merge_task.await.unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert_eq!(board.cards()[0].column, Column::Done);
+            assert!(!board.check_running(&id));
+            let _ = fs::remove_dir_all(r);
+        }
+
+        // 2) if a check becomes active before merge acquires git_lock, merge re-reads check_running inside the lock and refuses
+        {
+            let (r, pfile, _, board, id, _, _) = review_card_repo("lock-rereads-check", "true");
+            let app = test_app(board.clone());
+            let lock = board.git_lock.lock().unwrap();
+            let merge_task = tokio::spawn({
+                let app = app.clone();
+                let id = id.clone();
+                let pfile = pfile.clone();
+                async move { merge_card_with(&app, &id, &pfile, true).await }
+            });
+            let (stop_tx, _stop_rx) = tokio::sync::watch::channel(false);
+            let (_done_tx, done_rx) = tokio::sync::watch::channel(false);
+            board.checks.lock().unwrap().insert(id.clone(), CheckRun { command: "true".into(), stop: stop_tx, done: done_rx });
+            drop(lock);
+
+            let res = merge_task.await.unwrap();
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            let body = resp_json(res).await;
+            assert_eq!(body["error"].as_str(), Some("Stop the card's check first."));
+            assert_eq!(board.cards()[0].column, Column::Review);
+            board.checks.lock().unwrap().remove(&id);
+            let _ = fs::remove_dir_all(r);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn merge_route_requires_write_guard_and_cookie() {
+        let (r, _, _, board, id, _, _) = review_card_repo("merge-guard", "true");
+        let app = test_app(board.clone());
+
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        for headers in [HeaderMap::new(), foreign] {
+            let res = merge_card(State(app.clone()), Path(id.clone()), headers, axum::body::Bytes::new()).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        }
+        assert_eq!(board.cards()[0].column, Column::Review);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let routed_board = Arc::new(Board::load(r.join(".hi-ai/board.json"), &addr));
+        let router = crate::gated(crate::routes(test_app(routed_board.clone())), &addr);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let base = format!("http://{addr}");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let page_res = client.get(format!("{base}/board")).send().await.unwrap();
+        let cookie = page_res.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+
+        let no_cookie = client.post(format!("{base}/board/{id}/merge")).header(header::ORIGIN, &base).header(header::CONTENT_TYPE, "application/json").body("{}").send().await.unwrap();
+        assert_eq!(no_cookie.status(), reqwest::StatusCode::FORBIDDEN);
+
+        let foreign_origin = client
+            .post(format!("{base}/board/{id}/merge"))
+            .header(header::COOKIE, &cookie)
+            .header(header::ORIGIN, "http://evil.example")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(foreign_origin.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(routed_board.cards()[0].column, Column::Review);
+
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn running_check_state_keeps_started_command_after_project_edit() {
+        let (r, pfile, mut store, board, id, _, _) = review_card_repo("check-running-cmd", "sleep 5");
+        board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+        projects::set_check(&mut store, "proj", "echo changed").unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+
+        let app = test_app(board.clone());
+        let resp = state(State(app), None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp_json(resp).await;
+        assert_eq!(body["cards"][0]["check_running"].as_bool(), Some(true));
+        assert_eq!(body["cards"][0]["check_running_command"].as_str(), Some("sleep 5"));
+
+        board.stop_check(&id).await.unwrap();
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn round_four_is_refused_by_server_and_pastes_nothing() {
+        let (r, pfile, _, board, id, wt, _) = review_card_repo("round-limit", "false");
+        board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+        assert!(!wait_check_done(&board, &id).await.ok);
+        let t = Term::spawn(&["cat".into()], Some(&wt), 4096, |_| {}).unwrap();
+        board.put_term(&id, t.clone());
+        let app = test_app(board);
+
+        for want in 1..=ROUND_LIMIT {
+            let res = round_card(State(app.clone()), Path(id.clone()), own_origin()).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let body = resp_json(res).await;
+            assert_eq!(body["rounds"].as_u64(), Some(u64::from(want)));
+        }
+        app.board.edit(|cards| {
+            if let Some(ck) = cards[0].check.as_mut() {
+                ck.output = "ROUND_FOUR_MARKER".into();
+                ck.after_round = ROUND_LIMIT;
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let res = round_card(State(app.clone()), Path(id), own_origin()).await;
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+        let body = resp_json(res).await;
+        assert_eq!(body["error"].as_str(), Some("Three rounds did not fix it. A person should look."));
+        assert_eq!(app.board.cards()[0].rounds, ROUND_LIMIT);
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let seen = plain(&t.attach().0);
+        assert!(seen.contains("Round 3 of 3"), "{seen}");
+        assert!(!seen.contains("ROUND_FOUR_MARKER") && !seen.contains("Round 4"), "round 4 must paste nothing: {seen}");
+        t.stop().await;
+        let _ = fs::remove_dir_all(r);
+    }
+
     #[test]
     fn board_and_projects_pages_have_check_and_round_ui() {
         let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
@@ -2776,7 +3278,28 @@ mod tests {
             assert!(projects.contains(need), "projects.html lacks {need}");
         }
         let board = fs::read_to_string(web.join("board.html")).unwrap();
-        for need in ["Run check", "Stop check", "Send to the agent", "/check", "/check/stop", "/round", "/projects#check-", "Round ", "Three rounds did not fix it. A person should look."] {
+        for need in [
+            "Run check",
+            "Stop check",
+            "Send to the agent",
+            "/check",
+            "/check/stop",
+            "/round",
+            "/projects#check-",
+            "Round ",
+            "Three rounds did not fix it. A person should look.",
+            "Check passed",
+            "Check failed",
+            "check_running_command",
+            "ck.commit.slice(0, 7)",
+            "commit not known",
+            "The branch moved since this check.",
+            "needs_confirm",
+            "confirm: true",
+            "hiaiAsk(",
+            "Merge anyway?",
+            "(c.rounds || 0) < (c.round_limit || 3)",
+        ] {
             assert!(board.contains(need), "board.html lacks {need}");
         }
         for page in [&projects, &board] {
@@ -2784,5 +3307,48 @@ mod tests {
                 assert!(!page.contains(bad), "page must not call {bad}");
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn card_env_adds_git_hooks_only_for_worktree_and_survives_unwritable_hooks_dir() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("hiai-board-env-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        // (f) unwritable hooks folder (chmod 0555 and path under a file): prepare errors, card env omits git vars
+        let ro = base.join("ro");
+        fs::create_dir_all(&ro).unwrap();
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
+        if work::prepare_no_push_hooks_in(&ro).is_err() {
+            let env = card_env_with("http://127.0.0.1:1/hook".into(), vec![], true, || work::prepare_no_push_hooks_in(&ro));
+            assert!(env.iter().any(|(k, _)| *k == "HI_AI_HOOK"));
+            assert!(!env.iter().any(|(k, _)| k.starts_with("GIT_CONFIG_")));
+        }
+        let _ = fs::set_permissions(&ro, fs::Permissions::from_mode(0o755));
+
+        let file = base.join("blocker");
+        fs::write(&file, "x").unwrap();
+        let under_file = file.join("hooks");
+        assert!(work::prepare_no_push_hooks_in(&under_file).is_err());
+        let env = card_env_with("http://127.0.0.1:1/hook".into(), vec![], true, || work::prepare_no_push_hooks_in(&under_file));
+        assert!(env.iter().any(|(k, _)| *k == "HI_AI_HOOK"));
+        assert!(!env.iter().any(|(k, _)| k.starts_with("GIT_CONFIG_")), "expected no git env vars when hooks dir fails");
+
+        // (g) writable hooks folder: sets the three vars for a card with a worktree, and none without
+        let hooks = base.join("hooks");
+        let with_wt = card_env_with("http://127.0.0.1:1/hook".into(), vec![], true, || work::prepare_no_push_hooks_in(&hooks));
+        let val = &with_wt.iter().find(|(k, _)| *k == "GIT_CONFIG_VALUE_0").unwrap().1;
+        assert!(FsPath::new(val).is_absolute());
+        assert_eq!(val, &hooks.display().to_string());
+        assert!(with_wt.contains(&("GIT_CONFIG_COUNT", "1".to_string())));
+        assert!(with_wt.contains(&("GIT_CONFIG_KEY_0", "core.hooksPath".to_string())));
+
+        let without_wt = card_env_with("http://127.0.0.1:1/hook".into(), vec![], false, || work::prepare_no_push_hooks_in(&hooks));
+        assert!(without_wt.iter().any(|(k, _)| *k == "HI_AI_HOOK"));
+        assert!(!without_wt.iter().any(|(k, _)| k.starts_with("GIT_CONFIG_")));
+
+        let _ = fs::remove_dir_all(base);
     }
 }

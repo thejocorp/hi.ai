@@ -561,6 +561,25 @@ mod tests {
         a.output(at(20_300));
         assert_eq!(a.tick(at(24_000)), None);
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spawned_terminals_inherit_no_proxy_local_and_existing_hosts() {
+        if std::env::var_os("HIAI_TERM_NOPROXY_SUBTEST").is_none() {
+            let exe = std::env::current_exe().unwrap();
+            let name = format!("{}::spawned_terminals_inherit_no_proxy_local_and_existing_hosts", module_path!().split_once("::").map_or("", |x| x.1));
+            let out = std::process::Command::new(exe).args(["--exact", &name, "--nocapture"]).env("HIAI_TERM_NOPROXY_SUBTEST", "1").env_remove("NO_PROXY").env_remove("no_proxy").output().unwrap();
+            assert!(out.status.success(), "subtest failed:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        std::env::set_var("NO_PROXY", "corp.example");
+        std::env::set_var("no_proxy", "other.example");
+        crate::desktop::no_proxy_local();
+        let t = Term::spawn_env(&sh("printf 'U=%s|\\nL=%s|END\\n' \"$NO_PROXY\" \"$no_proxy\""), None, &[], 4096, |_| {}).unwrap();
+        let out = until(&t, |s| s.contains("|END")).await;
+        let want = "corp.example,other.example,127.0.0.1,localhost,::1";
+        assert!(out.contains(&format!("U={want}|")) && out.contains(&format!("L={want}|END")), "{out:?}");
+    }
 }
 
 #[cfg(all(test, windows))]

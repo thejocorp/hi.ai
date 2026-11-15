@@ -946,7 +946,7 @@ fn begin(app: &Arc<App>, task: &str) -> Result<(), (StatusCode, String)> {
 }
 
 /// every page and route of this computer's listener; `gated` puts the doors in front
-fn routes(app: Arc<App>) -> Router {
+pub(crate) fn routes(app: Arc<App>) -> Router {
     Router::new()
         .route("/", get(|| async { page(PAGE, "/") }))
         .route("/graph", get(|State(a): State<Arc<App>>| async move { Json(json!({"graph": a.graph, "brain": a.brain.name(&a.files)})) }))
@@ -1131,7 +1131,7 @@ fn routes(app: Arc<App>) -> Router {
 }
 
 /// the doors of this computer's listener: the host name first, then the page's own Origin and cookie for changes
-fn gated(routes: Router, addr: &str) -> Router {
+pub(crate) fn gated(routes: Router, addr: &str) -> Router {
     let hosts = Arc::new(Hosts::from_env(addr));
     routes.layer(middleware::from_fn_with_state(hosts.clone(), write_gate)).layer(middleware::from_fn_with_state(hosts, host_gate))
 }
@@ -1335,60 +1335,69 @@ async fn hook() {
     }
 }
 
-#[tokio::main]
-async fn main() {
+// Shared with `run` so a subcommand cannot exist in one without the other; keeping the words in one const
+// list and driving both `is_server_start` and the subcommand match from it is least fragile because adding
+// a branch to `run` without updating `SUBCOMMANDS` stops it from running, and tests check both stay in sync.
+const SUBCOMMANDS: &[&str] = &["--help", "-h", "help", "ask", "follow", "brain", "code", "report", "research", "seat", "doctor", "open", "desktop", "hook", "rule"];
+
+fn is_server_start(args: &[String]) -> bool {
+    is_server_start_with(args, desktop::has_screen())
+}
+
+fn is_server_start_with(args: &[String], has_screen: bool) -> bool {
+    match args.first().map(String::as_str) {
+        None => !has_screen,
+        Some(cmd) => !SUBCOMMANDS.contains(&cmd),
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
     desktop::add_local_bin();
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "--help" || a == "-h" || a == "help") {
-        print!("{HELP}");
-        return;
+    desktop::no_proxy_local();
+    // the server only: subcommands run as hooks on every tool call and must stay fast
+    if is_server_start(&args) {
+        desktop::login_env();
+        desktop::no_proxy_local();
     }
-    if args.first().is_some_and(|a| a == "ask") {
-        std::process::exit(ask_cli(&args[1..]).await);
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap_or_else(|e| die(format!("cannot start runtime: {e}"))).block_on(run(args));
+}
+
+async fn run(mut args: Vec<String>) {
+    match args.first().map(String::as_str) {
+        Some(cmd) if SUBCOMMANDS.contains(&cmd) => match cmd {
+            "--help" | "-h" | "help" => {
+                print!("{HELP}");
+                return;
+            }
+            "ask" => std::process::exit(ask_cli(&args[1..]).await),
+            "follow" => {
+                let Some(url) = args.get(1) else { die("usage: hi-ai follow <url>") };
+                std::process::exit(local::follow_cli(url).await);
+            }
+            "brain" => std::process::exit(viking::cli(&args[1..]).await),
+            "code" => std::process::exit(code::cli(&args[1..])),
+            "report" => std::process::exit(report::cli(&args[1..]).await),
+            "research" => std::process::exit(research::cli(&args[1..]).await),
+            "seat" => std::process::exit(seat::cli(&args[1..]).await),
+            "doctor" => std::process::exit(setup::cli(&args[1..]).await),
+            // plain `hi-ai` opens the app; with no screen it serves instead, so a terminal on a server still gets an answer
+            "open" => std::process::exit(desktop::open_cli()),
+            "desktop" => std::process::exit(desktop::cli(&args[1..])),
+            "hook" => return hook().await,
+            "rule" => std::process::exit(rules::cli(&args[1..])),
+            _ => unreachable!("all SUBCOMMANDS entries are handled above"),
+        },
+        None if desktop::has_screen() => std::process::exit(desktop::open_cli()),
+        None => {
+            let addr = std::env::var("HI_AI_ADDR").unwrap_or_else(|_| "127.0.0.1:8650".into());
+            eprintln!("hi.ai: this computer has no screen, so no window opens. Serving instead: open http://{addr}/idea in a browser.");
+        }
+        Some("serve") => {
+            args.remove(0);
+        }
+        Some(_) => {}
     }
-    if let (Some("follow"), Some(url)) = (args.first().map(String::as_str), args.get(1)) {
-        std::process::exit(local::follow_cli(url).await);
-    }
-    if args.first().is_some_and(|a| a == "brain") {
-        std::process::exit(viking::cli(&args[1..]).await);
-    }
-    if args.first().is_some_and(|a| a == "code") {
-        std::process::exit(code::cli(&args[1..]));
-    }
-    if args.first().is_some_and(|a| a == "report") {
-        std::process::exit(report::cli(&args[1..]).await);
-    }
-    if args.first().is_some_and(|a| a == "research") {
-        std::process::exit(research::cli(&args[1..]).await);
-    }
-    if args.first().is_some_and(|a| a == "seat") {
-        std::process::exit(seat::cli(&args[1..]).await);
-    }
-    if args.first().is_some_and(|a| a == "doctor") {
-        std::process::exit(setup::cli(&args[1..]).await);
-    }
-    // plain `hi-ai` opens the app; with no screen it serves instead, so a terminal on a server still gets an answer
-    if args.first().is_some_and(|a| a == "open") || (args.is_empty() && desktop::has_screen()) {
-        std::process::exit(desktop::open_cli());
-    }
-    if args.is_empty() {
-        let addr = std::env::var("HI_AI_ADDR").unwrap_or_else(|_| "127.0.0.1:8650".into());
-        eprintln!("hi.ai: this computer has no screen, so no window opens. Serving instead: open http://{addr}/idea in a browser.");
-    }
-    if args.first().is_some_and(|a| a == "serve") {
-        args.remove(0);
-    }
-    if args.first().is_some_and(|a| a == "desktop") {
-        std::process::exit(desktop::cli(&args[1..]));
-    }
-    if args.first().is_some_and(|a| a == "hook") {
-        return hook().await;
-    }
-    if args.first().is_some_and(|a| a == "rule") {
-        std::process::exit(rules::cli(&args[1..]));
-    }
-    // the server only: the commands above run as hooks on every tool call and must stay fast
-    desktop::login_env();
     let src = match args.iter().find(|a| !a.starts_with("--")) {
         Some(p) => std::fs::read_to_string(p).unwrap_or_else(|e| die(format!("cannot read {p}: {e}"))),
         None => DEFAULT_GRAPH.to_string(),
@@ -1432,15 +1441,6 @@ async fn main() {
     axum::serve(listener, router).with_graceful_shutdown(shutdown(app)).await.unwrap_or_else(|e| die(e));
 }
 
-/// writes an executable test script through `sh`, so this process never holds a write handle a parallel test's fork could inherit (exec would fail with "Text file busy")
-#[cfg(test)]
-pub(crate) fn write_script(path: &std::path::Path, text: &str) {
-    use std::io::Write;
-    let mut c = std::process::Command::new("sh").args(["-c", "cat > \"$0\" && chmod 755 \"$0\""]).arg(path).stdin(std::process::Stdio::piped()).spawn().unwrap();
-    c.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
-    assert!(c.wait().unwrap().success());
-}
-
 /// the scan walks every checkout and asks systemd (about 2 s), so pages share one result for a minute
 async fn conflicts_cached() -> Value {
     static LAST: std::sync::Mutex<Option<(std::time::Instant, Value)>> = std::sync::Mutex::new(None);
@@ -1452,6 +1452,15 @@ async fn conflicts_cached() -> Value {
     let v = tokio::task::spawn_blocking(|| serde_json::to_value(conflicts::scan_default()).unwrap_or(Value::Null)).await.unwrap_or(Value::Null);
     *LAST.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
     v
+}
+
+/// writes an executable test script through `sh`, so this process never holds a write handle a parallel test's fork could inherit (exec would fail with "Text file busy")
+#[cfg(test)]
+pub(crate) fn write_script(path: &std::path::Path, text: &str) {
+    use std::io::Write;
+    let mut c = std::process::Command::new("sh").args(["-c", "cat > \"$0\" && chmod 755 \"$0\""]).arg(path).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success());
 }
 
 #[cfg(test)]
@@ -2112,5 +2121,88 @@ mod tests {
         let g1: Value = c.get(format!("{base}/graph")).send().await.unwrap().json().await.unwrap();
         assert_eq!(g1["brain"], "live model");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn is_server_start_matches_subcommand_dispatch() {
+        let s = |a: &[&str]| a.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        for cmd in super::SUBCOMMANDS {
+            assert!(!super::is_server_start_with(&s(&[cmd]), false), "{cmd} must skip server prelude");
+            assert!(!super::is_server_start_with(&s(&[cmd]), true), "{cmd} must skip server prelude");
+        }
+        assert!(!super::is_server_start_with(&s(&[]), true), "plain launch with screen opens window");
+        assert!(super::is_server_start_with(&s(&[]), false), "plain launch without screen serves");
+        assert!(super::is_server_start_with(&s(&["serve"]), true));
+        assert!(super::is_server_start_with(&s(&["serve", "--dry"]), true));
+        assert!(super::is_server_start_with(&s(&["--dry"]), true));
+        assert!(super::is_server_start_with(&s(&["graph.json"]), true));
+
+        let src = include_str!("main.rs");
+        let dispatch = src.split("async fn run(").nth(1).and_then(|s| s.split("_ => unreachable!").next()).expect("subcommand dispatch in run()");
+        let mut arms = Vec::new();
+        for line in dispatch.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('"') && trimmed.contains("=>") {
+                let lhs = trimmed.split("=>").next().unwrap();
+                for part in lhs.split('|') {
+                    arms.push(part.trim().trim_matches('"'));
+                }
+            }
+        }
+        assert_eq!(arms.as_slice(), super::SUBCOMMANDS, "SUBCOMMANDS and run() dispatch must stay identical");
+    }
+
+    #[test]
+    fn no_env_writes_exist_outside_desktop_prelude() {
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let allowed_desktop_fns = ["add_local_bin", "no_proxy_local", "login_env"];
+        let mut checked = 0usize;
+        for entry in std::fs::read_dir(&src_dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            checked += 1;
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let non_test = match text.find("\n#[cfg(test)]") {
+                Some(i) => &text[..i],
+                None => text.as_str(),
+            };
+            let non_test = match non_test.find("\n#[cfg(all(test,") {
+                Some(i) => &non_test[..i],
+                None => non_test,
+            };
+            if name != "desktop.rs" {
+                for bad in ["set_var(", "remove_var("] {
+                    assert!(!non_test.contains(bad), "{name} writes env outside desktop.rs: found {bad}");
+                }
+                continue;
+            }
+            let mut cur_fn = String::new();
+            for (idx, line) in non_test.lines().enumerate() {
+                let t = line.trim_start();
+                if line == t {
+                    if let Some(rest) = t
+                        .strip_prefix("pub(crate) fn ")
+                        .or_else(|| t.strip_prefix("pub fn "))
+                        .or_else(|| t.strip_prefix("pub async fn "))
+                        .or_else(|| t.strip_prefix("pub(crate) async fn "))
+                        .or_else(|| t.strip_prefix("async fn "))
+                        .or_else(|| t.strip_prefix("fn "))
+                    {
+                        cur_fn = rest.split('(').next().unwrap_or("").trim().to_string();
+                    }
+                }
+                for bad in ["set_var(", "remove_var("] {
+                    assert!(
+                        !line.contains(bad) || allowed_desktop_fns.contains(&cur_fn.as_str()),
+                        "desktop.rs line {} in `{cur_fn}` writes env via {bad} outside prelude functions {allowed_desktop_fns:?}",
+                        idx + 1
+                    );
+                }
+            }
+        }
+        assert!(checked >= 30, "expected to scan all src/*.rs files, only saw {checked}");
     }
 }

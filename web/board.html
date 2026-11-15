@@ -184,7 +184,7 @@ let last = '', open = null, data = null, project = null;
 
 async function post(path, body) {
   const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
-  if (!r.ok) { let e = r.statusText, u = false; try { const j = await r.json(); e = j.error || e; u = !!j.unmerged; } catch {} throw Object.assign(new Error(e), {unmerged: u}); }
+  if (!r.ok) { let e = r.statusText, j = {}; try { j = await r.json(); e = j.error || e; } catch {} throw Object.assign(new Error(e), {unmerged: !!j.unmerged, needs_confirm: !!j.needs_confirm}); }
 }
 const say = (t, bad) => { $('msg').className = bad ? 'sub err' : 'sub'; $('msg').textContent = t; };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -220,11 +220,14 @@ function checkView(c) {
   }
   if (c.check_running) {
     const p = el('div', 'meta');
-    p.append('Running check: ', el('code', '', c.check_command || ''));
+    p.append('Running check: ', el('code', '', c.check_running_command || c.check_command || ''));
     box.append(p);
   } else if (ck) {
-    const status = ck.ok ? 'Check passed' : ck.stopped ? 'Check stopped' : ck.timed_out ? 'Check timed out' : 'Check failed' + (ck.exit != null ? ' (code ' + ck.exit + ')' : '');
-    box.append(el('div', ck.ok ? 'ok' : 'why', status + ' \u00b7 ' + fmtWhen(ck.ran_at) + ' \u00b7 ' + fmtDur(ck.duration_ms)));
+    const on = ck.commit ? ' on ' + ck.commit.slice(0, 7) : '';
+    const status = ck.ok ? 'Check passed' + on : ck.stopped ? 'Check stopped' + on : ck.timed_out ? 'Check timed out' + on : 'Check failed' + on + (ck.exit != null ? ' (code ' + ck.exit + ')' : '');
+    const commitNote = ck.commit ? '' : ' \u00b7 commit not known';
+    box.append(el('div', ck.ok ? 'ok' : 'why', status + commitNote + ' \u00b7 ' + fmtWhen(ck.ran_at) + ' \u00b7 ' + fmtDur(ck.duration_ms)));
+    if (ck.commit && c.head && ck.commit !== c.head) box.append(el('div', 'why', 'The branch moved since this check.'));
     if (ck.output) {
       const d = el('details', 'diff');
       d.open = openChecks.has(c.id);
@@ -320,11 +323,17 @@ function card(c) {
   if (c.column === 'running') bar.append(act('Stop', () => post('/board/' + c.id + '/stop')));
   if (c.check_running) bar.append(act('Stop check', () => post('/board/' + c.id + '/check/stop')));
   else if (c.check_command && (c.worktree || c.folder)) bar.append(act('Run check', () => post('/board/' + c.id + '/check')));
-  if (c.live && !c.check_running && c.check && !c.check.ok && !c.check.stopped) bar.append(act('Send to the agent', () => post('/board/' + c.id + '/round')));
+  if (c.live && !c.check_running && c.check && !c.check.ok && !c.check.stopped && (c.rounds || 0) < (c.round_limit || 3)) bar.append(act('Send to the agent', () => post('/board/' + c.id + '/round')));
   if (c.has_term) { const b = el('button', '', open === c.id ? 'Terminal is open' : 'Open terminal'); b.type = 'button'; b.onclick = () => showTerm(c); bar.append(b); }
   // a second agent that runs another program reads the change; its findings join the list, Merge stays a click of yours
   if (c.column === 'review' || (c.session && c.live && c.folder)) { const b = act('Review in another agent', () => post('/board/' + c.id + '/review', {agent: ''})); b.title = 'Sends the change to an agent that runs another program. Its findings show below; nothing is merged.'; bar.append(b); }
-  if (c.column === 'review' && c.branch) bar.append(act('Merge', () => post('/board/' + c.id + '/merge')));
+  if (c.column === 'review' && c.branch) bar.append(act('Merge', async () => {
+    try { await post('/board/' + c.id + '/merge'); } catch (e) {
+      if (!e.needs_confirm) throw e;
+      if (!await hiaiAsk(e.message + ' Merge anyway?', {yes: 'Merge anyway', no: 'Keep in review', danger: true})) return;
+      await post('/board/' + c.id + '/merge', {confirm: true});
+    }
+  }));
   if (c.column === 'review') bar.append(act('Done', () => post('/board/' + c.id + '/move', {column: 'done'})), act('Run again', go));
   if (c.column === 'done') bar.append(act('Back to review', () => post('/board/' + c.id + '/move', {column: 'review'})));
   if (c.column !== 'running') bar.append(act('Remove', async () => {
