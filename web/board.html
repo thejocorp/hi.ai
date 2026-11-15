@@ -427,6 +427,8 @@ function card(c) {
   if (c.column === 'running' && c.idle && !c.questions.length) k.append(el('div', 'meta', (c.wait_by === 'hook' ? 'The agent is waiting for you (its hook says so).' : 'The agent seems to wait for you (it went quiet for 3 s).') + ' Type in its terminal, or press Stop to send its work to Review.'));
   if (c.column === 'running' && c.check_command && c.hooks === false) k.append(el('div', 'meta', 'hi.ai cannot tell when this agent\'s turn ends, so you start the check with Run check.'));
   if (c.why_not && c.column !== 'running' && c.column !== 'done') k.append(el('div', 'why', 'Cannot start: ' + c.why_not));
+  const use = useBy[(c.agent || '').split('/')[0]];
+  if (use && use.state === 'slow' && c.column !== 'done') k.append(el('div', 'meta', use.text));
   if (c.note) k.append(el('div', /^(Merged|Check passed|.+ (is writing|wrote) the brief)/.test(c.note) ? 'meta' : 'why', c.note));
   if (c.column === 'running' && c.questions.length) {
     k.append(el('span', 'need', 'Needs you'));
@@ -496,6 +498,11 @@ $('agent').onchange = syncAgentRole;
 // the project open in the title bar: its tasks are the ones whose folder lies inside its folder
 const inside = (f, dir) => !!f && (f + '/').startsWith(dir.replace(/\/$/, '') + '/');
 const shown = () => project ? data.cards.filter(c => inside(c.folder, project.folder) || (c.worktree && inside(c.worktree, project.folder))) : data.cards;
+// the usage state of each agent, read free (the server keeps an answer for a minute); a slow down shows as one line on the card
+let useBy = {};
+async function loadUse() {
+  try { useBy = Object.fromEntries(((await (await fetch('/usage.json')).json()).agents || []).map(u => [u.agent, u])); } catch {}
+}
 function render() {
   for (const id of Object.keys(briefWaiting)) {
     const c = data.cards.find(x => x.id === id), w = briefWaiting[id];
@@ -729,7 +736,7 @@ try {
   }
 } catch { say('The idea box link could not be read. Copy the prompt by hand.', true); }
 fetch('/projects.json').then(r => r.ok ? r.json() : null).then(d => { project = d && d.here || null; })
-  .catch(() => {}).finally(() => { load(true); setInterval(() => { if (!document.hidden) load(); }, 2000); });
+  .catch(() => {}).finally(() => { load(true); setInterval(() => { if (!document.hidden) load(); }, 2000); loadUse(); setInterval(() => { if (!document.hidden) loadUse(); }, 30000); });
 </script>
 <script>hiVoice(document.getElementById('speak'), document.getElementById('task'), document.getElementById('msg'));hiVoice(document.getElementById('replymic'), document.getElementById('replytext'), document.getElementById('replymsg'), {readyOnly: true, icon: true});</script>
 <script src="/ui.js" defer></script>

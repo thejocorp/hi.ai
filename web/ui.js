@@ -101,8 +101,9 @@ function hiaiDesigns(bar) {
     // the window says "still" where its engine would stop on a view transition (desktop/window/src/main.rs page_js)
     if (document.startViewTransition && !(window.hiaiStart || {}).still && !matchMedia('(prefers-reduced-motion: reduce)').matches) await document.startViewTransition(() => apply(id, d, l, logo)).updateCallbackDone;
     else await apply(id, d, l, logo);
-    const ok = await fetch('/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ design: id }) }).then(r => r.ok, () => false);
-    note.textContent = ok ? '' : 'The design was not saved.'; note.hidden = ok;
+    const ok = await fetch('/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ design: id }) }).then(r => r.status, () => 0);
+    // 403 on a phone that only watches: the pick shows here but is not kept (the computer's "Phone may type" switch)
+    note.textContent = ok === 200 ? '' : ok === 403 ? 'The design was not saved: this device may only watch.' : 'The design was not saved.'; note.hidden = ok === 200;
   };
   const close = back => {
     if (!menu) return;

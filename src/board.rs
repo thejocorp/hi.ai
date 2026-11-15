@@ -139,6 +139,17 @@ pub struct Card {
     /// id of the test run this card belongs to; kept apart from the board
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<String>,
+    /// the card waits for its agent's usage (see `follow_usage`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<Hold>,
+}
+
+/// What a card waits for: a start that was refused, or a round that was not sent, because the agent's usage said stop
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Hold {
+    pub round: bool,
+    /// unix seconds when the agent can work again; none when hi.ai does not know
+    pub until: Option<u64>,
 }
 
 fn is_zero_u64(n: &u64) -> bool {
@@ -310,12 +321,18 @@ pub struct Board {
     costs_run: tokio::sync::Mutex<()>,
     costs_seen: Mutex<CostsSeen>,
     next_question: AtomicU64,
+    /// agents.json, set by the server: a round is held back by the usage of the agents in it
+    config: std::sync::OnceLock<PathBuf>,
     /// set when board.json could not be read: what happened, for the board page
     notice: Option<String>,
     frozen: bool,
 }
 
 impl Board {
+    pub fn set_config(&self, path: PathBuf) {
+        let _ = self.config.set(path);
+    }
+
     /// A terminal dies with the server, so a card that was running comes back in Review.
     /// A board.json that cannot be read is kept under another name, never overwritten.
     pub fn load(path: PathBuf, addr: &str) -> Board {
@@ -382,6 +399,7 @@ impl Board {
             costs_run: Default::default(),
             costs_seen: Default::default(),
             next_question: AtomicU64::new(1),
+            config: Default::default(),
             notice,
             frozen,
         };
@@ -532,6 +550,7 @@ impl Board {
                 brief: None,
                 from,
                 test,
+                hold: None,
             };
             cards.push(c.clone());
             c
@@ -2171,21 +2190,64 @@ const START_ANSWER_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else
 /// up cannot leave the card Running with no terminal, because the task ends it started or back where it was. A start
 /// that takes longer than START_ANSWER_WAIT answers at once; the card carries the note until the terminal is there.
 async fn start(app: &Arc<App>, id: &str) -> Result<(), Reply> {
-    let (a, i) = (app.clone(), id.to_string());
+    start_at(app, id, &projects::path(), crate::usage::now()).await
+}
+
+async fn start_at(app: &Arc<App>, id: &str, projects_path: &FsPath, now: u64) -> Result<(), Reply> {
+    usage_gate(app, id, projects_path, now).await?;
+    #[cfg(unix)]
+    return start_hooked(app, id, work::no_push_hooks_dir).await;
+    #[cfg(not(unix))]
+    return start_hooked(app, id, || Ok(PathBuf::new())).await;
+}
+
+/// puts the slow-start note on a card that is still Running, unless its start is over
+fn mark_starting(board: &Board, id: &str, over: &std::sync::atomic::AtomicBool) {
+    board.edit(|cards| {
+        // read under the board's lock: the start sets `over` before it clears the note, which takes the same lock
+        if over.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        for c in cards.iter_mut().filter(|c| c.id == id && c.column == Column::Running && c.note.is_none()) {
+            c.note = Some(STARTING_NOTE.to_string());
+        }
+    });
+}
+
+const START_CUT_OFF: &str = "The start stopped unexpectedly. Start the card again.";
+
+/// The start in a task of its own, in an inner task so that a panic is seen: a card claimed Running with no terminal goes
+/// back where it was, with a note, instead of staying Running until the next restart.
+async fn start_hooked(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result<PathBuf, String> + Send + 'static) -> Result<(), Reply> {
+    let before = app.board.cards().into_iter().find(|c| c.id == id).map(|c| c.column);
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (a, i, o) = (app.clone(), id.to_string(), over.clone());
     let mut task = tokio::spawn(async move {
-        #[cfg(unix)]
-        return start_with(&a, &i, work::no_push_hooks_dir).await;
-        #[cfg(not(unix))]
-        return start_with(&a, &i, || Ok(PathBuf::new())).await;
+        let inner = tokio::spawn({
+            let (a, i) = (a.clone(), i.clone());
+            async move { start_with(&a, &i, hooks_dir).await }
+        });
+        let res = match inner.await {
+            Ok(r) => r,
+            Err(_) => {
+                let alone = a.board.term(&i).is_none();
+                a.board.edit(|cards| {
+                    for c in cards.iter_mut().filter(|c| c.id == i && c.column == Column::Running && alone) {
+                        (c.column, c.note) = (before.unwrap_or(Column::Backlog), Some(START_CUT_OFF.to_string()));
+                    }
+                });
+                Err(fail(StatusCode::INTERNAL_SERVER_ERROR, START_CUT_OFF))
+            }
+        };
+        o.store(true, std::sync::atomic::Ordering::SeqCst);
+        // a note set by the slow-start timer just before the start ended goes with it
+        a.board.edit(|cards| cards.iter_mut().filter(|c| c.id == i && c.note.as_deref() == Some(STARTING_NOTE)).for_each(|c| c.note = None));
+        res
     });
     match tokio::time::timeout(START_ANSWER_WAIT, &mut task).await {
         Ok(r) => r.unwrap_or_else(|_| Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "The start was cut off."))),
         Err(_) => {
-            app.board.edit(|cards| {
-                for c in cards.iter_mut().filter(|c| c.id == id && c.column == Column::Running && c.note.is_none()) {
-                    c.note = Some(STARTING_NOTE.to_string());
-                }
-            });
+            mark_starting(&app.board, id, &over);
             Ok(())
         }
     }
@@ -2203,7 +2265,11 @@ async fn start_with(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result
             }
         })
         .inspect_err(|(_, e)| {
-            let why = e["error"].as_str().unwrap_or("The card could not start.").to_string();
+            let mut why = e["error"].as_str().unwrap_or("The card could not start.").to_string();
+            // the writer ended while the card was Running, where an answer is not stored: say so instead of losing it silently
+            if late && !app.board.brief_writing(id) {
+                why.push_str(" The brief the lead was writing came during the start and was not kept. Write it again.");
+            }
             app.board.edit(|cards| {
                 for c in cards.iter_mut().filter(|c| c.id == card.id) {
                     (c.column, c.note) = (card.column, Some(why.clone()));
@@ -2367,7 +2433,9 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
         tokio::spawn(watch_limit(t.clone(), spec.agent.clone(), program));
     }
     if !spec.task_arg && !text.is_empty() {
-        tokio::spawn(type_task(t, text.to_string()));
+        let (agent, model) = card.agent.split_once('/').unwrap_or((&card.agent, ""));
+        let rec = crate::record::begin(&crate::record::file_of(&app.board.path), &format!("start {id}"), agent, model, card.folder.as_deref(), text, "waiting");
+        tokio::spawn(type_task(t, text.to_string(), rec));
     }
     Ok(())
 }
@@ -2425,7 +2493,7 @@ fn worktree_note(branch: &str) -> String {
 }
 
 /// types the task into the agent once it has started
-async fn type_task(t: Arc<Term>, task: String) {
+async fn type_task(t: Arc<Term>, task: String, rec: crate::record::Rec) {
     let (_, mut rx) = t.attach();
     let end = tokio::time::Instant::now() + TYPE_LIMIT;
     // first output, then quiet
@@ -2434,9 +2502,11 @@ async fn type_task(t: Arc<Term>, task: String) {
         wait = QUIET;
     }
     if t.exit_code().is_some() {
+        rec.end(Err("The agent ended before the task was typed."), (None, None));
         return;
     }
     paste(&t, &task).await;
+    rec.state("sent");
 }
 
 /// types a prompt into a running agent and presses Enter
@@ -2469,9 +2539,153 @@ pub async fn send(State(app): State<Arc<App>>, Path(id): Path<String>, headers: 
     match app.board.term(&id).filter(|t| t.exit_code().is_none()) {
         Some(t) => {
             paste(&t, &req.text).await;
+            let card = app.board.cards().into_iter().find(|c| c.id == id);
+            crate::record::sent(
+                &crate::record::file_of(&app.board.path),
+                &format!("send {id}"),
+                card.as_ref().map_or("", |c| c.agent.as_str()),
+                card.as_ref().and_then(|c| c.folder.as_deref()),
+                &req.text,
+            );
             StatusCode::NO_CONTENT.into_response()
         }
         None => fail(StatusCode::CONFLICT, "That terminal has ended. Open a new one.").into_response(),
+    }
+}
+
+/// Err(why, until) when the usage of the agent behind `key` says stop or limit hit. Not known and slow down do not
+/// block, and an agent that is not in agents.json is not judged. Reads files and the person's own usage command only.
+async fn usage_block(cfg: &agent::Config, key: &str, fresh: bool, now: u64) -> Option<(String, Option<u64>)> {
+    let name = cfg.resolve(key).or_else(|_| cfg.resolve_interactive(key)).ok()?.agent;
+    crate::usage::may_work_at(&crate::usage::WATCH, &crate::usage::Env::here(), cfg.agent(&name)?, fresh, now).await.err()
+}
+
+/// the reset in words, unless the agent's own words (`why`) already say it
+fn when_words(why: &str, until: Option<u64>, now: u64) -> String {
+    match until {
+        _ if why.contains("resets in") => String::new(),
+        Some(u) if u > now => format!(" It can work again in {}.", crate::usage::span(u - now)),
+        _ => " hi.ai does not know when it can work again.".into(),
+    }
+}
+
+/// the project's named fallback builder, when it is another agent than the card's
+fn fallback_of(card: &Card, projects_path: &FsPath, cfg: &agent::Config) -> Option<String> {
+    let f = card_project(&projects::load(projects_path), card)?.roles.fallback;
+    (!f.is_empty() && f != card.agent && cfg.resolve_interactive(&f).is_ok()).then_some(f)
+}
+
+/// A card is not started on an agent whose usage says stop or limit hit. The card keeps the reason and the time, and
+/// starts by itself after the reset only when the project has that switched on. A session the person opens is not held.
+async fn usage_gate(app: &Arc<App>, id: &str, projects_path: &FsPath, now: u64) -> Result<(), Reply> {
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else { return Ok(()) };
+    if card.session || card.test.is_some() || card.column == Column::Running {
+        return Ok(());
+    }
+    let Ok(cfg) = agent::Config::load(&app.files.config) else { return Ok(()) };
+    let Some((why, until)) = usage_block(&cfg, &card.agent, true, now).await else { return Ok(()) };
+    let resume = card_project(&projects::load(projects_path), &card).is_some_and(|p| p.resume_on_reset);
+    let line = format!(
+        "Not started: {why}.{}{}",
+        when_words(&why, until, now),
+        match (resume, until) {
+            (false, _) => "",
+            (true, Some(_)) => " It starts by itself then.",
+            (true, None) => " It starts by itself once it can.",
+        }
+    );
+    app.board.edit(|cards| {
+        for c in cards.iter_mut().filter(|c| c.id == id) {
+            (c.note, c.hold) = (Some(line.clone()), resume.then_some(Hold { round: false, until }));
+        }
+    });
+    Err(fail(StatusCode::CONFLICT, line))
+}
+
+/// Cards held back by usage, looked at again: a refused start begins after the reset; a paused round goes on after the
+/// reset, or goes to the project's named fallback while that one's usage allows. Answers come from files and the
+/// person's own usage command and are kept a minute, so this costs no tokens.
+pub(crate) async fn follow_usage(app: &Arc<App>, projects_path: &FsPath, now: u64) {
+    let held: Vec<Card> = app.board.cards().into_iter().filter(|c| c.hold.is_some()).collect();
+    let Some(cfg) = (!held.is_empty()).then(|| agent::Config::load(&app.files.config).ok()).flatten() else { return };
+    for c in held {
+        let Some(hold) = c.hold.clone() else { continue };
+        let id = c.id.as_str();
+        let clear = |note_if: &str| {
+            app.board.edit(|cards| {
+                for k in cards.iter_mut().filter(|k| k.id == id) {
+                    k.hold = None;
+                    if k.note.as_deref().is_some_and(|n| n.starts_with(note_if)) {
+                        k.note = None;
+                    }
+                }
+            })
+        };
+        if !hold.round {
+            if c.column == Column::Running {
+                clear("Not started");
+            } else if hold.until.is_none_or(|u| now >= u) && usage_block(&cfg, &c.agent, false, now).await.is_none() {
+                clear("Not started");
+                let _ = start_at(app, id, projects_path, now).await;
+            }
+            continue;
+        }
+        // a round waits for a terminal that still runs; a person who stopped it or moved the card ends the wait
+        if c.column != Column::Running || app.board.term(id).is_none_or(|t| t.exit_code().is_some()) {
+            clear("Round paused");
+        } else if app.board.check_running(id) {
+            continue;
+        } else if usage_block(&cfg, &c.agent, false, now).await.is_none() {
+            clear("Round paused");
+            let _ = app.board.send_round(id).await;
+        } else if let Some(f) = fallback_of(&c, projects_path, &cfg) {
+            if usage_block(&cfg, &f, false, now).await.is_none() {
+                round_to_fallback(app, &c, &f, projects_path, now).await;
+            }
+        }
+    }
+}
+
+/// The stopped agent's terminal ends (its work is saved as a commit by the usual exit), and the fallback agent starts
+/// on the same card and worktree with the brief and the failing lines of the check. It counts as the next round.
+async fn round_to_fallback(app: &Arc<App>, c: &Card, fallback: &str, projects_path: &FsPath, now: u64) {
+    let id = c.id.as_str();
+    if let Some(t) = app.board.term(id) {
+        t.stop().await;
+    }
+    for _ in 0..100 {
+        if app.board.cards().iter().any(|k| k.id == id && k.column != Column::Running) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (ck, n) = match app.board.take_round(id) {
+        Ok(r) => r,
+        Err(_) => {
+            app.board.edit(|cards| cards.iter_mut().filter(|k| k.id == id).for_each(|k| k.hold = None));
+            return;
+        }
+    };
+    let own = c.brief.as_deref().map(clean_brief).filter(|b| !b.is_empty()).unwrap_or_else(|| c.task.clone());
+    let brief = format!("{own}\n\n{}", round_message(&ck, n, &rules::private_words()));
+    let from = c.agent.clone();
+    crate::record::sent(&crate::record::file_of(&app.board.path), &format!("round {id}"), fallback, c.folder.as_deref(), &brief);
+    app.board.edit(|cards| {
+        for k in cards.iter_mut().filter(|k| k.id == id) {
+            (k.agent, k.model, k.profile, k.transcript, k.brief, k.hold) = (fallback.to_string(), None, None, None, Some(brief.clone()), None);
+        }
+    });
+    if start_at(app, id, projects_path, now).await.is_ok() {
+        let note = format!("Round {n} went to {fallback}, because the usage of {from} says stop.");
+        app.board.edit(|cards| cards.iter_mut().filter(|k| k.id == id).for_each(|k| k.note = Some(note.clone())));
+    }
+}
+
+pub(crate) async fn follow_usage_loop(app: Arc<App>) {
+    let mut every = tokio::time::interval(Duration::from_secs(5));
+    loop {
+        every.tick().await;
+        follow_usage(&app, &projects::path(), crate::usage::now()).await;
     }
 }
 
@@ -2671,6 +2885,7 @@ impl Board {
         let board = Arc::clone(self);
         let card_id = id.to_string();
         let slot = Arc::clone(&self.auto_slot);
+        let pp = projects_path.to_path_buf();
         let mut stop_wait = stop_rx.clone();
         tokio::spawn(async move {
             // the others wait their turn; a stop ends the wait
@@ -2704,7 +2919,7 @@ impl Board {
             board.checks.lock().unwrap().remove(&card_id);
             let _ = done_tx.send(true);
             if auto {
-                board.after_auto_check(&card_id).await;
+                board.after_auto_check(&card_id, &pp).await;
             }
         });
         Ok(())
@@ -2754,7 +2969,7 @@ impl Board {
         })
     }
 
-    async fn after_auto_check(self: &Arc<Board>, id: &str) {
+    async fn after_auto_check(self: &Arc<Board>, id: &str, projects_path: &FsPath) {
         let Some(card) = self.cards().into_iter().find(|c| c.id == id) else { return };
         let Some(ck) = card.check.clone().filter(|ck| !ck.stopped) else { return };
         let note = if ck.ok {
@@ -2775,9 +2990,29 @@ impl Board {
             }),
             // an agent that is gone already left for Review by itself, so a refused round needs no second word
             None => {
-                let _ = self.send_round(id).await;
+                if !self.hold_round(&card, projects_path, crate::usage::now()).await {
+                    let _ = self.send_round(id).await;
+                }
             }
         }
+    }
+
+    /// The round of a card whose agent is stopped by its usage is not sent: the card says why and holds it (true).
+    /// Not known and slow down never hold a round.
+    async fn hold_round(&self, card: &Card, projects_path: &FsPath, now: u64) -> bool {
+        let Some(cfg) = self.config.get().and_then(|p| agent::Config::load(p).ok()) else { return false };
+        let Some((why, until)) = usage_block(&cfg, &card.agent, false, now).await else { return false };
+        let fallback = fallback_of(card, projects_path, &cfg);
+        let line = match &fallback {
+            Some(f) => format!("Round paused: {why}. {f} takes it when its usage allows."),
+            None => format!("Round paused: {why}.{} It goes on by itself.", when_words(&why, until, now)),
+        };
+        self.edit(|cards| {
+            for c in cards.iter_mut().filter(|c| c.id == card.id) {
+                (c.note, c.hold) = (Some(line.clone()), Some(Hold { round: true, until }));
+            }
+        });
+        true
     }
 
     pub(crate) async fn stop_check(&self, id: &str) -> Result<(), Reply> {
@@ -3087,7 +3322,17 @@ impl Board {
         let Some(t) = self.term(id).filter(|t| t.exit_code().is_none()) else {
             return Err(fail(StatusCode::CONFLICT, "The card's agent is not running."));
         };
-        let (ck, next_round) = self.edit(|cards| {
+        let (ck, next_round) = self.take_round(id)?;
+        let message = round_message(&ck, next_round, &rules::private_words());
+        paste(&t, &message).await;
+        let card = self.cards().into_iter().find(|c| c.id == id);
+        crate::record::sent(&crate::record::file_of(&self.path), &format!("round {id}"), card.as_ref().map_or("", |c| c.agent.as_str()), card.as_ref().and_then(|c| c.folder.as_deref()), &message);
+        Ok(next_round)
+    }
+
+    /// counts the next round of a card with a failing check and returns that check
+    fn take_round(&self, id: &str) -> Result<(CheckResult, u32), Reply> {
+        self.edit(|cards| {
             let Some(c) = cards.iter_mut().find(|c| c.id == id) else {
                 return Err(fail(StatusCode::NOT_FOUND, "No such card."));
             };
@@ -3105,9 +3350,7 @@ impl Board {
             }
             c.rounds = c.rounds.saturating_add(1);
             Ok((ck, c.rounds))
-        })?;
-        paste(&t, &round_message(&ck, next_round, &rules::private_words())).await;
-        Ok(next_round)
+        })
     }
 }
 
@@ -5050,6 +5293,75 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[tokio::test]
+    async fn a_panic_in_the_start_task_does_not_leave_the_card_running() {
+        let (app, id, r) = card_on_a_dead_server("start-panic");
+        app.board.edit(|cards| cards.iter_mut().for_each(|c| (c.model, c.session) = (None, false)));
+        let _ = start_hooked(&app, &id, || -> Result<PathBuf, String> { panic!("boom") }).await;
+        let mut card = app.board.cards().into_iter().find(|c| c.id == id).unwrap();
+        for _ in 0..100 {
+            if card.column != Column::Running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            card = app.board.cards().into_iter().find(|c| c.id == id).unwrap();
+        }
+        assert_ne!(card.column, Column::Running, "the card is not left Running with no terminal");
+        assert!(card.note.as_deref().is_some_and(|n| n.contains("stopped unexpectedly")), "{:?}", card.note);
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_starting_note_is_not_put_on_a_card_whose_start_is_over() {
+        let (app, id, r) = card_on_a_dead_server("start-note");
+        app.board.edit(|cards| cards.iter_mut().for_each(|c| (c.column, c.note) = (Column::Running, None)));
+        // the start has finished (a terminal is there) when the slow-start timer fires
+        let t = Term::spawn(&["cat".into()], None, 4096, |_| {}).unwrap();
+        app.board.put_term(&id, t);
+        mark_starting(&app.board, &id, &std::sync::atomic::AtomicBool::new(true));
+        assert_eq!(app.board.cards().into_iter().find(|c| c.id == id).unwrap().note, None);
+        app.board.stop_all().await;
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_brief_that_comes_during_a_start_that_then_fails_is_reported_not_dropped() {
+        let (app, pfile, _, id) = lead_card("brief-failed-start", "#!/bin/sh\nsleep 0.5\nprintf '%s\\n' '{\"result\":\"Goal: late\"}'\n", "");
+        let proj = app.board.cards()[0].folder.clone().unwrap();
+        let proj = PathBuf::from(proj);
+        for a in [vec!["init", "-q", "-b", "main"], vec!["config", "user.name", "T"], vec!["config", "user.email", "t@example.com"]] {
+            work::git(&proj, &a).unwrap();
+        }
+        fs::write(proj.join("a.txt"), "one\n").unwrap();
+        work::git(&proj, &["add", "-A"]).unwrap();
+        work::git(&proj, &["commit", "-q", "-m", "first"]).unwrap();
+        // the program of the terminal is not there, so the start fails after its slow step
+        fs::write(&app.files.config, json!({"agents": [{"name": "lead", "command": ["sh", "-c", "true"], "interactive": ["/nonexistent/agent"], "models": [{"name": "m"}]}]}).to_string()).unwrap();
+        write_brief_with(&app, &id, WriteBriefReq::default(), Some(&pfile)).await;
+        // the guard step takes longer than the brief
+        let slow = || -> Result<PathBuf, String> {
+            std::thread::sleep(Duration::from_millis(1500));
+            Err("no hooks".into())
+        };
+        let err = start_hooked(&app, &id, slow).await;
+        brief_done(&app, &id).await;
+        let mut c = app.board.cards().into_iter().next().unwrap();
+        for _ in 0..100 {
+            if c.column != Column::Running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            c = app.board.cards().into_iter().next().unwrap();
+        }
+        assert!(err.is_err() || c.column != Column::Running, "the start fails");
+        assert_eq!(c.brief, None, "an answer that comes while the card is Running is not stored");
+        assert!(c.note.as_deref().is_some_and(|n| n.contains("was not kept. Write it again.")), "{:?}", c.note);
+        let _ = fs::remove_dir_all(app.files.log.parent().unwrap());
+    }
+
+    #[cfg(unix)]
     #[test]
     fn making_a_card_only_checks_the_model_and_starts_no_server() {
         let (app, _, r) = card_on_a_dead_server("card-no-server");
@@ -6228,6 +6540,155 @@ mod tests {
         assert!(work::git(&r, &["branch", "--list", &t2.branch]).unwrap().trim().is_empty());
         assert_eq!(reloaded.cards().iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec![normal.id.as_str()]);
 
+        let _ = fs::remove_dir_all(r);
+    }
+
+    /// agents.json for the usage tests: every agent runs `cat` in a terminal; `usage` is the person's own usage command
+    #[cfg(unix)]
+    fn usage_config(dir: &FsPath, agents: &[(&str, Option<&str>)]) -> PathBuf {
+        let list: Vec<Value> = agents
+            .iter()
+            .map(|(n, u)| match u {
+                Some(u) => json!({"name": n, "command": ["true"], "interactive": ["cat"], "usage": ["sh", "-c", format!("echo {u}")], "models": [{"name": "m"}]}),
+                None => json!({"name": n, "command": ["true"], "interactive": ["cat"], "models": [{"name": "m"}]}),
+            })
+            .collect();
+        let p = dir.join("agents.json");
+        fs::write(&p, json!({ "agents": list }).to_string()).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    fn usage_app(board: &Arc<Board>, cfg: PathBuf, dir: &FsPath) -> Arc<App> {
+        board.set_config(cfg.clone());
+        Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board: board.clone(),
+            phone: Default::default(),
+        })
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_card_does_not_start_on_stop_or_limit_hit_and_not_known_does_not_block() {
+        let dir = agent::tests::tmp("usage-start");
+        let proj_dir = dir.join("proj");
+        fs::create_dir_all(&proj_dir).unwrap();
+        let pfile = dir.join("projects.json");
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &proj_dir.display().to_string(), "").unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        let cfg = usage_config(&dir, &[("us_stop", Some("STOP")), ("us_hit", None), ("us_slow", Some("SLOW DOWN")), ("us_none", None)]);
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let app = usage_app(&board, cfg, &dir);
+        let t0 = crate::usage::now();
+        let folder = Some(proj_dir.display().to_string());
+        let mk = |agent: &str| board.add("Task", agent, folder.clone(), false).id;
+
+        // the person's own usage command says STOP: no start, the card says why, nothing waits for a reset
+        let id = mk("us_stop/m");
+        let (code, _) = start_at(&app, &id, &pfile, t0).await.unwrap_err();
+        let c = board.cards().into_iter().find(|c| c.id == id).unwrap();
+        assert_eq!((code, c.column, c.hold.is_none()), (StatusCode::CONFLICT, Column::Backlog, true));
+        assert!(c.note.as_deref().is_some_and(|n| n.starts_with("Not started: STOP")), "{:?}", c.note);
+
+        // a limit message with a reset: the card says when; with the project's switch on it also waits for the reset
+        crate::usage::WATCH.note_hit("us_hit", crate::usage::Reset::In(600), t0);
+        let id = mk("us_hit/m");
+        assert!(start_at(&app, &id, &pfile, t0).await.is_err());
+        let c = board.cards().into_iter().find(|c| c.id == id).unwrap();
+        assert!(c.hold.is_none() && c.note.as_deref().is_some_and(|n| n.contains("resets in 10m")), "{:?}", c.note);
+        store.projects[0].resume_on_reset = true;
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        assert!(start_at(&app, &id, &pfile, t0).await.is_err());
+        let c = board.cards().into_iter().find(|c| c.id == id).unwrap();
+        assert_eq!(c.hold, Some(Hold { round: false, until: Some(t0 + 600) }));
+        assert!(c.note.as_deref().is_some_and(|n| n.ends_with("It starts by itself then.")), "{:?}", c.note);
+
+        // the fake clock moves: still held before the reset, started by itself after it
+        follow_usage(&app, &pfile, t0 + 599).await;
+        assert!(board.cards().iter().any(|c| c.id == id && c.hold.is_some() && c.column == Column::Backlog));
+        follow_usage(&app, &pfile, t0 + 601).await;
+        wait_for("the held card starts", || board.cards().iter().any(|c| c.id == id && c.column == Column::Running && c.hold.is_none())).await;
+
+        // slow down and not known start at once
+        for a in ["us_slow/m", "us_none/m"] {
+            let id = mk(a);
+            start_at(&app, &id, &pfile, t0).await.unwrap_or_else(|e| panic!("{a} was refused: {:?}", e.1));
+            wait_for("it runs", || board.cards().iter().any(|c| c.id == id && c.column == Column::Running)).await;
+        }
+        board.stop_all().await;
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// a card whose agent has hit its limit, with its failing check and a running stand-in terminal
+    #[cfg(unix)]
+    async fn paused_round(tag: &str, agent: &str, fallback: &str, agents: &[(&str, Option<&str>)]) -> (PathBuf, PathBuf, Arc<App>, Arc<Board>, String, Arc<Term>) {
+        let (r, pfile, b, id, wt, _) = running_card(tag, "echo nope; exit 1", true);
+        let mut store = projects::load(&pfile);
+        store.projects[0].roles = projects::Roles { builder: agent.into(), fallback: fallback.into(), ..Default::default() };
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        b.edit(|cards| cards[0].agent = agent.to_string());
+        // the same end as a real card's terminal: the exit moves the card out of Running
+        let b2 = b.clone();
+        let t = Term::spawn(&["cat".into()], Some(&wt), 1 << 16, move |_| b2.edit(|cards| cards[0].column = Column::Review)).unwrap();
+        b.put_term(&id, t.clone());
+        let app = usage_app(&b, usage_config(&r, agents), &r);
+        (r, pfile, app, b, id, t)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn automatic_rounds_pause_while_the_agent_is_stopped_and_go_on_at_the_reset() {
+        let t0 = crate::usage::now();
+        crate::usage::WATCH.note_hit("pz_main", crate::usage::Reset::In(600), t0);
+        // a usable agent exists, but the project names no fallback: the round never goes to it
+        let (r, pfile, app, b, id, t) = paused_round("usage-pause", "pz_main/m", "", &[("pz_main", None), ("pz_other", None)]).await;
+        turn_end(&b, &id, pfile.clone(), Duration::from_secs(20)).await;
+        wait_for("the round is held", || b.cards()[0].hold.is_some()).await;
+        let c = b.cards().remove(0);
+        assert_eq!((c.rounds, c.column, c.agent.as_str()), (0, Column::Running, "pz_main/m"));
+        assert!(c.note.as_deref().is_some_and(|n| n.starts_with("Round paused: ") && n.ends_with("It goes on by itself.")), "{:?}", c.note);
+        follow_usage(&app, &pfile, t0 + 300).await;
+        let c = b.cards().remove(0);
+        assert_eq!((c.rounds, c.agent.as_str(), c.hold.is_some()), (0, "pz_main/m", true), "still paused before the reset");
+        assert!(!plain(&t.attach().0).contains("Round 1 of 3"));
+        follow_usage(&app, &pfile, t0 + 601).await;
+        let c = b.cards().remove(0);
+        assert_eq!((c.rounds, c.hold.is_none(), c.note.is_none()), (1, true, true));
+        wait_for("the round reaches the agent", || plain(&t.attach().0).contains("Round 1 of 3")).await;
+        t.stop().await;
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_paused_round_goes_to_the_named_fallback_only_when_its_usage_allows() {
+        let t0 = crate::usage::now();
+        crate::usage::WATCH.note_hit("pf_main", crate::usage::Reset::In(600), t0);
+        crate::usage::WATCH.note_hit("pf_fb", crate::usage::Reset::In(50), t0);
+        let agents = [("pf_main", None), ("pf_fb", None), ("pf_other", None)];
+        let (r, pfile, app, b, id, _t) = paused_round("usage-fallback", "pf_main/m", "pf_fb/m", &agents).await;
+        turn_end(&b, &id, pfile.clone(), Duration::from_secs(20)).await;
+        wait_for("the round is held", || b.cards()[0].hold.is_some()).await;
+        assert!(b.cards()[0].note.as_deref().is_some_and(|n| n.contains("pf_fb/m takes it when its usage allows")), "{:?}", b.cards()[0].note);
+        // the fallback is stopped too: nothing moves
+        follow_usage(&app, &pfile, t0 + 10).await;
+        let c = b.cards().remove(0);
+        assert_eq!((c.rounds, c.agent.as_str(), c.hold.is_some()), (0, "pf_main/m", true));
+        // its limit ends first: the round goes to it, and to no other agent
+        follow_usage(&app, &pfile, t0 + 60).await;
+        wait_for("the fallback runs the card", || b.cards().iter().any(|c| c.agent == "pf_fb/m" && c.column == Column::Running)).await;
+        let c = b.cards().remove(0);
+        assert_eq!((c.rounds, c.hold.is_none()), (1, true));
+        assert!(c.note.as_deref().is_some_and(|n| n.starts_with("Round 1 went to pf_fb/m")), "{:?}", c.note);
+        let brief = c.brief.unwrap_or_default();
+        assert!(brief.starts_with("Do work") && brief.contains("nope") && brief.contains("Round 1 of 3"), "{brief}");
+        b.stop_all().await;
         let _ = fs::remove_dir_all(r);
     }
 }

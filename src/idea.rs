@@ -301,15 +301,15 @@ pub fn clean(v: &Value, skills: &[Hit], repos: &[Hit]) -> Result<Plan, String> {
     Ok(Plan { prompt, plan: strings("plan").into_iter().take(12).collect(), skills: pick("skills", skills, MAX_SKILLS), repos: pick("repos", repos, MAX_REPOS) })
 }
 
-async fn ask_once(spec: &Spec, prompt: &str, log: &Path) -> Result<Value, String> {
-    let stdout = agent::run(spec, prompt, "idea", AGENT_TIMEOUT, log).await?;
+async fn ask_once(spec: &Spec, prompt: &str, who: &str, log: &Path) -> Result<Value, String> {
+    let stdout = agent::run(spec, prompt, who, AGENT_TIMEOUT, log).await?;
     pull_json(&stdout).ok_or_else(|| format!("The agent did not answer with the JSON asked for: {}", one_line(&stdout, 200)))
 }
 
 /// one retry: an agent sometimes sends an empty answer on the first try
-async fn ask_agent(spec: &Spec, prompt: &str, log: &Path) -> Result<Value, String> {
-    match ask_once(spec, prompt, log).await {
-        Err(e) if e.contains("JSON asked for") => ask_once(spec, prompt, log).await,
+async fn ask_agent(spec: &Spec, prompt: &str, who: &str, log: &Path) -> Result<Value, String> {
+    match ask_once(spec, prompt, who, log).await {
+        Err(e) if e.contains("JSON asked for") => ask_once(spec, prompt, who, log).await,
         r => r,
     }
 }
@@ -425,9 +425,16 @@ pub fn writer(files: &Files) -> Option<agent::Spec> {
 
 /// a model server from Setup answers with hi.ai's own instructions as its system message, one more try when the answer
 /// holds no JSON as for an agent; None when the writer is an agent
-async fn server_json(spec: &agent::Spec, system: &str, prompt: &str) -> Option<Result<Value, String>> {
+async fn server_json(spec: &agent::Spec, system: &str, prompt: &str, who: &str, log: &Path) -> Option<Result<Value, String>> {
     let once = || async {
-        crate::server_chat(spec, system, prompt).await.map(|r| r.and_then(|o| pull_json(&o).ok_or_else(|| format!("The writer did not answer with the JSON asked for: {}", one_line(&o, 200)))))
+        let rec = crate::record::begin(&crate::record::file_of(log), who, &spec.agent, &spec.model, spec.cwd.as_deref(), prompt, "running");
+        let r = crate::server_chat(spec, system, prompt).await;
+        // the model server's token counts are not read here, so they stay unknown
+        match &r {
+            Some(r) => rec.end(r.as_ref().map(|_| ()).map_err(String::as_str), (None, None)),
+            None => rec.end(Err("not a model server"), (None, None)),
+        }
+        r.map(|r| r.and_then(|o| pull_json(&o).ok_or_else(|| format!("The writer did not answer with the JSON asked for: {}", one_line(&o, 200)))))
     };
     match once().await? {
         Err(e) if e.contains("JSON asked for") => once().await,
@@ -437,11 +444,11 @@ async fn server_json(spec: &agent::Spec, system: &str, prompt: &str) -> Option<R
 
 /// one question to the writer the person picked for the idea box (Setup, Connections): their own agent, or a model
 /// server added on Setup; the answer as JSON. None when no writer is set up.
-pub async fn ask_json(system: &str, prompt: &str, files: &Files) -> Result<Option<Value>, String> {
+pub async fn ask_json(system: &str, prompt: &str, who: &str, files: &Files) -> Result<Option<Value>, String> {
     let Some(c) = agent::idea_spec(&Config::load(&files.config)?)? else { return Ok(None) };
-    match server_json(&c, system, prompt).await {
+    match server_json(&c, system, prompt, who, &files.log).await {
         Some(r) => r.map(Some),
-        None => ask_agent(&c, &format!("{system}\n\n{prompt}"), &files.log).await.map(Some),
+        None => ask_agent(&c, &format!("{system}\n\n{prompt}"), who, &files.log).await.map(Some),
     }
 }
 
@@ -476,7 +483,7 @@ Answer only with this JSON: {{\"text\": \"the improved text\"}}"
 /// (the agent call logs no prompt text). None when no writer is set.
 pub async fn enhance(area: &str, text: &str, files: &Files) -> Result<Option<String>, String> {
     let system = enhance_system(area).ok_or("This field has no enhancer.")?;
-    let Some(v) = ask_json(&system, &format!("The text to improve:\n{text}"), files).await? else { return Ok(None) };
+    let Some(v) = ask_json(&system, &format!("The text to improve:\n{text}"), "enhance", files).await? else { return Ok(None) };
     match v["text"].as_str().map(str::trim) {
         Some(t) if !t.is_empty() => Ok(Some(t.to_string())),
         _ => Err("The writer did not send an improved text.".into()),
@@ -502,9 +509,9 @@ pub async fn run(idea: &str, folder: Option<&str>, files: &Files) -> Result<Valu
         // a model server gets hi.ai's own writer instructions with the work order; an agent gets the work order alone
         Some(c) => {
             let ask = agent_prompt(idea, &skills, &repos, &notes);
-            let (v, source) = match server_json(c, WRITER, &ask).await {
+            let (v, source) = match server_json(c, WRITER, &ask, "idea", &files.log).await {
                 Some(r) => (r?, "writer"),
-                None => (ask_agent(c, &ask, &files.log).await?, "agent"),
+                None => (ask_agent(c, &ask, "idea", &files.log).await?, "agent"),
             };
             (clean(&v, &skills, &repos)?, source)
         }

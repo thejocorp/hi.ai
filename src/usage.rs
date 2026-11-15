@@ -165,7 +165,7 @@ impl Usage {
 }
 
 /// "2h 10m", "3d 4h", "45s"
-fn span(secs: u64) -> String {
+pub(crate) fn span(secs: u64) -> String {
     match secs {
         0..=59 => format!("{secs}s"),
         60..=3599 => format!("{}m", secs / 60),
@@ -401,7 +401,11 @@ impl Env {
 /// The state of one agent now. `fresh` asks the person's own usage command again instead of using a minute old
 /// answer (a stop check); Hermes is asked at most once a minute either way, its answer is a network call.
 pub async fn read(w: &Watch, env: &Env, a: &AgentCfg, fresh: bool) -> Usage {
-    let t = now();
+    read_at(w, env, a, fresh, now()).await
+}
+
+/// `read` at a given time, so a test can move the clock
+pub async fn read_at(w: &Watch, env: &Env, a: &AgentCfg, fresh: bool, t: u64) -> Usage {
     let mut found: Vec<Usage> = vec![];
     if let Some(cmd) = a.usage.as_ref().filter(|c| !c.is_empty()) {
         let key = format!("cmd:{}", a.name);
@@ -454,9 +458,14 @@ fn merge(mut found: Vec<Usage>, t: u64) -> Usage {
 /// The one question for the lead and the builders: may work start on this agent now?
 /// Err holds why, and when the agent can be used again if that is known (unix seconds).
 pub async fn may_work(w: &Watch, env: &Env, a: &AgentCfg) -> Result<(), (String, Option<u64>)> {
-    let u = read(w, env, a, true).await;
+    may_work_at(w, env, a, true, now()).await
+}
+
+/// Not known and slow down never block: only an agent that said stop or limit hit does.
+pub async fn may_work_at(w: &Watch, env: &Env, a: &AgentCfg, fresh: bool, t: u64) -> Result<(), (String, Option<u64>)> {
+    let u = read_at(w, env, a, fresh, t).await;
     match u.state {
-        State::Stop | State::Hit => Err((if u.windows.is_empty() && u.line.is_some() { u.line.clone().unwrap_or_default() } else { u.text(now()) }, u.until)),
+        State::Stop | State::Hit => Err((if u.windows.is_empty() && u.line.is_some() { u.line.clone().unwrap_or_default() } else { u.text(t) }, u.until)),
         _ => Ok(()),
     }
 }

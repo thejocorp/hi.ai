@@ -298,7 +298,7 @@ pub async fn trigger(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): J
     let Some(name) = skills.iter().find(|s| s["real"] == r.real).and_then(|s| s["name"].as_str()).map(String::from) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "hi.ai tests only the skills it lists."}))).into_response();
     };
-    let answer = match crate::idea::ask_json(TRIGGER_SYSTEM, &trigger_prompt(&skills, &tasks), &app.files).await {
+    let answer = match crate::idea::ask_json(TRIGGER_SYSTEM, &trigger_prompt(&skills, &tasks), "skills", &app.files).await {
         Ok(Some(a)) => a,
         Ok(None) => return (StatusCode::BAD_REQUEST, Json(json!({"error": "Pick who answers first: on Setup, Connections, Idea box (your own agent or a model server)."}))).into_response(),
         Err(e) => return (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),

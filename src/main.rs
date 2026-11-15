@@ -42,6 +42,7 @@ mod phone;
 mod projects;
 mod promptcheck;
 mod proposal;
+mod record;
 mod report;
 mod research;
 mod rules;
@@ -64,6 +65,7 @@ const MENU: &str = include_str!("../web/menu.html");
 const CANVAS_PAGE: &str = include_str!("../web/canvas.html");
 const BUDGET_PAGE: &str = include_str!("../web/budget.html");
 const AGENTS_PAGE: &str = include_str!("../web/agents.html");
+const REQUESTS_PAGE: &str = include_str!("../web/requests.html");
 const CODE_PAGE: &str = include_str!("../web/code.html");
 const BRAIN_PAGE: &str = include_str!("../web/brain.html");
 const IDEA_PAGE: &str = include_str!("../web/idea.html");
@@ -991,6 +993,8 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/voice/stop", post(voice_stop))
         .route("/agents", get(|| async { page(AGENTS_PAGE, "/agents") }))
         .route("/agents.json", get(agentedit::list))
+        .route("/requests", get(|| async { page(REQUESTS_PAGE, "/requests") }))
+        .route("/requests.json", get(requests_json))
         .route("/usage.json", get(usage::route))
         .route("/agents/change", post(agentedit::change_route))
         .route("/brain", get(|| async { page(BRAIN_PAGE, "/brain") }))
@@ -1038,6 +1042,7 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/projects/check", post(projects::check_route))
         .route("/projects/roles", post(projects::roles_route))
         .route("/projects/auto", post(projects::auto_route))
+        .route("/projects/resume", post(projects::resume_route))
         .route("/projects/preview", post(projects::preview_route))
         .route("/projects/remove", post(projects::remove_route))
         .route("/setup", get(|| async { page(SETUP_PAGE, "/setup") }))
@@ -1258,6 +1263,14 @@ fn page_for(html: &str, path: &str, id: &str) -> String {
     });
     let dressed = look::dress(html.replacen("<!--menu-->", &menu, 1).replacen("<main>", &format!("<main>{strip}"), 1), id);
     look::fill_line(dressed, id, path)
+}
+
+/// the record of requests, newest first
+async fn requests_json(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(e) = board::guard_read(&app, &headers) {
+        return e.into_response();
+    }
+    Json(json!({"requests": record::list(&record::file_of(&app.files.log))})).into_response()
 }
 
 fn page(html: &str, path: &str) -> Html<String> {
@@ -1491,6 +1504,8 @@ async fn run(mut args: Vec<String>) {
         phone: Default::default(),
     });
     tokio::spawn(board::watch_waits(app.board.clone()));
+    app.board.set_config(app.files.config.clone());
+    tokio::spawn(board::follow_usage_loop(app.clone()));
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let load = budget::scan_default().latest.map(|s| s.start);
     print!("{}", banner(&addr, app.brain.name(&app.files), load, color));
@@ -1566,6 +1581,7 @@ mod tests {
             ("/canvas", CANVAS_PAGE),
             ("/budget", BUDGET_PAGE),
             ("/agents", AGENTS_PAGE),
+            ("/requests", REQUESTS_PAGE),
             ("/code", CODE_PAGE),
             ("/brain", BRAIN_PAGE),
             ("/idea", IDEA_PAGE),
@@ -1612,7 +1628,7 @@ mod tests {
             assert!(html.contains("<p class=\"sig\"><code>") && html.contains("<script src=\"/ui.js\" defer></script>"), "{path} lacks its code line or the status bar");
         }
         assert!(page(REPORTS_PAGE, "/reports").0.contains("<a href=\"/research\" aria-current=\"true\""), "a tab marks its menu item as the section");
-        assert_eq!(plain.matches(" href=\"").count(), 9, "the switcher's link and eight menu items");
+        assert_eq!(plain.matches(" href=\"").count(), 10, "the switcher's link and nine menu items");
     }
 
     fn check_main_rules(css: &str, name: &str) -> Result<(), String> {
@@ -1906,7 +1922,13 @@ mod tests {
         let app = Arc::new(app);
         // a stand-in for the real routes: /board/x answers whether the board's own origin check passes
         let check = |State(a): State<Arc<App>>, h: HeaderMap| async move { board::guard(&a, &h).is_ok().to_string() };
-        let routes = Router::new().route("/board.json", get(|| async { "cards" })).route("/board/x", post(check)).route("/phone.json", get(|| async { "secret" })).with_state(app.clone());
+        let routes = Router::new()
+            .route("/board.json", get(|| async { "cards" }))
+            .route("/board/x", post(check))
+            .route("/look", post(check))
+            .route("/designs.json", get(|| async { "designs" }))
+            .route("/phone.json", get(|| async { "secret" }))
+            .with_state(app.clone());
         let _ = app.phone.routes.set(routes);
         phone::start(&app, "127.0.0.1").await.unwrap();
         let v: Value = serde_json::from_slice(&axum::body::to_bytes(phone::state(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap();
@@ -1921,14 +1943,19 @@ mod tests {
         assert_eq!(c.get(&link).send().await.unwrap().status(), 403, "the link works once");
         assert_eq!(get("/board.json", &cookie).await.unwrap().text().await.unwrap(), "cards");
         assert_eq!(get("/phone.json", &cookie).await.unwrap().status(), 404, "the phone cannot pair others");
+        assert_eq!(get("/designs.json", &cookie).await.unwrap().text().await.unwrap(), "designs", "a paired phone reads the design list");
+        assert_eq!(get("/designs.json", "").await.unwrap().status(), 403, "an unpaired device does not");
         assert_eq!(get("/board.json", "hiai_phone=00000000000000000000000000000000").await.unwrap().status(), 403);
         let send = |o: &str| c.post(format!("{base}/board/x")).header("cookie", &cookie).header("origin", o).send();
         assert_eq!(send("http://evil.example").await.unwrap().status(), 403);
         assert_eq!(send(&base).await.unwrap().status(), 403, "the phone only watches until the computer allows typing");
+        let pick = c.post(format!("{base}/look")).header("cookie", &cookie).header("origin", &base);
+        assert_eq!(pick.try_clone().unwrap().send().await.unwrap().status(), 403, "a watching phone cannot pick a design");
         let mut h = HeaderMap::new();
         h.insert(header::ORIGIN, "http://127.0.0.1:0".parse().unwrap());
         assert_eq!(phone::control(State(app.clone()), h, Json(serde_json::from_value(json!({"on": true})).unwrap())).await.status(), 200);
         assert_eq!(send(&base).await.unwrap().text().await.unwrap(), "true");
+        assert_eq!(pick.send().await.unwrap().text().await.unwrap(), "true", "a phone that may type can pick a design");
         // a page on another name that points at this address is refused
         assert_eq!(c.get(format!("{base}/board.json")).header("cookie", &cookie).header("host", "evil.example").send().await.unwrap().status(), 403);
         phone::stop(&app);

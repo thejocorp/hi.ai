@@ -23,11 +23,14 @@ pub struct Roles {
     pub lead: String,
     #[serde(default)]
     pub builder: String,
+    /// the agent a round goes to while the builder's agent is stopped by its usage; only this one, never a guess
+    #[serde(default)]
+    pub fallback: String,
 }
 
 impl Roles {
     pub fn is_empty(&self) -> bool {
-        self.lead.is_empty() && self.builder.is_empty()
+        self.lead.is_empty() && self.builder.is_empty() && self.fallback.is_empty()
     }
 }
 
@@ -43,9 +46,16 @@ pub struct Project {
     /// when the agent of a card stops, hi.ai runs the check by itself and sends a failure back (up to the round limit)
     #[serde(default = "yes")]
     pub auto_rounds: bool,
+    /// a card held back by its agent's usage starts by itself after the reset (off: it waits for the person)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resume_on_reset: bool,
     /// the command that serves the card's change for a look; it gets its port in $PORT
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub preview_command: String,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 fn yes() -> bool {
@@ -138,7 +148,16 @@ pub fn add(s: &mut Store, name: &str, folder: &str, check_command: &str) -> Resu
         return Err(format!("{folder} is already a project."));
     }
     fs::create_dir_all(&real).map_err(|e| format!("Cannot make the folder {folder}: {e}"))?;
-    let p = Project { id: slug(name, &s.projects), name: name.into(), folder: real.display().to_string(), check_command, roles: Roles::default(), auto_rounds: true, preview_command: String::new() };
+    let p = Project {
+        id: slug(name, &s.projects),
+        name: name.into(),
+        folder: real.display().to_string(),
+        check_command,
+        roles: Roles::default(),
+        auto_rounds: true,
+        resume_on_reset: false,
+        preview_command: String::new(),
+    };
     s.projects.push(p.clone());
     s.current = Some(p.id.clone());
     Ok(p)
@@ -338,6 +357,29 @@ fn set_auto_in(proj_path: &Path, r: &AutoReq) -> Result<serde_json::Value, (Stat
     Ok(view(&s))
 }
 
+fn set_resume_in(proj_path: &Path, r: &AutoReq) -> Result<serde_json::Value, (StatusCode, String)> {
+    let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load(proj_path);
+    let Some(p) = s.projects.iter_mut().find(|p| p.id == r.id) else {
+        return Err((StatusCode::NOT_FOUND, "There is no such project.".into()));
+    };
+    p.resume_on_reset = r.on;
+    save(proj_path, &s).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(view(&s))
+}
+
+pub async fn resume_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AutoReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    let proj_path = path();
+    match tokio::task::spawn_blocking(move || set_resume_in(&proj_path, &r)).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err((code, e))) => fail(code, e),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "Changing the projects failed."),
+    }
+}
+
 pub(crate) async fn set_auto_with(app: &Arc<App>, headers: &HeaderMap, r: AutoReq, proj_path: &Path) -> Response {
     if let Err(r) = board::guard(app, headers) {
         return r.into_response();
@@ -400,6 +442,8 @@ pub struct RolesReq {
     pub lead: String,
     #[serde(default)]
     pub builder: String,
+    #[serde(default)]
+    pub fallback: String,
 }
 
 fn validate_role_key(raw: &str) -> Result<String, String> {
@@ -421,7 +465,11 @@ fn set_roles_in(proj_path: &Path, cfg_path: &Path, r: RolesReq) -> Result<serde_
     };
     let lead = validate_role_key(&r.lead).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     let builder = validate_role_key(&r.builder).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    if !lead.is_empty() || !builder.is_empty() {
+    let fallback = validate_role_key(&r.fallback).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if !fallback.is_empty() && fallback == builder {
+        return Err((StatusCode::BAD_REQUEST, "The fallback must be another agent than the builder.".into()));
+    }
+    if !lead.is_empty() || !builder.is_empty() || !fallback.is_empty() {
         let cfg = agent::Config::load(cfg_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
         if !lead.is_empty() {
             cfg.resolve(&lead).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
@@ -429,8 +477,11 @@ fn set_roles_in(proj_path: &Path, cfg_path: &Path, r: RolesReq) -> Result<serde_
         if !builder.is_empty() {
             cfg.resolve_interactive(&builder).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
         }
+        if !fallback.is_empty() {
+            cfg.resolve_interactive(&fallback).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+        }
     }
-    s.projects[idx].roles = Roles { lead, builder };
+    s.projects[idx].roles = Roles { lead, builder, fallback };
     save(proj_path, &s).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(view(&s))
 }
@@ -670,7 +721,7 @@ mod tests {
         .unwrap();
         let app = test_app(&root, cfg_path, "127.0.0.1:1");
 
-        let res = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: "lead_only/m".into(), builder: "full/m".into() }, &proj_path).await;
+        let res = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() }, &proj_path).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body = resp_json(res).await;
         assert_eq!(body["projects"][0]["roles"]["lead"].as_str(), Some("lead_only/m"));
@@ -678,10 +729,10 @@ mod tests {
         assert_eq!(body["here"]["roles"]["builder"].as_str(), Some("full/m"));
 
         let reloaded = load(&proj_path);
-        assert_eq!(reloaded.projects[0].roles, Roles { lead: "lead_only/m".into(), builder: "full/m".into() });
+        assert_eq!(reloaded.projects[0].roles, Roles { lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() });
 
         // clearing both roles leaves the saved file without roles again
-        let cleared = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: String::new(), builder: String::new() }, &proj_path).await;
+        let cleared = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: String::new(), builder: String::new(), ..Default::default() }, &proj_path).await;
         assert_eq!(cleared.status(), StatusCode::OK);
         let after = load(&proj_path);
         assert_eq!(after.projects[0].roles, Roles::default());
@@ -709,11 +760,11 @@ mod tests {
         .unwrap();
         let app = test_app(&root, cfg_path, "127.0.0.1:1");
 
-        let ok = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: "lead_only/m".into(), builder: "full/m".into() }, &proj_path).await;
+        let ok = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() }, &proj_path).await;
         assert_eq!(ok.status(), StatusCode::OK);
 
         // unknown project -> 404
-        let missing = set_roles_with(&app, &own_origin(), RolesReq { id: "missing".into(), lead: "lead_only/m".into(), builder: "full/m".into() }, &proj_path).await;
+        let missing = set_roles_with(&app, &own_origin(), RolesReq { id: "missing".into(), lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() }, &proj_path).await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
         // bad keys, control chars, >200 chars, and builder without a terminal command -> 400 and nothing saved
@@ -727,12 +778,12 @@ mod tests {
             ("lead_only/m", "full/m\x07"),
             (long_key.as_str(), "full/m"),
         ] {
-            let bad = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: lead.into(), builder: builder.into() }, &proj_path).await;
+            let bad = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: lead.into(), builder: builder.into(), ..Default::default() }, &proj_path).await;
             assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "expected 400 for lead={lead:?}, builder={builder:?}");
         }
 
         let unchanged = load(&proj_path);
-        assert_eq!(unchanged.projects[0].roles, Roles { lead: "lead_only/m".into(), builder: "full/m".into() });
+        assert_eq!(unchanged.projects[0].roles, Roles { lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() });
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -741,7 +792,7 @@ mod tests {
     async fn roles_route_requires_write_guard() {
         let root = agent::tests::tmp("proj-roles-guard");
         let app = test_app(&root, PathBuf::from("/nonexistent/agents.json"), "127.0.0.1:1");
-        let req = || RolesReq { id: "no-such-project-for-test".into(), lead: String::new(), builder: String::new() };
+        let req = || RolesReq { id: "no-such-project-for-test".into(), lead: String::new(), builder: String::new(), ..Default::default() };
 
         assert_eq!(roles_route(State(app.clone()), HeaderMap::new(), Json(req())).await.status(), StatusCode::FORBIDDEN);
         let mut foreign = HeaderMap::new();

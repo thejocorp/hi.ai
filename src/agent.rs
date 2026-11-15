@@ -278,15 +278,21 @@ async fn stop_seen(stop: Option<&Path>) {
 /// like `run`, and the agent's whole process group is ended when the stop file appears (Err(STOPPED))
 pub async fn run_stoppable(spec: &Spec, prompt: &str, who: &str, timeout: Duration, log: &Path, stop: Option<&Path>) -> Result<String, String> {
     let mut remaining = timeout;
-    if spec.command.get(1).is_some_and(|a| a == "ask") {
-        if let Some(base) = spec.command.iter().position(|a| a == "--endpoint").and_then(|i| spec.command.get(i + 1)) {
-            let t_start = Instant::now();
-            crate::local::ensure_for_endpoint_within(base, remaining).await?;
-            remaining = remaining.saturating_sub(t_start.elapsed());
-            if remaining.is_zero() {
-                return Err("the model is starting, try again".into());
-            }
+    let endpoint = Some(&spec.command).filter(|c| c.get(1).is_some_and(|a| a == "ask")).and_then(|c| c.iter().position(|a| a == "--endpoint").and_then(|i| c.get(i + 1)));
+    let rec = crate::record::begin(&crate::record::file_of(log), who, &spec.agent, &spec.model, spec.cwd.as_deref(), prompt, if endpoint.is_some() { "waiting" } else { "running" });
+    if let Some(base) = endpoint {
+        let t_start = Instant::now();
+        if let Err(e) = crate::local::ensure_for_endpoint_within(base, remaining).await {
+            rec.end(Err(&e), (None, None));
+            return Err(e);
         }
+        remaining = remaining.saturating_sub(t_start.elapsed());
+        if remaining.is_zero() {
+            let e = "the model is starting, try again";
+            rec.end(Err(e), (None, None));
+            return Err(e.into());
+        }
+        rec.state("running");
     }
     let mut c = tokio::process::Command::new(&spec.command[0]);
     // its own process group, so a timeout can end the agent's children too
@@ -354,6 +360,7 @@ pub async fn run_stoppable(spec: &Spec, prompt: &str, who: &str, timeout: Durati
             "exe": exe, "prompt_chars": prompt.chars().count(), "exit": exit,
             "secs": (secs * 10.0).round() / 10.0, "in_tokens": used.tokens_in, "out_tokens": used.tokens_out, "tools": used.tools, "asks": used.asks}),
     );
+    rec.end(result.as_ref().map(|_| ()).map_err(String::as_str), (used.tokens_in, used.tokens_out));
     result
 }
 
@@ -521,6 +528,13 @@ pub mod tests {
         assert_eq!((rows[1]["calls"].as_u64(), rows[1]["cost"].is_null()), (Some(0), true));
         assert_eq!(median(vec![3.0, 1.0, 2.0, 10.0]), Some(2.5));
         assert_eq!(median(vec![]), None);
+        // the record of requests keeps the text, which the call log never does
+        let recs = crate::record::list(&crate::record::file_of(&log));
+        assert_eq!(recs.len(), 3);
+        assert_eq!(
+            (recs[0]["state"].as_str(), recs[0]["text"].as_str(), recs[0]["in_tokens"].as_u64(), recs[0]["out_tokens"].as_u64()),
+            (Some("done"), Some("secret prompt words"), Some(16), Some(7))
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -533,6 +547,9 @@ pub mod tests {
         let c = config(&fake(&dir, "fake.sh", &body));
         let e = run(&c.resolve("other/x").unwrap(), "p", "idea", Duration::from_millis(700), &dir.join("l.jsonl")).await.unwrap_err();
         assert!(e.contains("did not answer"), "{e}");
+        let rec = &crate::record::list(&crate::record::file_of(&dir.join("l.jsonl")))[0];
+        assert_eq!((rec["state"].as_str(), rec["error"].as_str().map(|e| e.contains("did not answer"))), (Some("failed"), Some(true)));
+        assert!(rec["in_tokens"].is_null());
         // kill -0 asks whether a process exists on every Unix; the children get a moment to end
         let alive = |p: &str| std::process::Command::new("kill").args(["-0", p]).stderr(std::process::Stdio::null()).status().unwrap().success();
         let text = fs::read_to_string(&pids).unwrap();

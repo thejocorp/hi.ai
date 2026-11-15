@@ -174,6 +174,7 @@ function show(d) {
     const roles = el('div', null, 'roles');
     const savedLead = (p.roles && p.roles.lead) || '';
     const savedBuilder = (p.roles && p.roles.builder) || '';
+    const savedFallback = (p.roles && p.roles.fallback) || '';
     const mkRoleSel = (id, cur, isBuilder) => {
       const s = el('select'); s.id = id;
       const none = el('option', 'none (pick each time)'); none.value = ''; s.append(none);
@@ -193,21 +194,31 @@ function show(d) {
     const leadSel = mkRoleSel('lead-' + p.id, savedLead, false);
     const builderLbl = el('label', 'Builder'); builderLbl.setAttribute('for', 'builder-' + p.id);
     const builderSel = mkRoleSel('builder-' + p.id, savedBuilder, true);
+    const fallbackLbl = el('label', 'Fallback builder'); fallbackLbl.setAttribute('for', 'fallback-' + p.id);
+    const fallbackSel = mkRoleSel('fallback-' + p.id, savedFallback, true);
     const saveRoles = el('button', 'Save roles'); saveRoles.type = 'button'; saveRoles.disabled = true;
-    const syncRolesDirty = () => { saveRoles.disabled = leadSel.value === savedLead && builderSel.value === savedBuilder; };
+    const syncRolesDirty = () => { saveRoles.disabled = leadSel.value === savedLead && builderSel.value === savedBuilder && fallbackSel.value === savedFallback; };
     leadSel.onchange = syncRolesDirty;
     builderSel.onchange = syncRolesDirty;
+    fallbackSel.onchange = syncRolesDirty;
     saveRoles.onclick = async () => {
       saveRoles.disabled = true; $('msg').textContent = '';
       try {
-        const res = await post('/projects/roles', { id: p.id, lead: leadSel.value, builder: builderSel.value });
+        const res = await post('/projects/roles', { id: p.id, lead: leadSel.value, builder: builderSel.value, fallback: fallbackSel.value });
         show(res);
         const again = $('lead-' + p.id);
         if (again && again.parentElement) again.parentElement.append(el('span', 'Saved', 'saved'));
       } catch (e) { $('msg').textContent = e.message; syncRolesDirty(); }
     };
-    roles.append(leadLbl, leadSel, builderLbl, builderSel, saveRoles);
-    const gone = [['lead', savedLead], ['builder', savedBuilder]].filter(([, k]) => k && !agents.some(a => a.key === k));
+    const resumeOn = !!p.resume_on_reset;
+    const resumeBtn = el('button', resumeOn ? 'Start after the reset: on. Turn off' : 'Start after the reset: off. Turn on'); resumeBtn.type = 'button';
+    resumeBtn.onclick = async () => {
+      resumeBtn.disabled = true; $('msg').textContent = '';
+      try { show(await post('/projects/resume', { id: p.id, on: !resumeOn })); } catch (e) { $('msg').textContent = e.message; resumeBtn.disabled = false; }
+    };
+    roles.append(leadLbl, leadSel, builderLbl, builderSel, fallbackLbl, fallbackSel, saveRoles, resumeBtn,
+      el('span', 'When the builder\'s usage says stop or the limit is hit, hi.ai starts no card on it and pauses its automatic rounds. A paused round goes to the fallback builder if one is named, and to no other agent. With the start switch on, a card that was held back starts by itself after the reset; with it off, you start it.', 'sub'));
+    const gone = [['lead', savedLead], ['builder', savedBuilder], ['fallback', savedFallback]].filter(([, k]) => k && !agents.some(a => a.key === k));
     if (gone.length) roles.append(el('span', gone.map(([n, k]) => 'The ' + n + ' ' + k + ' is not in Your agents. Pick another one.').join(' '), 'sub err'));
     li.append(act, chk, pv, roles); return li;
   }));
@@ -261,7 +272,8 @@ function tsOutcome(o) {
   if (o.note) c.append(el('small', o.note));
   return c;
 }
-function tsTotals(t) { return t.passed + ' of ' + t.ran + ' passed · ' + t.rounds + ' rounds · ' + tsTime(t.ms) + ' · ' + (t.tokens == null ? 'tokens not readable' : t.tokens.toLocaleString('en-US') + ' tokens' + (t.tokens_unreadable ? ', ' + t.tokens_unreadable + ' task' + (t.tokens_unreadable === 1 ? '' : 's') + ' not readable' : '')); }
+function tsTasks(passed, total, notRun) { return passed + ' of ' + total + ' tasks passed' + (notRun ? ', ' + notRun + ' not run' : ''); }
+function tsTotals(t) { return tsTasks(t.passed, t.total, t.not_run) + ' · ' + t.rounds + ' rounds · ' + tsTime(t.ms) + ' · ' + (t.tokens == null ? 'tokens not readable' : t.tokens.toLocaleString('en-US') + ' tokens' + (t.tokens_unreadable ? ', ' + t.tokens_unreadable + ' task' + (t.tokens_unreadable === 1 ? '' : 's') + ' not readable' : '')); }
 function tsHarness(h) {
   const d = el('details'); d.append(el('summary', 'What the harness was'));
   const ul = el('ul'); const line = t => ul.append(el('li', t));
@@ -307,8 +319,7 @@ function tsRender() {
   }
   const runs = d.runs.filter(r => r.state !== 'running');
   $('tsruns').replaceChildren(...runs.map(r => {
-    const t = { ran: r.tasks.filter(o => !['not_run', 'not_telling'].includes(o.status)), };
-    const li = el('li'); li.append(el('i', null, 'mark'), el('b', r.label), el('span', tsWhen(r.started) + ' · ' + (r.state === 'done' ? t.ran.filter(o => o.status === 'passed').length + ' of ' + t.ran.length + ' passed' : r.state === 'stopped' ? 'stopped' : 'failed') + ' · commit ' + r.from.slice(0, 7), 'what'));
+    const li = el('li'); li.append(el('i', null, 'mark'), el('b', r.label), el('span', tsWhen(r.started) + ' · ' + (r.state === 'done' ? '' : r.state + ', ') + tsTasks(r.tasks.filter(o => o.status === 'passed').length, r.tasks.length, r.tasks.filter(o => ['not_run', 'not_telling'].includes(o.status)).length) + ' · commit ' + r.from.slice(0, 7), 'what'));
     const rest = el('div', null, 'chk'); if (r.note) rest.append(el('span', r.note, 'sub')); rest.append(tsHarness(r.harness)); li.append(rest); return li;
   }));
   if (!runs.length) $('tsruns').append(el('li', 'No run yet.', 'sub'));

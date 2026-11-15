@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hi.ai requests</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.sub{color:var(--ink);font-size:14px;margin-top:6px}
+.note{color:var(--ink);font:13px/1.45 var(--mono);margin-top:14px}
+.filters{display:flex;flex-wrap:wrap;gap:10px 14px;margin:8px 0 6px}
+.filters label{display:flex;flex-direction:column;gap:4px;font:12px/1.3 var(--mono);color:var(--ink);min-width:0}
+.req{padding:14px 0}
+.req+.req{border-top:1px solid var(--ink)}
+.rhead{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.rhead b{font:600 14px/1.3 var(--mono);overflow-wrap:anywhere}
+.rhead .meta{font:12px/1.3 var(--mono);overflow-wrap:anywhere}
+.chip{font:12px/1.3 var(--mono);padding:2px 8px;border-radius:999px;border:1px solid var(--ink)}
+.chip.failed{border-color:var(--mark);border-width:2px}
+.chip.running,.chip.waiting{border-style:dashed}
+.chip.done{background:var(--ink);color:var(--ground)}
+.facts{margin:6px 0 0;font:12px/1.5 var(--mono);overflow-wrap:anywhere}
+.err{padding-left:8px;border-left:2px solid var(--mark);margin:6px 0 0;font:13px/1.45 var(--mono);overflow-wrap:anywhere}
+details summary{cursor:pointer;font:13px/1.4 var(--mono);margin-top:6px}
+pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var(--mono);max-height:22em;overflow:auto}
+.logo{display:block;width:371px;max-width:100%;height:auto}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><!--line--></code></p>
+<p class="purpose">Every request hi.ai sent to an agent or a model, with its state, time, tokens and error.</p>
+  <section class="card">
+    <h2>Requests</h2>
+    <div class="filters">
+      <label>Project<select id="fproject"></select></label>
+      <label>Agent<select id="fagent"></select></label>
+      <label>State<select id="fstate"></select></label>
+    </div>
+    <p class="sub" id="msg" role="status">Loading.</p>
+    <div id="list"></div>
+    <p class="note">Kept on this computer in the hi.ai state folder, newest first, the last 500 shown. Lines with a key or a private word are left out of the text. Tokens show only when the agent reports them; a dash means unknown. Sent means the text went into a terminal: what the agent does next is not told here.</p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const ALL = 'all';
+let rows = [];
+const projectOf = r => r.project || 'none';
+
+function fill(sel, values) {
+  const keep = sel.value || ALL;
+  sel.replaceChildren(...[ALL, ...[...new Set(values)].sort()].map(v => { const o = el('option', '', v); o.value = v; return o; }));
+  sel.value = [...sel.options].some(o => o.value === keep) ? keep : ALL;
+}
+
+function show() {
+  const [p, a, s] = ['fproject', 'fagent', 'fstate'].map(id => $(id).value);
+  const hit = rows.filter(r => (p === ALL || projectOf(r) === p) && (a === ALL || r.agent === a) && (s === ALL || r.state === s));
+  $('msg').textContent = rows.length ? hit.length + ' of ' + rows.length + ' requests.' : 'Nothing has been sent yet. A request shows here once hi.ai sends one.';
+  // keep the texts the person has open across a refresh
+  const open = new Set([...document.querySelectorAll('#list details[open]')].map(x => x.dataset.id));
+  $('list').replaceChildren(...hit.map(r => {
+    const d = el('div', 'req');
+    const head = el('div', 'rhead');
+    head.append(el('b', '', r.kind), el('span', 'chip ' + r.state, r.state), el('span', 'meta', new Date(r.at * 1000).toLocaleString()));
+    const bits = [r.agent + (r.model ? ' / ' + r.model : ''), 'project ' + projectOf(r), 'from ' + r.where,
+      'time ' + (r.secs == null ? '–' : r.secs + ' s'), 'tokens in ' + (r.in_tokens == null ? '–' : r.in_tokens), 'out ' + (r.out_tokens == null ? '–' : r.out_tokens)];
+    d.append(head, el('p', 'facts', bits.join('  ·  ')));
+    if (r.error) d.append(el('p', 'err', r.error));
+    if (r.text) { const x = el('details'); x.dataset.id = r.id; x.open = open.has(r.id); x.append(el('summary', '', 'Text sent'), el('pre', '', r.text)); d.append(x); }
+    return d;
+  }));
+}
+
+let last = '';
+async function load() {
+  try {
+    const r = await fetch('/requests.json');
+    if (!r.ok) throw 0;
+    const body = await r.text();
+    if (body === last) return; // nothing changed: leave the page as the person has it
+    last = body;
+    rows = JSON.parse(body).requests || [];
+  } catch { $('msg').textContent = 'hi.ai is not reachable. Is the server running?'; return; }
+  fill($('fproject'), rows.map(projectOf)); fill($('fagent'), rows.map(r => r.agent)); fill($('fstate'), rows.map(r => r.state));
+  show();
+}
+['fproject', 'fagent', 'fstate'].forEach(id => $(id).addEventListener('change', show));
+load();
+setInterval(load, 5000);
+</script>
+<script src="/ui.js" defer></script>
+</body>
+</html>

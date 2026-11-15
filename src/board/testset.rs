@@ -118,17 +118,29 @@ fn sha256(b: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, b).as_ref().iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn mark(path: &FsPath, name: &str) -> Option<Mark> {
-    let b = fs::read(path).ok()?;
-    Some(Mark { name: name.into(), sha256: sha256(&b), size: b.len() as u64 })
+fn mark(name: &str, b: &[u8]) -> Mark {
+    Mark { name: name.into(), sha256: sha256(b), size: b.len() as u64 }
 }
 
-/// the harness as it is now; `exe` is the agent's program, `claude_home` the agent's own settings folder
-pub fn harness_of(agent: &str, model: Option<&str>, exe: &str, folder: &FsPath, claude_home: &FsPath, auto_rounds: bool) -> Harness {
+/// the file as it is in a commit, which is what a card started from that commit shows its agent; none when the commit lacks it
+fn committed(folder: &FsPath, from: &str, file: &str) -> Option<Vec<u8>> {
+    let o = std::process::Command::new("git").arg("-C").arg(folder).args(["show", &format!("{from}:{file}")]).output().ok()?;
+    o.status.success().then_some(o.stdout)
+}
+
+/// the harness of a run; `exe` is the agent's program, `claude_home` the agent's own settings folder. The project's rules
+/// file is read from the start commit `from` (the working copy only when there is none), so an edit not yet committed
+/// does not show as a difference the agent never saw.
+pub fn harness_of(agent: &str, model: Option<&str>, exe: &str, folder: &FsPath, claude_home: &FsPath, auto_rounds: bool, from: Option<&str>) -> Harness {
     let mut rules: Vec<Mark> = vec![];
-    rules.extend(mark(&folder.join(crate::agentsmd::rules_for_agent(Some(exe)).0), "project rules file"));
+    let file = crate::agentsmd::rules_for_agent(Some(exe)).0;
+    let text = match from {
+        Some(c) => committed(folder, c, &file),
+        None => fs::read(folder.join(&file)).ok(),
+    };
+    rules.extend(text.map(|b| mark("project rules file", &b)));
     if exe == "claude" {
-        rules.extend(mark(&claude_home.join("CLAUDE.md"), "your rules file"));
+        rules.extend(fs::read(claude_home.join("CLAUDE.md")).ok().map(|b| mark("your rules file", &b)));
     }
     let home = crate::budget::home_dir();
     let hermes = std::env::var_os("HERMES_HOME").map_or_else(|| home.join(".hermes"), PathBuf::from);
@@ -226,19 +238,30 @@ impl Board {
         }
     }
 
-    /// the runs of one project, newest first
-    pub(crate) fn runs_of(&self, project: &str) -> Vec<Run> {
-        let mut v: Vec<Run> = fs::read_dir(self.runs_dir())
+    /// every record of one project, newest first
+    fn all_runs(&self, project: &str) -> Vec<(PathBuf, Run)> {
+        let mut v: Vec<(PathBuf, Run)> = fs::read_dir(self.runs_dir())
             .into_iter()
             .flatten()
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-            .filter_map(|e| serde_json::from_slice(&fs::read(e.path()).ok()?).ok())
-            .filter(|r: &Run| r.project == project)
+            .filter_map(|e| Some((e.path(), serde_json::from_slice(&fs::read(e.path()).ok()?).ok()?)))
+            .filter(|(_, r): &(PathBuf, Run)| r.project == project)
             .collect();
-        v.sort_by(|a, b| b.started.cmp(&a.started).then(b.id.len().cmp(&a.id.len())).then(b.id.cmp(&a.id)));
-        v.truncate(KEEP_RUNS);
+        v.sort_by(|(_, a), (_, b)| b.started.cmp(&a.started).then(b.id.len().cmp(&a.id.len())).then(b.id.cmp(&a.id)));
         v
+    }
+
+    /// the runs of one project, newest first, as many as are kept
+    pub(crate) fn runs_of(&self, project: &str) -> Vec<Run> {
+        self.all_runs(project).into_iter().take(KEEP_RUNS).map(|(_, r)| r).collect()
+    }
+
+    /// deletes the run files beyond the ones kept; a running record is the newest, so it stays
+    pub(crate) fn prune_runs(&self, project: &str) {
+        for (p, _) in self.all_runs(project).into_iter().skip(KEEP_RUNS) {
+            let _ = fs::remove_file(p);
+        }
     }
 
     fn next_run_id(&self) -> String {
@@ -335,7 +358,7 @@ pub(crate) fn start_run(app: &Arc<App>, plan: Plan, req: Start) -> Result<Run, R
     let slot = Slot(b.clone());
     let id = b.next_run_id();
     let label = clean(&req.label, true).chars().take(LABEL_CHARS).collect::<String>();
-    let harness = harness_of(&plan.agent, plan.model.as_deref(), &plan.exe, FsPath::new(&plan.folder), &plan.claude_home, plan.project.auto_rounds);
+    let harness = harness_of(&plan.agent, plan.model.as_deref(), &plan.exe, FsPath::new(&plan.folder), &plan.claude_home, plan.project.auto_rounds, Some(&from));
     let run = Run {
         label: if label.is_empty() { id.clone() } else { label },
         id,
@@ -374,9 +397,14 @@ async fn execute(app: Arc<App>, plan: Plan, mut run: Run, mut stop: tokio::sync:
         }
         Ok(bl) => {
             let ok = bl.ok;
+            let cut = bl.timed_out;
             run.baseline = Some(bl);
             b.save_run(&run);
-            if ok {
+            if cut {
+                // no verdict from the starting commit, so no task could be scored against it
+                run.note = Some("The check ran out of time on the starting commit, so no task was run.".into());
+                run.state = "failed".into();
+            } else if ok {
                 // shortcut: one check for the whole project, so a pass here means no task can tell anything; they are not run, which saves the tokens
                 run.tasks.iter_mut().for_each(|o| o.status = Status::NotTelling);
                 run.note = Some("The check already passes on the starting commit, so no task was run.".into());
@@ -389,11 +417,14 @@ async fn execute(app: Arc<App>, plan: Plan, mut run: Run, mut stop: tokio::sync:
                     b.save_run(&run);
                 }
             }
-            run.state = if stopped(&stop) { "stopped" } else { "done" }.into();
+            if run.state == "running" {
+                run.state = if stopped(&stop) { "stopped" } else { "done" }.into();
+            }
         }
     }
     run.ended = Some(now_secs());
     b.save_run(&run);
+    b.prune_runs(&run.project);
 }
 
 /// the check on the starting commit alone, in a worktree of its own
@@ -680,8 +711,9 @@ pub fn harness_diff(a: &Run, b: &Run) -> Vec<String> {
 /// what one run adds up to: tasks that passed of those that ran, rounds, time, and the tokens that could be read
 fn totals(r: &Run) -> Value {
     let ran: Vec<&Outcome> = r.tasks.iter().filter(|o| !matches!(o.status, Status::NotRun | Status::NotTelling)).collect();
+    let not_run = r.tasks.iter().filter(|o| matches!(o.status, Status::NotRun | Status::NotTelling)).count();
     let readable: Vec<u64> = ran.iter().filter_map(|o| o.tokens).collect();
-    json!({"passed": ran.iter().filter(|o| o.status == Status::Passed).count(), "ran": ran.len(), "rounds": ran.iter().map(|o| u64::from(o.rounds)).sum::<u64>(),
+    json!({"passed": ran.iter().filter(|o| o.status == Status::Passed).count(), "ran": ran.len(), "total": r.tasks.len(), "not_run": not_run, "rounds": ran.iter().map(|o| u64::from(o.rounds)).sum::<u64>(),
         "ms": ran.iter().map(|o| o.ms).sum::<u64>(), "tokens": (!readable.is_empty()).then(|| readable.iter().sum::<u64>()), "tokens_unreadable": ran.len() - readable.len()})
 }
 
@@ -761,7 +793,7 @@ mod tests {
             ended: None,
             state: state.into(),
             from: "abc".into(),
-            harness: harness_of("shell/default", None, "sh", FsPath::new("."), FsPath::new("."), false),
+            harness: harness_of("shell/default", None, "sh", FsPath::new("."), FsPath::new("."), false, None),
             baseline: None,
             tasks: vec![],
             note: None,
@@ -819,12 +851,12 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         fs::write(proj.join("CLAUDE.md"), "be short\n").unwrap();
         fs::write(home.join("CLAUDE.md"), "mine\n").unwrap();
-        let h = harness_of("claude/default", Some("a/b"), "claude", &proj, &home, true);
+        let h = harness_of("claude/default", Some("a/b"), "claude", &proj, &home, true, None);
         assert_eq!(h.rules.len(), 2);
         assert_eq!(h.rules[0], Mark { name: "project rules file".into(), sha256: sha256(b"be short\n"), size: 9 });
         assert_eq!(sha256(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         fs::write(proj.join("CLAUDE.md"), "be shorter\n").unwrap();
-        assert_ne!(harness_of("claude/default", Some("a/b"), "claude", &proj, &home, true), h);
+        assert_ne!(harness_of("claude/default", Some("a/b"), "claude", &proj, &home, true, None), h);
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -916,13 +948,117 @@ mod tests {
         assert_eq!(v["rows"][1]["a"]["status"], "failed");
         assert_eq!(v["rows"][1]["b"]["status"], "passed");
         assert!(v["rows"][2]["b"].is_null(), "a task the other run did not have");
-        assert_eq!(v["a"]["totals"], json!({"passed": 2, "ran": 3, "rounds": 4, "ms": 3500, "tokens": 150, "tokens_unreadable": 1}));
-        assert_eq!(v["b"]["totals"], json!({"passed": 2, "ran": 2, "rounds": 2, "ms": 2300, "tokens": 90, "tokens_unreadable": 1}));
+        assert_eq!(v["a"]["totals"], json!({"passed": 2, "ran": 3, "total": 3, "not_run": 0, "rounds": 4, "ms": 3500, "tokens": 150, "tokens_unreadable": 1}));
+        assert_eq!(v["b"]["totals"], json!({"passed": 2, "ran": 2, "total": 2, "not_run": 0, "rounds": 2, "ms": 2300, "tokens": 90, "tokens_unreadable": 1}));
         let none = run("r3", "x", vec![out("t1", Status::Passed, 0, 1, None)]);
         assert!(totals(&none)["tokens"].is_null());
         // a task that told nothing is not counted as run
         let skipped = run("r4", "y", vec![out("t1", Status::NotTelling, 0, 0, None)]);
         assert_eq!(totals(&skipped)["ran"], 0);
+    }
+
+    fn git(dir: &FsPath, args: &[&str]) {
+        let ok = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args).output().unwrap().status.success();
+        assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn the_rules_hash_is_the_one_in_the_start_commit_not_the_working_copy() {
+        let d = std::env::temp_dir().join(format!("hiai-ts-commit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        git(&d, &["init", "-q"]);
+        fs::write(d.join("CLAUDE.md"), "committed\n").unwrap();
+        git(&d, &["add", "."]);
+        git(&d, &["commit", "-qm", "rules"]);
+        let from = work::head(&d).unwrap();
+        fs::write(d.join("CLAUDE.md"), "edited, not committed\n").unwrap();
+        let h = harness_of("claude/default", None, "claude", &d, &d.join("none"), true, Some(&from));
+        assert_eq!(h.rules, vec![mark("project rules file", b"committed\n")]);
+        assert_eq!(harness_of("claude/default", None, "claude", &d, &d.join("none"), true, None).rules, vec![mark("project rules file", b"edited, not committed\n")]);
+        git(&d, &["rm", "-q", "--cached", "CLAUDE.md"]);
+        git(&d, &["commit", "-qm", "no rules"]);
+        let h = harness_of("claude/default", None, "claude", &d, &d.join("none"), true, work::head(&d).as_deref());
+        assert!(h.rules.is_empty(), "a start commit without the file shows the agent none");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn run_files_beyond_the_kept_ones_are_deleted_and_the_newest_stay() {
+        let b = board("prune");
+        for i in 1..=43 {
+            let mut r = run(&format!("r{i}"), "x", vec![]);
+            r.started = i;
+            b.save_run(&r);
+        }
+        let mut other = run("r99", "x", vec![]);
+        other.project = "q".into();
+        other.started = 0;
+        b.save_run(&other);
+        b.prune_runs("p");
+        let files = |d: &FsPath| fs::read_dir(d).unwrap().count();
+        assert_eq!(files(&b.runs_dir()), KEEP_RUNS + 1, "40 of the project and the other project's one");
+        let ids: Vec<String> = b.runs_of("p").into_iter().map(|r| r.id).collect();
+        assert_eq!((ids.first().map(String::as_str), ids.last().map(String::as_str), ids.len()), (Some("r43"), Some("r4"), KEEP_RUNS));
+        assert_eq!(b.runs_of("q").len(), 1);
+        let _ = fs::remove_dir_all(b.path.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_baseline_that_ran_out_of_time_ends_the_run_failed_and_no_task_runs() {
+        let d = std::env::temp_dir().join(format!("hiai-ts-slow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let proj = d.join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        git(&proj, &["init", "-q"]);
+        fs::write(proj.join("a.txt"), "a\n").unwrap();
+        git(&proj, &["add", "."]);
+        git(&proj, &["commit", "-qm", "start"]);
+        let b = Arc::new(Board::load(d.join("board.json"), "127.0.0.1:1"));
+        let app = app(b.clone());
+        let project = projects::Project {
+            id: "p".into(),
+            name: "p".into(),
+            folder: proj.display().to_string(),
+            check_command: "sleep 30".into(),
+            roles: Default::default(),
+            auto_rounds: true,
+            resume_on_reset: false,
+            preview_command: String::new(),
+        };
+        let task = Task { id: "t1".into(), name: "one".into(), task: "do it".into() };
+        let plan = Plan {
+            project,
+            folder: proj.display().to_string(),
+            agent: "shell/default".into(),
+            exe: "sh".into(),
+            model: None,
+            tasks: vec![task.clone()],
+            task_limit: Duration::from_secs(5),
+            check_timeout: Duration::from_millis(300),
+            claude_home: d.join("none"),
+        };
+        let from = work::head(&proj).unwrap();
+        let mut run = run("r1", "slow", vec![Outcome { task_id: task.id, name: task.name, status: Status::NotRun, rounds: 0, ms: 0, tokens: None, commit: None, note: None }]);
+        run.from = from;
+        run.state = "running".into();
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        execute(app, plan, run, rx).await;
+        let r = b.runs_of("p").remove(0);
+        assert!(r.baseline.as_ref().is_some_and(|x| x.timed_out));
+        assert_eq!(r.state, "failed");
+        assert!(r.tasks.iter().all(|o| o.status == Status::NotRun), "no task was run");
+        assert!(r.note.as_deref().is_some_and(|n| n.contains("ran out of time")), "{:?}", r.note);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_stopped_run_says_how_many_tasks_were_not_run() {
+        let r = run("r1", "x", vec![out("t1", Status::Passed, 0, 1, None), out("t2", Status::NotRun, 0, 0, None), out("t3", Status::NotRun, 0, 0, None)]);
+        let t = totals(&r);
+        assert_eq!((&t["passed"], &t["ran"], &t["total"], &t["not_run"]), (&json!(1), &json!(1), &json!(3), &json!(2)));
+        let page = include_str!("../../web/projects.html");
+        assert!(page.contains("' tasks passed'") && page.contains("' not run'") && !page.contains("' passed · '"));
     }
 
     #[test]

@@ -209,11 +209,28 @@ pub(crate) fn cookie(h: &HeaderMap, name: &str) -> Option<String> {
     all.filter_map(|kv| kv.trim().strip_prefix(name)?.strip_prefix('=').map(String::from)).next()
 }
 
-/// what a paired phone may open: the board, its terminals, the upload, and what those pages load
+/// what a paired phone may open: the board, its terminals, the upload, and what those pages load; the design list and
+/// icons are read-only files, and a pick (POST /look) passes only while the phone may type (the gate's watch rule)
 fn allowed(path: &str) -> bool {
     // voice: the phone records with its own recorder and the built-in engine here writes the text (S70); never
     // /voice/start or /voice/stop, which record with this computer's microphone
-    matches!(path, "/board" | "/board.json" | "/files" | "/graph" | "/ui.css" | "/ui.js" | "/icon-hi.svg" | "/icon-ai.svg" | "/voice.js" | "/voice.json" | "/voice/text")
+    matches!(
+        path,
+        "/board"
+            | "/board.json"
+            | "/files"
+            | "/graph"
+            | "/ui.css"
+            | "/ui.js"
+            | "/icon-hi.svg"
+            | "/icon-ai.svg"
+            | "/voice.js"
+            | "/voice.json"
+            | "/voice/text"
+            | "/designs.json"
+            | "/lines.json"
+            | "/look"
+    ) || path.strip_prefix("/icon-ai-").and_then(|s| s.strip_suffix(".svg")).is_some_and(|id| crate::look::ICONS.iter().any(|(i, _)| *i == id))
         || path.strip_prefix("/logo-").and_then(|s| s.strip_suffix(".svg")).is_some_and(|id| crate::look::logo_svg(id).is_some())
         || ["/board/", "/term/", "/vendor/"].iter().any(|p| path.starts_with(p))
 }
@@ -298,6 +315,7 @@ mod tests {
             assert!(allowed(&format!("/logo-{id}.svg")));
         }
         assert!(!allowed("/logo.svg") && !allowed("/logo-nope.svg"));
+        assert!(allowed("/designs.json") && allowed("/lines.json") && allowed("/look") && allowed("/icon-ai-rust.svg") && !allowed("/icon-ai-nope.svg"));
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, "a=1; hiai_phone=xyz; hiai_phonex=no".parse().unwrap());
         assert_eq!(cookie(&h, COOKIE).as_deref(), Some("xyz"));
