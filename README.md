@@ -35,6 +35,17 @@ hi.ai comes in two looks, black and dark blue. The moon in the status line switc
 
 ## A look
 
+The whole app, with opencode and a shell side by side in the Cockpit. The bar under the terminals types the right command for the agent in the focused terminal.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screens/cockpit-light.png">
+  <img src="docs/screens/cockpit-dark.png" width="880" alt="The hi.ai Cockpit page. Two terminals sit side by side in the project orchard: opencode on its start screen on the left, a shell on the right after a check printed 3 passed. Below them is the bar of buttons: Compact, Side question, Ask, Interrupt, Lesson for AGENTS.md and Review in another agent.">
+</picture>
+
+A second terminal opens next to opencode and runs the check.
+
+<img src="docs/screens/cockpit-clip.gif" width="880" alt="In the Cockpit, opencode runs in one terminal. Split adds a second terminal beside it, where the check prints 3 passed.">
+
 Notes in three sizes, here in the black look. Every note shows what its one line, its overview and its full text cost in tokens, so an agent reads only as much as the job needs.
 
 <img src="docs/screens/brain-dark.png" width="880" alt="The Brain page with six notes of an example project. Each row has the note's one line and three token counts: its one line, its overview and its full text. Four notes are marked written, two derived.">

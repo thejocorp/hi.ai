@@ -1764,7 +1764,6 @@ fn check_command(cmd: &str) -> tokio::process::Command {
 
 #[cfg(not(unix))]
 fn check_command(cmd: &str) -> tokio::process::Command {
-    use std::os::windows::process::CommandExt;
     let mut c = tokio::process::Command::new("cmd");
     c.args(["/C", cmd]);
     // CREATE_NEW_PROCESS_GROUP

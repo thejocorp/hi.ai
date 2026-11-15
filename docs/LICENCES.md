@@ -65,7 +65,6 @@ against the sha256 the publisher lists before it is used. They run as separate p
 | OpenViking | an optional brain server | AGPL-3.0 (server); its Rust CLI and TypeScript SDK are Apache-2.0 | separate program, optional, never copied in |
 | codebase-memory-mcp | the code graph (step S16) | MIT, Copyright 2025 DeusData; its third party notices ship with the release | separate program run through its one-shot CLI, never copied in, only its binary is installed |
 | hex | voice input | MIT | separate program over its CLI |
-| rune | a native UI, maybe later | MIT (pre-release) | later |
 | BASE | ideas only | FSL-1.1, not open source, no competing use | no code, no dependency |
 | MultiPass-Research, grim | ideas only | no licence | no code |
 | Meng To's Skills | design rules | MIT | guidance for building, not shipped |
