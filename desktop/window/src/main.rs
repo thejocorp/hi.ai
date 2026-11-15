@@ -1,6 +1,6 @@
 //! The hi.ai app window: a Tauri window around the pages the hi-ai server serves on 127.0.0.1. The pages need nothing from
 //! Tauri (no commands, no capabilities); the window only frames them, keeps one copy, asks before it quits and can start the
-//! server itself. This is what desktop/window.py does, for Linux, Windows and macOS.
+//! server itself. This is what desktop/window.py does, for Linux. Windows and macOS follow after the first release.
 //!
 //!     hi-ai-window [URL] [light|dark]
 #![cfg_attr(windows, windows_subsystem = "windows")]

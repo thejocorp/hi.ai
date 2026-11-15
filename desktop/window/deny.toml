@@ -13,9 +13,9 @@ allow = [
   "BSL-1.0",
   "CDLA-Permissive-2.0",
   "Unlicense",
-  # dom_query and dirs-sys in the Tauri/GTK tree; Jo accepted on 14 Nov 2026 ("yes on the window licenses")
+  # dom_query and dirs-sys in the Tauri/GTK tree; the owner accepted on 14 Nov 2026
   "MPL-2.0",
-  # foldhash and zlib-rs in the Tauri/GTK tree; Jo accepted on 14 Nov 2026 ("yes on the window licenses")
+  # foldhash and zlib-rs in the Tauri/GTK tree; the owner accepted on 14 Nov 2026
   "Zlib",
 ]
 confidence-threshold = 0.9
@@ -29,7 +29,7 @@ wildcards = "allow"
 unknown-registry = "deny"
 unknown-git = "deny"
 
-# Unmaintained only. RUSTSEC-2024-0370: Jo accepted it for the window on 14 Nov 2026 ("yes on the window licenses").
+# Unmaintained only. RUSTSEC-2024-0370: the owner accepted it for the window on 14 Nov 2026.
 # The three zbus 5 entries are the same ones the root deny.toml already ignores; they go when zbus 6 is in use.
 [advisories]
 ignore = [

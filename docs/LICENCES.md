@@ -31,12 +31,12 @@ Checked against `desktop/window/Cargo.lock` (467 dependencies, 468 packages with
 | MIT | 118 | includes `gtk` 0.18.2, `gdkx11` 0.18.2, `webkit2gtk` 2.0.2, `wry` 0.57.2 |
 | Multi-choice with MIT or Apache-2.0 (`0BSD`, `BSD-3-Clause`, `CC0-1.0`, `LGPL-2.1-or-later`, `Unlicense`, `Zlib`, `LLVM-exception` as choices) | 43 | every one offers a permissive MIT or Apache-2.0 choice |
 | Unicode-3.0 | 19 | 18 ICU crates plus `unicode-ident` (`(MIT OR Apache-2.0) AND Unicode-3.0`); ship the notice |
-| MPL-2.0 | 7 | five crates (`cssparser` 0.37.0 and 0.38.0, `cssparser-macros` 0.7.1, `dtoa-short` 0.3.5, `option-ext` 0.2.0, `selectors` 0.38.0 and 0.41.0), via `dom_query` (`wry`, `tauri-utils`) and `dirs-sys` (`dirs`); accepted by Jo |
+| MPL-2.0 | 7 | five crates (`cssparser` 0.37.0 and 0.38.0, `cssparser-macros` 0.7.1, `dtoa-short` 0.3.5, `option-ext` 0.2.0, `selectors` 0.38.0 and 0.41.0), via `dom_query` (`wry`, `tauri-utils`) and `dirs-sys` (`dirs`); accepted by the owner |
 | BSD-3-Clause (`BSD-3-Clause`, `BSD-3-Clause AND MIT`, `BSD-3-Clause/MIT`) | 4 | `alloc-no-stdlib`, `alloc-stdlib`, `brotli`, `brotli-decompressor`; ship the notice |
-| Zlib | 2 | `foldhash` 0.2.0 (via `dom_query`) and `zlib-rs` 0.6.8 (via `flate2`); accepted by Jo |
+| Zlib | 2 | `foldhash` 0.2.0 (via `dom_query`) and `zlib-rs` 0.6.8 (via `flate2`); accepted by the owner |
 | ISC | 1 | `libloading` 0.7.4 (via `libappindicator-sys`); ship the notice |
 
-Advisory notice: `proc-macro-error` 1.0.4 (pulled in at compile time by `glib-macros` 0.18.5 and `gtk3-macros` 0.18.2 under `gtk`) carries RUSTSEC-2024-0370 (unmaintained; accepted by Jo).
+Advisory notice: `proc-macro-error` 1.0.4 (pulled in at compile time by `glib-macros` 0.18.5 and `gtk3-macros` 0.18.2 under `gtk`) carries RUSTSEC-2024-0370 (unmaintained; accepted by the owner).
 
 ## Downloaded on a click, never shipped
 

@@ -9,6 +9,8 @@
 #   leak-guard --history  every commit of every branch, its message, names and the branch names;
 #                       prints counts with the word's line number in the list, never the word
 #   leak-guard --test   self-check in a throwaway repo
+# Besides keys and private words, a commit (and --all) is blocked by private network addresses (10/8, 172.16/12,
+# 192.168/16, 100.64/10), paths under /home/<name> and e-mail addresses, unless the value is in the table in shapes_table.
 # shortcut: a few well known key shapes only; add gitleaks (MIT) when the repo gets outside contributors.
 set -u
 WORDS=${HIAI_PRIVATE:-${XDG_CONFIG_HOME:-$HOME/.config}/hi.ai/private-words}
@@ -17,6 +19,64 @@ KEYS='-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{
 added() {  # what the commit would add, one "file: line" each
   if [ "${1:-}" = --all ]; then git grep -I -h -e '' -- . >/dev/null 2>&1 || return 0; git grep -I -e '' -- . | sed 's/:/: /'; return; fi
   git diff --cached --no-color -U0 --diff-filter=ACMR | awk '/^\+\+\+ /{f=substr($0,7); next} /^\+/{print f": "substr($0,2)}'
+}
+
+# The example values the repo already uses. kind value reason; a path user, an address or a mail domain (also its subdomains).
+shapes_table() {
+  cat <<'T'
+ip 10.0.0.0 base of the 10/8 range, named in docs and tests
+ip 10.0.0.1 test address in a unit test
+ip 10.0.0.2 test address in a unit test
+ip 10.1.2.3 test URL host in the report tests
+ip 10.9.8.1 address in this guard's own self-test
+ip 100.64.0.0 base of the 100.64/10 range, named in docs and comments
+ip 100.64.0.1 test address in a unit test
+ip 100.100.7.9 test address in the phone tests
+ip 172.16.0.9 test address in a unit test
+ip 192.168.1.1 test address in a unit test
+ip 192.168.1.5 test address in the terminal tests
+ip 192.168.1.10 test address in the phone tests
+user ada example user in tests and docs
+user me example user in a docs sample path
+user x example user in a board test
+user someone example user in the setup tests
+user bluefjord made-up private word used to test the masking
+mail example.com reserved example domain
+mail example.org reserved example domain
+mail example.net reserved example domain
+mail example reserved example top level domain
+mail invalid reserved top level domain for addresses that must not work
+mail github.com ssh user git@ of a public forge in remote url tests
+mail gitlab.com ssh user git@ of a public forge in remote url tests
+mail codeberg.org ssh user git@ of a public forge in remote url tests
+mail 2x.png icon file name (128x128@2x.png), not an address
+mail extra.md CLAUDE.md include line (@extra.md) in a test, not an address
+T
+}
+
+# Reads "file: line" on stdin, the table as $1; prints the files with a private address, home path or mail, one kind per line.
+shapes() {
+  awk -v tbl="$1" '
+    BEGIN { while ((getline l < tbl) > 0) { split(l, a, " "); ok[a[1] " " a[2]] = 1 } }
+    function flag(k, f) { hit[k] = hit[k] " " f; seen[k " " f] = 1 }
+    function priv(ip,   o) {
+      split(ip, o, "."); if (o[1] > 255 || o[2] > 255 || o[3] > 255 || o[4] > 255) return 0
+      return o[1] == 10 || (o[1] == 172 && o[2] >= 16 && o[2] <= 31) || (o[1] == 192 && o[2] == 168) || (o[1] == 100 && o[2] >= 64 && o[2] <= 127)
+    }
+    function mailok(d,   x) {
+      d = tolower(d)
+      for (x in ok) if (substr(x, 1, 5) == "mail ") { m = substr(x, 6); if (d == m || substr(d, length(d) - length(m)) == "." m) return 1 }
+      return 0
+    }
+    {
+      i = index($0, ": "); f = substr($0, 1, i - 1); s = substr($0, i + 2); t = s
+      while (match(t, /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) { v = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH); if (priv(v) && !(("ip " v) in ok) && !seen["net " f]) flag("net", f) }
+      t = s
+      while (match(t, /\/home\/[A-Za-z0-9_.-]+/)) { v = substr(t, RSTART + 6, RLENGTH - 6); t = substr(t, RSTART + RLENGTH); if (!(("user " v) in ok) && !seen["path " f]) flag("path", f) }
+      t = s
+      while (match(t, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+/)) { v = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH); sub(/^[^@]*@/, "", v); if (!mailok(v) && !seen["mail " f]) flag("mail", f) }
+    }
+    END { for (k in hit) print k "|" hit[k] }'
 }
 
 words() {  # the private words without comments and blank lines, into the file $1; false when there are none
@@ -28,6 +88,13 @@ check() {
   bad=0
   k=$(printf '%s\n' "$out" | grep -E -e "$KEYS" | cut -d: -f1 | sort -u | tr '\n' ' ')
   [ -n "$k" ] && { echo "leak-guard: blocked, something that looks like a key in: $k"; bad=1; }
+  tbl=$(mktemp); shapes_table > "$tbl"
+  printf '%s\n' "$out" | shapes "$tbl" | while IFS='|' read -r kind files; do
+    case $kind in net) what="a private network address" ;; path) what="a home folder path" ;; *) what="an e-mail address" ;; esac
+    echo "leak-guard: blocked, $what in:$files"
+  done > "$tbl.out"
+  if [ -s "$tbl.out" ]; then cat "$tbl.out"; bad=1; fi
+  rm -f "$tbl" "$tbl.out"
   pat=$(mktemp)
   if words "$pat"; then
     w=$(printf '%s\n' "$out" | grep -i -F -f "$pat" | cut -d: -f1 | sort -u | tr '\n' ' ')
@@ -113,6 +180,15 @@ selftest() {
   git rm -q --cached c.txt
   printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > d.txt && git add d.txt && "$self" >/dev/null && fail "a key passed"
   git rm -q --cached d.txt
+  # planted values are built here so this file itself holds no address, path or mail
+  ip=10.77.5.; echo "host ${ip}4" > f.txt && git add f.txt && "$self" >/dev/null && fail "a private address passed"
+  git rm -q --cached f.txt
+  u=zed; echo "cd /home/$u/work" > g.txt && git add g.txt && "$self" >/dev/null && fail "a home path passed"
+  git rm -q --cached g.txt
+  m=zed@; echo "write ${m}corp.test" > h.txt && git add h.txt && "$self" >/dev/null && fail "a mail address passed"
+  git rm -q --cached h.txt
+  echo 'host 10.1.2.3, /home/ada/x, a@example.com, git@github.com' > i.txt && git add i.txt && "$self" >/dev/null || fail "an allowed example was blocked"
+  git rm -q --cached i.txt
   "$self" --all >/dev/null || fail "--all blocked a clean tree"
   mkdir p q && printf 'x SECRETHOST y\000' > p/bin && echo fine > q/f || fail "dir setup"
   "$self" --dir q >/dev/null || fail "--dir blocked a clean folder"

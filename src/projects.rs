@@ -17,6 +17,20 @@ use std::{
     sync::Arc,
 };
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Roles {
+    #[serde(default)]
+    pub lead: String,
+    #[serde(default)]
+    pub builder: String,
+}
+
+impl Roles {
+    pub fn is_empty(&self) -> bool {
+        self.lead.is_empty() && self.builder.is_empty()
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Project {
     pub id: String,
@@ -24,6 +38,8 @@ pub struct Project {
     pub folder: String,
     #[serde(default)]
     pub check_command: String,
+    #[serde(default, skip_serializing_if = "Roles::is_empty")]
+    pub roles: Roles,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -108,7 +124,7 @@ pub fn add(s: &mut Store, name: &str, folder: &str, check_command: &str) -> Resu
         return Err(format!("{folder} is already a project."));
     }
     fs::create_dir_all(&real).map_err(|e| format!("Cannot make the folder {folder}: {e}"))?;
-    let p = Project { id: slug(name, &s.projects), name: name.into(), folder: real.display().to_string(), check_command };
+    let p = Project { id: slug(name, &s.projects), name: name.into(), folder: real.display().to_string(), check_command, roles: Roles::default() };
     s.projects.push(p.clone());
     s.current = Some(p.id.clone());
     Ok(p)
@@ -158,7 +174,7 @@ fn view(s: &Store) -> serde_json::Value {
     let trees = cur.map(|p| worktrees(&expand(&p.folder))).unwrap_or_default();
     let here = cur.map(|p| {
         let w = s.worktree.as_deref().filter(|w| trees.iter().skip(1).any(|t| t["folder"] == *w));
-        json!({"id": p.id, "name": p.name, "folder": w.unwrap_or(&p.folder), "worktree": w, "check_command": p.check_command})
+        json!({"id": p.id, "name": p.name, "folder": w.unwrap_or(&p.folder), "worktree": w, "check_command": p.check_command, "roles": p.roles})
     });
     json!({"projects": s.projects, "current": s.current, "found": found(s), "worktrees": trees, "here": here})
 }
@@ -222,7 +238,11 @@ fn change(what: &str, r: Req) -> Result<serde_json::Value, String> {
     change_in(&path(), what, r)
 }
 
+/// every read, change and write of the projects file runs under this lock, so two requests cannot overwrite each other
+static FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn change_in(p: &Path, what: &str, r: Req) -> Result<serde_json::Value, String> {
+    let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = load(p);
     match what {
         "add" => {
@@ -283,6 +303,68 @@ pub async fn current_route(State(app): State<Arc<App>>, headers: HeaderMap, Json
 
 pub async fn remove_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
     route(app, headers, "remove", r).await
+}
+
+const MAX_ROLE_CHARS: usize = 200;
+
+#[derive(Deserialize, Default)]
+pub struct RolesReq {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub lead: String,
+    #[serde(default)]
+    pub builder: String,
+}
+
+fn validate_role_key(raw: &str) -> Result<String, String> {
+    if raw.chars().any(|c| c.is_control()) {
+        return Err("The agent name cannot contain control characters.".into());
+    }
+    let key = raw.trim();
+    if key.chars().count() > MAX_ROLE_CHARS {
+        return Err(format!("The agent name may be at most {MAX_ROLE_CHARS} characters."));
+    }
+    Ok(key.to_string())
+}
+
+fn set_roles_in(proj_path: &Path, cfg_path: &Path, r: RolesReq) -> Result<serde_json::Value, (StatusCode, String)> {
+    let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load(proj_path);
+    let Some(idx) = s.projects.iter().position(|p| p.id == r.id) else {
+        return Err((StatusCode::NOT_FOUND, "There is no such project.".into()));
+    };
+    let lead = validate_role_key(&r.lead).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let builder = validate_role_key(&r.builder).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if !lead.is_empty() || !builder.is_empty() {
+        let cfg = agent::Config::load(cfg_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        if !lead.is_empty() {
+            cfg.resolve(&lead).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+        }
+        if !builder.is_empty() {
+            cfg.resolve_interactive(&builder).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+        }
+    }
+    s.projects[idx].roles = Roles { lead, builder };
+    save(proj_path, &s).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(view(&s))
+}
+
+pub(crate) async fn set_roles_with(app: &Arc<App>, headers: &HeaderMap, r: RolesReq, proj_path: &Path) -> Response {
+    if let Err(r) = board::guard(app, headers) {
+        return r.into_response();
+    }
+    let proj_path = proj_path.to_path_buf();
+    let cfg_path = app.files.config.clone();
+    match tokio::task::spawn_blocking(move || set_roles_in(&proj_path, &cfg_path, r)).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err((code, e))) => fail(code, e),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "Changing the projects failed."),
+    }
+}
+
+pub async fn roles_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<RolesReq>) -> Response {
+    set_roles_with(&app, &headers, r, &path()).await
 }
 
 #[cfg(test)]
@@ -373,6 +455,202 @@ mod tests {
         own.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
         let ok_res = check_route(State(app), own, Json(req())).await;
         assert_eq!(ok_res.status(), StatusCode::BAD_REQUEST, "valid origin should pass the guard and reach project validation");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn test_app(root: &Path, cfg_path: PathBuf, addr: &str) -> Arc<App> {
+        Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(std::time::Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: root.join("calls.jsonl") },
+            usage: Default::default(),
+            board: Arc::new(board::Board::load(root.join("board.json"), addr)),
+            phone: Default::default(),
+        })
+    }
+
+    fn own_origin() -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
+        h
+    }
+
+    async fn resp_json(res: Response) -> serde_json::Value {
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn writers_of_the_projects_file_do_not_overwrite_each_other() {
+        let root = std::env::temp_dir().join(format!("hiai-projects-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let store = root.join("projects.json");
+        let threads: Vec<_> = (0..8)
+            .map(|i| {
+                let (store, dir) = (store.clone(), root.join(format!("p{i}")));
+                std::thread::spawn(move || {
+                    change_in(&store, "add", Req { id: String::new(), name: format!("P{i}"), folder: dir.display().to_string(), check_command: String::new() }).unwrap();
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(load(&store).projects.len(), 8, "every add survives");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn roles_are_saved_reloaded_and_cleared_and_old_files_load() {
+        let root = agent::tests::tmp("proj-roles-save");
+        let proj_path = root.join("projects.json");
+        let repo_dir = root.join("app");
+        fs::create_dir_all(&repo_dir).unwrap();
+
+        // an old file without a roles field loads cleanly and omits roles when re-saved empty
+        let old_json = json!({"projects": [{"id": "app", "name": "App", "folder": repo_dir.display().to_string()}], "current": "app"});
+        fs::write(&proj_path, serde_json::to_vec_pretty(&old_json).unwrap()).unwrap();
+        let old = load(&proj_path);
+        assert_eq!(old.projects[0].roles, Roles::default());
+        assert!(!serde_json::to_string(&old.projects[0]).unwrap().contains("\"roles\""));
+
+        let cfg_path = root.join("agents.json");
+        fs::write(
+            &cfg_path,
+            json!({"agents": [
+                {"name": "lead_only", "command": ["true"], "models": [{"name": "m"}]},
+                {"name": "full", "command": ["true"], "interactive": ["sh"], "models": [{"name": "m"}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let app = test_app(&root, cfg_path, "127.0.0.1:1");
+
+        let res = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: "lead_only/m".into(), builder: "full/m".into() }, &proj_path).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = resp_json(res).await;
+        assert_eq!(body["projects"][0]["roles"]["lead"].as_str(), Some("lead_only/m"));
+        assert_eq!(body["projects"][0]["roles"]["builder"].as_str(), Some("full/m"));
+        assert_eq!(body["here"]["roles"]["builder"].as_str(), Some("full/m"));
+
+        let reloaded = load(&proj_path);
+        assert_eq!(reloaded.projects[0].roles, Roles { lead: "lead_only/m".into(), builder: "full/m".into() });
+
+        // clearing both roles leaves the saved file without roles again
+        let cleared = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: String::new(), builder: String::new() }, &proj_path).await;
+        assert_eq!(cleared.status(), StatusCode::OK);
+        let after = load(&proj_path);
+        assert_eq!(after.projects[0].roles, Roles::default());
+        assert!(!fs::read_to_string(&proj_path).unwrap().contains("\"roles\""));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn roles_validation_rejects_bad_keys_no_terminal_and_unknown_project() {
+        let root = agent::tests::tmp("proj-roles-bad");
+        let proj_path = root.join("projects.json");
+        let app_dir = root.join("app");
+        change_in(&proj_path, "add", Req { id: String::new(), name: "App".into(), folder: app_dir.display().to_string(), check_command: String::new() }).unwrap();
+
+        let cfg_path = root.join("agents.json");
+        fs::write(
+            &cfg_path,
+            json!({"agents": [
+                {"name": "lead_only", "command": ["true"], "models": [{"name": "m"}]},
+                {"name": "full", "command": ["true"], "interactive": ["sh"], "models": [{"name": "m"}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let app = test_app(&root, cfg_path, "127.0.0.1:1");
+
+        let ok = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: "lead_only/m".into(), builder: "full/m".into() }, &proj_path).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+
+        // unknown project -> 404
+        let missing = set_roles_with(&app, &own_origin(), RolesReq { id: "missing".into(), lead: "lead_only/m".into(), builder: "full/m".into() }, &proj_path).await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        // bad keys, control chars, >200 chars, and builder without a terminal command -> 400 and nothing saved
+        let long_key = format!("full/{}", "a".repeat(MAX_ROLE_CHARS));
+        for (lead, builder) in [
+            ("unknown/m", "full/m"),
+            ("lead_only/m", "unknown/m"),
+            ("noslash", "full/m"),
+            ("lead_only/m", "lead_only/m"),
+            ("lead_only/m\n", "full/m"),
+            ("lead_only/m", "full/m\x07"),
+            (long_key.as_str(), "full/m"),
+        ] {
+            let bad = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: lead.into(), builder: builder.into() }, &proj_path).await;
+            assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "expected 400 for lead={lead:?}, builder={builder:?}");
+        }
+
+        let unchanged = load(&proj_path);
+        assert_eq!(unchanged.projects[0].roles, Roles { lead: "lead_only/m".into(), builder: "full/m".into() });
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn roles_route_requires_write_guard() {
+        let root = agent::tests::tmp("proj-roles-guard");
+        let app = test_app(&root, PathBuf::from("/nonexistent/agents.json"), "127.0.0.1:1");
+        let req = || RolesReq { id: "no-such-project-for-test".into(), lead: String::new(), builder: String::new() };
+
+        assert_eq!(roles_route(State(app.clone()), HeaderMap::new(), Json(req())).await.status(), StatusCode::FORBIDDEN);
+        let mut foreign = HeaderMap::new();
+        foreign.insert(axum::http::header::ORIGIN, "http://evil.example".parse().unwrap());
+        assert_eq!(roles_route(State(app.clone()), foreign, Json(req())).await.status(), StatusCode::FORBIDDEN);
+
+        let own_res = roles_route(State(app), own_origin(), Json(req())).await;
+        assert_eq!(own_res.status(), StatusCode::NOT_FOUND, "valid origin passes guard and reaches project lookup");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let routed_app = test_app(&root, PathBuf::from("/nonexistent/agents.json"), &addr);
+        let router = crate::gated(crate::routes(routed_app), &addr);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let base = format!("http://{addr}");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let page_res = client.get(format!("{base}/projects")).send().await.unwrap();
+        let cookie = page_res.headers()[axum::http::header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+
+        let no_cookie = client
+            .post(format!("{base}/projects/roles"))
+            .header(axum::http::header::ORIGIN, &base)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(r#"{"id":"no-such-project-for-test","lead":"","builder":""}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(no_cookie.status(), reqwest::StatusCode::FORBIDDEN);
+
+        let foreign_origin = client
+            .post(format!("{base}/projects/roles"))
+            .header(axum::http::header::COOKIE, &cookie)
+            .header(axum::http::header::ORIGIN, "http://evil.example")
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(r#"{"id":"no-such-project-for-test","lead":"","builder":""}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(foreign_origin.status(), reqwest::StatusCode::FORBIDDEN);
+
+        let valid = client
+            .post(format!("{base}/projects/roles"))
+            .header(axum::http::header::COOKIE, &cookie)
+            .header(axum::http::header::ORIGIN, &base)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(r#"{"id":"no-such-project-for-test","lead":"","builder":""}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(valid.status(), reqwest::StatusCode::NOT_FOUND);
+
         let _ = fs::remove_dir_all(&root);
     }
 }

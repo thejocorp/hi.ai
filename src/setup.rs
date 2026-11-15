@@ -187,7 +187,69 @@ const CHECKED_SCRIPTS: &[&str] = &["curl -fsSL https://claude.ai/install.sh | ba
 /// an agent's own sign-in, from its --help on 14 Nov 2026; the others sign in on their first start
 const SIGNIN: &[(&str, &[&str])] = &[("claude", &["claude", "auth", "login"]), ("hermes", &["hermes", "setup"])];
 
-/// S64: what hi.ai can see of an agent's sign-in, read on this computer and in each agent's --help on 14 Nov 2026:
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SignState {
+    SignedIn,
+    SignedOut,
+    NotKnown,
+}
+
+impl SignState {
+    fn verified(self) -> Option<bool> {
+        match self {
+            SignState::SignedIn => Some(true),
+            SignState::SignedOut => Some(false),
+            SignState::NotKnown => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CheckKind {
+    None,
+    CodexStatus,
+    JsonLoggedIn,
+    // shortcut: opencode has no status command and its signed-in output has not been seen on a signed-in machine yet;
+    // only "No authenticated integrations" with exit 0 maps to signed_out and everything else stays not_known
+    OpenCodeList,
+}
+
+/// turns a status command's exit code and non-secret first words into a sign-in state
+fn state_from(kind: CheckKind, exit_code: Option<i32>, first_words: &str) -> SignState {
+    match kind {
+        CheckKind::None => SignState::NotKnown,
+        CheckKind::CodexStatus => match exit_code {
+            Some(0) => SignState::SignedIn,
+            Some(1) if first_words.trim_start().starts_with("Not logged in") => SignState::SignedOut,
+            _ => SignState::NotKnown,
+        },
+        CheckKind::JsonLoggedIn => {
+            if exit_code.is_none() {
+                return SignState::NotKnown;
+            }
+            match serde_json::from_str::<Value>(first_words).ok().and_then(|v| v["loggedIn"].as_bool()) {
+                Some(true) => SignState::SignedIn,
+                Some(false) => SignState::SignedOut,
+                None => SignState::NotKnown,
+            }
+        }
+        // shortcut: opencode has no status command and its signed-in output has not been seen on a signed-in machine yet;
+        // only "No authenticated integrations" with exit 0 maps to signed_out and everything else stays not_known
+        CheckKind::OpenCodeList => {
+            if exit_code != Some(0) {
+                return SignState::NotKnown;
+            }
+            if first_words.trim_start().starts_with("No authenticated integrations") {
+                SignState::SignedOut
+            } else {
+                SignState::NotKnown
+            }
+        }
+    }
+}
+
+/// S64: what hi.ai can see of an agent's sign-in, read on this computer and in each agent's --help:
 /// its settings files, its saved sign-in (only whether the file is there, never what it holds), the variables that
 /// sign it in, and its own status command. Paths are under the home folder.
 struct SignFacts {
@@ -195,11 +257,11 @@ struct SignFacts {
     config: &'static [&'static str],
     creds: &'static [&'static str],
     env: &'static [&'static str],
-    /// prints JSON with "loggedIn", exits 0 when signed in; empty: the agent has no status command hi.ai can read
     check: &'static [&'static str],
+    kind: CheckKind,
 }
 
-// shortcut: Claude Code and Hermes only; an agent without a row here shows only where its program is
+// shortcut: six agents in the table; others on PATH show only their program until their --help is checked
 const SIGN_FACTS: &[SignFacts] = &[
     SignFacts {
         id: "claude",
@@ -207,13 +269,26 @@ const SIGN_FACTS: &[SignFacts] = &[
         creds: &[".claude/.credentials.json"],
         env: &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
         check: &["claude", "auth", "status", "--json"],
+        kind: CheckKind::JsonLoggedIn,
     },
+    SignFacts { id: "codex", config: &[], creds: &[], env: &[], check: &["codex", "login", "status"], kind: CheckKind::CodexStatus },
+    SignFacts { id: "opencode", config: &[], creds: &[], env: &[], check: &["opencode", "auth", "list"], kind: CheckKind::OpenCodeList },
+    // `gemini --help` has no status command
+    SignFacts { id: "gemini", config: &[], creds: &[], env: &[], check: &[], kind: CheckKind::None },
+    // `agy --help` has no auth or status command
+    SignFacts { id: "agy", config: &[], creds: &[], env: &[], check: &[], kind: CheckKind::None },
     // `hermes auth status` needs a provider id, so hi.ai cannot ask it in general
-    SignFacts { id: "hermes", config: &[".hermes/config.yaml"], creds: &[".hermes/auth.json", ".hermes/.env"], env: &[], check: &[] },
+    SignFacts { id: "hermes", config: &[".hermes/config.yaml"], creds: &[".hermes/auth.json", ".hermes/.env"], env: &[], check: &[], kind: CheckKind::None },
 ];
 
-/// one row per agent found on PATH: binary, settings, saved sign-in and the agent's own answer
+/// one row per agent found on PATH: binary, settings, sign-in file seen and the agent's own status command
 fn sign_rows(home: &FsPath, path: &OsStr, env: impl Fn(&str) -> bool) -> Vec<Value> {
+    sign_rows_within(home, path, env, 5)
+}
+
+// shortcut: the status commands run in hi.ai's own environment (its HOME and variables); a tool signed in under another
+// home or config folder reads as signed out here, upgrade when Setup can ask the environment the terminals get
+fn sign_rows_within(home: &FsPath, path: &OsStr, env: impl Fn(&str) -> bool, secs: u64) -> Vec<Value> {
     let hermes = std::env::var_os("HERMES_HOME").map(PathBuf::from);
     let at = |rel: &str| match (rel.strip_prefix(".hermes/"), &hermes) {
         (Some(r), Some(h)) => h.join(r),
@@ -223,8 +298,8 @@ fn sign_rows(home: &FsPath, path: &OsStr, env: impl Fn(&str) -> bool) -> Vec<Val
     for c in crate::catalog::all().into_iter().filter(|c| c.group != crate::catalog::Group::Shell) {
         let Some(bin) = on_path(c.bin, path) else { continue };
         let f = SIGN_FACTS.iter().find(|f| f.id == c.bin);
-        let config = f.map(|f| f.config.iter().any(|p| at(p).exists()));
-        let creds = f.map(|f| {
+        let config = f.filter(|f| !f.config.is_empty()).map(|f| f.config.iter().any(|p| at(p).exists()));
+        let creds = f.filter(|f| !f.creds.is_empty() || !f.env.is_empty()).map(|f| {
             if f.creds.iter().any(|p| at(p).exists()) {
                 "file"
             } else if f.env.iter().any(|e| env(e)) {
@@ -233,26 +308,47 @@ fn sign_rows(home: &FsPath, path: &OsStr, env: impl Fn(&str) -> bool) -> Vec<Val
                 "none"
             }
         });
-        let check = f.filter(|f| !f.check.is_empty()).map(|f| f.check);
-        let verified = check.map(|cmd| {
-            let mut c = std::process::Command::new(&bin);
-            c.args(&cmd[1..]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-            output_within(c, 5).and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok().and_then(|v| v["loggedIn"].as_bool()).or(Some(o.status.success())))
-        });
-        rows.push(json!({"id": c.bin, "name": c.name, "binary": tilde(&bin), "config": config, "credentials": creds,
-            "verified": verified.flatten(), "how": check.map(|c| c.join(" ")), "can_sign_in": SIGNIN.iter().any(|s| s.0 == c.bin)}));
+        let check = f.filter(|f| !f.check.is_empty() && f.kind != CheckKind::None);
+        let state = match check {
+            None => SignState::NotKnown,
+            Some(f) => {
+                let mut c = std::process::Command::new(&bin);
+                // codex prints its "Not logged in" on stderr (measured); the other tools answer on stdout
+                let both = f.kind == CheckKind::CodexStatus;
+                c.args(&f.check[1..]).stdin(std::process::Stdio::null()).stderr(if both { std::process::Stdio::piped() } else { std::process::Stdio::null() });
+                match output_within(c, secs) {
+                    None => SignState::NotKnown,
+                    Some(o) => {
+                        let out = String::from_utf8_lossy(&o.stdout);
+                        let err = String::from_utf8_lossy(&o.stderr);
+                        let words = if out.trim().is_empty() { err } else { out };
+                        state_from(f.kind, o.status.code(), &words)
+                    }
+                }
+            }
+        };
+        rows.push(json!({
+            "id": c.bin,
+            "name": c.name,
+            "binary": tilde(&bin),
+            "config": config,
+            "credentials": creds,
+            "state": state,
+            "verified": state.verified(),
+            "how": check.map(|f| f.check.join(" ")),
+            "can_sign_in": SIGNIN.iter().any(|s| s.0 == c.bin),
+        }));
     }
     rows
 }
 
-/// a short command's output, or None when it does not start or takes longer than `secs`
-// shortcut: a command that hangs is left to end on its own (std cannot kill it from here); only status commands run
+/// a short command's output, or None when it does not start or takes longer than `secs` (killing and waiting on timeout)
 pub(crate) fn output_within(mut c: std::process::Command, secs: u64) -> Option<std::process::Output> {
     c.stdout(std::process::Stdio::piped());
     // a program written a moment ago is "text file busy" while a process another thread is starting still holds it
     // open for writing, between its fork and its exec (seen in the unit tests, 14 Nov); that passes within milliseconds
     let mut tries = 0;
-    let child = loop {
+    let mut child = loop {
         match c.spawn() {
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 20 => {
                 tries += 1;
@@ -261,11 +357,21 @@ pub(crate) fn output_within(mut c: std::process::Command, secs: u64) -> Option<s
             r => break r.ok()?,
         }
     };
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    rx.recv_timeout(Duration::from_secs(secs)).ok()?.ok()
+    let out = child.stdout.take()?;
+    let read = |mut r: Box<dyn std::io::Read + Send>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = std::io::Read::take(&mut r, 1 << 20).read_to_end(&mut buf);
+            buf
+        })
+    };
+    let reader = read(Box::new(out));
+    // stderr only when the caller piped it
+    let err_reader = child.stderr.take().map(|e| read(Box::new(e)));
+    let status = wait_child(&mut child, Duration::from_secs(secs))?;
+    let stdout = reader.join().unwrap_or_default();
+    let stderr = err_reader.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
+    Some(std::process::Output { status, stdout, stderr })
 }
 
 pub async fn signin_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
@@ -1162,11 +1268,32 @@ fn local_base(port: u16) -> String {
     format!("http://127.0.0.1:{port}/v1")
 }
 
+fn meminfo_kb(meminfo: &str, key: &str) -> Option<f64> {
+    meminfo.lines().find_map(|l| l.strip_prefix(key))?.split_whitespace().next()?.parse().ok()
+}
+
+fn capped_meminfo_bytes(key: &str, meminfo: &str, cgroup: &str, read: impl Fn(&FsPath) -> Option<String>) -> Option<f64> {
+    let kb = meminfo_kb(meminfo, key)?;
+    let limit = cgroup_limit(cgroup, read);
+    Some(limit.map_or(kb * 1024.0, |l| l.min(kb * 1024.0)))
+}
+
 /// memory this process may use, in bytes: the computer's, or less under a cgroup limit (a container, a limited user)
 pub(crate) fn memory_bytes() -> Option<f64> {
-    let kb: f64 = fs::read_to_string("/proc/meminfo").ok()?.lines().find_map(|l| l.strip_prefix("MemTotal:"))?.split_whitespace().next()?.parse().ok()?;
-    let limit = cgroup_limit(&fs::read_to_string("/proc/self/cgroup").unwrap_or_default(), |p| fs::read_to_string(p).ok());
-    Some(limit.map_or(kb * 1024.0, |l| l.min(kb * 1024.0)))
+    let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
+    let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    capped_meminfo_bytes("MemTotal:", &meminfo, &cgroup, |p| fs::read_to_string(p).ok())
+}
+
+pub(crate) fn free_memory_bytes_from(meminfo: &str, cgroup: &str, read: impl Fn(&FsPath) -> Option<String>) -> Option<f64> {
+    capped_meminfo_bytes("MemAvailable:", meminfo, cgroup, read)
+}
+
+/// free memory this process may use, in bytes: MemAvailable, capped by any cgroup memory limit
+pub(crate) fn free_memory_bytes() -> Option<f64> {
+    let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
+    let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    free_memory_bytes_from(&meminfo, &cgroup, |p| fs::read_to_string(p).ok())
 }
 
 /// the smallest memory.max on the way from this process's cgroup up to the root; "max" means no limit there
@@ -1255,19 +1382,44 @@ pub async fn cloud(State(app): State<Arc<App>>, headers: HeaderMap) -> Response 
     Json(c).into_response()
 }
 
-/// memory and graphics cards, for the advice on which local model fits
-fn hardware() -> Value {
-    let ram_gb = fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|m| m.lines().find(|l| l.starts_with("MemTotal:")).and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok()))
-        .map(|kb| (kb / 1048576.0 * 10.0).round() / 10.0);
+fn bytes_to_gb(b: f64) -> f64 {
+    (b / 1_073_741_824.0 * 10.0).round() / 10.0
+}
+
+fn mib_to_gb(m: f64) -> f64 {
+    (m / 1024.0 * 10.0).round() / 10.0
+}
+
+/// parses `nvidia-smi --query-gpu=name,memory.total,memory.free --format=csv,noheader,nounits` lines
+fn parse_nvidia_smi(raw: &str) -> Vec<Value> {
     let mut gpus = vec![];
-    if let Ok(o) = Command::new("nvidia-smi").args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]).stderr(Stdio::null()).output() {
-        for l in String::from_utf8_lossy(&o.stdout).lines() {
-            if let Some((n, mb)) = l.split_once(',') {
-                gpus.push(json!({"name": n.trim(), "vram_gb": mb.trim().parse::<f64>().ok().map(|m| (m / 1024.0 * 10.0).round() / 10.0)}));
-            }
-        }
+    for l in raw.lines() {
+        let Some((rest, free_s)) = l.rsplit_once(',') else { continue };
+        let Some((name, total_s)) = rest.rsplit_once(',') else { continue };
+        let vram_gb = total_s.trim().parse::<f64>().ok().map(mib_to_gb);
+        let free_vram_gb = free_s.trim().parse::<f64>().ok().map(mib_to_gb);
+        gpus.push(json!({"name": name.trim(), "vram_gb": vram_gb, "free_vram_gb": free_vram_gb}));
+    }
+    gpus
+}
+
+/// parses AMD sysfs mem_info_vram_total and mem_info_vram_used (bytes) into (total_gb, free_gb)
+fn amd_vram_gb(total: Option<&str>, used: Option<&str>) -> (Option<f64>, Option<f64>) {
+    let total_b = total.and_then(|s| s.trim().parse::<f64>().ok());
+    let used_b = used.and_then(|s| s.trim().parse::<f64>().ok());
+    (total_b.map(bytes_to_gb), total_b.zip(used_b).map(|(t, u)| bytes_to_gb((t - u).max(0.0))))
+}
+
+/// memory and graphics cards, for the advice on which local model fits
+pub(crate) fn hardware() -> Value {
+    let meminfo = fs::read_to_string("/proc/meminfo").ok();
+    let ram_gb = meminfo.as_deref().and_then(|m| meminfo_kb(m, "MemTotal:")).map(|kb| bytes_to_gb(kb * 1024.0));
+    let free_ram_gb = free_memory_bytes().map(bytes_to_gb);
+    let mut gpus = vec![];
+    let mut nv = Command::new("nvidia-smi");
+    nv.args(["--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"]).stdin(Stdio::null()).stderr(Stdio::null());
+    if let Some(o) = output_within(nv, 5) {
+        gpus.extend(parse_nvidia_smi(&String::from_utf8_lossy(&o.stdout)));
     }
     for card in fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
         let n = card.file_name().to_string_lossy().to_string();
@@ -1276,16 +1428,25 @@ fn hardware() -> Value {
         }
         let dev = card.path().join("device");
         let vendor = fs::read_to_string(dev.join("vendor")).unwrap_or_default();
-        let vram = fs::read_to_string(dev.join("mem_info_vram_total")).ok().and_then(|b| b.trim().parse::<f64>().ok()).map(|b| (b / 1073741824.0 * 10.0).round() / 10.0);
+        let total = fs::read_to_string(dev.join("mem_info_vram_total")).ok();
+        let used = fs::read_to_string(dev.join("mem_info_vram_used")).ok();
         match vendor.trim() {
-            "0x1002" => gpus.push(json!({"name": "AMD graphics", "vram_gb": vram, "cl": "AMD"})),
-            "0x8086" => gpus.push(json!({"name": "Intel graphics", "vram_gb": vram, "cl": "INTEL"})),
+            "0x1002" => {
+                let (vram, free) = amd_vram_gb(total.as_deref(), used.as_deref());
+                gpus.push(json!({"name": "AMD graphics", "vram_gb": vram, "free_vram_gb": free, "cl": "AMD"}));
+            }
+            "0x8086" => {
+                let vram = total.as_deref().and_then(|b| b.trim().parse::<f64>().ok()).map(bytes_to_gb);
+                gpus.push(json!({"name": "Intel graphics", "vram_gb": vram, "free_vram_gb": Value::Null, "cl": "INTEL"}));
+            }
             _ => {}
         }
     }
     // Intel's xe driver keeps the memory size out of sysfs; OpenCL knows the name and the size of each card
     if gpus.iter().any(|g| g["vram_gb"].is_null()) {
-        let out = Command::new("timeout").args(["10", "clinfo", "--raw"]).stderr(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+        let mut cl = Command::new("clinfo");
+        cl.arg("--raw").stdin(Stdio::null()).stderr(Stdio::null());
+        let out = output_within(cl, 10).map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
         let mut found = clinfo_gpus(&out).into_iter();
         for g in gpus.iter_mut().filter(|g| g["vram_gb"].is_null()) {
             if let Some((_, name, gb)) = found.by_ref().find(|(tag, _, _)| g["cl"].as_str().is_some_and(|c| tag.starts_with(c))) {
@@ -1298,7 +1459,7 @@ fn hardware() -> Value {
             o.remove("cl");
         }
     }
-    json!({"ram_gb": ram_gb, "gpus": gpus})
+    json!({"ram_gb": ram_gb, "free_ram_gb": free_ram_gb, "gpus": gpus})
 }
 
 /// (platform tag such as INTEL/0, device name, memory in GB) for each device in `clinfo --raw`
@@ -1404,8 +1565,9 @@ pub async fn local(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Qu
     }
     let scan = q.get("scan").is_some_and(|v| v == "1" || v == "true");
     let servers = if scan { probe_local_ports(LOCAL_PORTS, PROBE_TIMEOUT).await } else { vec![] };
-    let used = used_servers(&app.files.config);
-    Json(json!({"hardware": tokio::task::spawn_blocking(hardware).await.unwrap_or_default(), "servers": servers, "agents": used})).into_response()
+    let cfg = app.files.config.clone();
+    let (hw, used) = tokio::task::spawn_blocking(move || (hardware(), used_servers(&cfg))).await.unwrap_or_default();
+    Json(json!({"hardware": hw, "servers": servers, "agents": used})).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -2111,6 +2273,41 @@ mod tests {
     use super::*;
     use crate::agent::tests::tmp;
 
+    #[test]
+    fn state_from_applies_each_tools_rule() {
+        assert_eq!(state_from(CheckKind::None, Some(0), "ok"), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::None, Some(1), ""), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::None, None, ""), SignState::NotKnown);
+
+        // codex: only exit 0 -> signed_in; only exit 1 with "Not logged in" -> signed_out; anything else -> not_known
+        assert_eq!(state_from(CheckKind::CodexStatus, Some(0), "Logged in using ChatGPT"), SignState::SignedIn);
+        assert_eq!(state_from(CheckKind::CodexStatus, Some(1), "Not logged in\n"), SignState::SignedOut);
+        assert_eq!(state_from(CheckKind::CodexStatus, Some(1), "error: unknown flag"), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::CodexStatus, Some(1), ""), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::CodexStatus, Some(2), "Not logged in"), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::CodexStatus, Some(127), ""), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::CodexStatus, None, "Not logged in"), SignState::NotKnown);
+
+        // claude: parsed JSON loggedIn boolean only; anything else -> not_known
+        assert_eq!(state_from(CheckKind::JsonLoggedIn, Some(0), r#"{"loggedIn": true}"#), SignState::SignedIn);
+        assert_eq!(state_from(CheckKind::JsonLoggedIn, Some(0), r#"{"loggedIn": false}"#), SignState::SignedOut);
+        assert_eq!(state_from(CheckKind::JsonLoggedIn, Some(1), r#"{"loggedIn": false}"#), SignState::SignedOut);
+        assert_eq!(state_from(CheckKind::JsonLoggedIn, Some(1), ""), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::JsonLoggedIn, Some(0), ""), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::JsonLoggedIn, Some(0), r#"{"ok": true}"#), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::JsonLoggedIn, Some(1), "usage error"), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::JsonLoggedIn, None, r#"{"loggedIn": true}"#), SignState::NotKnown);
+
+        // opencode: only "No authenticated integrations" at exit 0 is signed_out; everything else stays not_known
+        assert_eq!(state_from(CheckKind::OpenCodeList, Some(0), "No authenticated integrations\n"), SignState::SignedOut);
+        assert_eq!(state_from(CheckKind::OpenCodeList, Some(1), "No authenticated integrations\n"), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::OpenCodeList, Some(0), ""), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::OpenCodeList, Some(0), "   \n"), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::OpenCodeList, Some(0), "Anthropic  oauth\n"), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::OpenCodeList, Some(1), "Anthropic  oauth\n"), SignState::NotKnown);
+        assert_eq!(state_from(CheckKind::OpenCodeList, None, "No authenticated integrations\n"), SignState::NotKnown);
+    }
+
     #[cfg(unix)]
     #[test]
     fn sign_in_rows_say_what_is_found_and_ask_the_agent() {
@@ -2126,14 +2323,126 @@ mod tests {
         let rows = sign_rows(&home, &path, |_| false);
         assert_eq!(rows.len(), 1, "only agents found on PATH: {rows:?}");
         let r = &rows[0];
-        assert_eq!((r["config"].clone(), r["credentials"].clone(), r["verified"].clone()), (json!(false), json!("none"), json!(true)));
+        assert_eq!((r["config"].clone(), r["credentials"].clone(), r["verified"].clone(), r["state"].clone()), (json!(false), json!("none"), json!(true), json!("signed_in")));
         fs::write(home.join(".claude.json"), "{}").unwrap();
         fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
         fs::write(&claude, "#!/bin/sh\necho '{\"loggedIn\": false}'; exit 1\n").unwrap();
         let r = &sign_rows(&home, &path, |k| k == "ANTHROPIC_API_KEY")[0];
-        assert_eq!((r["config"].clone(), r["credentials"].clone(), r["verified"].clone()), (json!(true), json!("file"), json!(false)));
+        assert_eq!((r["config"].clone(), r["credentials"].clone(), r["verified"].clone(), r["state"].clone()), (json!(true), json!("file"), json!(false), json!("signed_out")));
         assert_eq!(r["how"], "claude auth status --json");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sign_rows_reads_status_commands_ignores_secrets_and_times_out() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("signin-states");
+        let home = d.join("home");
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        fs::create_dir_all(home.join(".hermes")).unwrap();
+        fs::write(home.join(".claude/.credentials.json"), "hiai-test-secret-claude-token").unwrap();
+        fs::write(home.join(".hermes/auth.json"), "hiai-test-secret-hermes-token").unwrap();
+
+        let write_cmd = |dir: &FsPath, name: &str, body: &str| {
+            let p = dir.join(name);
+            fs::write(&p, body).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+
+        let bin1 = d.join("bin1");
+        fs::create_dir_all(&bin1).unwrap();
+        write_cmd(&bin1, "codex", "#!/bin/sh\necho 'Logged in using ChatGPT'\n");
+        write_cmd(&bin1, "opencode", "#!/bin/sh\necho 'No authenticated integrations'\n");
+        write_cmd(&bin1, "gemini", "#!/bin/sh\nexit 0\n");
+        write_cmd(&bin1, "agy", "#!/bin/sh\nexit 0\n");
+        write_cmd(&bin1, "hermes", "#!/bin/sh\nexit 0\n");
+        write_cmd(&bin1, "claude", "#!/bin/sh\necho '{\"loggedIn\": false}'; exit 1\n");
+
+        let rows = sign_rows_within(&home, bin1.as_os_str(), |_| false, 2);
+        let row = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("missing {id} in {rows:?}"));
+        assert_eq!((row("codex")["state"].clone(), row("codex")["verified"].clone(), row("codex")["how"].clone()), (json!("signed_in"), json!(true), json!("codex login status")));
+        assert_eq!((row("opencode")["state"].clone(), row("opencode")["verified"].clone(), row("opencode")["how"].clone()), (json!("signed_out"), json!(false), json!("opencode auth list")));
+        assert_eq!((row("gemini")["state"].clone(), row("gemini")["verified"].clone(), row("gemini")["how"].clone()), (json!("not_known"), json!(null), json!(null)));
+        assert_eq!((row("agy")["state"].clone(), row("agy")["verified"].clone(), row("agy")["how"].clone()), (json!("not_known"), json!(null), json!(null)));
+        assert_eq!((row("hermes")["state"].clone(), row("hermes")["verified"].clone(), row("hermes")["how"].clone()), (json!("not_known"), json!(null), json!(null)));
+        // credential file present with failing status command still reads signed_out
+        assert_eq!((row("claude")["credentials"].clone(), row("claude")["state"].clone(), row("claude")["verified"].clone()), (json!("file"), json!("signed_out"), json!(false)));
+
+        let json1 = serde_json::to_string(&rows).unwrap();
+        for secret in ["hiai-test-secret-claude-token", "hiai-test-secret-hermes-token", "Logged in using ChatGPT", "No authenticated integrations"] {
+            assert!(!json1.contains(secret), "secret or stdout leaked into JSON: {secret}");
+        }
+
+        let bin2 = d.join("bin2");
+        fs::create_dir_all(&bin2).unwrap();
+        write_cmd(&bin2, "codex", "#!/bin/sh\necho 'Not logged in'; exit 1\n");
+        write_cmd(&bin2, "opencode", "#!/bin/sh\necho 'Anthropic oauth secret-entry'\n");
+        write_cmd(&bin2, "claude", "#!/bin/sh\necho 'error: old version'; exit 2\n");
+        let rows2 = sign_rows_within(&home, bin2.as_os_str(), |_| false, 2);
+        let row2 = |id: &str| rows2.iter().find(|r| r["id"] == id).unwrap();
+        assert_eq!((row2("codex")["state"].clone(), row2("codex")["verified"].clone()), (json!("signed_out"), json!(false)));
+        assert_eq!((row2("opencode")["state"].clone(), row2("opencode")["verified"].clone()), (json!("not_known"), json!(null)));
+        assert_eq!((row2("claude")["state"].clone(), row2("claude")["verified"].clone()), (json!("not_known"), json!(null)));
+        let json2 = serde_json::to_string(&rows2).unwrap();
+        for text in ["Not logged in", "Anthropic oauth", "secret-entry", "old version"] {
+            assert!(!json2.contains(text), "command stdout leaked into JSON: {text}");
+        }
+
+        let bin3 = d.join("bin3");
+        fs::create_dir_all(&bin3).unwrap();
+        write_cmd(&bin3, "codex", "#!/bin/sh\necho 'usage: bad flag'; exit 2\n");
+        write_cmd(&bin3, "claude", "#!/bin/sh\nsleep 3\n");
+        let t0 = Instant::now();
+        let rows3 = sign_rows_within(&home, bin3.as_os_str(), |_| false, 1);
+        assert!(t0.elapsed() < Duration::from_secs(3), "hung command exceeded limit: {:?}", t0.elapsed());
+        let row3 = |id: &str| rows3.iter().find(|r| r["id"] == id).unwrap();
+        assert_eq!((row3("codex")["state"].clone(), row3("codex")["verified"].clone(), row3("codex")["how"].clone()), (json!("not_known"), json!(null), json!("codex login status")));
+        assert_eq!((row3("claude")["state"].clone(), row3("claude")["verified"].clone(), row3("claude")["how"].clone()), (json!("not_known"), json!(null), json!("claude auth status --json")));
+
+        // codex: the same words on stdout with exit 1 also count; on stderr with another exit code they do not
+        let bin4 = d.join("bin4");
+        fs::create_dir_all(&bin4).unwrap();
+        write_cmd(&bin4, "codex", "#!/bin/sh\necho Not logged in; exit 1\n");
+        assert_eq!(sign_rows_within(&home, bin4.as_os_str(), |_| false, 2).iter().find(|r| r["id"] == "codex").unwrap()["state"], json!("signed_out"));
+        write_cmd(&bin4, "codex", "#!/bin/sh\necho Not logged in >&2; exit 2\n");
+        assert_eq!(sign_rows_within(&home, bin4.as_os_str(), |_| false, 2).iter().find(|r| r["id"] == "codex").unwrap()["state"], json!("not_known"));
+
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_within_kills_and_reaps_timed_out_child() {
+        let d = tmp("timeout-kill");
+        let pidfile = d.join("child.pid");
+        let script = d.join("slow.sh");
+        crate::write_script(&script, &format!("#!/bin/sh\necho $$ > {}\nexec sleep 10\n", pidfile.display()));
+        let mut c = std::process::Command::new(&script);
+        c.stdin(Stdio::null()).stderr(Stdio::null());
+        let t0 = Instant::now();
+        assert!(output_within(c, 1).is_none());
+        assert!(t0.elapsed() < Duration::from_secs(3), "timed out command took {:?}", t0.elapsed());
+        let pid = fs::read_to_string(&pidfile).unwrap_or_default().trim().to_string();
+        assert!(!pid.is_empty(), "child should have recorded its pid");
+        let alive = std::process::Command::new("kill").args(["-0", &pid]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+        assert!(!alive, "timed out child {pid} must not stay alive");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn setup_html_has_sign_in_states_and_no_new_hex_colour() {
+        let html = include_str!("../web/setup.html");
+        for want in ["signed in", "signed out", "not known", "no status command", "sign-in file seen", "a.state === 'signed_out' && a.can_sign_in", "a.how + ': ' + label"] {
+            assert!(html.contains(want), "setup.html missing {want}");
+        }
+        let style_start = html.find("<style>").unwrap();
+        let style_end = html[style_start..].find("</style>").unwrap() + style_start;
+        let style = &html[style_start..style_end];
+        for (i, _) in style.match_indices('#') {
+            let hex_len = style[i + 1..].chars().take_while(char::is_ascii_hexdigit).count();
+            assert!(!(3..=8).contains(&hex_len), "hex colour found in setup.html <style> near {}", &style[i..(i + 12).min(style.len())]);
+        }
     }
 
     #[test]
@@ -2763,5 +3072,25 @@ mod tests {
         }
         assert!(html.contains("models(false);\nopenFound();"), "must not scan on every page load");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn free_memory_readers_parse_meminfo_nvidia_smi_and_amd_sysfs() {
+        let meminfo = "MemTotal:       32768000 kB\nMemFree:         2000000 kB\nMemAvailable:   15728640 kB\n";
+        let cg = "0::/user.slice/app.scope\n";
+        assert_eq!(free_memory_bytes_from(meminfo, cg, |_| None), Some(15728640.0 * 1024.0));
+        let capped = free_memory_bytes_from(meminfo, cg, |p| p.ends_with("app.scope/memory.max").then(|| "8589934592\n".into()));
+        assert_eq!(capped, Some(8_589_934_592.0));
+        assert_eq!(free_memory_bytes_from("MemTotal: 1000 kB\n", cg, |_| None), None);
+
+        let nv = "NVIDIA GeForce RTX 3090, 24576, 15360\nNVIDIA Tesla, 16384, [N/A]\n";
+        let parsed = parse_nvidia_smi(nv);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!((parsed[0]["name"].as_str(), parsed[0]["vram_gb"].as_f64(), parsed[0]["free_vram_gb"].as_f64()), (Some("NVIDIA GeForce RTX 3090"), Some(24.0), Some(15.0)));
+        assert_eq!((parsed[1]["vram_gb"].as_f64(), parsed[1]["free_vram_gb"].is_null()), (Some(16.0), true));
+
+        assert_eq!(amd_vram_gb(Some("17179869184\n"), Some("2147483648\n")), (Some(16.0), Some(14.0)));
+        assert_eq!(amd_vram_gb(Some("8589934592\n"), None), (Some(8.0), None));
+        assert_eq!(amd_vram_gb(None, None), (None, None));
     }
 }

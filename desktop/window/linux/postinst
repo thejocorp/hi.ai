@@ -1,5 +1,5 @@
 #!/bin/sh
-# second name for the hi-ai command, Jo 14 Nov "to have all uniform"
+# second name for the hi-ai command, 14 Nov 2026, for a uniform name
 set -e
 if [ ! -e /usr/bin/hi.ai ] && [ ! -L /usr/bin/hi.ai ]; then
   ln -s hi-ai /usr/bin/hi.ai

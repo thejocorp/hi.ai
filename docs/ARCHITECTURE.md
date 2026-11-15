@@ -43,7 +43,7 @@ One Rust binary, `hi-ai`. `src/main.rs` reads the command line. A subcommand (`d
 
 - One copy runs; a second start shows the first. Close asks "Quit hi.ai?" (with the number of running tasks) and then tells the server to quit; minimise hides the window (the tray or `hi-ai open` brings it back). The size and place are remembered.
 - Pages of the server's own address stay in the window; every other address opens in the system browser. The microphone is allowed for the Speak button; nothing else is.
-- Dark title bar on every system. On Linux with X11 it also sets the window property `_KDE_NET_WM_COLOR_SCHEME` to the colour scheme file `hi.ai/hi-ai.colors` or `hi-ai-light.colors` in the data folder (put there by `hi-ai desktop install`), so KDE draws the title bar in the app colours. Wayland has no such property.
+- Dark title bar. On Linux with X11 it also sets the window property `_KDE_NET_WM_COLOR_SCHEME` to the colour scheme file `hi.ai/hi-ai.colors` or `hi-ai-light.colors` in the data folder (put there by `hi-ai desktop install`), so KDE draws the title bar in the app colours. Wayland has no such property.
 - If nothing answers at the address, it starts the `hi-ai --tray` program that lies next to it (else the one on PATH), waits up to 15 seconds and shows a plain message naming the command to run by hand when the server does not come up. It stops that server when the person quits. When the server goes away, the window closes within about 6 seconds.
 - With the proprietary NVIDIA driver loaded, it sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` unless the variable is already set, because WebKitGTK can stay blank otherwise.
 
@@ -54,9 +54,8 @@ Build (from `desktop/window/`, `cargo build --release`), after the system packag
 - Debian or Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`
 - Fedora: `sudo dnf install webkit2gtk4.1-devel openssl-devel curl wget file libappindicator-gtk3-devel librsvg2-devel libxdo-devel` and `sudo dnf group install "c-development"`
 - Arch: `sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool`
-- Windows: the Microsoft C++ Build Tools ("Desktop development with C++"); WebView2 is part of Windows 10 and 11.
-- macOS: Xcode or the Command Line Tools (`xcode-select --install`). `Info.plist` carries the microphone text; a signed app also needs the audio input entitlement.
+Windows and macOS build steps come with their first release.
 
 The icons in `desktop/window/icons/` are made from `web/icon-ai.svg`.
 
-Packages: `.github/workflows/packages.yml` builds the AppImage and deb (Ubuntu 22.04, old glibc on purpose), the NSIS installer and the dmg (macOS only on a public repository, a commit message with the macos tag or a manual start), each system's plain server, and a static `x86_64-unknown-linux-musl` server. The bundler wants the server at `desktop/window/binaries/hi-ai-<target triple>` (ignored by git; the workflow copies it there) and installs it beside the window as `hi-ai`, which is where the window looks first.
+Packages: `.github/workflows/packages.yml` builds the AppImage and deb (Ubuntu 22.04, old glibc on purpose) and a static `x86_64-unknown-linux-musl` server. The bundler wants the server at `desktop/window/binaries/hi-ai-<target triple>` (ignored by git; the workflow copies it there) and installs it beside the window as `hi-ai`, which is where the window looks first.

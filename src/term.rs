@@ -505,11 +505,29 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn stop_kills_a_process_that_ignores_term() {
-        let t = Term::spawn(&sh("trap '' TERM; while true; do sleep 1; done"), None, 4096, |_| {}).unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // wait for the real events, not a fixed time: the trap is in place when the marker file exists, and the group
+        // is gone when the killed child has been reaped (a zombie still answers kill -0)
+        let dir = std::env::temp_dir().join(format!("hiai-term-trap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("trapped");
+        let script = format!("trap '' TERM; touch '{}'; while true; do sleep 1; done", marker.display());
+        let t = Term::spawn(&sh(&script), None, 4096, |_| {}).unwrap();
+        for _ in 0..500 {
+            if marker.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(marker.exists(), "the shell did not set its trap within 10 s");
         t.stop().await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(!t.group_alive());
+        for _ in 0..500 {
+            if !t.group_alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!t.group_alive(), "the group was still there 10 s after stop");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

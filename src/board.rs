@@ -19,7 +19,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path as FsPath, PathBuf},
     sync::{
@@ -115,6 +115,9 @@ pub struct Card {
     /// how many times a failing check has been sent back to this card's agent
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rounds: u32,
+    /// the brief written by the lead and edited by the person; when set, the builder gets it instead of the task
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -232,6 +235,8 @@ pub struct Board {
     checks: Mutex<HashMap<String, CheckRun>>,
     /// card id to the secret in its HI_AI_HOOK address
     tokens: Mutex<HashMap<String, String>>,
+    /// cards whose brief is being written by the lead right now
+    brief_writes: Mutex<HashSet<String>>,
     /// one merge at a time, so two cards never fight over the checkout
     git_lock: Mutex<()>,
     next_question: AtomicU64,
@@ -283,6 +288,7 @@ impl Board {
             terms: Mutex::new(HashMap::new()),
             checks: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
+            brief_writes: Mutex::new(HashSet::new()),
             git_lock: Mutex::new(()),
             next_question: AtomicU64::new(1),
             notice,
@@ -360,6 +366,10 @@ impl Board {
         self.checks.lock().unwrap().get(id).map(|r| r.command.clone())
     }
 
+    pub fn brief_writing(&self, id: &str) -> bool {
+        self.brief_writes.lock().unwrap().contains(id)
+    }
+
     pub(crate) fn term(&self, id: &str) -> Option<Arc<Term>> {
         self.terms.lock().unwrap().get(id).cloned()
     }
@@ -398,6 +408,7 @@ impl Board {
                 profile: None,
                 check: None,
                 rounds: 0,
+                brief: None,
             };
             cards.push(c.clone());
             c
@@ -545,15 +556,22 @@ fn read_inside(root: &std::path::Path, rel: &str) -> Result<String, String> {
     String::from_utf8(fs::read(&p).map_err(|e| e.to_string())?).map_err(|_| format!("{rel} is not text."))
 }
 
+/// a card's model must be one of Setup's model servers; nothing is started or asked here (the start does that)
+fn model_known(cfg: &agent::Config, key: &str) -> Result<(), String> {
+    let spec = cfg.resolve(key)?;
+    flag(&spec.command, "--endpoint").filter(|_| spec.command.get(1).is_some_and(|a| a == "ask")).map(|_| ()).ok_or_else(|| format!("{key} is not one of Setup's model servers."))
+}
+
 /// S64: the variables that put a pane on one of Setup's model servers. Claude Code gets its own (the Messages API at
 /// the server's root, the key as a bearer token, the model for its main and its small jobs) and loses the person's
 /// Anthropic key and cloud switches; any other agent gets the OpenAI ones. The key comes from the keyring or its
 /// file, never from the page.
 // shortcut: only Claude Code's variables are checked against a real agent; others read OPENAI_* in their own ways
-pub(crate) fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &str) -> Result<Vec<(&'static str, String)>, String> {
+pub(crate) async fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &str) -> Result<Vec<(&'static str, String)>, String> {
     let spec = cfg.resolve(key)?;
     let arg = |f: &str| flag(&spec.command, f);
     let base = arg("--endpoint").filter(|_| spec.command.get(1).is_some_and(|a| a == "ask")).ok_or_else(|| format!("{key} is not one of Setup's model servers."))?;
+    crate::local::ensure_for_endpoint(&base).await?;
     let id = arg("--model").unwrap_or_default();
     let token = match arg("--key-in").or_else(|| arg("--key-file")) {
         Some(at) => crate::keys::read(&at)?,
@@ -567,7 +585,8 @@ pub(crate) fn model_env(cfg: &agent::Config, key: &str, claude: bool, relay: &st
         let root = base.trim_end_matches('/').trim_end_matches("/v1");
         // on an unknown window Claude Code assumes 1M tokens and compacts far too late: it does not start in silence
         let unknown = "Claude Code does not start on an unknown window: it would assume 1M tokens and compact far too late.";
-        let (window, list) = server_window(root, &id, &token, WINDOW_WAIT);
+        let (root_own, id_own, token_own) = (root.to_string(), id.clone(), token.clone());
+        let (window, list) = tokio::task::spawn_blocking(move || server_window(&root_own, &id_own, &token_own, WINDOW_WAIT)).await.map_err(|e| e.to_string())?;
         let window = match window {
             Window::Known(n) if n < CLAUDE_MIN_WINDOW => {
                 return Err(format!(
@@ -659,7 +678,7 @@ fn hermes_args(command: &mut Vec<String>, profile: Option<&str>, model: Option<&
 
 /// measured with Claude Code 2.1.325 and a quarter of the window for answers: 32,768 leaves about 6,000 tokens of
 /// conversation before it compacts, 24,576 under 2,000, and 20,480 compacts at once
-const CLAUDE_MIN_WINDOW: u64 = 32_768;
+pub(crate) const CLAUDE_MIN_WINDOW: u64 = 32_768;
 
 /// an on-demand server (llama.cpp behind a gate) loads its model on the first request: 10 to 20 s on this computer
 const WINDOW_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 40 });
@@ -808,16 +827,40 @@ fn fold_system(v: &mut Value) -> bool {
     true
 }
 
+struct RelayReq {
+    tok: String,
+    name: String,
+    rest: String,
+    q: Option<String>,
+    method: Method,
+    headers: HeaderMap,
+    body: Body,
+}
+
 /// S64: a claude pane on one of Setup's model servers talks to it through here. The request goes on unchanged but
 /// for fold_system; the answer streams back as it comes. Only for agents in hi.ai's terminals: the address holds the
 /// pane's own secret, like its hooks' address.
 pub async fn relay(State(app): State<Arc<App>>, Path((tok, name, rest)): Path<(String, String, String)>, RawQuery(q): RawQuery, method: Method, headers: HeaderMap, body: Body) -> Response {
+    relay_with(app, RelayReq { tok, name, rest, q, method, headers, body }, |root| async move { crate::local::ensure_for_endpoint(&root).await }).await
+}
+
+async fn relay_with<F, Fut>(app: Arc<App>, req: RelayReq, ensure_fn: F) -> Response
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let RelayReq { tok, name, rest, q, method, headers, body } = req;
     if !app.board.tokens.lock().unwrap().values().any(|t| crate::phone::same(t, &tok)) {
         return fail(StatusCode::FORBIDDEN, "Only an agent in a hi.ai terminal uses this.").into_response();
     }
-    let Some(root) = agent::Config::load(&app.files.config).ok().and_then(|c| server_root(&c, &name)) else {
+    let cfg_path = app.files.config.clone();
+    let name_find = name.clone();
+    let Some(root) = tokio::task::spawn_blocking(move || agent::Config::load(&cfg_path).ok().and_then(|c| server_root(&c, &name_find))).await.ok().flatten() else {
         return fail(StatusCode::NOT_FOUND, format!("Setup has no model server '{name}'.")).into_response();
     };
+    if let Err(e) = ensure_fn(root.clone()).await {
+        return fail(StatusCode::BAD_GATEWAY, format!("The model server {name} could not start: {e}")).into_response();
+    }
     let Ok(mut bytes) = axum::body::to_bytes(body, 64 << 20).await else {
         return fail(StatusCode::PAYLOAD_TOO_LARGE, "The request is larger than 64 MB.").into_response();
     };
@@ -933,6 +976,7 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
             v["live"] = json!(live);
             v["has_term"] = json!(has_term);
             v["check_running"] = json!(check_running);
+            v["brief_writing"] = json!(app.board.brief_writing(&c.id));
             if let Some(cmd) = check_running_command {
                 v["check_running_command"] = json!(cmd);
             }
@@ -964,6 +1008,7 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
 pub struct NewReq {
     #[serde(default)]
     task: String,
+    #[serde(default)]
     agent: String,
     folder: Option<String>,
     /// open a terminal to work in, with no task
@@ -978,6 +1023,10 @@ pub struct NewReq {
 }
 
 pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<NewReq>) -> Response {
+    new_card_with(app, headers, req, &projects::path()).await
+}
+
+pub(crate) async fn new_card_with(app: Arc<App>, headers: HeaderMap, req: NewReq, projects_path: &FsPath) -> Response {
     if let Err(r) = guard(&app, &headers) {
         return r.into_response();
     }
@@ -985,29 +1034,40 @@ pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req)
     if (task.is_empty() && !req.session) || task.chars().count() > MAX_TASK_CHARS {
         return fail(StatusCode::BAD_REQUEST, format!("The task must be 1 to {MAX_TASK_CHARS} characters.")).into_response();
     }
-    let cfg = match agent::Config::load(&app.files.config) {
-        Ok(c) => c,
-        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
-    };
-    // an agent without a terminal command is allowed: the card says why it cannot start
-    if let Err(e) = cfg.resolve(&req.agent).or_else(|e| cfg.resolve_interactive(&req.agent).map_err(|_| e)) {
-        return fail(StatusCode::BAD_REQUEST, e).into_response();
-    }
     let folder = req.folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
     if let Some(f) = &folder {
         if !std::path::Path::new(f).is_dir() {
             return fail(StatusCode::BAD_REQUEST, format!("The folder '{f}' does not exist.")).into_response();
         }
     }
+    let agent = {
+        let asked = req.agent.trim();
+        if !asked.is_empty() {
+            asked.to_string()
+        } else {
+            let store = projects::load(projects_path);
+            folder.as_deref().map(projects::expand).and_then(|p| projects::for_folder_in(&store, &p)).map(|p| p.roles.builder.trim().to_string()).filter(|b| !b.is_empty()).unwrap_or_default()
+        }
+    };
+    if agent.is_empty() {
+        return fail(StatusCode::BAD_REQUEST, "Pick an agent, or set the project's builder on the Projects page.").into_response();
+    }
+    let cfg = match agent::Config::load(&app.files.config) {
+        Ok(c) => c,
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    // an agent without a terminal command is allowed: the card says why it cannot start
+    if let Err(e) = cfg.resolve(&agent).or_else(|e| cfg.resolve_interactive(&agent).map_err(|_| e)) {
+        return fail(StatusCode::BAD_REQUEST, e).into_response();
+    }
     let model = req.model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
-    let spec = cfg.resolve_interactive(&req.agent).ok();
-    let exe = spec.as_ref().map_or(req.agent.clone(), |s| exe_of(&s.command));
+    let spec = cfg.resolve_interactive(&agent).ok();
+    let exe = spec.as_ref().map_or(agent.clone(), |s| exe_of(&s.command));
     if let Some(m) = &model {
         if !spec.as_ref().is_some_and(steers) {
             return fail(StatusCode::BAD_REQUEST, format!("{exe} reads its model from its own settings, so hi.ai cannot put it on a model server. Open it on its own sign-in.")).into_response();
         }
-        let claude = spec.as_ref().is_some_and(|s| s.hooks.as_deref() == Some("claude"));
-        if let Err(e) = model_env(&cfg, m, claude, "") {
+        if let Err(e) = model_known(&cfg, m) {
             return fail(StatusCode::BAD_REQUEST, e).into_response();
         }
     }
@@ -1017,7 +1077,7 @@ pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req)
             return fail(StatusCode::BAD_REQUEST, format!("Hermes has no profile '{p}'.")).into_response();
         }
     }
-    let mut card = app.board.add(task, &req.agent, folder, req.session);
+    let mut card = app.board.add(task, &agent, folder, req.session);
     if model.is_some() || profile.is_some() {
         app.board.edit(|cards| {
             for c in cards.iter_mut().filter(|c| c.id == card.id) {
@@ -1028,7 +1088,7 @@ pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req)
     }
     // a session opens at once: that is what the person clicked for
     if req.session {
-        if let Err((code, e)) = start(&app, &card.id) {
+        if let Err((code, e)) = start(&app, &card.id).await {
             return (code, e).into_response();
         }
     }
@@ -1373,6 +1433,7 @@ pub async fn add_finding(State(app): State<Arc<App>>, Path(id): Path<String>, he
 }
 
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(300);
+const BRIEF_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 300 });
 const MAX_REVIEW_FINDINGS: usize = 10;
 
 #[derive(Deserialize)]
@@ -1445,7 +1506,7 @@ async fn pick_reviewer(cfg: &agent::Config, wanted: &str, own: &str) -> Result<(
         };
         let exe = exe_of(&spec.command);
         // the same program reviewing its own work tends to agree with itself
-        if exe == own {
+        if !own.is_empty() && exe == own {
             if !wanted.is_empty() {
                 return Err(format!("{k} runs {exe}, like the card's agent. Pick an agent that runs another program."));
             }
@@ -1461,7 +1522,11 @@ async fn pick_reviewer(cfg: &agent::Config, wanted: &str, own: &str) -> Result<(
         }
         return Ok((k, spec));
     }
-    Err(format!("No other agent can review: every agent in agents.json runs {own} or its usage says STOP."))
+    if own.is_empty() {
+        Err("No agent in agents.json can write the brief (or its usage says STOP).".into())
+    } else {
+        Err(format!("No other agent can review: every agent in agents.json runs {own} or its usage says STOP."))
+    }
 }
 
 /// the card's work: its branch against its base, or for a session in a git folder what is not committed yet
@@ -1501,11 +1566,238 @@ fn findings_of(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn lead_key_in(store: &projects::Store, card: &Card) -> String {
+    card_project(store, card).map(|p| p.roles.lead.trim().to_string()).unwrap_or_default()
+}
+
+/// the project's lead agent key, or empty when none is set
+fn lead_key(_app: &App, card: &Card) -> String {
+    lead_key_in(&projects::load(&projects::path()), card)
+}
+
+/// a brief reaches a terminal as typed text, so no control character may stay in it: C0 and C1 characters (escape
+/// sequences, Ctrl+C, the end of a bracketed paste) are dropped, newline and tab are kept
+fn clean_brief(s: &str) -> String {
+    s.chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).collect::<String>().trim().to_string()
+}
+
+/// puts the agent's own read only switch into its command, where the catalogue names one and its --help shows it
+/// (checked 15 Nov 2026: claude --permission-mode plan, codex exec --sandbox read-only, gemini --approval-mode plan,
+/// agy --mode plan, opencode run --agent plan); false when the agent has none or the command already sets another value
+fn apply_read_only(command: &mut Vec<String>) -> bool {
+    let (sub, flag): (Option<&str>, [&str; 2]) = match exe_of(command).as_str() {
+        "claude" => (None, ["--permission-mode", "plan"]),
+        "codex" => (Some("exec"), ["--sandbox", "read-only"]),
+        "gemini" => (None, ["--approval-mode", "plan"]),
+        "agy" => (None, ["--mode", "plan"]),
+        "opencode" => (Some("run"), ["--agent", "plan"]),
+        _ => return false,
+    };
+    if let Some(i) = command.iter().position(|a| a == flag[0]) {
+        return command.get(i + 1).is_some_and(|v| v == flag[1]);
+    }
+    if command.iter().any(|a| a.starts_with(&format!("{}=", flag[0]))) {
+        return command.iter().any(|a| *a == format!("{}={}", flag[0], flag[1]));
+    }
+    let at = match sub {
+        None => 1,
+        Some(s) if command.get(1).is_some_and(|c| c == s) => 2,
+        Some(_) => return false,
+    };
+    command.splice(at..at, flag.map(String::from));
+    true
+}
+
+fn brief_prompt(task: &str, check_command: &str, folder: &str) -> String {
+    let task = task.trim();
+    let check = check_command.trim();
+    let folder = folder.trim();
+    let where_line =
+        if folder.is_empty() { "No folder is set for this task.".to_string() } else { format!("Project folder: {folder}\nYou may read files in this folder, but you must not change any file.") };
+    let check_line = if check.is_empty() { "Check command: the project has no check command.".to_string() } else { format!("Check command: {check}") };
+    let done_rule =
+        if check.is_empty() { "Done when: what shows the work is finished." } else { "Done when: say that the project's check command passes, and add what else shows the work is finished." };
+    format!(
+        "Write a brief for another agent that has not seen this project.\n\n\
+         Task: {task}\n\
+         {where_line}\n\
+         {check_line}\n\n\
+         You must not change any file.\n\n\
+         Answer in plain text, at most 400 words, with these three parts in order:\n\
+         Goal: what the change is for in two or three sentences.\n\
+         Files: the files and folders to read or change, one per line.\n\
+         {done_rule}"
+    )
+}
+
+#[derive(Deserialize, Default)]
+pub struct WriteBriefReq {
+    #[serde(default)]
+    agent: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct BriefReq {
+    #[serde(default)]
+    text: String,
+}
+
+struct BriefWriteGuard {
+    board: Arc<Board>,
+    id: String,
+}
+
+impl Drop for BriefWriteGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.board.brief_writes.lock() {
+            set.remove(&self.id);
+        }
+    }
+}
+
+fn brief_editable(c: &Card, action: &str) -> Result<(), Reply> {
+    if c.column == Column::Running {
+        return Err(fail(StatusCode::CONFLICT, "Stop the card first."));
+    }
+    if !matches!(c.column, Column::Backlog | Column::ContextReady) {
+        return Err(fail(StatusCode::CONFLICT, format!("A brief can only be {action} in Backlog or Context ready.")));
+    }
+    if c.session {
+        return Err(fail(StatusCode::CONFLICT, "A terminal session has no brief."));
+    }
+    Ok(())
+}
+
+/// asks the lead agent to write a card's brief in structured mode
+pub async fn write_brief(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<WriteBriefReq>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    write_brief_with(&app, &id, req, None).await
+}
+
+pub(crate) async fn write_brief_with(app: &Arc<App>, id: &str, req: WriteBriefReq, projects_path: Option<&FsPath>) -> Response {
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
+        return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
+    };
+    if let Err(r) = brief_editable(&card, "written") {
+        return r.into_response();
+    }
+    {
+        let mut writes = app.board.brief_writes.lock().unwrap();
+        if !writes.insert(id.to_string()) {
+            return fail(StatusCode::CONFLICT, "The lead is already writing the brief for this card.").into_response();
+        }
+    }
+    let write_guard = BriefWriteGuard { board: app.board.clone(), id: id.to_string() };
+    let cfg = match agent::Config::load(&app.files.config) {
+        Ok(c) => c,
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    let proj_store = projects::load(projects_path.unwrap_or(&projects::path()));
+    // the asked agent, then the project's lead, then the first agent that can write; an asked agent that fails is an error
+    let lead = if projects_path.is_none() { lead_key(app, &card) } else { lead_key_in(&proj_store, &card) };
+    let asked = req.agent.trim().to_string();
+    let mut instead: Option<(String, String)> = None;
+    let picked = if !asked.is_empty() {
+        pick_reviewer(&cfg, &asked, "").await
+    } else if lead.is_empty() {
+        pick_reviewer(&cfg, "", "").await
+    } else {
+        match pick_reviewer(&cfg, &lead, "").await {
+            Ok(x) => Ok(x),
+            Err(e) => {
+                instead = Some((lead.clone(), e));
+                pick_reviewer(&cfg, "", "").await
+            }
+        }
+    };
+    let (key, mut spec) = match picked {
+        Ok(x) => x,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let read_only = apply_read_only(&mut spec.command);
+    if let Some(dir) = card.folder.as_deref().map(projects::expand).filter(|p| p.is_dir()) {
+        spec.cwd = Some(dir.display().to_string());
+    }
+    let check_cmd = card_project(&proj_store, &card).map(|p| p.check_command).unwrap_or_default();
+    let who = exe_of(&spec.command);
+    let set_note = |b: &Board, id: &str, text: String| {
+        b.edit(|cs| cs.iter_mut().filter(|c| c.id == id && matches!(c.column, Column::Backlog | Column::ContextReady)).for_each(|c| c.note = Some(text.clone())));
+    };
+    let mut working = format!("{who} is writing the brief{}.", if read_only { " in read only mode" } else { "" });
+    if !read_only {
+        working.push_str(" It reads the project folder, and hi.ai cannot make this agent read only.");
+    }
+    if let Some((l, why)) = &instead {
+        working.push_str(&format!(" The project's lead {l} could not be used: {why}"));
+    }
+    set_note(&app.board, id, working);
+    let inplace = instead.as_ref().map(|(l, _)| format!(" in place of the lead {l}")).unwrap_or_default();
+    let prompt = brief_prompt(&card.task, &check_cmd, card.folder.as_deref().unwrap_or(""));
+    let (a, card_id, w) = (app.clone(), id.to_string(), who.clone());
+    tokio::spawn(async move {
+        let _guard = write_guard;
+        let out = agent::run(&spec, &prompt, &format!("brief {card_id}"), BRIEF_TIMEOUT, &a.files.log).await;
+        let words = rules::private_words();
+        match out {
+            Ok(raw) => {
+                let text = crate::stream::digest(&raw).text;
+                let mut clean = clean_brief(&session::sanitize_text(text.trim(), &words));
+                let cut = clean.chars().count() > MAX_TASK_CHARS;
+                if cut {
+                    clean = clean.chars().take(MAX_TASK_CHARS).collect::<String>().trim_end().to_string();
+                }
+                if clean.is_empty() {
+                    set_note(&a.board, &card_id, "The lead could not write the brief: The agent gave an empty answer.".into());
+                } else {
+                    a.board.edit(|cs| {
+                        for c in cs.iter_mut().filter(|c| c.id == card_id && matches!(c.column, Column::Backlog | Column::ContextReady)) {
+                            c.brief = Some(clean.clone());
+                            c.note = Some(format!(
+                                "{w} wrote the brief{inplace}.{} Read it and change it if you like.",
+                                if cut { format!(" It was cut at {MAX_TASK_CHARS} characters.") } else { String::new() }
+                            ));
+                        }
+                    });
+                }
+            }
+            Err(e) => {
+                let clean_err = session::sanitize_text(&e, &words);
+                let msg = if clean_err.trim().is_empty() { "The agent failed.".to_string() } else { clean_err };
+                set_note(&a.board, &card_id, format!("The lead could not write the brief: {msg}"));
+            }
+        }
+    });
+    (StatusCode::ACCEPTED, Json(json!({"lead": key, "exe": who}))).into_response()
+}
+
+/// stores or clears the edited brief on a card in Backlog or Context ready
+pub async fn save_brief(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<BriefReq>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let text = clean_brief(&req.text);
+    let text = text.as_str();
+    if text.chars().count() > MAX_TASK_CHARS {
+        return fail(StatusCode::BAD_REQUEST, format!("The brief may be at most {MAX_TASK_CHARS} characters.")).into_response();
+    }
+    let r = app.board.edit(|cards| match cards.iter_mut().find(|c| c.id == id) {
+        None => Err(fail(StatusCode::NOT_FOUND, "No such card.")),
+        Some(c) => {
+            brief_editable(c, "changed")?;
+            c.brief = if text.is_empty() { None } else { Some(text.to_string()) };
+            Ok(())
+        }
+    });
+    r.map_or_else(|e| e.into_response(), |_| StatusCode::NO_CONTENT.into_response())
+}
+
 pub async fn start_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
     if let Err(r) = guard(&app, &headers) {
         return r.into_response();
     }
-    match start(&app, &id) {
+    match start(&app, &id).await {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(r) => r.into_response(),
     }
@@ -1608,35 +1900,70 @@ impl Board {
 }
 
 /// puts the card in Running and opens its terminal; when that fails the card goes back with the reason
-fn start(app: &Arc<App>, id: &str) -> Result<(), Reply> {
-    #[cfg(unix)]
-    return start_with(app, id, work::no_push_hooks_dir);
-    #[cfg(not(unix))]
-    return start_with(app, id, || Ok(PathBuf::new()));
+/// the card says this while its model server comes up
+const STARTING_NOTE: &str = "Starting the model server. This can take a few minutes.";
+
+/// how long a request waits for the start before it answers that the card is starting
+const START_ANSWER_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 });
+
+/// The start runs in its own task: a request that is dropped (tab closed, fetch timeout) while the model server comes
+/// up cannot leave the card Running with no terminal, because the task ends it started or back where it was. A start
+/// that takes longer than START_ANSWER_WAIT answers at once; the card carries the note until the terminal is there.
+async fn start(app: &Arc<App>, id: &str) -> Result<(), Reply> {
+    let (a, i) = (app.clone(), id.to_string());
+    let mut task = tokio::spawn(async move {
+        #[cfg(unix)]
+        return start_with(&a, &i, work::no_push_hooks_dir).await;
+        #[cfg(not(unix))]
+        return start_with(&a, &i, || Ok(PathBuf::new())).await;
+    });
+    match tokio::time::timeout(START_ANSWER_WAIT, &mut task).await {
+        Ok(r) => r.unwrap_or_else(|_| Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "The start was cut off."))),
+        Err(_) => {
+            app.board.edit(|cards| {
+                for c in cards.iter_mut().filter(|c| c.id == id && c.column == Column::Running && c.note.is_none()) {
+                    c.note = Some(STARTING_NOTE.to_string());
+                }
+            });
+            Ok(())
+        }
+    }
 }
 
-fn start_with(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
+async fn start_with(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
     let card = app.board.claim(id)?;
-    start_claimed_with(app, &card, hooks_dir).inspect_err(|(_, e)| {
-        let why = e["error"].as_str().unwrap_or("The card could not start.").to_string();
-        app.board.edit(|cards| {
-            for c in cards.iter_mut().filter(|c| c.id == card.id) {
-                (c.column, c.note) = (card.column, Some(why.clone()));
+    let late = app.board.brief_writing(id);
+    start_claimed_with(app, &card, hooks_dir)
+        .await
+        .inspect(|_| {
+            if late {
+                let note = "The lead was still writing the brief when this card started, so the new brief was not used.";
+                app.board.edit(|cards| cards.iter_mut().filter(|c| c.id == card.id).for_each(|c| c.note = Some(note.into())));
             }
-        });
-    })
+        })
+        .inspect_err(|(_, e)| {
+            let why = e["error"].as_str().unwrap_or("The card could not start.").to_string();
+            app.board.edit(|cards| {
+                for c in cards.iter_mut().filter(|c| c.id == card.id) {
+                    (c.column, c.note) = (card.column, Some(why.clone()));
+                }
+            });
+        })
 }
 
-fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
+async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
     let id = card.id.as_str();
     let cfg = agent::Config::load(&app.files.config).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let spec = cfg.resolve_interactive(&card.agent).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
     let tok = token().map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let relay = format!("http://{}/relay/{tok}", app.board.addr);
     let model_vars = match &card.model {
-        Some(m) => model_env(&cfg, m, spec.hooks.as_deref() == Some("claude"), &relay).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?,
+        Some(m) => model_env(&cfg, m, spec.hooks.as_deref() == Some("claude"), &relay).await.map_err(|e| fail(StatusCode::BAD_REQUEST, e))?,
         None => vec![],
     };
+    // another agent gets the server's address directly, so hi.ai sees none of its requests: the open terminal holds the
+    // server (see local::Lease); it is let go when the terminal ends
+    let lease = model_vars.iter().find(|(k, _)| *k == "OPENAI_BASE_URL").and_then(|(_, v)| crate::local::lease_for_endpoint(v));
     let folder = card.folder.clone().or(spec.cwd.clone());
     // Run again goes back into the same worktree; a first start makes one when the folder is a git repo
     let (mut fresh, mut cwd, mut tree) = (false, folder.clone(), None);
@@ -1688,14 +2015,15 @@ fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce() -> R
         }
         command.splice(1..1, extra);
     }
+    let brief_text = card.brief.as_deref().map(clean_brief).filter(|s| !s.is_empty());
+    let text = brief_text.as_deref().unwrap_or_else(|| card.task.trim());
     // a session has no task: a flag that would take it (hermes chat -q) goes too, or the program stops at once
-    if spec.task_arg && card.task.trim().is_empty() && command.last().is_some_and(|a| a.starts_with('-')) {
+    if spec.task_arg && text.is_empty() && command.last().is_some_and(|a| a.starts_with('-')) {
         command.pop();
     }
-    if spec.task_arg && !card.task.trim().is_empty() {
-        let task = card.task.trim();
+    if spec.task_arg && !text.is_empty() {
         // a leading space keeps a task like "-v fails" from reading as a flag, in every option parser
-        command.push(if task.starts_with('-') { format!(" {task}") } else { task.to_string() });
+        command.push(if text.starts_with('-') { format!(" {text}") } else { text.to_string() });
     }
     let b = app.board.clone();
     let (cid, task, done) = (card.id.clone(), card.task.clone(), if card.session { Column::Done } else { Column::Review });
@@ -1708,7 +2036,7 @@ fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce() -> R
     // the card is already Running (claimed), so a process that ends at once still lands in Review
     app.board.edit(|cards| {
         for c in cards.iter_mut().filter(|c| c.id == id) {
-            if note.is_some() {
+            if note.is_some() || c.note.as_deref() == Some(STARTING_NOTE) {
                 c.note.clone_from(&note);
             }
             if let Some(t) = &tree {
@@ -1718,6 +2046,7 @@ fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce() -> R
     });
     app.board.tokens.lock().unwrap().insert(id.into(), tok);
     let t = Term::spawn_env(&command, cwd.as_deref(), &env, term::RING_CAP, move |code| {
+        drop(lease);
         // the agent's work becomes a commit on its branch, so Review has something to diff
         let (head, note) = match &exit_wt {
             Some(p) => match work::commit_all(p, &task) {
@@ -1753,14 +2082,14 @@ fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce() -> R
         }
     };
     app.board.terms.lock().unwrap().insert(id.into(), t.clone());
-    if !card.task.trim().is_empty() {
+    if !text.is_empty() {
         t.arm();
     }
     if spec.hooks.as_deref() == Some("claude") {
         tokio::spawn(watch_trust(app.board.clone(), id.into(), t.clone(), card.repo.clone().or(tree.as_ref().map(|t| t.repo.clone())).or(cwd.clone()).unwrap_or_default()));
     }
-    if !spec.task_arg && !card.task.trim().is_empty() {
-        tokio::spawn(type_task(t, card.task.clone()));
+    if !spec.task_arg && !text.is_empty() {
+        tokio::spawn(type_task(t, text.to_string()));
     }
     Ok(())
 }
@@ -2349,8 +2678,8 @@ async fn pump(mut s: WebSocket, app: Arc<App>, t: Arc<Term>, from_phone: bool) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_pane_on_a_model_server_gets_the_agents_own_variables() {
+    #[tokio::test]
+    async fn a_pane_on_a_model_server_gets_the_agents_own_variables() {
         let d = crate::agent::tests::tmp("model-env");
         let cfg_path = d.join("agents.json");
         let key = d.join("key");
@@ -2434,37 +2763,50 @@ mod tests {
             crate::setup::add_model_server(&cfg_path, name, &stand_in(answer), "q", "q", None).unwrap();
         }
         let cfg = agent::Config::load(&cfg_path).unwrap();
-        let env = |k: &str, claude: bool| model_env(&cfg, k, claude, "http://127.0.0.1:8664/relay/t0").unwrap().into_iter().collect::<std::collections::HashMap<_, _>>();
-        let c = env("big/q", true);
+        let c = model_env(&cfg, "big/q", true, "http://127.0.0.1:8664/relay/t0").await.unwrap().into_iter().collect::<std::collections::HashMap<_, _>>();
         assert_eq!((c["ANTHROPIC_BASE_URL"].as_str(), c["ANTHROPIC_AUTH_TOKEN"].as_str(), c["ANTHROPIC_MODEL"].as_str()), ("http://127.0.0.1:8664/relay/t0/big", "local", "q"));
         assert_eq!((c["CLAUDE_CODE_MAX_CONTEXT_TOKENS"].as_str(), c["CLAUDE_CODE_MAX_OUTPUT_TOKENS"].as_str()), ("32768", "8192"));
         assert_eq!(c["ANTHROPIC_API_KEY"], "", "the person's own key is taken out");
         assert_eq!(c["ENABLE_CLAUDEAI_MCP_SERVERS"], "false", "the connectors that need the claude.ai sign-in stay off quietly");
-        assert_eq!(env("gate/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "32768", "woken, then asked again");
-        assert_eq!(env("listed/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "65536", "from the model list");
-        assert_eq!(env("twins/q", true)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "32768", "the picked model's window, not the loaded one's or the list's");
-        assert!(model_env(&cfg, "twins-small/q", true, "r").unwrap_err().contains("window of 16,384 tokens"), "the loaded model's larger window is not taken");
-        let err = |k: &str| model_env(&cfg, k, true, "r").unwrap_err();
-        let small = err("small/q");
+        assert_eq!(
+            model_env(&cfg, "gate/q", true, "http://127.0.0.1:8664/relay/t0").await.unwrap().into_iter().collect::<std::collections::HashMap<_, _>>()["CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
+            "32768",
+            "woken, then asked again"
+        );
+        assert_eq!(
+            model_env(&cfg, "listed/q", true, "http://127.0.0.1:8664/relay/t0").await.unwrap().into_iter().collect::<std::collections::HashMap<_, _>>()["CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
+            "65536",
+            "from the model list"
+        );
+        assert_eq!(
+            model_env(&cfg, "twins/q", true, "http://127.0.0.1:8664/relay/t0").await.unwrap().into_iter().collect::<std::collections::HashMap<_, _>>()["CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
+            "32768",
+            "the picked model's window, not the loaded one's or the list's"
+        );
+        assert!(model_env(&cfg, "twins-small/q", true, "r").await.unwrap_err().contains("window of 16,384 tokens"), "the loaded model's larger window is not taken");
+        let small = model_env(&cfg, "small/q", true, "r").await.unwrap_err();
         assert!(small.contains("window of 16,384 tokens") && small.contains("at least 32,768"), "{small}");
         let at = std::time::Instant::now();
-        let sleeper = err("sleeper/q");
+        let sleeper = model_env(&cfg, "sleeper/q", true, "r").await.unwrap_err();
         assert!(sleeper.contains("has not loaded its model yet") && sleeper.contains("waited 3 s") && at.elapsed() >= Duration::from_secs(2), "{sleeper}");
-        let picky = err("picky/q");
+        let picky = model_env(&cfg, "picky/q", true, "r").await.unwrap_err();
         assert!(picky.contains("refused the request that loads its model (400: unknown local model 'q'; choose: model-a)") && picky.contains("Its model list has model-a, model-b, not q."), "{picky}");
-        let plain = err("plain/q");
+        let plain = model_env(&cfg, "plain/q", true, "r").await.unwrap_err();
         assert!(plain.contains("does not report its window") && plain.contains("unknown window"), "{plain}");
-        let failed = err("failing/q");
+        let failed = model_env(&cfg, "failing/q", true, "r").await.unwrap_err();
         assert!(failed.contains("did not give its window within 3 s"), "{failed}");
-        let down = err("local/qwen-3.5-4b");
+        let down = model_env(&cfg, "local/qwen-3.5-4b", true, "r").await.unwrap_err();
         assert!(down.contains("does not answer at http://127.0.0.1:"), "{down}");
-        assert!(model_env(&cfg, "local/qwen-3.5-4b", false, "r").is_ok(), "other agents do not need the window");
+        assert!(model_env(&cfg, "local/qwen-3.5-4b", false, "r").await.is_ok(), "other agents do not need the window");
         assert_eq!((server_root(&cfg, "local").unwrap(), server_root(&cfg, "paid").unwrap()), (format!("http://127.0.0.1:{dead}"), "https://openrouter.ai/api".to_string()));
         assert!(server_root(&cfg, "shell").is_none());
-        let o = env("paid/b", false);
+        let o = model_env(&cfg, "paid/b", false, "http://127.0.0.1:8664/relay/t0").await.unwrap().into_iter().collect::<std::collections::HashMap<_, _>>();
         assert_eq!((o["OPENAI_BASE_URL"].as_str(), o["OPENAI_API_KEY"].as_str()), ("https://openrouter.ai/api/v1", "sk-or-test"));
-        assert!(!env("paid/b", true).contains_key("CLAUDE_CODE_MAX_CONTEXT_TOKENS"), "a cloud server is not asked: Claude Code keeps its own guess");
-        assert!(model_env(&cfg, "shell/default", true, "x").is_err() && model_env(&cfg, "nope/x", true, "x").is_err());
+        assert!(
+            !model_env(&cfg, "paid/b", true, "http://127.0.0.1:8664/relay/t0").await.unwrap().into_iter().collect::<std::collections::HashMap<_, _>>().contains_key("CLAUDE_CODE_MAX_CONTEXT_TOKENS"),
+            "a cloud server is not asked: Claude Code keeps its own guess"
+        );
+        assert!(model_env(&cfg, "shell/default", true, "x").await.is_err() && model_env(&cfg, "nope/x", true, "x").await.is_err());
         // Claude Code's shape: a system message after the first turn moves to the end of the leading system prompt
         let mut req = json!({"system": [{"type": "text", "text": "a"}], "messages": [{"role": "user", "content": "hi"}, {"role": "system", "content": [{"type": "text", "text": "env"}]}, {"role": "assistant", "content": "ok"}, {"role": "system", "content": "more"}]});
         assert!(fold_system(&mut req));
@@ -2472,6 +2814,59 @@ mod tests {
         assert_eq!(req["messages"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "assistant"]);
         let mut plain = json!({"system": "a", "messages": [{"role": "user", "content": "hi"}]});
         assert!(!fold_system(&mut plain) && plain["system"] == "a");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopped_local_server_starts_on_relay_request_and_answers() {
+        let standin = Arc::new(crate::local::StandinLocal::new());
+        assert!(!standin.is_running("chat"));
+        let d = crate::agent::tests::tmp("board-relay-ensure");
+        let cfg_path = d.join("agents.json");
+        crate::setup::add_model_server(&cfg_path, "local", &standin.base(), "qwen-3.5-4b", "qwen-3.5-4b", None).unwrap();
+        let board = Arc::new(Board::load(d.join("board.json"), "127.0.0.1:1"));
+        board.tokens.lock().unwrap().insert("t0".into(), "secret-tok".into());
+        let app = Arc::new(crate::App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: d.join("calls.jsonl") },
+            usage: Default::default(),
+            board,
+            phone: Default::default(),
+        });
+
+        let bad = relay_with(
+            app.clone(),
+            RelayReq { tok: "wrong".into(), name: "local".into(), rest: "v1/models".into(), q: None, method: Method::GET, headers: HeaderMap::new(), body: Body::empty() },
+            |_| async { Ok(()) },
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::FORBIDDEN);
+
+        let standin_ref = standin.clone();
+        let resp = relay_with(
+            app,
+            RelayReq {
+                tok: "secret-tok".into(),
+                name: "local".into(),
+                rest: "v1/chat/completions".into(),
+                q: None,
+                method: Method::POST,
+                headers: HeaderMap::new(),
+                body: Body::from(r#"{"messages":[{"role":"user","content":"hi"}]}"#),
+            },
+            move |_root| {
+                let s = standin_ref.clone();
+                async move { s.ensure_sleep("chat").await.map(|_| ()) }
+            },
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 16).await.unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("relay ok"));
+        assert!(standin.is_running("chat"));
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -2483,10 +2878,10 @@ mod tests {
             hermes_args(&mut c, p, m);
             c.join(" ")
         };
-        assert_eq!(args("hermes -p vampire chat -q", Some("worker"), Some("model-a")), "hermes -p worker chat --provider openai -m model-a -q");
+        assert_eq!(args("hermes -p worker-a chat -q", Some("worker"), Some("model-a")), "hermes -p worker chat --provider openai -m model-a -q");
         assert_eq!(args("hermes --profile x chat -m model-b --provider minimax -q", None, Some("model-a")), "hermes --profile x chat --provider openai -m model-a -q");
         assert_eq!(args("hermes", Some("default"), Some("model-a")), "hermes -p default chat --provider openai -m model-a");
-        assert_eq!(args("hermes -p vampire chat -q", None, None), "hermes -p vampire chat -q", "nothing picked, nothing changed");
+        assert_eq!(args("hermes -p worker-a chat -q", None, None), "hermes -p worker-a chat -q", "nothing picked, nothing changed");
         let spec = |c: &str, hooks: Option<&str>| agent::Spec { agent: "a".into(), model: "m".into(), command: cmd(c), cwd: None, task_arg: false, hooks: hooks.map(String::from) };
         assert!(steers(&spec("claude", Some("claude"))) && steers(&spec("/home/x/.local/bin/hermes chat -q", None)));
         assert!(!steers(&spec("agy --model model-a", None)) && !steers(&spec("codex", None)) && !steers(&spec("bash", None)));
@@ -2949,7 +3344,6 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
-    #[cfg(unix)]
     fn test_app(board: Arc<Board>) -> Arc<App> {
         Arc::new(App {
             graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
@@ -2967,7 +3361,6 @@ mod tests {
         serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap()
     }
 
-    #[cfg(unix)]
     fn own_origin() -> HeaderMap {
         let mut h = HeaderMap::new();
         h.insert(header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
@@ -3429,6 +3822,76 @@ mod tests {
         assert!(!with_priv.contains("bluefjord"));
     }
 
+    /// a card for a Claude Code like agent on a model server that never answers (nothing listens on its port)
+    #[cfg(unix)]
+    fn card_on_a_dead_server(tag: &str) -> (Arc<App>, String, PathBuf) {
+        let r = work::tests::repo(tag);
+        let cfg_dir = r.join(".hi-ai");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg_path = cfg_dir.join("agents.json");
+        fs::write(&cfg_path, r#"{"agents":[{"name":"fakeclaude","command":["sleep","5"],"interactive":["sleep","5"],"hooks":"claude","models":[{"name":"m"}]}]}"#).unwrap();
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        crate::setup::add_model_server(&cfg_path, "dead", &format!("http://127.0.0.1:{dead}/v1"), "q", "q", None).unwrap();
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: cfg_dir.join("log.jsonl") },
+            usage: Default::default(),
+            board: Arc::new(Board::load(cfg_dir.join("board.json"), "127.0.0.1:1")),
+            phone: Default::default(),
+        });
+        let c = app.board.add("", "fakeclaude/m", Some(r.display().to_string()), true);
+        app.board.edit(|cards| {
+            for x in cards.iter_mut().filter(|x| x.id == c.id) {
+                x.model = Some("dead/q".into());
+            }
+        });
+        (app, c.id, r)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_start_whose_model_server_never_comes_up_ends_reset_with_the_reason() {
+        let (app, id, r) = card_on_a_dead_server("start-dead-server");
+        let (code, _) = start(&app, &id).await.unwrap_err();
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        let card = app.board.cards().into_iter().find(|c| c.id == id).unwrap();
+        assert_ne!(card.column, Column::Running, "a failed start puts the card back");
+        assert!(card.note.as_deref().is_some_and(|n| n.contains("does not answer")), "{:?}", card.note);
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_start_whose_request_is_dropped_still_ends_reset_and_never_stuck() {
+        let (app, id, r) = card_on_a_dead_server("start-dropped");
+        // the request goes away at the first poll, as a closed tab or a fetch timeout does
+        assert!(tokio::time::timeout(Duration::ZERO, start(&app, &id)).await.is_err());
+        let mut card = app.board.cards().into_iter().find(|c| c.id == id).unwrap();
+        for _ in 0..500 {
+            if card.column != Column::Running || card.note.as_deref().is_some_and(|n| n != STARTING_NOTE) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            card = app.board.cards().into_iter().find(|c| c.id == id).unwrap();
+        }
+        assert_ne!(card.column, Column::Running, "the card is not left Running with no terminal");
+        assert!(card.note.as_deref().is_some_and(|n| n.contains("does not answer")), "{:?}", card.note);
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn making_a_card_only_checks_the_model_and_starts_no_server() {
+        let (app, _, r) = card_on_a_dead_server("card-no-server");
+        let cfg = agent::Config::load(&app.files.config).unwrap();
+        // a plain (non async) check: it cannot start a server or ask one
+        assert!(model_known(&cfg, "dead/q").is_ok());
+        assert!(model_known(&cfg, "fakeclaude/m").is_err(), "an agent without an endpoint is not a model server");
+        let _ = fs::remove_dir_all(r);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn start_card_sets_push_guard_note_only_when_hooks_fail() {
@@ -3452,14 +3915,14 @@ mod tests {
         let blocker = cfg_dir.join("blocker");
         fs::write(&blocker, "x").unwrap();
         let bad_hooks = blocker.join("hooks");
-        start_with(&app, &c1.id, || work::prepare_no_push_hooks_in(&bad_hooks)).unwrap();
+        start_with(&app, &c1.id, || work::prepare_no_push_hooks_in(&bad_hooks)).await.unwrap();
         let card1 = app.board.cards().into_iter().find(|c| c.id == c1.id).unwrap();
         assert_eq!(card1.column, Column::Running);
         assert!(card1.note.as_deref().is_some_and(|n| n.starts_with(NO_PUSH_GUARD_NOTE)), "{:?}", card1.note);
 
         let c2 = app.board.add("", "sleeper/m", Some(rs), false);
         let good_hooks = cfg_dir.join("hooks");
-        start_with(&app, &c2.id, || work::prepare_no_push_hooks_in(&good_hooks)).unwrap();
+        start_with(&app, &c2.id, || work::prepare_no_push_hooks_in(&good_hooks)).await.unwrap();
         let card2 = app.board.cards().into_iter().find(|c| c.id == c2.id).unwrap();
         assert_eq!(card2.column, Column::Running);
         assert_eq!(card2.note, None);
@@ -3498,5 +3961,704 @@ mod tests {
         assert!(board.git_lock.is_poisoned(), "poison must not be cleared silently");
 
         let _ = fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn brief_prompt_holds_task_check_command_three_parts_and_no_change_rule() {
+        let p = brief_prompt("Add retry on timeout", "cargo test", "/home/me/app");
+        for need in ["Add retry on timeout", "cargo test", "/home/me/app", "must not change", "Goal:", "Files:", "Done when:"] {
+            assert!(p.contains(need), "prompt lacks {need}:\n{p}");
+        }
+        let none = brief_prompt("Add retry", "", "");
+        for need in ["Add retry", "the project has no check command", "must not change", "Goal:", "Files:", "Done when:"] {
+            assert!(none.contains(need), "prompt without check lacks {need}:\n{none}");
+        }
+    }
+
+    #[tokio::test]
+    async fn save_brief_validates_clears_survives_reload_and_refuses_non_editable_cards() {
+        let dir = agent::tests::tmp("brief-save");
+        let bfile = dir.join("board.json");
+        let board = Arc::new(Board::load(bfile.clone(), "127.0.0.1:1"));
+        let c1 = board.add("Original task", "shell/default", None, false);
+        let c_run = board.add("Running task", "shell/default", None, false);
+        let c_rev = board.add("Review task", "shell/default", None, false);
+        let c_sess = board.add("", "shell/default", None, true);
+        board.edit(|cs| {
+            cs.iter_mut().find(|c| c.id == c_run.id).unwrap().column = Column::Running;
+            cs.iter_mut().find(|c| c.id == c_rev.id).unwrap().column = Column::Review;
+        });
+        let app = test_app(board.clone());
+
+        let r = save_brief(State(app.clone()), Path(c1.id.clone()), own_origin(), Json(BriefReq { text: "  Goal: keep it.\nFiles: a.rs  \n".into() })).await;
+        assert_eq!(r.status(), StatusCode::NO_CONTENT);
+        assert_eq!(board.cards()[0].brief.as_deref(), Some("Goal: keep it.\nFiles: a.rs"));
+
+        let reloaded = Board::load(bfile.clone(), "127.0.0.1:1");
+        assert_eq!(reloaded.cards()[0].brief.as_deref(), Some("Goal: keep it.\nFiles: a.rs"));
+
+        let too_long = save_brief(State(app.clone()), Path(c1.id.clone()), own_origin(), Json(BriefReq { text: "x".repeat(MAX_TASK_CHARS + 1) })).await;
+        assert_eq!(too_long.status(), StatusCode::BAD_REQUEST);
+
+        let with_nul = save_brief(State(app.clone()), Path(c1.id.clone()), own_origin(), Json(BriefReq { text: "bad\0brief".into() })).await;
+        assert_eq!(with_nul.status(), StatusCode::NO_CONTENT, "control characters are dropped, not stored");
+        assert_eq!(board.cards()[0].brief.as_deref(), Some("badbrief"));
+        let hostile = save_brief(State(app.clone()), Path(c1.id.clone()), own_origin(), Json(BriefReq { text: "a\x1b[201~b\x03\x04c\u{85}d\te\r\nf".into() })).await;
+        assert_eq!(hostile.status(), StatusCode::NO_CONTENT);
+        assert_eq!(board.cards()[0].brief.as_deref(), Some("a[201~bcd\te\nf"), "escape, C0 and C1 characters are gone, tab and newline stay");
+
+        let cleared = save_brief(State(app.clone()), Path(c1.id.clone()), own_origin(), Json(BriefReq { text: "   \n ".into() })).await;
+        assert_eq!(cleared.status(), StatusCode::NO_CONTENT);
+        assert_eq!(board.cards()[0].brief, None);
+        assert_eq!(Board::load(bfile, "127.0.0.1:1").cards()[0].brief, None);
+
+        for bad_id in [&c_run.id, &c_rev.id, &c_sess.id] {
+            let sr = save_brief(State(app.clone()), Path(bad_id.clone()), own_origin(), Json(BriefReq { text: "x".into() })).await;
+            assert_eq!(sr.status(), StatusCode::CONFLICT, "save_brief on {bad_id}");
+            let wr = write_brief(State(app.clone()), Path(bad_id.clone()), own_origin(), Json(WriteBriefReq::default())).await;
+            assert_eq!(wr.status(), StatusCode::CONFLICT, "write_brief on {bad_id}");
+        }
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn brief_routes_require_write_guard_and_cookie() {
+        let dir = agent::tests::tmp("brief-guard");
+        let bfile = dir.join("board.json");
+        let board = Arc::new(Board::load(bfile.clone(), "127.0.0.1:1"));
+        let id = board.add("Task", "shell/default", None, false).id;
+        let app = test_app(board);
+
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        for headers in [HeaderMap::new(), foreign] {
+            assert_eq!(save_brief(State(app.clone()), Path(id.clone()), headers.clone(), Json(BriefReq { text: "x".into() })).await.status(), StatusCode::FORBIDDEN);
+            assert_eq!(write_brief(State(app.clone()), Path(id.clone()), headers, Json(WriteBriefReq::default())).await.status(), StatusCode::FORBIDDEN);
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let routed_board = Arc::new(Board::load(dir.join("routed-board.json"), &addr));
+        let rid = routed_board.add("Task", "shell/default", None, false).id;
+        let router = crate::gated(crate::routes(test_app(routed_board.clone())), &addr);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let base = format!("http://{addr}");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let page_res = client.get(format!("{base}/board")).send().await.unwrap();
+        let cookie = page_res.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+
+        for path in [format!("/board/{rid}/brief"), format!("/board/{rid}/brief/write")] {
+            let no_cookie = client.post(format!("{base}{path}")).header(header::ORIGIN, &base).header(header::CONTENT_TYPE, "application/json").body("{}").send().await.unwrap();
+            assert_eq!(no_cookie.status(), reqwest::StatusCode::FORBIDDEN, "{path} without cookie");
+
+            let foreign_origin = client
+                .post(format!("{base}{path}"))
+                .header(header::COOKIE, &cookie)
+                .header(header::ORIGIN, "http://evil.example")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body("{}")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(foreign_origin.status(), reqwest::StatusCode::FORBIDDEN, "{path} with foreign origin");
+        }
+        assert_eq!(routed_board.cards().into_iter().find(|c| c.id == rid).unwrap().brief, None);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn lead_writes_brief_masks_secrets_and_blocks_concurrent_writes() {
+        let dir = agent::tests::tmp("brief-lead");
+        let work_dir = dir.join("proj");
+        fs::create_dir_all(&work_dir).unwrap();
+        let pfile = dir.join("projects.json");
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &work_dir.display().to_string(), "cargo test").unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+
+        let gate = dir.join("gate");
+        let prompt_log = dir.join("prompt.txt");
+        let secret = ["ghp_", "0123456789abcdef0123456789abcdef0123"].concat();
+        let script = dir.join("lead.sh");
+        let reply = format!("Goal: tighten brief flow.\nFiles: src/board.rs\nTOKEN={secret}\nDone when: cargo test passes.");
+        let body = format!(
+            "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\nn=0\nwhile [ ! -f '{}' ] && [ $n -lt 100 ]; do sleep 0.05; n=$((n+1)); done\nprintf '%s\\n' '{}'\n",
+            prompt_log.display(),
+            gate.display(),
+            json!({"result": reply})
+        );
+        crate::write_script(&script, &body);
+
+        let cfg_path = dir.join("agents.json");
+        fs::write(&cfg_path, json!({"agents": [{"name": "lead", "command": ["sh", script], "interactive": ["sh"], "models": [{"name": "m"}]}]}).to_string()).unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        // uses the same program ("sh") as the lead to confirm pick_reviewer's own-program check stays off here
+        let card = board.add("Tighten brief flow", "lead/m", Some(work_dir.display().to_string()), false);
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board: board.clone(),
+            phone: Default::default(),
+        });
+        assert_eq!(lead_key(&app, &card), "");
+
+        let res1 = write_brief_with(&app, &card.id, WriteBriefReq::default(), Some(&pfile)).await;
+        assert_eq!(res1.status(), StatusCode::ACCEPTED);
+        assert!(board.brief_writing(&card.id));
+        assert_eq!(board.cards()[0].note.as_deref(), Some("sh is writing the brief. It reads the project folder, and hi.ai cannot make this agent read only."));
+
+        let state_body = resp_json(state(State(app.clone()), None).await).await;
+        assert_eq!(state_body["cards"][0]["brief_writing"].as_bool(), Some(true));
+
+        let res2 = write_brief_with(&app, &card.id, WriteBriefReq::default(), Some(&pfile)).await;
+        assert_eq!(res2.status(), StatusCode::CONFLICT);
+
+        fs::write(&gate, "go").unwrap();
+        for _ in 0..100 {
+            if !board.brief_writing(&card.id) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(!board.brief_writing(&card.id));
+
+        let saved = board.cards().into_iter().next().unwrap();
+        let brief = saved.brief.expect("lead should store brief");
+        assert!(brief.contains("Goal: tighten brief flow.") && brief.contains("Done when: cargo test passes."), "{brief}");
+        assert!(!brief.contains(&secret), "secret-looking string must be masked: {brief}");
+        assert_eq!(saved.note.as_deref(), Some("sh wrote the brief. Read it and change it if you like."));
+        let seen_prompt = fs::read_to_string(&prompt_log).unwrap();
+        assert!(seen_prompt.contains("Tighten brief flow") && seen_prompt.contains("cargo test"), "{seen_prompt}");
+
+        // empty answer leaves existing brief unchanged and sets failure note
+        crate::write_script(&script, "#!/bin/sh\nprintf '%s\\n' '{\"result\":\"   \"}'\n");
+        let empty_res = write_brief_with(&app, &card.id, WriteBriefReq::default(), Some(&pfile)).await;
+        assert_eq!(empty_res.status(), StatusCode::ACCEPTED);
+        for _ in 0..100 {
+            if !board.brief_writing(&card.id) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let after_empty = board.cards().into_iter().next().unwrap();
+        assert_eq!(after_empty.brief.as_deref(), Some(brief.as_str()));
+        assert!(after_empty.note.as_deref().is_some_and(|n| n.starts_with("The lead could not write the brief:")), "{:?}", after_empty.note);
+
+        // failing command leaves existing brief unchanged and sets failure note
+        crate::write_script(&script, "#!/bin/sh\necho broken >&2\nexit 2\n");
+        let err_res = write_brief_with(&app, &card.id, WriteBriefReq::default(), Some(&pfile)).await;
+        assert_eq!(err_res.status(), StatusCode::ACCEPTED);
+        for _ in 0..100 {
+            if !board.brief_writing(&card.id) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let after_err = board.cards().into_iter().next().unwrap();
+        assert_eq!(after_err.brief.as_deref(), Some(brief.as_str()));
+        assert!(after_err.note.as_deref().is_some_and(|n| n.starts_with("The lead could not write the brief:")), "{:?}", after_err.note);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn start_sends_edited_brief_or_task_when_no_brief() {
+        let dir = agent::tests::tmp("brief-proof");
+        let out_brief_pty = dir.join("pty-brief.bin");
+        let out_task_pty = dir.join("pty-task.bin");
+        let out_brief_arg = dir.join("arg-brief.bin");
+        let out_task_arg = dir.join("arg-task.bin");
+        let out_evil1 = dir.join("pty-evil1.bin");
+        let out_evil2 = dir.join("pty-evil2.bin");
+
+        let cfg_path = dir.join("agents.json");
+        let raw_cmd = |out: &FsPath| ["sh".to_string(), "-c".to_string(), format!("stty raw -echo; sleep 1; printf ready; exec cat > '{}'", out.display())];
+        let arg_cmd = |out: &FsPath| ["sh".to_string(), "-c".to_string(), format!("printf '%s' \"$1\" > '{}'", out.display()), "sh".to_string()];
+        fs::write(
+            &cfg_path,
+            json!({"agents": [
+                {"name": "pty_brief", "command": ["true"], "interactive": raw_cmd(&out_brief_pty), "models": [{"name": "m"}]},
+                {"name": "pty_task", "command": ["true"], "interactive": raw_cmd(&out_task_pty), "models": [{"name": "m"}]},
+                {"name": "arg_brief", "command": ["true"], "interactive": arg_cmd(&out_brief_arg), "task_arg": true, "models": [{"name": "m"}]},
+                {"name": "arg_task", "command": ["true"], "interactive": arg_cmd(&out_task_arg), "task_arg": true, "models": [{"name": "m"}]},
+                {"name": "pty_evil1", "command": ["true"], "interactive": raw_cmd(&out_evil1), "models": [{"name": "m"}]},
+                {"name": "pty_evil2", "command": ["true"], "interactive": raw_cmd(&out_evil2), "models": [{"name": "m"}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board: board.clone(),
+            phone: Default::default(),
+        });
+
+        let task = "Short original task";
+        let brief = "Goal: fix \"quotes\" — check\nFiles: src/board.rs\nrm -rf /tmp/not-a-command\nDone when: cargo test passes 'ok'";
+
+        let c_pty_brief = board.add(task, "pty_brief/m", None, false);
+        let c_pty_task = board.add(task, "pty_task/m", None, false);
+        let c_arg_brief = board.add(task, "arg_brief/m", None, false);
+        let c_arg_task = board.add(task, "arg_task/m", None, false);
+
+        for id in [&c_pty_brief.id, &c_arg_brief.id] {
+            let res = save_brief(State(app.clone()), Path(id.clone()), own_origin(), Json(BriefReq { text: brief.into() })).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        }
+        // briefs that were stored with control characters (an old card file, a lead answer from before) are cleaned again at the start
+        let c_evil1 = board.add(task, "pty_evil1/m", None, false);
+        let c_evil2 = board.add(task, "pty_evil2/m", None, false);
+        let evil1 = "one\x1b[201~\x03\x04 two\u{85}\u{9b}x\x1b[31m";
+        let evil2 = "first\n\x1b[201~rm -rf /\x03\nthird\u{90}\r\u{7f}end";
+        board.edit(|cs| {
+            cs.iter_mut().find(|c| c.id == c_evil1.id).unwrap().brief = Some(evil1.into());
+            cs.iter_mut().find(|c| c.id == c_evil2.id).unwrap().brief = Some(evil2.into());
+        });
+        for id in [&c_pty_brief.id, &c_pty_task.id, &c_arg_brief.id, &c_arg_task.id, &c_evil1.id, &c_evil2.id] {
+            start_with(&app, id, || Ok(PathBuf::new())).await.unwrap();
+        }
+        // starting does not add extra text to the card note
+        assert_eq!(board.cards().into_iter().find(|c| c.id == c_pty_brief.id).unwrap().note, None);
+
+        let wait_bytes = |path: PathBuf, suffix: &'static [u8]| async move {
+            for _ in 0..500 {
+                if let Ok(b) = fs::read(&path) {
+                    if b.ends_with(suffix) {
+                        return b;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("did not receive {suffix:?} in {}: {:?}", path.display(), fs::read(&path));
+        };
+
+        let (pty_b, pty_t) = tokio::join!(wait_bytes(out_brief_pty.clone(), b"\x1b[201~\r"), wait_bytes(out_task_pty.clone(), b"\r"));
+        let stripped_b = pty_b.strip_prefix(b"\x1b[200~").and_then(|b| b.strip_suffix(b"\x1b[201~\r")).expect("bracketed paste and carriage return");
+        assert_eq!(stripped_b, brief.as_bytes());
+        assert_ne!(stripped_b, task.as_bytes());
+
+        let (e1, e2) = tokio::join!(wait_bytes(out_evil1.clone(), b"\r"), wait_bytes(out_evil2.clone(), b"\x1b[201~\r"));
+        assert_eq!(e1, b"one[201~ twox[31m\r", "a single line brief arrives without escape or control characters");
+        assert_eq!(e2, b"\x1b[200~first\n[201~rm -rf /\nthirdend\x1b[201~\r", "only hi.ai's own paste markers carry an escape");
+
+        let stripped_t = pty_t.strip_suffix(b"\r").expect("final carriage return");
+        let stripped_t = stripped_t.strip_prefix(b"\x1b[200~").and_then(|b| b.strip_suffix(b"\x1b[201~")).unwrap_or(stripped_t);
+        assert_eq!(stripped_t, task.as_bytes());
+
+        for _ in 0..100 {
+            let cards = board.cards();
+            let done = [&c_arg_brief.id, &c_arg_task.id].iter().all(|id| cards.iter().find(|c| c.id == **id).is_some_and(|c| c.column == Column::Review));
+            if done {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(fs::read(&out_brief_arg).unwrap(), brief.as_bytes());
+        assert_eq!(fs::read(&out_task_arg).unwrap(), task.as_bytes());
+
+        app.board.stop_all().await;
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// a stand-in lead (`script` answers as a structured result) on a card of a project with a check command
+    #[cfg(unix)]
+    fn lead_card(tag: &str, script_body: &str, lead_role: &str) -> (Arc<App>, PathBuf, PathBuf, String) {
+        let dir = agent::tests::tmp(tag);
+        let work_dir = dir.join("proj");
+        fs::create_dir_all(&work_dir).unwrap();
+        let pfile = dir.join("projects.json");
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &work_dir.display().to_string(), "cargo test").unwrap();
+        store.projects[0].roles.lead = lead_role.into();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        let script = dir.join("lead.sh");
+        crate::write_script(&script, script_body);
+        let cfg_path = dir.join("agents.json");
+        fs::write(&cfg_path, json!({"agents": [{"name": "lead", "command": ["sh", script], "interactive": ["sh", "-c", "sleep 20"], "models": [{"name": "m"}]}]}).to_string()).unwrap();
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let card = board.add("Tighten brief flow", "lead/m", Some(work_dir.display().to_string()), false);
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board,
+            phone: Default::default(),
+        });
+        (app, pfile, script, card.id)
+    }
+
+    #[cfg(unix)]
+    async fn brief_done(app: &Arc<App>, id: &str) {
+        for _ in 0..400 {
+            if !app.board.brief_writing(id) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the brief write did not end");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_lead_answer_is_cleaned_cut_and_a_slow_lead_times_out() {
+        let huge = format!("Goal: {}", "x".repeat(MAX_TASK_CHARS + 500));
+        let body = format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", json!({"result": format!("{huge}\u{1b}[201~\u{3}")}));
+        let (app, pfile, script, id) = lead_card("brief-cut", &body, "");
+        assert_eq!(write_brief_with(&app, &id, WriteBriefReq::default(), Some(&pfile)).await.status(), StatusCode::ACCEPTED);
+        brief_done(&app, &id).await;
+        let c = app.board.cards().into_iter().next().unwrap();
+        let brief = c.brief.unwrap();
+        assert_eq!(brief.chars().count(), MAX_TASK_CHARS, "a huge answer is cut to the same limit as a saved brief");
+        assert!(c.note.unwrap().contains(&format!("It was cut at {MAX_TASK_CHARS} characters.")));
+
+        let evil = json!({"result": "Goal: a\u{1b}[201~b\u{3}c\u{85}d\nDone when: ok"});
+        crate::write_script(&script, &format!("#!/bin/sh\nprintf '%s\\n' '{evil}'\n"));
+        write_brief_with(&app, &id, WriteBriefReq::default(), Some(&pfile)).await;
+        brief_done(&app, &id).await;
+        assert_eq!(app.board.cards()[0].brief.as_deref(), Some("Goal: a[201~bcd\nDone when: ok"), "control characters never reach a stored brief");
+
+        // a lead that does not answer in time: the old brief stays and the card says why
+        crate::write_script(&script, "#!/bin/sh\nsleep 30\n");
+        let before = app.board.cards()[0].brief.clone();
+        write_brief_with(&app, &id, WriteBriefReq::default(), Some(&pfile)).await;
+        brief_done(&app, &id).await;
+        let c = app.board.cards().into_iter().next().unwrap();
+        assert_eq!(c.brief, before);
+        let note = c.note.unwrap();
+        assert!(note.starts_with("The lead could not write the brief:") && note.contains("did not answer within 2 seconds"), "{note}");
+        let _ = fs::remove_dir_all(app.files.log.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_missing_project_lead_falls_back_and_the_card_says_who_wrote() {
+        let (app, pfile, _, id) = lead_card("brief-fallback", "#!/bin/sh\nprintf '%s\\n' '{\"result\":\"Goal: g\"}'\n", "gone/m");
+        assert_eq!(write_brief_with(&app, &id, WriteBriefReq::default(), Some(&pfile)).await.status(), StatusCode::ACCEPTED);
+        let working = app.board.cards()[0].note.clone().unwrap();
+        assert!(working.contains("The project's lead gone/m could not be used"), "{working}");
+        brief_done(&app, &id).await;
+        let c = app.board.cards().into_iter().next().unwrap();
+        assert_eq!(c.brief.as_deref(), Some("Goal: g"));
+        assert_eq!(c.note.as_deref(), Some("sh wrote the brief in place of the lead gone/m. Read it and change it if you like."));
+        // an agent the person asked for by name never falls back
+        let asked = write_brief_with(&app, &id, WriteBriefReq { agent: "gone/m".into() }, Some(&pfile)).await;
+        assert_eq!(asked.status(), StatusCode::BAD_REQUEST);
+        assert!(!app.board.brief_writing(&id));
+        let _ = fs::remove_dir_all(app.files.log.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_card_started_while_the_lead_writes_says_the_brief_came_too_late() {
+        let (app, pfile, _, id) = lead_card("brief-late", "#!/bin/sh\nsleep 1\nprintf '%s\\n' '{\"result\":\"Goal: late\"}'\n", "");
+        write_brief_with(&app, &id, WriteBriefReq::default(), Some(&pfile)).await;
+        assert!(app.board.brief_writing(&id));
+        start_with(&app, &id, || Ok(PathBuf::new())).await.unwrap();
+        brief_done(&app, &id).await;
+        let c = app.board.cards().into_iter().next().unwrap();
+        assert_eq!(c.column, Column::Running);
+        assert_eq!(c.brief, None, "an answer that comes after the start is not stored");
+        assert_eq!(c.note.as_deref(), Some("The lead was still writing the brief when this card started, so the new brief was not used."));
+        app.board.stop_all().await;
+        let _ = fs::remove_dir_all(app.files.log.parent().unwrap());
+    }
+
+    #[test]
+    fn clean_brief_drops_every_control_character_but_newline_and_tab() {
+        assert_eq!(clean_brief(" \x1b[201~x\x03\x04\x00y\u{80}\u{9f}z\x7f\t\n w \r"), "[201~xyz\t\n w");
+        let all: String = (0u32..0xa0).filter_map(char::from_u32).collect();
+        assert!(clean_brief(&all).chars().all(|c| c == '\n' || c == '\t' || !c.is_control()));
+        assert_eq!(clean_brief("Grüße, 日本語 — ok"), "Grüße, 日本語 — ok");
+    }
+
+    #[test]
+    fn read_only_switch_is_added_only_where_the_agent_has_one() {
+        let v = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let mut c = v("claude -p --output-format stream-json");
+        assert!(apply_read_only(&mut c));
+        assert_eq!(c.join(" "), "claude --permission-mode plan -p --output-format stream-json");
+        let mut c = v("/usr/bin/codex exec --json");
+        assert!(apply_read_only(&mut c));
+        assert_eq!(c.join(" "), "/usr/bin/codex exec --sandbox read-only --json");
+        let mut c = v("codex --json");
+        assert!(!apply_read_only(&mut c) && c.join(" ") == "codex --json", "codex outside exec is left alone");
+        let mut c = v("agy -p");
+        assert!(apply_read_only(&mut c));
+        assert_eq!(c.join(" "), "agy --mode plan -p");
+        let mut c = v("claude -p --permission-mode acceptEdits");
+        assert!(!apply_read_only(&mut c) && c.join(" ") == "claude -p --permission-mode acceptEdits", "another value is not overridden");
+        let mut c = v("claude --permission-mode plan -p");
+        assert!(apply_read_only(&mut c) && c.join(" ") == "claude --permission-mode plan -p");
+        let mut c = v("hermes chat -q");
+        assert!(!apply_read_only(&mut c) && c.join(" ") == "hermes chat -q");
+    }
+
+    #[test]
+    fn board_page_has_brief_ui() {
+        let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let board = fs::read_to_string(web.join("board.html")).unwrap();
+        for need in [
+            "Brief",
+            "The lead writes this: the goal, the files and when the task is done. You can edit it. The builder gets exactly this text.",
+            "Write the brief",
+            "Save brief",
+            "/brief/write",
+            "/brief",
+            "brief_writing",
+            "briefDrafts",
+            "briefWaiting",
+            "hiaiAsk('Write a new brief?",
+            "c.column === 'backlog' || c.column === 'context_ready'",
+        ] {
+            assert!(board.contains(need), "board.html lacks {need}");
+        }
+        for bad in ["confirm(", "alert(", "prompt("] {
+            assert!(!board.contains(bad), "board.html must not call {bad}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn new_card_uses_project_builder_keeps_explicit_agent_and_rejects_missing_builder() {
+        let dir = agent::tests::tmp("roles-new-card");
+        let proj_dir = dir.join("proj");
+        let sub_dir = proj_dir.join("sub");
+        let other_dir = dir.join("other");
+        let empty_proj_dir = dir.join("empty-proj");
+        for d in [&sub_dir, &other_dir, &empty_proj_dir] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let pfile = dir.join("projects.json");
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &proj_dir.display().to_string(), "").unwrap();
+        store.projects[0].roles.builder = "builder/m".into();
+        projects::add(&mut store, "Empty", &empty_proj_dir.display().to_string(), "").unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+
+        let cfg_path = dir.join("agents.json");
+        fs::write(
+            &cfg_path,
+            json!({"agents": [
+                {"name": "other", "command": ["true"], "interactive": ["sh"], "models": [{"name": "m"}]},
+                {"name": "builder", "command": ["true"], "interactive": ["sh"], "models": [{"name": "m"}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board: board.clone(),
+            phone: Default::default(),
+        });
+
+        // omitted agent field uses the matching project's builder
+        let req_omitted: NewReq = serde_json::from_value(json!({"task": "Use project builder", "folder": sub_dir.display().to_string()})).unwrap();
+        let res_builder = new_card_with(app.clone(), own_origin(), req_omitted, &pfile).await;
+        assert_eq!(res_builder.status(), StatusCode::OK);
+        let body_builder = resp_json(res_builder).await;
+        assert_eq!(body_builder["agent"].as_str(), Some("builder/m"));
+
+        // explicit agent is kept even when the project has a builder
+        let req_explicit: NewReq = serde_json::from_value(json!({"task": "Keep explicit pick", "agent": "other/m", "folder": proj_dir.display().to_string()})).unwrap();
+        let res_explicit = new_card_with(app.clone(), own_origin(), req_explicit, &pfile).await;
+        assert_eq!(res_explicit.status(), StatusCode::OK);
+        let body_explicit = resp_json(res_explicit).await;
+        assert_eq!(body_explicit["agent"].as_str(), Some("other/m"));
+
+        let cards = board.cards();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].agent, "builder/m");
+        assert_eq!(cards[1].agent, "other/m");
+
+        // empty agent with no folder, unknown folder or project with no builder returns the 400 sentence
+        for folder in [None, Some(other_dir.display().to_string()), Some(empty_proj_dir.display().to_string())] {
+            let req = NewReq { task: "Need an agent".into(), agent: String::new(), folder: folder.clone(), session: false, model: None, profile: None };
+            let bad = new_card_with(app.clone(), own_origin(), req, &pfile).await;
+            assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "folder={folder:?}");
+            let err = resp_json(bad).await;
+            assert_eq!(err["error"].as_str(), Some("Pick an agent, or set the project's builder on the Projects page."));
+        }
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn card_created_on_project_builder_starts_on_it() {
+        let dir = agent::tests::tmp("roles-builder-start");
+        let proj_dir = dir.join("proj");
+        fs::create_dir_all(&proj_dir).unwrap();
+        let marker = dir.join("builder-started.bin");
+        let pfile = dir.join("projects.json");
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &proj_dir.display().to_string(), "").unwrap();
+        store.projects[0].roles.builder = "builder_standin/m".into();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+
+        let cfg_path = dir.join("agents.json");
+        let raw_cmd = ["sh".to_string(), "-c".to_string(), format!("stty raw -echo; sleep 1; printf ready; exec cat > '{}'", marker.display())];
+        fs::write(
+            &cfg_path,
+            json!({"agents": [
+                {"name": "decoy", "command": ["true"], "interactive": ["false"], "models": [{"name": "m"}]},
+                {"name": "builder_standin", "command": ["true"], "interactive": raw_cmd, "models": [{"name": "m"}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board: board.clone(),
+            phone: Default::default(),
+        });
+
+        let task = "Run on project builder";
+        let req = NewReq { task: task.into(), agent: String::new(), folder: Some(proj_dir.display().to_string()), session: false, model: None, profile: None };
+        let created = new_card_with(app.clone(), own_origin(), req, &pfile).await;
+        assert_eq!(created.status(), StatusCode::OK);
+        let card = resp_json(created).await;
+        let id = card["id"].as_str().unwrap().to_string();
+        assert_eq!(card["agent"].as_str(), Some("builder_standin/m"));
+
+        start_with(&app, &id, || Ok(PathBuf::new())).await.unwrap();
+        let mut received = None;
+        for _ in 0..500 {
+            if let Ok(b) = fs::read(&marker) {
+                if b.ends_with(b"\r") {
+                    received = Some(b);
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let raw = received.expect("stand-in builder terminal should write marker file");
+        let stripped = raw.strip_suffix(b"\r").unwrap();
+        let stripped = stripped.strip_prefix(b"\x1b[200~").and_then(|b| b.strip_suffix(b"\x1b[201~")).unwrap_or(stripped);
+        assert_eq!(stripped, task.as_bytes());
+
+        app.board.stop_all().await;
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn lead_key_and_brief_writer_use_project_lead() {
+        let dir = agent::tests::tmp("roles-lead-brief");
+        let proj_dir = dir.join("proj");
+        fs::create_dir_all(&proj_dir).unwrap();
+        let pfile = dir.join("projects.json");
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &proj_dir.display().to_string(), "cargo test").unwrap();
+        store.projects[0].roles.lead = "project_lead/m".into();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+
+        let prompt_log = dir.join("lead-prompt.txt");
+        let lead_script = dir.join("lead.sh");
+        let reply = "Goal: use the project lead.\nFiles: src/board.rs\nDone when: tests pass.";
+        crate::write_script(&lead_script, &format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\nprintf '%s\\n' '{}'\n", prompt_log.display(), json!({"result": reply})));
+
+        let cfg_path = dir.join("agents.json");
+        fs::write(
+            &cfg_path,
+            json!({"agents": [
+                {"name": "decoy", "command": ["false"], "interactive": ["sh"], "models": [{"name": "m"}]},
+                {"name": "project_lead", "command": ["sh", lead_script], "interactive": ["sh"], "models": [{"name": "m"}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let card = board.add("Build feature", "decoy/m", Some(proj_dir.display().to_string()), false);
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board: board.clone(),
+            phone: Default::default(),
+        });
+
+        assert_eq!(lead_key_in(&store, &card), "project_lead/m");
+        assert_eq!(lead_key_in(&projects::Store::default(), &card), "");
+        assert_eq!(lead_key(&app, &card), "");
+
+        let res = write_brief_with(&app, &card.id, WriteBriefReq::default(), Some(&pfile)).await;
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+        let body = resp_json(res).await;
+        assert_eq!(body["lead"].as_str(), Some("project_lead/m"));
+
+        for _ in 0..100 {
+            if !board.brief_writing(&card.id) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(!board.brief_writing(&card.id));
+        let saved = board.cards().into_iter().next().unwrap();
+        assert_eq!(saved.brief.as_deref(), Some(reply));
+        assert!(fs::read_to_string(&prompt_log).unwrap().contains("Build feature"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn projects_and_board_pages_have_roles_ui() {
+        let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let projects = fs::read_to_string(web.join("projects.html")).unwrap();
+        for need in [
+            "Lead",
+            "Builder",
+            "none (pick each time)",
+            "(no terminal command)",
+            "Save roles",
+            "/projects/roles",
+            "The lead writes the brief for each task. The builder runs the task.",
+            "'lead-' + p.id",
+            "'builder-' + p.id",
+            "syncRolesDirty",
+            "is not in Your agents. Pick another one.",
+        ] {
+            assert!(projects.contains(need), "projects.html lacks {need}");
+        }
+        let board = fs::read_to_string(web.join("board.html")).unwrap();
+        for need in ["Builder of this project.", "agent-role", "project.roles", "syncAgentRole", "is not in Your agents.", "shownProject", "Pick another one on the Projects page."] {
+            assert!(board.contains(need), "board.html lacks {need}");
+        }
+        for page in [&projects, &board] {
+            for bad in ["confirm(", "alert(", "prompt(", "command line agent"] {
+                assert!(!page.contains(bad), "page must not contain {bad}");
+            }
+        }
     }
 }

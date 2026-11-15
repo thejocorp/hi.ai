@@ -79,7 +79,7 @@ hi-ai serve --dry   # the server in this terminal on canned answers, ready befor
 ```
 
 With `--dry`, open http://127.0.0.1:8650 in your browser. In the terminal it also asks `Idea:`; a line you type there runs the graph as a task. If the port is taken, pick another: `HI_AI_ADDR=127.0.0.1:8660 hi-ai serve --dry`.
-Plain `hi-ai` needs a desktop session; on a computer without a screen it runs the server here and prints the address instead. `hi-ai desktop install` also adds the name `hi.ai` next to `hi-ai` (a link on Linux and macOS, a small script on Windows), and `hi-ai desktop remove` takes it away again. Minimise the window to keep hi.ai in the tray; closing it asks first, then quits hi.ai. The tray menu and `pkill -x hi-ai` quit it too.
+Plain `hi-ai` needs a desktop session; on a computer without a screen it runs the server here and prints the address instead. `hi-ai desktop install` also adds the name `hi.ai` next to `hi-ai` (a link on Linux), and `hi-ai desktop remove` takes it away again. Minimise the window to keep hi.ai in the tray; closing it asks first, then quits hi.ai. The tray menu and `pkill -x hi-ai` quit it too.
 
 Every page works on canned or empty data before you add an agent. To run your own tasks, list your CLI agents in `~/.config/hi.ai/agents.json` (see Agents and models). With an agent CLI on your PATH, the `/setup` page offers a starter file and writes it after a yes.
 

@@ -134,7 +134,7 @@
     '/setup': {
       what: 'Checks that this computer has what hi.ai needs, and connects your agents and models to the jobs they do.',
       why: 'Each job needs a different strength. A fast, cheap model is enough for the idea box; research needs strong reasoning and an agent that searches the web. Picking well here sets the quality and cost of everything else.',
-      how: ['First pick your system: Linux, macOS or Windows. Install commands follow it.', 'Get started: pick subscription agents, API keys or local models, and follow its three steps.', 'Models adds a model from a server on this computer or a paid API; Connections picks the agent and model for each job.', 'The check lists each tool as ok, to check or missing, each with a fix. Extras such as the brain server and dictation are optional.'],
+      how: ['First pick your system: Linux. Install commands follow it.', 'Get started: pick subscription agents, API keys or local models, and follow its three steps.', 'Models adds a model from a server on this computer or a paid API; Connections picks the agent and model for each job.', 'The check lists each tool as ok, to check or missing, each with a fix. Extras such as the brain server and dictation are optional.'],
       try: 'Open Connections and see which agent does research. Press Check again after any change.',
       terms: ['agent', 'model', 'local-model', 'quantization', 'openai-api', 'judge', 'search-agent', 'openviking', 'git', 'ssh-key'],
     },

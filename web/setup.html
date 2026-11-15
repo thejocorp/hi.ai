@@ -29,7 +29,7 @@ dt{color:var(--dim);font-size:14px}dd{margin:0;overflow-wrap:anywhere}
 pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 ui-monospace,monospace;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;max-height:240px;overflow:auto}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
 body.first main > :not(#first):not(.keep), body.first #start > :not(.steps), body.first #cards > :not(#fix-agents), body.first [data-for="local"] > ol{display:none}
-body.first .small{border:0;margin-top:0;padding-top:0}
+body.first #small{border:0;margin-top:0;padding-top:0}
 .small{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 .small h3{margin:0;font-size:15px}
 .small progress{width:100%;margin-top:10px}
@@ -254,11 +254,24 @@ ul.git-rem li:first-child{border-top:0}
     <div class="small" id="small">
       <h3>One click, nothing to install first</h3>
       <div class="sub">hi.ai downloads llama.cpp and an open model, checks both against the checksums their publishers list, and runs it on this computer's processor. No account, no graphics card. Three models fit this computer; pick one.</div>
+      <p class="sub" id="smallfree" hidden></p>
       <div class="paths" id="smallpicks" role="group" aria-label="Which model"></div>
       <p class="sub" id="smallsrc"></p>
-      <div class="btns"><button type="button" class="go" id="smallgo">Set up the small model</button></div>
+      <p class="sub" id="smalldisk" hidden></p>
+      <div class="btns"><button type="button" class="go" id="smallgo" hidden style="display:none">Set up the small model</button></div>
       <progress id="smallbar" max="1" value="0" hidden></progress>
       <div class="sub" id="smallmsg" role="status"></div>
+    </div>
+    <div class="small" id="code">
+      <h3>Coding model</h3>
+      <div class="sub">A local coding model for a Claude Code pane on the Board, running on this computer's processor with an estimated window of 32,768 tokens.</div>
+      <p class="sub" id="codefree" hidden></p>
+      <div class="paths" id="codepicks" role="group" aria-label="Which coding model"></div>
+      <p class="sub" id="codesrc"></p>
+      <p class="sub" id="codedisk" hidden></p>
+      <div class="btns"><button type="button" class="go" id="codego" hidden style="display:none">Set up the coding model</button></div>
+      <progress id="codebar" max="1" value="0" hidden></progress>
+      <div class="sub" id="codemsg" role="status"></div>
     </div></div>
     <details class="needs"><summary>What each feature needs</summary>
       <table>
@@ -301,7 +314,7 @@ ul.git-rem li:first-child{border-top:0}
   </section>
   <section class="card" id="signins" hidden>
     <h2>Sign-in</h2>
-    <p class="sub lead">What hi.ai can see of each agent's sign-in: its program, its settings, its saved sign-in, and its own answer. hi.ai only checks whether a sign-in file is there; it never reads what it holds.</p>
+    <p class="sub lead">What hi.ai can see of each agent's sign-in: its own status command, its program, its settings, and whether a sign-in file is there. hi.ai never reads a sign-in file.</p>
     <ul class="checks" id="signrows"></ul>
     <div id="signbar"></div>
   </section>
@@ -471,7 +484,10 @@ async function express() {
   exPick = d.picks.find(m => m.id === d.recommended) || null;
   const later = 'Left for later, as cards on this page: a CLI agent, cloud offers, voice, and the brain server.';
   if (!exPick) {
-    $('explan').replaceChildren(el('li', 'This computer has ' + (d.ram_gb || '?') + ' GB of memory, too little for a local model.'), el('li', 'Express cannot set one up here. Manual, step Cloud and subscriptions, shows offers that think in the cloud.'));
+    const msg = d.free_ram_gb == null
+      ? "This computer's free memory cannot be read here."
+      : 'Free RAM is ' + gb(d.free_ram_gb) + ', too little for a local model.';
+    $('explan').replaceChildren(el('li', msg), el('li', 'Express cannot set one up here. Manual, step Cloud and subscriptions, shows offers that think in the cloud.'));
     $('exgo').textContent = 'Nothing to set up'; return;
   }
   $('explan').replaceChildren(
@@ -538,67 +554,171 @@ function renderLater() {
   $('laterlist').replaceChildren(...cards); $('later').hidden = !cards.length;
 }
 
-// the no-account path: hi.ai fetches, checks and starts a small model; the page follows its steps
+// the no-account path: hi.ai fetches, checks and starts a small or coding model; the page follows its steps
 const smallGo = document.getElementById('smallgo'), smallBar = document.getElementById('smallbar'), smallMsg = document.getElementById('smallmsg');
+const codeGo = document.getElementById('codego'), codeBar = document.getElementById('codebar'), codeMsg = document.getElementById('codemsg');
+const smallShow = on => { smallGo.hidden = !on; smallGo.style.display = on ? '' : 'none'; };
+const codeShow = on => { codeGo.hidden = !on; codeGo.style.display = on ? '' : 'none'; };
+smallShow(false);
+codeShow(false);
 function mb(n) { return Math.round(n / 1e6).toLocaleString() + ' MB'; }
-function showSmall(j) {
-  smallGo.disabled = j.running;
-  smallBar.hidden = !(j.running && j.total);
-  if (j.total) { smallBar.max = j.total; smallBar.value = j.done; }
+function showJob(j, go, bar, msg, readyMsg, onState) {
+  go.disabled = j.running;
+  bar.hidden = !(j.running && j.total);
+  if (j.total) { bar.max = j.total; bar.value = j.done; }
   const last = (j.said || []).slice(-1)[0] || '';
-  if (j.error) { smallMsg.textContent = j.error; smallMsg.className = 'sub err'; smallGo.textContent = 'Try again'; }
-  else if (j.running) { smallMsg.textContent = j.step + (j.total ? ': ' + mb(j.done) + ' of ' + mb(j.total) : '') + '…'; smallMsg.className = 'sub'; }
-  else if (j.set_up && j.answers) { smallMsg.textContent = last || 'The small model runs on this computer.'; smallMsg.className = 'sub'; smallGo.textContent = 'Check it again'; }
-  else { smallMsg.textContent = last; smallMsg.className = 'sub'; }
-  exFollow(j);
+  if (j.error) { msg.textContent = j.error; msg.className = 'sub err'; go.textContent = 'Try again'; }
+  else if (j.running) { msg.textContent = j.step + (j.total ? ': ' + mb(j.done) + ' of ' + mb(j.total) : '') + '…'; msg.className = 'sub'; }
+  else if (j.answers && j.foreign) { msg.textContent = 'A model server answers on this port. hi.ai did not start it and does not use it.'; msg.className = 'sub'; }
+  else if (j.set_up && j.answers) { msg.textContent = last || readyMsg; msg.className = 'sub'; go.textContent = 'Check it again'; }
+  else { msg.textContent = last; msg.className = 'sub'; }
+  if (onState) onState(j);
 }
-async function followSmall() {
+async function followJob(url, go, bar, msg, readyMsg, onState) {
   let ran = false;
   for (;;) {
     let j;
-    try { j = await (await fetch('/setup/small-model.json')).json(); } catch { smallMsg.textContent = 'hi.ai does not answer.'; return; }
-    showSmall(j);
-    if (!j.running) { if (ran) { load(); loadPicks(); } return; }
+    try { j = await (await fetch(url)).json(); } catch { msg.textContent = 'hi.ai does not answer.'; return; }
+    showJob(j, go, bar, msg, readyMsg, onState);
+    if (!j.running) { if (ran) { load(); loadPicks(); conn(); models(false); } return; }
     ran = true;
     await new Promise(r => setTimeout(r, 1000));
   }
 }
+function followSmall() { return followJob('/setup/small-model.json', smallGo, smallBar, smallMsg, 'The small model runs on this computer.', exFollow); }
+function followCode() { return followJob('/setup/local/code.json', codeGo, codeBar, codeMsg, 'The coding model runs on this computer.', j => { codeRunning = !!j.running; }); }
 smallGo.onclick = async () => {
   smallGo.disabled = true;
   try { await post('/setup/small-model', { id: smallSel }); followSmall(); }
   catch (x) { smallMsg.textContent = x.message; smallMsg.className = 'sub err'; smallGo.disabled = false; }
 };
+codeGo.onclick = async () => {
+  codeRunning = true; codeGo.disabled = true;
+  try { await post('/setup/local/code/begin', { id: codeSel }); followCode(); }
+  catch (x) { codeRunning = false; codeMsg.textContent = x.message; codeMsg.className = 'sub err'; codeGo.disabled = false; }
+};
 followSmall();
+followCode();
 
-// the three model picks for this computer (S73): the button names the download, a card what was measured here
-let smallSel = null, smallData = null;
+// the three model picks and coding models for this computer (S73): the button names the download, a card what was measured here
+let smallSel = null, smallData = null, codeSel = null, codeRunning = false;
 const ROLE = { fast: 'Fast: the smallest that runs well here.', balanced: 'Balanced: the best all-rounder for this computer.', quality: 'Quality: the biggest that runs comfortably here.' };
 const day = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+function freeMemoryLine(d) {
+  if (d.free_ram_gb == null) return "This computer's free memory cannot be read here.";
+  const parts = ['Free RAM now: ' + gb(d.free_ram_gb) + '.', "hi.ai's own server runs on the processor and uses RAM only."];
+  if (d.has_gpu) {
+    const g = d.free_vram_gb != null ? gb(d.free_vram_gb) + ' free' : (d.vram_gb != null ? gb(d.vram_gb) + ' total' : '');
+    parts.push('Graphics memory' + (g ? ' (' + g + ')' : '') + " is not used by hi.ai's own server.");
+  }
+  return parts.join(' ');
+}
+function appendModelStatus(card, m, recId, inUseId) {
+  const inUse = m.id === inUseId;
+  const over = m.runs_on === 'over' && !inUse;
+  if (m.id === recId) card.append(el('em', 'Recommended for this computer', 'rec'));
+  else if (over) card.append(el('em', 'Does not fit in free RAM', 'rec'));
+  if (inUse) card.append(el('em', 'In use now', 'rec now'));
+  return { inUse, over };
+}
+function memorySentence(m, d) {
+  if (m.need_gb == null) return null;
+  if (d.free_ram_gb == null) return 'This model needs about ' + gb(m.need_gb) + ' of RAM (estimate).';
+  return 'This model needs about ' + gb(m.need_gb) + ' of RAM. ' + gb(d.free_ram_gb) + ' is free here.';
+}
+function diskLine(m, d) {
+  if (!m) return '';
+  const disk = d.free_disk_gb != null ? gb(d.free_disk_gb) + ' free disk here.' : 'Free disk space cannot be read here.';
+  return 'Download size: about ' + gb(m.size_gb) + '. ' + disk;
+}
 function showPicks(d) {
   smallData = d;
+  const freeLine = freeMemoryLine(d);
+  $('smallfree').textContent = freeLine;
+  $('smallfree').hidden = !freeLine;
   if (!d.picks.length) {
-    $('smallpicks').replaceChildren(); smallGo.disabled = true;
-    $('smallsrc').textContent = 'This computer has too little memory for a local model. A cloud offer works instead.';
+    $('smallpicks').replaceChildren();
+    $('smalldisk').hidden = true;
+    smallShow(false); smallGo.disabled = true;
+    $('smallsrc').textContent = d.free_ram_gb == null
+      ? "This computer's free memory cannot be read here. Cloud offers and found servers still work below."
+      : 'No model fits in free RAM on this computer. A cloud offer works instead.';
     return;
   }
-  if (!d.picks.some(m => m.id === smallSel)) smallSel = d.picks.some(m => m.id === d.in_use) ? d.in_use : d.recommended;
+  if (!d.picks.some(m => m.id === smallSel)) smallSel = d.picks.some(m => m.id === d.in_use) ? d.in_use : (d.recommended || null);
   $('smallpicks').replaceChildren(...d.picks.map(m => {
     const b = el('button', null, 'path'); b.type = 'button';
     b.setAttribute('aria-pressed', String(m.id === smallSel));
     b.append(el('b', m.name));
-    if (m.id === d.recommended) b.append(el('em', 'Recommended for this computer', 'rec'));
-    if (m.id === d.in_use) b.append(el('em', 'In use now', 'rec now'));
-    b.append(el('span', m.roles.map(r => ROLE[r]).join(' ') + ' ' + m.about));
-    const facts = ['Download: ' + gb(m.size_gb) + ' from Hugging Face', 'Memory: runs well with ' + m.ram_gb + ' GB' + (m.fit === 'tight' ? '. This computer has less, so it will be slow' : '')];
+    appendModelStatus(b, m, d.recommended, d.in_use);
+    const roleText = m.roles.map(r => ROLE[r]).filter(Boolean).join(' ');
+    b.append(el('span', (roleText ? roleText + ' ' : '') + m.about));
+    const memNote = memorySentence(m, d);
+    if (memNote) b.append(el('span', memNote));
+    const facts = ['Download: ' + gb(m.size_gb) + ' from Hugging Face', 'Memory estimate: about ' + gb(m.need_gb) + ' of RAM (file plus window estimate; runs well with ' + m.ram_gb + ' GB)'];
     if (m.here) facts.push('On this computer: ' + m.here.tok_s + ' tokens a second' + (m.here.ram_gb ? ', ' + gb(m.here.ram_gb) + ' at most' : ''));
     facts.push('Licence: ' + m.licence + '. Free. Nothing leaves this computer.');
     const f = el('span', null, 'facts'); f.append(...facts.map(t => el('span', t))); b.append(f);
     b.onclick = () => { smallSel = m.id; showPicks(smallData); };
     return b;
   }));
-  $('smallsrc').replaceChildren('Picked from ', link('https://github.com/AtomicBot-ai/atomic-agent', 'Atomic Agent\'s list'), ' (MIT). Sizes, licences and checksums from Hugging Face, checked ' + day(d.checked) + '.' + (stale(d.checked) ? ' That is more than 30 days ago; the sources have the current facts.' : '') + ' The memory figures are that list\'s and do not follow the download size: a smaller file can need more memory. The cards go from least to most memory.');
+  $('smallsrc').replaceChildren('Picked from ', link('https://github.com/AtomicBot-ai/atomic-agent', 'Atomic Agent\'s list'), ' (MIT). Sizes, licences and checksums from Hugging Face, checked ' + day(d.checked) + '.' + (stale(d.checked) ? ' That is more than 30 days ago; the sources have the current facts.' : '') + ' The memory figures are estimates and do not follow the download size: a smaller file can need more memory. The cards go from least to most memory.');
   const m = d.picks.find(x => x.id === smallSel);
-  if (!smallGo.disabled) smallGo.textContent = m.id === d.in_use ? 'Check it again' : 'Download ' + gb(m.size_gb) + ' and set it up';
+  const dl = diskLine(m, d);
+  $('smalldisk').textContent = dl; $('smalldisk').hidden = !dl;
+  smallShow(!!m);
+  if (m && !smallGo.disabled) smallGo.textContent = m.id === d.in_use ? 'Check it again' : 'Download ' + gb(m.size_gb) + ' and set it up';
+  else if (!m) smallGo.disabled = true;
+}
+function showCode(d) {
+  const c = d.code || {}, freeLine = freeMemoryLine(d);
+  const models = c.models || [];
+  if (!models.length) {
+    $('codefree').textContent = freeLine; $('codefree').hidden = !freeLine;
+    $('codepicks').replaceChildren();
+    $('codedisk').hidden = true;
+    $('codesrc').textContent = 'No coding model is listed.';
+    if (!codeRunning) { codeShow(false); codeGo.disabled = true; }
+    return;
+  }
+  const noFit = d.free_ram_gb != null && !c.recommended;
+  $('codefree').textContent = noFit ? freeLine + ' No coding model fits in free RAM here unless you pick one below.' : freeLine;
+  $('codefree').hidden = !$('codefree').textContent;
+  if (!models.some(m => m.id === codeSel)) {
+    codeSel = models.some(m => m.id === c.in_use) ? c.in_use : (c.recommended || null);
+  }
+  $('codepicks').replaceChildren(...models.map(m => {
+    const selected = m.id === codeSel;
+    const card = el('div', null, 'offer path');
+    card.setAttribute('aria-pressed', String(selected));
+    card.append(el('b', m.name));
+    appendModelStatus(card, m, c.recommended, c.in_use);
+    card.append(el('span', m.about));
+    const memNote = memorySentence(m, d);
+    if (memNote) card.append(el('span', memNote));
+    const facts = [
+      'Download: ' + gb(m.size_gb) + ' from Hugging Face',
+      'Memory estimate: about ' + gb(m.need_gb) + ' of RAM (runs well with ' + m.ram_gb + ' GB; estimate includes 32,768-token window)',
+    ];
+    if (d.free_ram_gb != null) facts.push('Free RAM now: ' + gb(d.free_ram_gb));
+    if (m.here) facts.push('On this computer: ' + m.here.tok_s + ' tokens a second' + (m.here.ram_gb ? ', ' + gb(m.here.ram_gb) + ' at most' : ''));
+    facts.push('Licence: ' + m.licence + '. Free. Nothing leaves this computer.');
+    const f = el('span', null, 'facts'); f.append(...facts.map(t => el('span', t))); card.append(f);
+    if (m.source) card.append(link(m.source, 'Source on Hugging Face'));
+    const pickBtn = el('button', selected ? 'Picked' : 'Pick'); pickBtn.type = 'button';
+    pickBtn.setAttribute('aria-pressed', String(selected));
+    pickBtn.onclick = e => { e.stopPropagation(); codeSel = m.id; showCode(smallData); };
+    card.append(pickBtn);
+    card.onclick = e => { if (e.target.closest('a,button')) return; codeSel = m.id; showCode(smallData); };
+    return card;
+  }));
+  $('codesrc').textContent = [c.picked_from, c.memory, 'Checked ' + day(d.checked) + '.' + (stale(d.checked) ? ' That is more than 30 days ago; the sources have the current facts.' : '')].filter(Boolean).join(' ');
+  const m = models.find(x => x.id === codeSel);
+  const dl = diskLine(m, d);
+  $('codedisk').textContent = dl; $('codedisk').hidden = !dl;
+  codeShow(!!m);
+  if (!codeRunning && m) { codeGo.disabled = false; codeGo.textContent = m.id === c.in_use ? 'Check it again' : 'Download ' + gb(m.size_gb) + ' and set it up'; }
+  else if (!m && !codeRunning) codeGo.disabled = true;
 }
 // Cloud and subscriptions (S73): the offers from hi.ai's catalog, each with its official page and the day it was checked
 let cloud = null, cloudWanted = null;
@@ -638,7 +758,7 @@ function showCloud(mode) {
 document.querySelectorAll('[data-cloud]').forEach(b => { b.onclick = () => showCloud(b.dataset.cloud); });
 fetch('/setup/cloud.json').then(r => r.json()).then(d => { cloud = d; if (cloudWanted) showCloud(cloudWanted); }).catch(x => { $('cloudmsg').textContent = x.message; });
 
-function loadPicks() { fetch('/setup/local-picks.json').then(r => r.json()).then(showPicks).catch(x => { $('smallsrc').textContent = x.message; }); }
+function loadPicks() { fetch('/setup/local-picks.json').then(r => r.json()).then(d => { showPicks(d); showCode(d); }).catch(x => { $('smallsrc').textContent = x.message; $('codesrc').textContent = x.message; }); }
 loadPicks();
 
 // one install block: the fixed command, a confirm that shows it, then the terminal
@@ -742,8 +862,10 @@ function showOs(d) {
   $('distros').hidden = os !== 'linux';
   $('osmsg').textContent = (d.chosen ? 'Your choice: ' + d.system + '.' : 'Found ' + d.system + '. Press it to confirm, or pick another.') +
     (d.chosen && d.detected !== d.system_id ? ' This computer says it is ' + NAMES[d.detected] + '.' : '') +
-    (d.system_id === 'windows' ? ' Terminals and install buttons need a Linux shell: install WSL, start hi.ai there, then pick Linux.' : '');
+    (d.system_id === 'windows' ? ' Windows follows after the first release.' : '');
 }
+// Windows and macOS are not offered until after the first release; the code for them stays
+document.querySelectorAll('[data-os="macos"], [data-os="windows"]').forEach(b => b.remove());
 document.querySelectorAll('[data-os]').forEach(b => b.onclick = async () => {
   const id = b.dataset.os === 'linux' ? (LINUX.includes(found) ? found : 'debian') : b.dataset.os;
   try {
@@ -794,20 +916,23 @@ async function load() {
 }
 $('again').onclick = load;
 
-// sign-in: four facts per agent found; the agent's own status command says the last (S64)
+// sign-in: status command state and facts per agent found (S64, E16)
 async function signins() {
   let d; try { const r = await fetch('/setup/signin.json'); d = await r.json(); if (!r.ok) return; } catch (x) { return; }
   $('signins').hidden = !d.agents.length;
   const yes = (v, y, n, u) => v === true ? y : v === false ? n : u;
+  const CLS = { signed_in: 'ok', signed_out: 'missing', not_known: 'unknown' };
+  const LABEL = { signed_in: 'signed in', signed_out: 'signed out', not_known: 'not known' };
   $('signrows').replaceChildren(...d.agents.map(a => {
-    const st = yes(a.verified, 'ok', 'missing', 'unknown'), li = el('li', null, st);
-    const saved = { file: 'sign-in saved', variable: 'signed in by a variable', none: 'no saved sign-in seen' }[a.credentials] || 'sign-in place not known to hi.ai';
-    const facts = ['program ' + a.binary, yes(a.config, 'settings found', 'no settings yet', 'settings place not known to hi.ai'), saved,
-      a.how ? a.how + ': ' + yes(a.verified, 'signed in', 'not signed in', 'no answer') : 'no status command hi.ai can ask'];
-    li.append(el('i', null, 'mark'), el('b', a.name), el('span', facts.join(' · '), 'what'), el('span', yes(a.verified, 'signed in', 'sign in', 'not checked'), 'st'));
+    const state = LABEL[a.state] ? a.state : yes(a.verified, 'signed_in', 'signed_out', 'not_known');
+    const label = LABEL[state], li = el('li', null, CLS[state]);
+    const saved = { file: 'sign-in file seen', variable: 'sign-in variable set', none: 'no sign-in file seen' }[a.credentials] || 'sign-in place not known to hi.ai';
+    const cmd = a.how ? a.how + ': ' + label : 'no status command';
+    const facts = [cmd, 'program ' + a.binary, yes(a.config, 'settings found', 'no settings yet', 'settings place not known to hi.ai'), saved];
+    li.append(el('i', null, 'mark'), el('b', a.name), el('span', facts.join(' · '), 'what'), el('span', label, 'st'));
     return li;
   }));
-  const out = d.agents.filter(a => a.verified === false && a.can_sign_in);
+  const out = d.agents.filter(a => a.state === 'signed_out' && a.can_sign_in);
   $('signbar').replaceChildren(...(out.length ? [signinBar(out)] : []));
 }
 signins();

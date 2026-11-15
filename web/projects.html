@@ -32,13 +32,16 @@ ul.rows .act{display:flex;gap:8px;align-items:center;justify-self:end}
 .chk{grid-column:2 / -1;display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
 .chk label{font-size:13px;color:var(--dim);white-space:nowrap}
 .chk input{flex:1;min-width:180px;min-height:36px;padding:6px 10px;font:13px/18px var(--mono,monospace)}
-.chk .saved{font-size:13px;color:var(--ok)}
+.chk .saved,.roles .saved{font-size:13px;color:var(--ok)}
+.roles{grid-column:2 / -1;display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;min-width:0}
+.roles label{font-size:13px;color:var(--dim);white-space:nowrap}
+.roles select{min-width:0;max-width:100%;min-height:36px}
 .form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1.2fr) auto;gap:12px;align-items:end}
 .form>div{min-width:0}
 .form label{display:block;font-size:14px;color:var(--dim);margin-bottom:6px}
 #msg:empty{display:none}#msg{margin-top:10px}
 @media (max-width:820px){.form{grid-template-columns:1fr}}
-@media (max-width:640px){ul.rows li{grid-template-columns:8px 1fr}ul.rows .what,ul.rows .act,ul.rows .chk{grid-column:2}ul.rows .act{justify-self:start}.chk label{width:100%}.chk input{min-width:0;width:100%}}
+@media (max-width:640px){ul.rows li{grid-template-columns:8px 1fr}ul.rows .what,ul.rows .act,ul.rows .chk,ul.rows .roles{grid-column:2}ul.rows .act{justify-self:start}.chk label,.roles label{width:100%}.chk input,.roles select{min-width:0;width:100%}}
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
@@ -52,6 +55,7 @@ ul.rows .act{display:flex;gap:8px;align-items:center;justify-self:end}
 <p class="purpose">A project is a name and its folder. The one you pick here, or in the title bar, decides which tasks the board shows and where a new task works.</p>
   <section class="card">
     <h2>Your projects</h2>
+    <p class="sub">The lead writes the brief for each task. The builder runs the task.</p>
         <ul class="rows" id="list"></ul>
     <p class="sub err" id="msg" role="alert"></p>
   </section>
@@ -80,7 +84,7 @@ async function post(url, body) {
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'That failed.'); return j;
 }
 const btn = (text, fn, cls) => { const b = el('button', text, cls); b.type = 'button'; b.onclick = async () => { b.disabled = true; $('msg').textContent = ''; try { await fn(); } catch (e) { $('msg').textContent = e.message; } b.disabled = false; }; return b; };
-let cards = [], scrolledHash = false;
+let cards = [], agents = [], scrolledHash = false;
 function count(folder) {
   const mine = cards.filter(c => c.folder && (c.folder + '/').startsWith(folder + '/'));
   const run = mine.filter(c => c.column === 'running').length;
@@ -111,7 +115,45 @@ function show(d) {
       } catch (e) { $('msg').textContent = e.message; syncDirty(); }
     };
     chk.append(lbl, inp, saveBtn);
-    li.append(act, chk); return li;
+    const roles = el('div', null, 'roles');
+    const savedLead = (p.roles && p.roles.lead) || '';
+    const savedBuilder = (p.roles && p.roles.builder) || '';
+    const mkRoleSel = (id, cur, isBuilder) => {
+      const s = el('select'); s.id = id;
+      const none = el('option', 'none (pick each time)'); none.value = ''; s.append(none);
+      for (const a of agents) {
+        const o = el('option', a.key + (isBuilder && !a.ok ? ' (no terminal command)' : ''));
+        o.value = a.key;
+        if (isBuilder && !a.ok) o.disabled = true;
+        s.append(o);
+      }
+      if (cur && !agents.some(a => a.key === cur)) {
+        const o = el('option', cur); o.value = cur; s.append(o);
+      }
+      s.value = cur;
+      return s;
+    };
+    const leadLbl = el('label', 'Lead'); leadLbl.setAttribute('for', 'lead-' + p.id);
+    const leadSel = mkRoleSel('lead-' + p.id, savedLead, false);
+    const builderLbl = el('label', 'Builder'); builderLbl.setAttribute('for', 'builder-' + p.id);
+    const builderSel = mkRoleSel('builder-' + p.id, savedBuilder, true);
+    const saveRoles = el('button', 'Save roles'); saveRoles.type = 'button'; saveRoles.disabled = true;
+    const syncRolesDirty = () => { saveRoles.disabled = leadSel.value === savedLead && builderSel.value === savedBuilder; };
+    leadSel.onchange = syncRolesDirty;
+    builderSel.onchange = syncRolesDirty;
+    saveRoles.onclick = async () => {
+      saveRoles.disabled = true; $('msg').textContent = '';
+      try {
+        const res = await post('/projects/roles', { id: p.id, lead: leadSel.value, builder: builderSel.value });
+        show(res);
+        const again = $('lead-' + p.id);
+        if (again && again.parentElement) again.parentElement.append(el('span', 'Saved', 'saved'));
+      } catch (e) { $('msg').textContent = e.message; syncRolesDirty(); }
+    };
+    roles.append(leadLbl, leadSel, builderLbl, builderSel, saveRoles);
+    const gone = [['lead', savedLead], ['builder', savedBuilder]].filter(([, k]) => k && !agents.some(a => a.key === k));
+    if (gone.length) roles.append(el('span', gone.map(([n, k]) => 'The ' + n + ' ' + k + ' is not in Your agents. Pick another one.').join(' '), 'sub err'));
+    li.append(act, chk, roles); return li;
   }));
   if (!d.projects.length) $('list').append(el('li', 'No project yet. Create one below, or add a code folder from this computer.', 'sub'));
   else { const li = el('li', null, d.current ? '' : 'cur'); li.append(el('i', null, 'mark'), el('b', 'All projects'), el('span', 'every task on the board', 'what'));
@@ -125,7 +167,7 @@ function show(d) {
   }
 }
 async function load() {
-  try { cards = (await (await fetch('/board.json')).json()).cards || []; } catch (e) { cards = []; }
+  try { const b = await (await fetch('/board.json')).json(); cards = b.cards || []; agents = b.agents || []; } catch (e) { cards = []; agents = []; }
   const r = await fetch('/projects.json'); const d = await r.json();
   if (!r.ok) { $('msg').textContent = d.error || 'The projects could not be read.'; return; }
   show(d);

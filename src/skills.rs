@@ -144,7 +144,7 @@ fn make_link(real: &Path, at: &Path) -> Result<(), String> {
 // shortcut: Windows makes folder links only with Developer Mode or as administrator; add it with S65's Windows work
 #[cfg(not(unix))]
 fn make_link(_: &Path, _: &Path) -> Result<(), String> {
-    Err("Skill links work on Linux and macOS for now.".into())
+    Err("Skill links work on Linux for now.".into())
 }
 
 /// takes out a link in a place's folder that leads to `real`; a real folder or a file is never removed

@@ -287,6 +287,17 @@ async fn stop_seen(stop: Option<&Path>) {
 
 /// like `run`, and the agent's whole process group is ended when the stop file appears (Err(STOPPED))
 pub async fn run_stoppable(spec: &Spec, prompt: &str, who: &str, timeout: Duration, log: &Path, stop: Option<&Path>) -> Result<String, String> {
+    let mut remaining = timeout;
+    if spec.command.get(1).is_some_and(|a| a == "ask") {
+        if let Some(base) = spec.command.iter().position(|a| a == "--endpoint").and_then(|i| spec.command.get(i + 1)) {
+            let t_start = Instant::now();
+            crate::local::ensure_for_endpoint_within(base, remaining).await?;
+            remaining = remaining.saturating_sub(t_start.elapsed());
+            if remaining.is_zero() {
+                return Err("the model is starting, try again".into());
+            }
+        }
+    }
     let mut c = tokio::process::Command::new(&spec.command[0]);
     // its own process group, so a timeout can end the agent's children too
     c.args(&spec.command[1..]).arg(prompt).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
@@ -307,7 +318,7 @@ pub async fn run_stoppable(spec: &Spec, prompt: &str, who: &str, timeout: Durati
                 live().lock().unwrap().insert(p);
                 Live(p)
             });
-            let r = tokio::time::timeout(timeout, async {
+            let r = tokio::time::timeout(remaining, async {
                 tokio::select! { o = child.wait_with_output() => Some(o), _ = stop_seen(stop) => None }
             })
             .await;

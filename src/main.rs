@@ -301,8 +301,15 @@ pub(crate) async fn server_chat(spec: &agent::Spec, system: &str, prompt: &str) 
     let base = arg("--endpoint").filter(|_| spec.command.get(1).is_some_and(|a| a == "ask"))?;
     Some(
         async {
+            let limit = Duration::from_secs(90);
+            let t0 = Instant::now();
+            local::ensure_for_endpoint_within(base, limit).await?;
+            let left = limit.saturating_sub(t0.elapsed());
+            if left.is_zero() {
+                return Err("the model is starting, try again".into());
+            }
             let key = arg("--key-in").or_else(|| arg("--key-file")).map(keys::read).transpose()?;
-            let http = reqwest::Client::builder().timeout(Duration::from_secs(90)).build().map_err(|e| e.to_string())?;
+            let http = reqwest::Client::builder().timeout(left).build().map_err(|e| e.to_string())?;
             let messages = json!([{"role": "system", "content": system}, {"role": "user", "content": prompt}]);
             let url = format!("{}/chat/completions", base.trim_end_matches('/'));
             chat_at(&http, &url, arg("--model").unwrap_or_default(), key.as_deref(), messages, extra_of(arg("--extra"))?).await.map(|r| r.0)
@@ -1008,6 +1015,7 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/projects.json", get(projects::list))
         .route("/projects/current", post(projects::current_route))
         .route("/projects/check", post(projects::check_route))
+        .route("/projects/roles", post(projects::roles_route))
         .route("/projects/remove", post(projects::remove_route))
         .route("/setup", get(|| async { page(SETUP_PAGE, "/setup") }))
         .route("/setup.json", get(setup::state))
@@ -1026,7 +1034,10 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/setup/small-model", post(local::begin))
         .route("/setup/small-model.json", get(local::state))
         .route("/setup/small-model/term", post(local::follow_term))
+        .route("/setup/local/code/begin", post(local::begin_code))
+        .route("/setup/local/code.json", get(local::code_state))
         .route("/setup/local-picks.json", get(local::picks_route))
+        .route("/setup/local/ensure", post(local::ensure_route))
         .route("/setup/cloud.json", get(setup::cloud))
         .route("/setup/first-answer", post(setup::first_answer))
         .route("/setup/git.json", get(setup::git_state))
@@ -1060,6 +1071,8 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/board/{id}/lesson/ask", post(agentsmd::ask))
         .route("/board/{id}/file", get(board::file_view))
         .route("/board/{id}/review", post(board::review))
+        .route("/board/{id}/brief", post(board::save_brief))
+        .route("/board/{id}/brief/write", post(board::write_brief))
         .route("/board/{id}/session.json", get(board::session_view))
         .route("/board/{id}/conversation", get(board::conversation))
         .route("/session.json", get(session_latest))
@@ -1265,7 +1278,7 @@ async fn shutdown(app: Arc<App>) {
     });
     // research, report checks and the idea box run agents outside the board's terminals
     tokio::join!(app.board.stop_all(), agent::stop_all());
-    local::stop();
+    local::stop().await;
 }
 
 /// The start screen: the name, what thinks, the measured start load of the last session, where to look.
@@ -1435,7 +1448,6 @@ async fn run(mut args: Vec<String>) {
     let _tray = if args.iter().any(|a| a == "--tray") { desktop::tray().await } else { None };
     if !args.iter().any(|a| a == "--dry") {
         tokio::spawn(viking::start_if_down());
-        tokio::spawn(local::start_if_set());
         tokio::spawn(local::refresh_catalog_daily());
     }
     axum::serve(listener, router).with_graceful_shutdown(shutdown(app)).await.unwrap_or_else(|e| die(e));

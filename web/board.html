@@ -39,6 +39,9 @@ button.main{border-color:var(--live)}
 .k p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .meta{color:var(--dim);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
 .why{color:var(--warn);font-size:13px;margin-top:6px;overflow-wrap:anywhere}
+.brief{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);min-width:0}
+.brief label{margin:0 0 4px;font-size:13px}
+.brief textarea{min-height:76px;padding:6px 8px}
 .chk{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:13px;min-width:0}
 .chk .ok{color:var(--ok);margin-top:4px;overflow-wrap:anywhere}
 .chk code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
@@ -135,7 +138,7 @@ button.main{border-color:var(--live)}
       <textarea id="task" data-enhance="board-task" required maxlength="4000"></textarea>
       <div class="attach"><button type="button" id="addfile">Add picture or file</button><input type="file" id="pick" multiple hidden><span class="sub">Or paste or drop it in the task. Long pasted text is saved as a .txt file.</span></div>
       <div class="row">
-        <div><label for="agent">Agent and model</label><select id="agent"></select></div>
+        <div><label for="agent">Agent and model</label><select id="agent"></select><div class="sub" id="agent-role" hidden>Builder of this project.</div></div>
         <div><label for="folder">Folder (optional)</label><input id="folder" placeholder="/path/to/project" autocomplete="off" list="folders"><datalist id="folders"></datalist></div>
       </div>
       <div class="bar"><button class="main" type="submit">Add task</button><button type="button" id="speak" hidden>Speak</button><span class="sub" id="msg" role="status"></span></div>
@@ -191,6 +194,10 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const act = (label, fn, cls) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = async () => { b.disabled = true; try { await fn(); await load(true); } catch (e) { say(e.message, true); } finally { b.disabled = false; } }; return b; };
 
 const openChecks = new Set();
+const briefDrafts = {};
+// a new brief was asked for: the old text stays in the box until the answer or an error has arrived
+const briefWaiting = {};
+let shownProject = null;
 function fmtWhen(sec) {
   const d = new Date(sec * 1000), now = new Date();
   return d.toDateString() === now.toDateString()
@@ -300,10 +307,40 @@ function card(c) {
   const k = el('div', 'k' + (open === c.id ? ' open' : ''));
   k.append(el('p', '', c.task || 'Terminal session (' + c.agent + ')'));
   k.append(el('div', 'meta', c.agent + (c.folder ? ' in ' + c.folder : '')));
+  if (!c.session && (c.column === 'backlog' || c.column === 'context_ready')) {
+    const saved = c.brief || '';
+    if (briefDrafts[c.id] === saved) delete briefDrafts[c.id];
+    const box = el('div', 'brief');
+    const lbl = el('label', '', 'Brief');
+    lbl.htmlFor = 'brief-' + c.id;
+    const ta = el('textarea');
+    ta.id = 'brief-' + c.id;
+    ta.maxLength = 20000;
+    ta.placeholder = 'The lead writes this: the goal, the files and when the task is done. You can edit it. The builder gets exactly this text.';
+    ta.value = c.id in briefDrafts ? briefDrafts[c.id] : saved;
+    ta.oninput = () => {
+      if (ta.value === saved) delete briefDrafts[c.id];
+      else briefDrafts[c.id] = ta.value;
+    };
+    const bbar = el('div', 'bar');
+    const writeBtn = act('Write the brief', async () => {
+      if (ta.value.trim() && !await hiaiAsk('Write a new brief? It replaces the text in the box when it is ready.', {yes: 'Write a new brief', no: 'Keep my text'})) return;
+      await post('/board/' + c.id + '/brief/write', {agent: ''});
+      briefWaiting[c.id] = {brief: c.brief || '', note: c.note || ''};
+    });
+    writeBtn.disabled = !!c.brief_writing;
+    const saveBtn = act('Save brief', async () => {
+      await post('/board/' + c.id + '/brief', {text: ta.value});
+      delete briefDrafts[c.id];
+    });
+    bbar.append(writeBtn, saveBtn);
+    box.append(lbl, ta, bbar);
+    k.append(box);
+  }
   if (c.exit != null && c.column === 'review') k.append(el('div', 'meta', c.exit === 0 ? 'The agent ended.' : c.exit === 143 || c.exit === 137 ? 'The agent was stopped.' : 'The agent ended with code ' + c.exit + '.'));
   if (c.column === 'running' && c.idle && !c.questions.length) k.append(el('div', 'meta', (c.wait_by === 'hook' ? 'The agent is waiting for you (its hook says so).' : 'The agent seems to wait for you (it went quiet for 3 s).') + ' Type in its terminal, or press Stop to send its work to Review.'));
   if (c.why_not && c.column !== 'running' && c.column !== 'done') k.append(el('div', 'why', 'Cannot start: ' + c.why_not));
-  if (c.note) k.append(el('div', c.note.startsWith('Merged') ? 'meta' : 'why', c.note));
+  if (c.note) k.append(el('div', /^(Merged|.+ (is writing|wrote) the brief)/.test(c.note) ? 'meta' : 'why', c.note));
   if (c.column === 'running' && c.questions.length) {
     k.append(el('span', 'need', 'Needs you'));
     c.questions.forEach(q => {
@@ -352,10 +389,27 @@ function card(c) {
   return k;
 }
 
+function syncAgentRole() {
+  const r = project && project.roles || {}, b = r.builder || '', keys = (data.agents || []).map(a => a.key);
+  const gone = [['builder', b], ['lead', r.lead || '']].filter(([, k]) => k && !keys.includes(k));
+  const box = $('agent-role');
+  box.className = gone.length ? 'sub err' : 'sub';
+  box.textContent = gone.length ? gone.map(([n, k]) => 'The ' + n + ' of this project, ' + k + ', is not in Your agents.').join(' ') + ' Pick another one on the Projects page.' : 'Builder of this project.';
+  box.hidden = !gone.length && (!b || $('agent').value !== b);
+}
+$('agent').onchange = syncAgentRole;
+
 // the project open in the title bar: its tasks are the ones whose folder lies inside its folder
 const inside = (f, dir) => !!f && (f + '/').startsWith(dir.replace(/\/$/, '') + '/');
 const shown = () => project ? data.cards.filter(c => inside(c.folder, project.folder) || (c.worktree && inside(c.worktree, project.folder))) : data.cards;
 function render() {
+  for (const id of Object.keys(briefWaiting)) {
+    const c = data.cards.find(x => x.id === id), w = briefWaiting[id];
+    if (!c || (!c.brief_writing && ((c.brief || '') !== w.brief || (c.note || '') !== w.note))) { delete briefWaiting[id]; delete briefDrafts[id]; }
+  }
+  for (const id of Object.keys(briefDrafts)) {
+    if (!data.cards.some(c => c.id === id && !c.session && (c.column === 'backlog' || c.column === 'context_ready'))) delete briefDrafts[id];
+  }
   const cols = $('cols'); cols.replaceChildren();
   if (project) {
     const others = data.cards.length - shown().length;
@@ -370,11 +424,17 @@ function render() {
   }
   const sel = $('agent'), keep = sel.value;
   const want = data.agents.map(a => [a.key, a.key + (a.ok ? '' : ' (no terminal command)')]);
+  const builder = project && project.roles && project.roles.builder || '';
   if (sel.options.length !== want.length || want.some(([v, t], i) => sel.options[i].value !== v || sel.options[i].textContent !== t)) {
     sel.replaceChildren();
     for (const [v, t] of want) { const o = el('option', '', t); o.value = v; sel.append(o); }
     if (keep && want.some(([v]) => v === keep)) sel.value = keep;
+    else if (builder && want.some(([v]) => v === builder)) sel.value = builder;
   }
+  // switching the project in the title bar moves the new task to that project's builder
+  const pid = project ? project.id : '';
+  if (pid !== shownProject) { shownProject = pid; if (builder && want.some(([v]) => v === builder)) sel.value = builder; }
+  syncAgentRole();
   // the folders of earlier cards, so the next card on the same repo is one pick
   const dirs = [...new Set(data.cards.map(c => c.folder).filter(Boolean))];
   if ($('folders').options.length !== dirs.length) $('folders').replaceChildren(...dirs.map(d => { const o = el('option'); o.value = d; return o; }));
@@ -386,7 +446,12 @@ function render() {
 async function load(force) {
   try {
     const t = await (await fetch('/board.json')).text();
-    if (t === last && !force) return;
+    // the project and its roles can change without the cards changing (the title bar, the Projects page)
+    let pj = project;
+    try { const r = await fetch('/projects.json'); if (r.ok) pj = (await r.json()).here || null; } catch {}
+    const moved = JSON.stringify(pj) !== JSON.stringify(project);
+    project = pj;
+    if (t === last && !force && !moved) return;
     // do not rebuild the cards under a person who is typing a finding
     if (!force && document.activeElement && document.activeElement.matches('input,textarea') && document.activeElement.closest('.k')) return;
     last = t; data = JSON.parse(t);
