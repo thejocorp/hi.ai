@@ -1989,17 +1989,21 @@ impl Drop for BriefWriteGuard {
     }
 }
 
-fn brief_editable(c: &Card, action: &str) -> Result<(), Reply> {
+fn card_editable(c: &Card, what: &str, action: &str) -> Result<(), Reply> {
     if c.column == Column::Running {
         return Err(fail(StatusCode::CONFLICT, "Stop the card first."));
     }
     if !matches!(c.column, Column::Backlog | Column::ContextReady) {
-        return Err(fail(StatusCode::CONFLICT, format!("A brief can only be {action} in Backlog or Context ready.")));
+        return Err(fail(StatusCode::CONFLICT, format!("A {what} can only be {action} in Backlog or Context ready.")));
     }
     if c.session {
-        return Err(fail(StatusCode::CONFLICT, "A terminal session has no brief."));
+        return Err(fail(StatusCode::CONFLICT, format!("A terminal session has no {what}.")));
     }
     Ok(())
+}
+
+fn brief_editable(c: &Card, action: &str) -> Result<(), Reply> {
+    card_editable(c, "brief", action)
 }
 
 /// asks the lead agent to write a card's brief in structured mode
@@ -2121,6 +2125,26 @@ pub async fn save_brief(State(app): State<Arc<App>>, Path(id): Path<String>, hea
         Some(c) => {
             brief_editable(c, "changed")?;
             c.brief = if text.is_empty() { None } else { Some(text.to_string()) };
+            Ok(())
+        }
+    });
+    r.map_or_else(|e| e.into_response(), |_| StatusCode::NO_CONTENT.into_response())
+}
+
+/// replaces the task text on a card in Backlog or Context ready
+pub async fn save_task(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<BriefReq>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let text = clean_brief(&req.text);
+    if text.is_empty() || text.chars().count() > MAX_TASK_CHARS {
+        return fail(StatusCode::BAD_REQUEST, format!("The task must be 1 to {MAX_TASK_CHARS} characters.")).into_response();
+    }
+    let r = app.board.edit(|cards| match cards.iter_mut().find(|c| c.id == id) {
+        None => Err(fail(StatusCode::NOT_FOUND, "No such card.")),
+        Some(c) => {
+            card_editable(c, "task", "changed")?;
+            c.task = text;
             Ok(())
         }
     });
@@ -3489,13 +3513,17 @@ struct SessionSource {
 
 fn session_source(app: &App, card: &Card) -> SessionSource {
     let cfg = agent::Config::load(&app.files.config).ok();
-    let spec = cfg.as_ref().and_then(|c| c.resolve_interactive(&card.agent).ok());
+    session_source_with(app, cfg.as_ref(), card)
+}
+
+fn session_source_with(app: &App, cfg: Option<&agent::Config>, card: &Card) -> SessionSource {
+    let spec = cfg.and_then(|c| c.resolve_interactive(&card.agent).ok());
     let program = spec.as_ref().and_then(|s| s.command.first().cloned()).unwrap_or_default();
     let exe = exe_of(std::slice::from_ref(&program));
     // a Hermes pane keeps its session in its profile's home: the picked one, else the one its command names
     let profile = card.profile.clone().or_else(|| spec.as_ref().and_then(|s| flag(&s.command, "-p").or_else(|| flag(&s.command, "--profile"))));
     // a pane on a model server on this computer: the model its agent reports runs here
-    let local = card.model.as_deref().and_then(|m| cfg.as_ref()?.resolve(m).ok()).and_then(|s| flag(&s.command, "--endpoint")).is_some_and(|b| on_this_computer(&b));
+    let local = card.model.as_deref().and_then(|m| cfg?.resolve(m).ok()).and_then(|s| flag(&s.command, "--endpoint")).is_some_and(|b| on_this_computer(&b));
     let (log, folder) = (agy_log(app, &card.id), card.worktree.clone().or(card.folder.clone()).unwrap_or_default());
     let tty = app.board.term(&card.id).and_then(|t| t.tty());
     SessionSource { exe, program, profile, local, log, folder, tty, transcript: card.transcript.clone(), created: card.created }
@@ -3714,6 +3742,133 @@ pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, h
         Ok(Ok(Err(e))) => fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
         Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "The session could not be read.").into_response(),
     }
+}
+
+const MAX_TASK_STEPS: usize = 200;
+const MAX_STEP_SUBJECT_CHARS: usize = 300;
+// shortcut: reads step files up to 1 MB each; raise if a Claude Code task grows past that
+const MAX_STEP_FILE_BYTES: u64 = 1 << 20;
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct TaskStep {
+    id: String,
+    subject: String,
+    status: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct TaskRow {
+    id: String,
+    task: String,
+    column: Column,
+    done: bool,
+    agent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    steps: Option<Vec<TaskStep>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    steps_none: Option<String>,
+}
+
+fn valid_session_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn parse_step(bytes: &[u8]) -> Option<(u64, TaskStep)> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    let id = match v.get("id") {
+        Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => return None,
+    };
+    let num = id.parse::<u64>().unwrap_or(u64::MAX);
+    let subject = v.get("subject").and_then(Value::as_str)?;
+    let status = v.get("status").and_then(Value::as_str)?;
+    let subject: String = subject.chars().take(MAX_STEP_SUBJECT_CHARS).collect();
+    Some((num, TaskStep { id, subject, status: status.to_string() }))
+}
+
+fn read_claude_steps(transcript: &str, claude_home: &FsPath) -> Vec<TaskStep> {
+    let Some(stem) = FsPath::new(transcript).file_stem().and_then(|s| s.to_str()) else {
+        return vec![];
+    };
+    if !valid_session_id(stem) {
+        return vec![];
+    }
+    let Ok(entries) = fs::read_dir(claude_home.join("tasks").join(stem)) else {
+        return vec![];
+    };
+    let mut parsed: Vec<(u64, TaskStep)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension().is_none_or(|x| x != "json") || !p.is_file() {
+                return None;
+            }
+            if fs::metadata(&p).ok().is_none_or(|m| m.len() > MAX_STEP_FILE_BYTES) {
+                return None;
+            }
+            parse_step(&fs::read(&p).ok()?)
+        })
+        .collect();
+    parsed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+    parsed.truncate(MAX_TASK_STEPS);
+    parsed.into_iter().map(|(_, s)| s).collect()
+}
+
+fn card_in_current_project(store: &projects::Store, card: &Card) -> bool {
+    let Some(cur_id) = store.current.as_deref().filter(|id| store.projects.iter().any(|p| p.id == *id)) else {
+        return true;
+    };
+    card_project(store, card).is_some_and(|p| p.id == cur_id)
+}
+
+fn agent_display_name(agent_key: &str, exe: &str) -> String {
+    let bin = if exe.is_empty() { agent_key.strip_prefix("cli/").unwrap_or_else(|| agent_key.split('/').next().unwrap_or(agent_key)) } else { exe };
+    crate::catalog::find(bin).map_or_else(|| bin.to_string(), |c| c.name.to_string())
+}
+
+fn tasks_in(app: &App, projects_path: &FsPath, claude_home: &FsPath) -> Vec<TaskRow> {
+    let proj_store = projects::load(projects_path);
+    let cfg = agent::Config::load(&app.files.config).ok();
+    app.board
+        .cards()
+        .into_iter()
+        .filter(|c| c.test.is_none() && card_in_current_project(&proj_store, c))
+        .map(|c| {
+            let (steps, steps_none) = if matches!(c.column, Column::Backlog | Column::ContextReady) || c.agent.trim().is_empty() {
+                (None, None)
+            } else {
+                let exe = session_source_with(app, cfg.as_ref(), &c).exe;
+                if exe == "claude" {
+                    match c.transcript.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        Some(t) => (Some(read_claude_steps(t, claude_home)), None),
+                        None => (None, Some("This card has no session yet.".to_string())),
+                    }
+                } else {
+                    let name = agent_display_name(&c.agent, &exe);
+                    (None, Some(format!("hi.ai cannot read the task list of {name} yet.")))
+                }
+            };
+            TaskRow { id: c.id, task: c.task, column: c.column, done: c.column == Column::Done, agent: c.agent, steps, steps_none }
+        })
+        .collect()
+}
+
+pub(crate) async fn tasks_with(app: &Arc<App>, projects_path: &FsPath, claude_home: &FsPath) -> Response {
+    let (a, ppath, chome) = (app.clone(), projects_path.to_path_buf(), claude_home.to_path_buf());
+    match tokio::task::spawn_blocking(move || tasks_in(&a, &ppath, &chome)).await {
+        Ok(rows) => Json(json!({"tasks": rows})).into_response(),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "The tasks could not be read.").into_response(),
+    }
+}
+
+/// cards of the chosen project as a task list, with Claude Code steps when readable; read only
+pub async fn tasks(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    let claude_home = session::projects_dir().parent().map(FsPath::to_path_buf).unwrap_or_else(crate::budget::claude_home);
+    tasks_with(&app, &projects::path(), &claude_home).await
 }
 
 const NO_CONVERSATION: &str = "This agent's conversation record could not be read.";
@@ -7170,5 +7325,284 @@ mod tests {
 
         t.stop().await;
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn save_task_validates_survives_reload_and_refuses_non_editable_cards() {
+        let dir = agent::tests::tmp("task-save");
+        let bfile = dir.join("board.json");
+        let board = Arc::new(Board::load(bfile.clone(), "127.0.0.1:1"));
+        let c_backlog = board.add("Original task", "shell/default", None, false);
+        let c_ready = board.add("Ready task", "shell/default", None, false);
+        let c_run = board.add("Running task", "shell/default", None, false);
+        let c_rev = board.add("Review task", "shell/default", None, false);
+        let c_done = board.add("Done task", "shell/default", None, false);
+        let c_sess = board.add("", "shell/default", None, true);
+        board.edit(|cs| {
+            cs[0].brief = Some("Keep this brief.".into());
+            cs[0].note = Some("Keep this note.".into());
+            cs[1].column = Column::ContextReady;
+            cs[2].column = Column::Running;
+            cs[3].column = Column::Review;
+            cs[4].column = Column::Done;
+        });
+        let app = test_app(board.clone());
+
+        // empty, whitespace-only, control-only and too long get 400
+        for bad in ["", "   \n\t ", "\x1b\0\x03", &"x".repeat(MAX_TASK_CHARS + 1)] {
+            let r = save_task(State(app.clone()), Path(c_backlog.id.clone()), own_origin(), Json(BriefReq { text: bad.into() })).await;
+            assert_eq!(r.status(), StatusCode::BAD_REQUEST, "save_task should reject {bad:?}");
+        }
+        assert_eq!(save_task(State(app.clone()), Path("missing".into()), own_origin(), Json(BriefReq { text: "x".into() })).await.status(), StatusCode::NOT_FOUND);
+
+        // Backlog and ContextReady succeed, clean control characters, preserve brief/note, survive reload
+        let r = save_task(State(app.clone()), Path(c_backlog.id.clone()), own_origin(), Json(BriefReq { text: "  Fix\x00 the\x1b bug\nwith tests  \r".into() })).await;
+        assert_eq!(r.status(), StatusCode::NO_CONTENT);
+        assert_eq!(save_task(State(app.clone()), Path(c_ready.id.clone()), own_origin(), Json(BriefReq { text: "Updated ready task".into() })).await.status(), StatusCode::NO_CONTENT);
+
+        let reloaded = Board::load(bfile, "127.0.0.1:1");
+        let cards = reloaded.cards();
+        assert_eq!(cards[0].task, "Fix the bug\nwith tests");
+        assert_eq!(cards[0].brief.as_deref(), Some("Keep this brief."));
+        assert_eq!(cards[0].note.as_deref(), Some("Keep this note."));
+        assert_eq!(cards[1].task, "Updated ready task");
+
+        for bad_id in [&c_run.id, &c_rev.id, &c_done.id, &c_sess.id] {
+            let r = save_task(State(app.clone()), Path(bad_id.clone()), own_origin(), Json(BriefReq { text: "Nope".into() })).await;
+            assert_eq!(r.status(), StatusCode::CONFLICT, "save_task on {bad_id}");
+        }
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn save_task_requires_write_guard_and_cookie() {
+        let dir = agent::tests::tmp("task-guard");
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let id = board.add("Original", "shell/default", None, false).id;
+        let app = test_app(board);
+
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        for headers in [HeaderMap::new(), foreign] {
+            assert_eq!(save_task(State(app.clone()), Path(id.clone()), headers, Json(BriefReq { text: "Changed".into() })).await.status(), StatusCode::FORBIDDEN);
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let routed_board = Arc::new(Board::load(dir.join("routed-board.json"), &addr));
+        let rid = routed_board.add("Original", "shell/default", None, false).id;
+        let router = crate::gated(crate::routes(test_app(routed_board.clone())), &addr);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let base = format!("http://{addr}");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let page_res = client.get(format!("{base}/board")).send().await.unwrap();
+        let cookie = page_res.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+
+        let path = format!("/board/{rid}/task");
+        let no_cookie = client.post(format!("{base}{path}")).header(header::ORIGIN, &base).header(header::CONTENT_TYPE, "application/json").body(r#"{"text":"Changed"}"#).send().await.unwrap();
+        assert_eq!(no_cookie.status(), reqwest::StatusCode::FORBIDDEN);
+
+        let foreign_origin = client
+            .post(format!("{base}{path}"))
+            .header(header::COOKIE, &cookie)
+            .header(header::ORIGIN, "http://evil.example")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(r#"{"text":"Changed"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(foreign_origin.status(), reqwest::StatusCode::FORBIDDEN);
+
+        let ok = client
+            .post(format!("{base}{path}"))
+            .header(header::COOKIE, &cookie)
+            .header(header::ORIGIN, &base)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(r#"{"text":"Changed"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), reqwest::StatusCode::NO_CONTENT);
+        assert_eq!(routed_board.cards()[0].task, "Changed");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn tasks_reads_and_sorts_claude_steps_skips_bad_files_and_marks_other_agents() {
+        let dir = agent::tests::tmp("tasks-json");
+        let proj_a = dir.join("proj-a");
+        let proj_b = dir.join("proj-b");
+        let claude_home = dir.join("claude-home");
+        fs::create_dir_all(&proj_a).unwrap();
+        fs::create_dir_all(&proj_b).unwrap();
+
+        let cfg_path = dir.join("agents.json");
+        fs::write(
+            &cfg_path,
+            json!({"agents": [
+                {"name": "claude", "command": ["claude", "-p"], "interactive": ["claude"], "models": [{"name": "sonnet"}]},
+                {"name": "codex", "command": ["codex"], "interactive": ["codex"], "models": [{"name": "default"}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+
+        let pfile = dir.join("projects.json");
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Alpha", &proj_a.display().to_string(), "").unwrap();
+        projects::add(&mut store, "Beta", &proj_b.display().to_string(), "").unwrap();
+        store.current = Some("alpha".into());
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+
+        let sid = "abc-123-def";
+        let tdir = claude_home.join("tasks").join(sid);
+        fs::create_dir_all(&tdir).unwrap();
+        let long_subj = "s".repeat(350);
+        fs::write(tdir.join("10.json"), json!({"id": "10", "subject": long_subj, "description": "d", "activeForm": "a", "status": "pending", "blocks": [], "blockedBy": []}).to_string()).unwrap();
+        fs::write(tdir.join("2.json"), json!({"id": "2", "subject": "Second", "status": "in_progress"}).to_string()).unwrap();
+        fs::write(tdir.join("1.json"), json!({"id": "1", "subject": "First", "status": "completed"}).to_string()).unwrap();
+        fs::write(tdir.join("broken.json"), "{not json").unwrap();
+        fs::write(tdir.join("missing.json"), json!({"id": "99"}).to_string()).unwrap();
+        fs::write(tdir.join(".lock"), "lock").unwrap();
+
+        // bad session id dir must never be read even if files exist there
+        let bad_dir = claude_home.join("tasks").join("bad_id");
+        fs::create_dir_all(&bad_dir).unwrap();
+        fs::write(bad_dir.join("1.json"), json!({"id": "1", "subject": "Secret", "status": "pending"}).to_string()).unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let pa = Some(proj_a.display().to_string());
+        let pb = Some(proj_b.display().to_string());
+        let c_backlog = board.add("Backlog task", "claude/sonnet", pa.clone(), false);
+        let c_ready = board.add("Ready task", "claude/sonnet", pa.clone(), false);
+        let c_run_steps = board.add("Running with steps", "claude/sonnet", pa.clone(), false);
+        let c_done_none = board.add("Done no session", "claude/sonnet", pa.clone(), false);
+        let c_bad_sid = board.add("Bad session id", "claude/sonnet", pa.clone(), false);
+        let c_codex = board.add("Codex card", "codex/default", pa.clone(), false);
+        let _c_other_proj = board.add("Beta task", "claude/sonnet", pb, false);
+        let _c_test = board.add_test("t1", "Test task", "claude/sonnet", &proj_a.display().to_string(), None, "HEAD");
+        board.edit(|cs| {
+            cs.iter_mut().find(|c| c.id == c_ready.id).unwrap().column = Column::ContextReady;
+            let r = cs.iter_mut().find(|c| c.id == c_run_steps.id).unwrap();
+            r.column = Column::Running;
+            r.transcript = Some(format!("/tmp/projects/-x/{sid}.jsonl"));
+            let d = cs.iter_mut().find(|c| c.id == c_done_none.id).unwrap();
+            d.column = Column::Done;
+            let b = cs.iter_mut().find(|c| c.id == c_bad_sid.id).unwrap();
+            b.column = Column::Review;
+            b.transcript = Some("/tmp/projects/-x/bad_id.jsonl".into());
+            cs.iter_mut().find(|c| c.id == c_codex.id).unwrap().column = Column::Running;
+        });
+
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board,
+            phone: Default::default(),
+        });
+
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        assert_eq!(tasks(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
+
+        let res = tasks_with(&app, &pfile, &claude_home).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let rows = body["tasks"].as_array().unwrap();
+        assert_eq!(rows.len(), 6, "only alpha non-test cards are included: {rows:?}");
+        assert!(!rows.iter().any(|r| r["task"] == "Beta task" || r["task"] == "Test task"));
+
+        let by_id = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap().clone();
+        let rb = by_id(&c_backlog.id);
+        assert_eq!(rb["column"], "backlog");
+        assert_eq!(rb["done"], false);
+        assert!(rb.get("steps").is_none() && rb.get("steps_none").is_none());
+
+        let rr = by_id(&c_ready.id);
+        assert_eq!(rr["column"], "context_ready");
+        assert_eq!(rr["done"], false);
+        assert!(rr.get("steps").is_none() && rr.get("steps_none").is_none());
+
+        let rs = by_id(&c_run_steps.id);
+        assert_eq!(rs["done"], false);
+        assert!(rs.get("steps_none").is_none());
+        let steps = rs["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 3);
+        assert_eq!((steps[0]["id"].as_str(), steps[0]["status"].as_str()), (Some("1"), Some("completed")));
+        assert_eq!((steps[1]["id"].as_str(), steps[1]["status"].as_str()), (Some("2"), Some("in_progress")));
+        assert_eq!(steps[2]["id"].as_str(), Some("10"));
+        assert_eq!(steps[2]["subject"].as_str().unwrap().chars().count(), 300);
+
+        let rd = by_id(&c_done_none.id);
+        assert_eq!(rd["done"], true);
+        assert_eq!(rd["steps_none"], "This card has no session yet.");
+        assert!(rd.get("steps").is_none());
+
+        let rbad = by_id(&c_bad_sid.id);
+        assert_eq!(rbad["steps"].as_array().unwrap().len(), 0);
+
+        let rcodex = by_id(&c_codex.id);
+        assert_eq!(rcodex["steps_none"], "hi.ai cannot read the task list of Codex CLI yet.");
+
+        // cap at 200 steps after numeric sort
+        let many_sid = "many-205";
+        let many_dir = claude_home.join("tasks").join(many_sid);
+        fs::create_dir_all(&many_dir).unwrap();
+        for i in 1..=210 {
+            fs::write(many_dir.join(format!("{i}.json")), json!({"id": i.to_string(), "subject": format!("Step {i}"), "status": "pending"}).to_string()).unwrap();
+        }
+        app.board.edit(|cs| {
+            cs.iter_mut().find(|c| c.id == c_run_steps.id).unwrap().transcript = Some(format!("/tmp/{many_sid}.jsonl"));
+        });
+        let res2 = tasks_with(&app, &pfile, &claude_home).await;
+        let body2: Value = serde_json::from_slice(&axum::body::to_bytes(res2.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let many_steps = body2["tasks"].as_array().unwrap().iter().find(|r| r["id"] == c_run_steps.id).unwrap()["steps"].as_array().unwrap();
+        assert_eq!(many_steps.len(), 200);
+        assert_eq!(many_steps[0]["id"], "1");
+        assert_eq!(many_steps[199]["id"], "200");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn board_page_has_tasks_view() {
+        let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let board = fs::read_to_string(web.join("board.html")).unwrap();
+        for need in [
+            ">Board<",
+            ">Tasks<",
+            "Edit task",
+            "Remove card",
+            "'Remove'",
+            "'Edit'",
+            "'Save'",
+            "'Cancel'",
+            "/board/tasks.json",
+            "/task'",
+            "/send'",
+            "/delete'",
+            "hiaiAsk(",
+            "Do not do this step any more: ",
+            "Change this step on your task list. It was: ",
+            "Sent to the session.",
+            "Changes reach a running session as one message.",
+            "'Done'",
+            "'Pending'",
+        ] {
+            assert!(board.contains(need), "board.html lacks {need}");
+        }
+        for bad in ["confirm(", "alert(", "prompt("] {
+            assert!(!board.contains(bad), "board.html must not call {bad}");
+        }
+        let has_hex = board.as_bytes().windows(4).any(|w| w[0] == b'#' && w[1..].iter().all(u8::is_ascii_hexdigit));
+        assert!(!has_hex, "board.html must use CSS variables from ui.css, not hex colours");
+        let guide = fs::read_to_string(web.join("guide.js")).unwrap();
+        assert!(guide.contains("Switch to Tasks"), "guide.js should describe the Tasks view under /board");
     }
 }

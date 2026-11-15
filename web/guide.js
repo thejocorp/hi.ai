@@ -69,7 +69,7 @@
     '/board': {
       what: 'The task board for your agents. Each card is one task with its own live terminal, from waiting to running to review.',
       why: 'Several agents can work at once without getting in each other\'s way: each task has its own worktree, and nothing reaches your branch until you have reviewed the changes.',
-      how: ['Add a task with a prompt and a folder.', 'Start it: the agent runs in its terminal, in its own copy of the repo. Its questions appear on the card.', 'Review the changes, then merge or discard them.'],
+      how: ['Add a task with a prompt and a folder.', 'Start it: the agent runs in its terminal, in its own copy of the repo. Its questions appear on the card.', 'Review the changes, then merge or discard them.', 'Switch to Tasks to see pending and done cards, edit or remove waiting tasks, and send step changes to a running session.'],
       try: 'Add a small task, such as "add one line to the README", start it, and watch the agent work in the terminal.',
       terms: ['worktree', 'agent', 'mesh'],
     },

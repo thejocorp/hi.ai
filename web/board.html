@@ -130,6 +130,28 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 #sbsbody .line-delete{border:0;box-shadow:inset 2px 0 var(--mark)}
 #sbsbody .char-insert,#sbsbody .char-delete{border:0;background:none}
 #sbsbody .monaco-scrollable-element>.invisible.fade{transition:none}
+.viewbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:14px 0 0}
+.tlist{display:flex;flex-direction:column;gap:12px;margin-top:16px}
+.trow{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:14px 16px;min-width:0}
+.thead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px 14px;flex-wrap:wrap}
+.ttask{flex:1 1 260px;min-width:0;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.tmarks{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
+.tmarks .modechip{margin-top:0}
+.trow .bar{margin-top:10px;gap:8px}
+.trow .bar button{font-size:13px;padding:4px 10px}
+.tedit{margin-top:10px;min-width:0}
+.tedit textarea{min-height:84px}
+.tedit .why{margin-top:6px}
+.tsteps{margin:10px 0 0;padding:10px 0 0;border-top:1px solid var(--ink);list-style:none}
+.tstep{padding:8px 0;border-top:1px solid var(--ink)}
+.tstep:first-child{border-top:0;padding-top:0}
+.tstep-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
+.tstep-text{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.tstep-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:none}
+.tstep-acts button{font-size:13px;padding:3px 9px}
+.tstep form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.tstep form input{flex:1 1 180px;min-width:0;font-size:14px;padding:6px 10px}
+.tstep form button{flex:none;font-size:13px;padding:4px 10px}
 </style>
 <link rel="stylesheet" href="/ui.css">
 <script>(()=>{const v=window.visualViewport,s=document.documentElement.style;s.setProperty('--vv-h',Math.round(v?v.height:innerHeight)+'px');s.setProperty('--vv-top',Math.round(v?v.offsetTop:0)+'px');})();</script>
@@ -143,7 +165,11 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 <p class="sig"><code><!--line--></code></p>
 <p class="purpose">Tasks for your agents. Each task runs in its own copy of the folder, and you review the changes before they count.</p>
 
-  <section class="card">
+  <div class="viewbar">
+    <div class="seg" id="viewgrp" role="group" aria-label="View"><button type="button" aria-pressed="true">Board</button><button type="button" aria-pressed="false">Tasks</button></div>
+  </div>
+
+  <section class="card" id="newcard">
     <h2>New task</h2>
     <form id="form">
       <label for="task">Task</label>
@@ -169,6 +195,7 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
   <p class="sub" id="scope" hidden></p>
   <div class="sub" id="cost" hidden></div>
   <div class="cols" id="cols"></div>
+  <section id="tasksbox" hidden><p class="sub err" id="tasksmsg" role="status" hidden></p><div class="tlist" id="taskslist"></div></section>
 
   <section class="card" id="termbox" hidden>
     <div id="termhead"><h2 id="termtitle">Terminal</h2><button id="termclose" type="button">Close terminal</button><span id="termtools"></span><a id="termidea" href="/idea">Write or speak</a><button id="termfile" type="button">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
@@ -277,7 +304,7 @@ function costView(c) {
 }
 function renderCost() {
   const box = $('cost'), rows = costs.projects.filter(p => !project || p.id === project.id);
-  box.hidden = !rows.length;
+  box.hidden = view !== 'board' || !rows.length;
   box.replaceChildren(...rows.map(p => el('div', '', p.name + ' \u00b7 ' + roleLine('lead', p.lead.runs ? p.lead : null) + ' \u00b7 ' + roleLine('builders', p.builder.runs ? p.builder : null))));
 }
 async function loadCosts() {
@@ -615,8 +642,228 @@ function render() {
   renderCost();
 }
 
+let view = 'board', tasksData = null, lastTasks = '', tasksErr = '';
+const taskEdits = {}, stepEdits = {}, stepSent = {};
+const SHORT_TASK = 140;
+const STEP_STATUS = {pending: 'pending', in_progress: 'in progress', completed: 'completed'};
+const viewBtns = [...$('viewgrp').querySelectorAll('button')];
+function setView(v) {
+  view = v;
+  viewBtns.forEach((b, i) => b.setAttribute('aria-pressed', (i === 0 ? 'board' : 'tasks') === v ? 'true' : 'false'));
+  $('newcard').hidden = v !== 'board';
+  $('cols').hidden = v !== 'board';
+  $('tasksbox').hidden = v !== 'tasks';
+  if (data) renderCost();
+  if (v === 'tasks') {
+    if (tasksData) renderTasks();
+    loadTasks(true);
+  }
+}
+viewBtns[0].onclick = () => setView('board');
+viewBtns[1].onclick = () => setView('tasks');
+
+function renderTasks() {
+  $('tasksmsg').hidden = !tasksErr;
+  $('tasksmsg').textContent = tasksErr;
+  const list = $('taskslist');
+  list.replaceChildren();
+  if (!tasksData) return;
+  let rows = tasksData.tasks || [];
+  if (project && project.worktree && data) {
+    const ids = new Set(shown().map(c => c.id));
+    rows = rows.filter(t => ids.has(t.id));
+  }
+  const liveIds = new Set(rows.map(t => t.id));
+  for (const id of Object.keys(taskEdits)) if (!liveIds.has(id)) delete taskEdits[id];
+  for (const k of Object.keys(stepEdits)) if (!liveIds.has(k.split(':')[0])) delete stepEdits[k];
+  for (const k of Object.keys(stepSent)) if (!liveIds.has(k.split(':')[0])) delete stepSent[k];
+  if (!rows.length) {
+    list.append(el('p', 'sub', project ? 'No tasks in this project yet.' : 'No tasks yet.'));
+    return;
+  }
+  rows.forEach(t => {
+    const row = el('div', 'trow');
+    const head = el('div', 'thead');
+    const full = t.task || 'Terminal session (' + t.agent + ')';
+    const shortText = full.length > SHORT_TASK ? full.slice(0, SHORT_TASK).trimEnd() + '...' : full;
+    const titleEl = el('p', 'ttask', shortText);
+    titleEl.title = full;
+    const marks = el('div', 'tmarks');
+    marks.append(el('span', 'meta', NAMES[t.column] || t.column));
+    // a done card already says Done in its column word
+    if (!t.done) marks.append(el('span', 'modechip', 'Pending'));
+    head.append(titleEl, marks);
+    row.append(head);
+
+    if (t.column !== 'running') {
+      const bar = el('div', 'bar');
+      if (t.task && (t.column === 'backlog' || t.column === 'context_ready') && !(t.id in taskEdits)) {
+        const eb = el('button', '', 'Edit task');
+        eb.type = 'button';
+        eb.onclick = () => { taskEdits[t.id] = {text: t.task, err: ''}; renderTasks(); };
+        bar.append(eb);
+      }
+      const rb = el('button', '', 'Remove card');
+      rb.type = 'button';
+      rb.onclick = async () => {
+        if (!await hiaiAsk('Remove this card from the board?', {yes: 'Remove card', no: 'Keep it', danger: true})) return;
+        rb.disabled = true;
+        try {
+          try { await post('/board/' + t.id + '/delete'); } catch (e) {
+            if (!e.unmerged || !await hiaiAsk(e.message + ' Remove it anyway?', {yes: 'Remove and lose it', no: 'Keep it', danger: true})) {
+              if (e.unmerged) return;
+              throw e;
+            }
+            await post('/board/' + t.id + '/delete?force=1');
+          }
+          await Promise.all([load(true), loadTasks(true)]);
+        } catch (e) {
+          tasksErr = e.message;
+          renderTasks();
+        } finally {
+          rb.disabled = false;
+        }
+      };
+      bar.append(rb);
+      row.append(bar);
+    }
+
+    if (t.id in taskEdits && (t.column === 'backlog' || t.column === 'context_ready')) {
+      const ed = taskEdits[t.id];
+      const box = el('div', 'tedit');
+      const ta = el('textarea');
+      ta.maxLength = 20000;
+      ta.setAttribute('aria-label', 'Edit task');
+      ta.value = ed.text;
+      ta.oninput = () => { ed.text = ta.value; ed.err = ''; };
+      const ebar = el('div', 'bar');
+      const sb = el('button', 'main', 'Save'); sb.type = 'button';
+      const cb = el('button', '', 'Cancel'); cb.type = 'button';
+      const errEl = el('div', 'why', ed.err);
+      errEl.hidden = !ed.err;
+      cb.onclick = () => { delete taskEdits[t.id]; renderTasks(); };
+      sb.onclick = async () => {
+        sb.disabled = true; cb.disabled = true;
+        try {
+          await post('/board/' + t.id + '/task', {text: ta.value});
+          delete taskEdits[t.id];
+          await Promise.all([load(true), loadTasks(true)]);
+        } catch (e) {
+          ed.err = e.message;
+          errEl.textContent = e.message;
+          errEl.hidden = false;
+        } finally {
+          sb.disabled = false; cb.disabled = false;
+        }
+      };
+      ebar.append(sb, cb);
+      box.append(ta, ebar, errEl);
+      row.append(box);
+    }
+
+    if (t.steps_none) {
+      row.append(el('div', 'meta', t.steps_none));
+    } else if (Array.isArray(t.steps)) {
+      if (!t.steps.length) {
+        row.append(el('div', 'meta', 'No steps yet.'));
+      } else {
+        if (t.column === 'running') row.append(el('div', 'meta', 'Changes reach a running session as one message.'));
+        const ul = el('ul', 'tsteps');
+        t.steps.forEach(s => {
+          const key = t.id + ':' + s.id;
+          const li = el('li', 'tstep');
+          const srow = el('div', 'tstep-row');
+          const stext = el('div', 'tstep-text', s.subject);
+          const sacts = el('div', 'tstep-acts');
+          sacts.append(el('span', 'modechip', STEP_STATUS[s.status] || s.status));
+          if (t.column === 'running') {
+            const edBtn = el('button', '', 'Edit'); edBtn.type = 'button';
+            const rmBtn = el('button', '', 'Remove'); rmBtn.type = 'button';
+            edBtn.onclick = () => { stepEdits[key] = s.subject; renderTasks(); };
+            rmBtn.onclick = async () => {
+              rmBtn.disabled = true; edBtn.disabled = true;
+              try {
+                await post('/board/' + t.id + '/send', {text: 'Do not do this step any more: ' + s.subject + '. Take it off your task list.'});
+                stepSent[key] = {ok: true, text: 'Sent to the session.'};
+              } catch (e) {
+                stepSent[key] = {ok: false, text: e.message};
+              } finally {
+                renderTasks();
+              }
+            };
+            sacts.append(edBtn, rmBtn);
+          }
+          srow.append(stext, sacts);
+          li.append(srow);
+          if (t.column === 'running' && key in stepEdits) {
+            const sf = el('form');
+            const inp = el('input');
+            inp.type = 'text';
+            inp.maxLength = 300;
+            inp.setAttribute('aria-label', 'Edit step');
+            inp.value = stepEdits[key];
+            inp.oninput = () => { stepEdits[key] = inp.value; };
+            const sendBtn = el('button', 'main', 'Send'); sendBtn.type = 'submit';
+            const canBtn = el('button', '', 'Cancel'); canBtn.type = 'button';
+            canBtn.onclick = () => { delete stepEdits[key]; renderTasks(); };
+            sf.onsubmit = async e => {
+              e.preventDefault();
+              const next = inp.value.trim();
+              if (!next) {
+                stepSent[key] = {ok: false, text: 'Write the new step text first.'};
+                renderTasks();
+                return;
+              }
+              sendBtn.disabled = true; canBtn.disabled = true;
+              try {
+                await post('/board/' + t.id + '/send', {text: 'Change this step on your task list. It was: ' + s.subject + '. It is now: ' + next + '.'});
+                delete stepEdits[key];
+                stepSent[key] = {ok: true, text: 'Sent to the session.'};
+              } catch (err) {
+                stepSent[key] = {ok: false, text: err.message};
+              } finally {
+                renderTasks();
+              }
+            };
+            sf.append(inp, sendBtn, canBtn);
+            li.append(sf);
+          }
+          if (stepSent[key]) li.append(el('div', stepSent[key].ok ? 'meta' : 'why', stepSent[key].text));
+          ul.append(li);
+        });
+        row.append(ul);
+      }
+    }
+    list.append(row);
+  });
+}
+
+async function loadTasks(force) {
+  try {
+    const r = await fetch('/board/tasks.json');
+    const t = await r.text();
+    if (!r.ok) {
+      let msg = r.statusText;
+      try { msg = JSON.parse(t).error || msg; } catch {}
+      tasksErr = msg;
+      if (view === 'tasks') renderTasks();
+      return;
+    }
+    tasksErr = '';
+    if (t === lastTasks && !force) return;
+    if (!force && document.activeElement && document.activeElement.matches('input,textarea') && document.activeElement.closest('#tasksbox')) return;
+    lastTasks = t;
+    tasksData = JSON.parse(t);
+    if (view === 'tasks') renderTasks();
+  } catch {
+    tasksErr = 'hi.ai is not reachable. Is the server running?';
+    if (view === 'tasks') renderTasks();
+  }
+}
+
 async function load(force) {
   loadCosts();
+  if (view === 'tasks') loadTasks(force);
   try {
     const t = await (await fetch('/board.json')).text();
     // the project and its roles can change without the cards changing (the title bar, the Projects page)
