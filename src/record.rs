@@ -207,4 +207,16 @@ mod tests {
     fn every_sender_has_a_kind() {
         assert_eq!(["idea", "enhance", "review c1", "round c1", "n7"].map(kind_of), ["idea prompt", "enhance", "review", "round", "graph step"]);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn record_file_is_created_with_mode_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("hiai-record-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let f = file_of(&d.join("agent-calls.jsonl"));
+        begin(&f, "idea", "claude", "", None, "hello", "sent");
+        assert_eq!(fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = fs::remove_dir_all(&d);
+    }
 }

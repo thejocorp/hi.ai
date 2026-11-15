@@ -18,9 +18,16 @@ h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;
 .err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
 textarea,input[type=number]{width:100%;background:var(--ground);color:var(--ink);border:1px solid var(--ink);border-radius:10px;padding:10px 12px;font:15px/1.4 ui-sans-serif,system-ui,sans-serif}
 textarea{min-height:84px;resize:vertical}
+#outtext{min-height:150px}
 #max{width:auto}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
-button{font:inherit;border-radius:10px;padding:8px 18px;min-height:40px;display:inline-flex;align-items:center}
+.btns .sub{min-width:0}
+button,label.pick{font:inherit;border-radius:10px;padding:8px 18px;min-height:40px;display:inline-flex;align-items:center}
+label.pick{position:relative;color:var(--ink);background:var(--ground);border:1px solid var(--ink);cursor:pointer}
+label.pick:hover{background:var(--ink);color:var(--ground)}
+label.pick:focus-within{outline:2px solid var(--ink);outline-offset:2px}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+#outlines,#outres{margin-top:12px}
 pre{margin:0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(--mono);color:var(--ink);max-height:200px;overflow:auto}
 .strip{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
 .strip li{border:1px solid var(--ink);border-radius:10px;padding:6px 8px;min-width:0;color:var(--ink)}
@@ -55,7 +62,7 @@ ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;font-size:14px
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Ask a question. hi.ai searches the web, keeps every page it reads, and writes a report where each claim links to its source.</p>
+<p class="purpose">Ask a question, or add a report made elsewhere. hi.ai searches the web or fetches the cited pages, checks each claim against its source, and keeps the result.</p>
   <section class="card">
     <h2>Ask a question</h2>
     <textarea id="q" data-enhance="research" aria-label="Question" maxlength="2000" placeholder="What do you want to know?"></textarea>
@@ -69,6 +76,18 @@ ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;font-size:14px
     <p class="sub" id="waynow" hidden></p>
     <p class="sub" id="wiring"></p>
     <p class="sub">Your agent plans the questions, hi.ai searches, fetches and keeps each page, and every claim in the report links to a stored passage. Each stage is saved, so a stopped run goes on where it stopped.</p>
+  </section>
+  <section class="card">
+    <h2>Add a report from outside</h2>
+    <p class="sub">Made a report in Perplexity, Google or another tool? Paste it or pick a file. hi.ai checks every cited source and each claim, and keeps the result in your vault under research/.</p>
+    <textarea id="outtext" aria-label="Report from outside" placeholder="Paste a report with links or numbered sources."></textarea>
+    <div class="btns">
+      <button type="button" class="go" id="outgo">Check and keep</button>
+      <label class="pick">Pick a file<input type="file" id="outfile" accept=".md,.txt,.markdown,text/*"></label>
+      <span class="sub" id="outmsg" role="status"></span>
+    </div>
+    <pre id="outlines" role="log" aria-live="polite" hidden></pre>
+    <div class="sub" id="outres" hidden></div>
   </section>
   <section class="card" id="run" hidden>
     <h2 id="title">Run</h2>
@@ -214,6 +233,68 @@ async function loadList() {
 }
 loadList();
 if (location.hash.length > 1) watch(location.hash.slice(1));
+
+let outTimer = null, outSeq = 0;
+function stopOutside() { clearTimeout(outTimer); outTimer = null; }
+async function pollOutside(id, seq) {
+  if (seq !== outSeq) return;
+  try {
+    const r = await fetch('/reports/' + id + '/state.json');
+    if (seq !== outSeq) return;
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j) {
+      stopOutside(); $('outgo').disabled = false;
+      $('outmsg').className = 'sub err'; $('outmsg').textContent = (j && j.error) || 'hi.ai is not reachable.';
+      return;
+    }
+    const lines = j.lines || [];
+    $('outlines').hidden = !lines.length;
+    $('outlines').textContent = lines.join('\n');
+    $('outlines').scrollTop = 1e9;
+    if (j.done) {
+      stopOutside(); $('outgo').disabled = false;
+      if (j.error) { $('outmsg').className = 'sub err'; $('outmsg').textContent = j.error; return; }
+      $('outmsg').className = 'sub'; $('outmsg').textContent = '';
+      const t = (j.result && j.result.totals) || {};
+      const summary = (t.supported || 0) + ' supported, ' + (t.partly || 0) + ' partly, ' + (t.contradicted || 0) + ' contradicted, ' + (t.not_checked || 0) + ' not checked';
+      const doneAt = lines.lastIndexOf('Done.');
+      const kept = doneAt > 0 ? lines[doneAt - 1] : '';
+      const a = el('a', 'Open the full check'); a.href = '/reports#' + id;
+      const parts = [el('div', summary)];
+      if (kept) parts.push(el('div', kept));
+      const linkLine = el('div'); linkLine.append(a); parts.push(linkLine);
+      $('outres').replaceChildren(...parts);
+      $('outres').hidden = false;
+      return;
+    }
+    outTimer = setTimeout(() => pollOutside(id, seq), 1000);
+  } catch {
+    stopOutside(); $('outgo').disabled = false;
+    $('outmsg').className = 'sub err'; $('outmsg').textContent = 'hi.ai is not reachable.';
+  }
+}
+function watchOutside(id) { stopOutside(); pollOutside(id, ++outSeq); }
+$('outgo').onclick = async () => {
+  const text = $('outtext').value;
+  $('outmsg').className = 'sub'; $('outmsg').textContent = '';
+  if (!text.trim()) { $('outmsg').className = 'sub err'; $('outmsg').textContent = 'Paste a report or pick a file first.'; return; }
+  stopOutside(); ++outSeq;
+  $('outgo').disabled = true;
+  $('outlines').hidden = true; $('outlines').textContent = '';
+  $('outres').hidden = true; $('outres').replaceChildren();
+  try {
+    const r = await fetch('/reports/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { $('outmsg').className = 'sub err'; $('outmsg').textContent = j.error || 'The check failed.'; $('outgo').disabled = false; return; }
+    watchOutside(j.id);
+  } catch {
+    $('outmsg').className = 'sub err'; $('outmsg').textContent = 'hi.ai is not reachable.'; $('outgo').disabled = false;
+  }
+};
+$('outfile').onchange = async e => {
+  const f = e.target.files[0];
+  if (f) { $('outtext').value = await f.text(); e.target.value = ''; }
+};
 </script>
 <script src="/voice.js"></script>
 <script>hiVoice(document.getElementById('speak'), document.getElementById('q'), document.getElementById('msg'));</script>

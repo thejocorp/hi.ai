@@ -92,6 +92,7 @@ Every page works on canned or empty data before you add an agent. To run your ow
 | Start load: what loads into an agent session, your sessions of the last 30 days, rules that disagree | `/budget` | page only |
 | Canvas: switch those parts off and on, save a recipe as JSON Canvas | `/canvas` | page only |
 | Agents: calls, seconds, tokens and cost per agent and model | `/agents` | page only |
+| Requests: every request sent to an agent or a model | `/requests` | page only |
 | Board: tasks, live terminals, one worktree per task, diff and merge | `/board` | page only |
 | Brain: the vault in three levels, proposals that wait for your yes | `/brain` | `hi-ai brain help` |
 | Report check: every cited source fetched and each claim marked | `/reports` | `hi-ai report check <file>` |
@@ -99,6 +100,24 @@ Every page works on canned or empty data before you add an agent. To run your ow
 | Code graph: where a function is used | `/code` | `hi-ai code index <path>`, `hi-ai code where <name>` |
 | Setup and health | `/setup` | `hi-ai doctor` |
 | Desktop: app window, tray, menu entry | | `hi-ai`, `hi-ai desktop install` |
+
+### Working modes and the idea box
+
+In the Cockpit (`/idea`) next to the open buttons, and on the Board (`/board`) beside Agent and model, you can pick how an agent starts: `as usual` (default), `plan` (reads and plans, changes nothing), `build` (may edit files; asks before other risky actions) or `review` (read only, for checking someone's work). Each Cockpit terminal pane has a **Write or speak** button that focuses Your idea and targets that terminal with Send; each Board terminal has a **Write or speak** link to the Cockpit for that terminal. Everything sent goes through the terminal send route and is kept in `/requests`.
+
+Still in the terminal itself: the agent's own menus and pickers, free text answers to its questions, and long back and forth. Write or speak in Your idea for the rest.
+
+Start flags checked on 15 Nov 2026 against each tool's `--help` (and Pi's docs):
+
+| Agent | plan | build | review |
+| --- | --- | --- | --- |
+| Claude Code (`claude` 2.1.325) | `--permission-mode plan` | `--permission-mode acceptEdits` | `--permission-mode plan` |
+| Codex CLI (`codex` 0.163.0) | `--sandbox read-only` | `--sandbox workspace-write --ask-for-approval on-request` | `--sandbox read-only` |
+| Gemini CLI (`gemini` 0.64.0) | `--approval-mode plan` | `--approval-mode auto_edit` | `--approval-mode plan` |
+| Antigravity CLI (`agy` 1.5.9) | `--mode plan` | `--mode accept-edits` | `--mode plan` |
+| Pi (`pi` 1.3.0) | `--tools read,grep,find,ls` | no flag (starts as usual) | `--tools read,grep,find,ls` |
+
+Hermes Agent (`hermes` 0.21.6) has no start mode (inside the session `/plan` writes a plan). OpenCode (`opencode` 2.0.32) has no start mode (`--agent` exists only on `opencode run`, not on the interactive command; inside the session `Shift+Tab` switches its agent). Any other agent opens as usual and says that hi.ai has not checked a start mode for it.
 
 ## What it will do
 
@@ -288,6 +307,12 @@ The first round trip of the automatic seat, with your own Perplexity account:
 4. Press Take answer if the answer fails to arrive on its own.
 5. Open the checked report from the link under Progress.
 
+## Requests
+
+The **Requests** menu item and `/requests` show every request hi.ai sends to an agent or a model, newest first (the last 500 shown, filterable by project, agent and state). Each entry lists its kind (such as idea prompt, card start, cockpit send, round, review, enhance, brief, report, research, brain, setup or graph step), who sent it, the agent and model, its state (`waiting`, `running`, `sent`, `done`, `failed`), the seconds it took, the input and output tokens when the agent reports them (`–` when unknown), any error and the text sent.
+
+The record lives in `$XDG_STATE_HOME/hi.ai/requests.jsonl` (default `~/.local/state/hi.ai/requests.jsonl`), next to the call log (`agent-calls.jsonl`), created private to your user (mode 0600). When it grows past 4 MB, hi.ai moves it to `requests.1.jsonl` (one older file kept and not shown on the page; the one before it is dropped). Request text is cut at 2000 characters and passed through the same secret guard as exports and round messages (lines with a private-key block or a private word are left out). Typing straight into a terminal and the terminal keys (`Esc`, `Tab`, `Ctrl+C`, `Up`, `Down`, `Enter`) are not recorded.
+
 ## Data and privacy
 
 hi.ai keeps its data on this computer, in these places. `XDG_STATE_HOME` and `XDG_DATA_HOME` move the two big ones.
@@ -296,7 +321,7 @@ hi.ai keeps its data on this computer, in these places. `XDG_STATE_HOME` and `XD
 | --- | --- |
 | `~/.config/hi.ai/agents.json` | your agents and models; you write it, or `/setup` writes a starter after a yes |
 | `~/.config/hi.ai/private-words` | the leak guard's word list, only for people who commit to hi.ai |
-| `~/.local/state/hi.ai/` | `agent-calls.jsonl`, `board.json`, `brain-reads.jsonl`, `files/` (pictures and pastes for the board), `proposals/`, `reports/`, `research/`, `server.log` |
+| `~/.local/state/hi.ai/` | `agent-calls.jsonl`, `requests.jsonl` (and `requests.1.jsonl`), `board.json`, `brain-reads.jsonl`, `files/` (pictures and pastes for the board), `proposals/`, `reports/`, `research/`, `server.log` |
 | `~/.local/share/hi.ai/` | `vault/` (your notes, unless `HI_AI_VAULT` points elsewhere), `window/` (the app window's own browser profile), `window.py` and `hi-ai-<design>.colors` (the Qt app window and the title bar colours of each design), `icons/` (the tray icon of each design) |
 | `~/.local/share/applications/hi-ai*.desktop`, `~/.local/share/icons/hicolor/scalable/apps/hi-ai*.svg` | the menu entry and icons from `hi-ai desktop install`; a new design repaints these icons (only those it wrote) |
 | `<repo>/.hi-ai/worktrees/<card>` and the branch `hi-ai/<card>` | one git worktree per board task; a line in `.git/info/exclude` keeps it out of `git status` |
@@ -307,7 +332,7 @@ What is stored:
 - Each agent call adds one line: time, agent, model, node, the program's file name, prompt characters, exit status, seconds and tokens.
 - Board cards keep the task text and your findings. Reports and research runs keep copies of the pages they fetched. A proposal keeps the note text it proposes. The brain read log keeps the note path and level.
 
-What is never stored or logged: the prompt text of an agent call, its arguments, the environment, keys and passwords. A model server's key is read from where its `--key-in` points (the system keyring, or a file you named) when a call needs it, and written nowhere.
+What is never stored or logged: the prompt text in the call log (`agent-calls.jsonl`), a call's arguments, the environment, keys and passwords, or what you type straight into a terminal. A model server's key is read from where its `--key-in` points (the system keyring, or a file you named) when a call needs it, and written nowhere.
 
 What leaves this computer:
 - hi.ai listens on 127.0.0.1 and answers only to local host names (see Run the demo), keeping other machines and other web pages out.

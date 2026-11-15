@@ -1092,6 +1092,7 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/board/{id}/delete", post(board::delete_card))
         .route("/board/{id}/finding", post(board::add_finding))
         .route("/board/{id}/start", post(board::start_card))
+        .route("/board/{id}/cancel-hold", post(board::cancel_hold))
         .route("/board/{id}/stop", post(board::stop_card))
         .route("/board/{id}/merge", post(board::merge_card))
         .route("/board/{id}/diff", get(board::diff))
@@ -1100,6 +1101,7 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/board/{id}/hook", post(board::hook))
         .route("/term/{id}/ws", get(board::ws))
         .route("/board/{id}/send", post(board::send))
+        .route("/board/{id}/sent", post(board::sent))
         .route("/board/{id}/check", post(board::check_card))
         .route("/board/{id}/check/stop", post(board::stop_check_card))
         .route("/board/{id}/round", post(board::round_card))
@@ -2249,6 +2251,18 @@ mod tests {
     fn the_pages_show_the_usage_line_from_the_read_route() {
         for page in [include_str!("../web/idea.html"), include_str!("../web/agents.html")] {
             assert!(page.contains("/usage.json"));
+        }
+    }
+
+    #[test]
+    fn the_research_page_checks_and_keeps_outside_reports() {
+        let html = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/research.html")).unwrap();
+        assert!(html.contains("Add a report from outside"));
+        assert!(html.contains("/reports/check"));
+        assert!(html.contains("/reports/"));
+        assert!(html.contains("/reports#"));
+        for bad in ["confirm(", "alert(", "prompt(", "innerHTML"] {
+            assert!(!html.contains(bad), "web/research.html must not use {bad}");
         }
     }
 

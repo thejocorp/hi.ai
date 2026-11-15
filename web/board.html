@@ -17,11 +17,18 @@ h1{margin:0;font-size:28px}
 h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
 .sub{color:var(--ink);font-size:14px;margin-top:6px}
 .err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
-label{display:block;font-size:14px;color:var(--ink);margin:12px 0 4px}
+label,.lbl{display:block;font-size:14px;color:var(--ink);margin:12px 0 4px}
 textarea,input:not([type=checkbox]){width:100%;font:inherit;color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 12px}
 select{width:100%}
 textarea{min-height:84px;resize:vertical}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.agentrow{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.agentrow>div{min-width:0}
+.agentrow>div:first-child{flex:1 1 180px}
+.seg{display:inline-flex;flex-wrap:wrap;max-width:100%;border:1px solid var(--ink);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;font:12px/1 var(--mono);padding:7px 10px}
+.modechip{display:inline-block;font:12px/1.3 var(--mono);color:var(--ink);border:1px solid var(--ink);border-radius:999px;padding:1px 8px;margin-top:6px}
+#termidea{font-size:13px;white-space:nowrap}
 button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 .bar{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}
 .cols{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:16px;align-items:start}
@@ -112,6 +119,7 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
   .sendrow input{min-height:42px;font-size:16px}
   #replymic{min-width:44px;min-height:42px;padding:0 10px}
   #replysend{min-height:42px;padding:0 14px}
+  #termhint{margin:0 0 4px;font-size:12px;flex:none}
 }
 .logo{display:block;width:371px;max-width:100%;height:auto}
 /* the diff in three solid colours: Monaco draws its + and - see-through and boxes every changed line and word; here a
@@ -142,7 +150,14 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
       <textarea id="task" data-enhance="board-task" required maxlength="4000"></textarea>
       <div class="attach"><button type="button" id="addfile">Add picture or file</button><input type="file" id="pick" multiple hidden><span class="sub">Or paste or drop it in the task. Long pasted text is saved as a .txt file.</span></div>
       <div class="row">
-        <div><label for="agent">Agent and model</label><select id="agent"></select><div class="sub" id="agent-role" hidden>Builder of this project.</div></div>
+        <div>
+          <div class="agentrow">
+            <div><label for="agent">Agent and model</label><select id="agent"></select></div>
+            <div><span class="lbl">Start as</span><div class="seg" id="modegrp" role="group" aria-label="Start as"></div></div>
+          </div>
+          <div class="sub" id="agent-role" hidden>Builder of this project.</div>
+          <div class="sub" id="modeinfo" role="status" hidden></div>
+        </div>
         <div><label for="folder">Folder (optional)</label><input id="folder" placeholder="/path/to/project" autocomplete="off" list="folders"><datalist id="folders"></datalist></div>
       </div>
       <div class="bar"><button class="main" type="submit">Add task</button><button type="button" id="speak" hidden>Speak</button><span class="sub" id="msg" role="status"></span></div>
@@ -156,7 +171,7 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
   <div class="cols" id="cols"></div>
 
   <section class="card" id="termbox" hidden>
-    <div id="termhead"><h2 id="termtitle">Terminal</h2><button id="termclose" type="button">Close terminal</button><span id="termtools"></span><button id="termfile" type="button">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
+    <div id="termhead"><h2 id="termtitle">Terminal</h2><button id="termclose" type="button">Close terminal</button><span id="termtools"></span><a id="termidea" href="/idea">Write or speak</a><button id="termfile" type="button">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
     <div id="term"></div>
     <div id="termbar">
       <p id="termro" class="sub" hidden>Only reading: switch on typing at the computer.</p>
@@ -170,6 +185,7 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
         <div class="sub" id="replymsg" role="status"></div>
       </form>
     </div>
+    <p class="sub" id="termhint">Still in the terminal itself: the agent's own menus and pickers, free text answers to its questions, and long back and forth. Write or speak in Your idea for the rest.</p>
   </section>
 
   <section class="card" id="phonebox" hidden>
@@ -393,6 +409,7 @@ function card(c) {
   const k = el('div', 'k' + (open === c.id ? ' open' : ''));
   k.append(el('p', '', c.task || 'Terminal session (' + c.agent + ')'));
   k.append(el('div', 'meta', c.agent + (c.folder ? ' in ' + c.folder : '')));
+  if (c.mode) k.append(el('span', 'modechip', c.mode + ' mode'));
   if (!c.session && (c.column === 'backlog' || c.column === 'context_ready')) {
     const saved = c.brief || '';
     if (briefDrafts[c.id] === saved) delete briefDrafts[c.id];
@@ -446,6 +463,7 @@ function card(c) {
   const go = async () => { await post('/board/' + c.id + '/start'); showTerm(c); };
   if (c.column === 'backlog') { const b = act('Start', go); b.disabled = !!c.why_not; bar.append(b, act('Context ready', () => post('/board/' + c.id + '/move', {column: 'context_ready'}))); }
   if (c.column === 'context_ready') { const b = act('Start', go); b.disabled = !!c.why_not; bar.append(b, act('Back to backlog', () => post('/board/' + c.id + '/move', {column: 'backlog'}))); }
+  if (c.hold && !c.hold.round) bar.append(act('Cancel the held start', () => post('/board/' + c.id + '/cancel-hold')));
   if (c.column === 'running') bar.append(act('Stop', () => post('/board/' + c.id + '/stop')));
   if (c.preview_command && c.worktree && (c.column === 'running' || c.column === 'review')) {
     if (c.preview && c.preview.state !== 'ended') bar.append(act('Stop preview', () => post('/board/' + c.id + '/preview/stop')));
@@ -492,8 +510,60 @@ function syncAgentRole() {
   box.className = gone.length ? 'sub err' : 'sub';
   box.textContent = gone.length ? gone.map(([n, k]) => 'The ' + n + ' of this project, ' + k + ', is not in Your agents.').join(' ') + ' Pick another one on the Projects page.' : 'Builder of this project.';
   box.hidden = !gone.length && (!b || $('agent').value !== b);
+  syncModeInfo();
 }
 $('agent').onchange = syncAgentRole;
+
+const MODES = [
+  ['', 'as usual', 'starts the agent as usual'],
+  ['plan', 'plan', 'reads and plans, changes nothing'],
+  ['build', 'build', 'may edit files; asks before other risky actions'],
+  ['review', 'review', 'read only, for checking someone\'s work'],
+];
+let wantMode = '';
+let catalog = [];
+const catalogReady = fetch('/catalog.json').then(r => r.json()).then(d => { catalog = d.agents || []; syncModeInfo(); }).catch(() => {});
+
+function modeInfoFor(exe, mode) {
+  if (!mode || !exe) return {send: '', line: ''};
+  const e = catalog.find(x => x.bin === exe);
+  const m = e && e.modes;
+  if (m && !m.none && m[mode]) return {send: mode, line: m[mode]};
+  const fallback = m && m.none ? m.none : 'hi.ai has not checked a start mode for ' + (e ? e.name : exe) + '.';
+  return {send: '', line: fallback};
+}
+
+function selectedExe() {
+  const k = $('agent').value;
+  const a = data && (data.agents || []).find(x => x.key === k);
+  return a ? a.exe : k.split('/')[0];
+}
+
+function syncModeInfo() {
+  const box = $('modeinfo');
+  if (!box) return;
+  const exe = selectedExe();
+  if (!wantMode || !exe || !catalog.length) { box.textContent = ''; box.hidden = true; return; }
+  const info = modeInfoFor(exe, wantMode);
+  box.textContent = info.line;
+  box.hidden = !info.line;
+}
+
+function drawModes() {
+  const grp = $('modegrp');
+  grp.replaceChildren();
+  for (const [val, lbl, tip] of MODES) {
+    const b = el('button', '', lbl); b.type = 'button'; b.title = tip;
+    b.setAttribute('aria-pressed', wantMode === val ? 'true' : 'false');
+    b.onclick = () => {
+      wantMode = val;
+      grp.querySelectorAll('button').forEach((x, i) => x.setAttribute('aria-pressed', MODES[i][0] === val ? 'true' : 'false'));
+      syncModeInfo();
+    };
+    grp.append(b);
+  }
+}
+drawModes();
 
 // the project open in the title bar: its tasks are the ones whose folder lies inside its folder
 const inside = (f, dir) => !!f && (f + '/').startsWith(dir.replace(/\/$/, '') + '/');
@@ -586,6 +656,7 @@ function syncTermMode() {
   $('termro').hidden = !ro;
   $('reply').hidden = ro;
   $('termfile').hidden = ro;
+  $('termidea').hidden = ro;
   if (ro && document.activeElement === $('replytext')) $('replytext').blur();
   if (term) term.options.disableStdin = ro;
   fitTerm();
@@ -599,6 +670,7 @@ function showTerm(c) {
   syncViewport();
   $('termbox').hidden = false;
   $('termtitle').textContent = 'Terminal: ' + (c.task || c.agent + ' session').slice(0, 60);
+  $('termidea').href = '/idea?term=' + encodeURIComponent(c.id);
   term = new Terminal({fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme()});
   fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); hiaiTermKeys(term, sayTerm); syncTermMode(); syncViewport();
   term.onData(d => { if (!term.quiet && !isReadOnly() && sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); });
@@ -687,6 +759,7 @@ $('reply').onsubmit = async e => {
   e.preventDefault();
   if (isReadOnly()) { $('termstate').textContent = 'Only reading: switch on typing at the computer.'; return; }
   const t = $('replytext').value; $('replytext').value = '';
+  if (open && t.trim()) fetch('/board/' + open + '/sent', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: t})}).catch(() => {});
   if (t.length > LONG_PASTE) await attach([Object.assign(new File([t], 'pasted.txt', {type: 'text/plain'}), {pasted: t.length})], send, termSay);
   else if (t) send(t);
   setTimeout(() => send('\r'), 150);
@@ -721,7 +794,11 @@ phone();
 $('form').onsubmit = async e => {
   e.preventDefault(); say('');
   try {
-    await post('/board/new', {task: $('task').value, agent: $('agent').value, folder: $('folder').value});
+    await catalogReady;
+    const info = modeInfoFor(selectedExe(), wantMode);
+    const body = {task: $('task').value, agent: $('agent').value, folder: $('folder').value};
+    if (info.send) body.mode = info.send;
+    await post('/board/new', body);
     $('task').value = ''; await load(true);
   } catch (x) { say(x.message, true); }
 };

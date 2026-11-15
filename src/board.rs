@@ -142,6 +142,9 @@ pub struct Card {
     /// the card waits for its agent's usage (see `follow_usage`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<Hold>,
+    /// working mode ("plan", "build" or "review") the agent starts in
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// What a card waits for: a start that was refused, or a round that was not sent, because the agent's usage said stop
@@ -551,6 +554,7 @@ impl Board {
                 from,
                 test,
                 hold: None,
+                mode: None,
             };
             cards.push(c.clone());
             c
@@ -1219,6 +1223,9 @@ pub struct NewReq {
     /// commit to start the card's worktree from
     #[serde(default)]
     from: Option<String>,
+    /// working mode ("plan", "build" or "review")
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<NewReq>) -> Response {
@@ -1276,6 +1283,15 @@ pub(crate) async fn new_card_with(app: Arc<App>, headers: HeaderMap, req: NewReq
             return fail(StatusCode::BAD_REQUEST, format!("Hermes has no profile '{p}'.")).into_response();
         }
     }
+    let mode = req.mode.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+    if let Some(m) = &mode {
+        if !matches!(m.as_str(), "plan" | "build" | "review") {
+            return fail(StatusCode::BAD_REQUEST, "The mode must be plan, build or review.").into_response();
+        }
+        if !matches!(crate::catalog::modes(&exe), Some(crate::catalog::Modes::Flags { .. })) {
+            return fail(StatusCode::BAD_REQUEST, crate::catalog::mode_none_line(&exe)).into_response();
+        }
+    }
     let from = match req.from.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()) {
         Some(rev) => {
             let Some(f) = folder.clone() else {
@@ -1290,13 +1306,13 @@ pub(crate) async fn new_card_with(app: Arc<App>, headers: HeaderMap, req: NewReq
         None => None,
     };
     let mut card = app.board.add(task, &agent, folder, req.session);
-    if model.is_some() || profile.is_some() || from.is_some() {
+    if model.is_some() || profile.is_some() || from.is_some() || mode.is_some() {
         app.board.edit(|cards| {
             for c in cards.iter_mut().filter(|c| c.id == card.id) {
-                (c.model, c.profile, c.from) = (model.clone(), profile.clone(), from.clone());
+                (c.model, c.profile, c.from, c.mode) = (model.clone(), profile.clone(), from.clone(), mode.clone());
             }
         });
-        (card.model, card.profile, card.from) = (model, profile, from);
+        (card.model, card.profile, card.from, card.mode) = (model, profile, from, mode);
     }
     // a session opens at once: that is what the person clicked for
     if req.session {
@@ -2083,6 +2099,26 @@ pub async fn start_card(State(app): State<Arc<App>>, Path(id): Path<String>, hea
     }
 }
 
+/// cancels a held start ("Start after the reset"), clearing the hold and its "Not started" note without moving the card
+pub async fn cancel_hold(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let r = app.board.edit(|cards| match cards.iter_mut().find(|c| c.id == id) {
+        None => Err(fail(StatusCode::NOT_FOUND, "No such card.")),
+        Some(c) if c.test.is_some() => Err(fail(StatusCode::CONFLICT, "A test card belongs to its test run.")),
+        Some(c) if matches!(&c.hold, Some(h) if !h.round) => {
+            c.hold = None;
+            if c.note.as_deref().is_some_and(|n| n.starts_with("Not started")) {
+                c.note = None;
+            }
+            Ok(())
+        }
+        Some(_) => Err(fail(StatusCode::CONFLICT, "This card has no held start.")),
+    });
+    r.map_or_else(|e| e.into_response(), |_| StatusCode::NO_CONTENT.into_response())
+}
+
 /// 32 hex characters from the system's random source
 /// pictures and long pastes for the agents; the page puts the saved path into the task or the terminal
 pub const MAX_FILE_BYTES: usize = 25 << 20;
@@ -2253,6 +2289,14 @@ async fn start_hooked(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Resu
     }
 }
 
+/// Inserts the mode's start flags right after the program name (`command[0]`).
+fn with_mode(command: &mut Vec<String>, bin: &str, mode: Option<&str>) {
+    let Some(args) = mode.and_then(|m| crate::catalog::modes(bin)?.flags(m)) else { return };
+    if !args.is_empty() && !command.is_empty() {
+        command.splice(1..1, args.iter().map(|s| (*s).to_string()));
+    }
+}
+
 async fn start_with(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
     let card = app.board.claim(id)?;
     let late = app.board.brief_writing(id);
@@ -2350,6 +2394,8 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
         }
         command.splice(1..1, extra);
     }
+    let exe = exe_of(&command);
+    with_mode(&mut command, &exe, card.mode.as_deref());
     let brief_text = card.brief.as_deref().map(clean_brief).filter(|s| !s.is_empty());
     let text = brief_text.as_deref().unwrap_or_else(|| card.task.trim());
     // a session has no task: a flag that would take it (hermes chat -q) goes too, or the program stops at once
@@ -2528,29 +2574,49 @@ pub struct SendReq {
     text: String,
 }
 
+fn check_prompt(text: &str) -> Result<(), Reply> {
+    if text.trim().is_empty() || text.chars().count() > MAX_TASK_CHARS {
+        return Err(fail(StatusCode::BAD_REQUEST, format!("The prompt must be 1 to {MAX_TASK_CHARS} characters.")));
+    }
+    Ok(())
+}
+
+fn record_sent(app: &App, id: &str, card: Option<&Card>, text: &str) {
+    crate::record::sent(&crate::record::file_of(&app.board.path), &format!("send {id}"), card.map_or("", |c| c.agent.as_str()), card.and_then(|c| c.folder.as_deref()), text);
+}
+
 /// the workspace's Send: the prompt goes into a running terminal as if typed, and Enter
 pub async fn send(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<SendReq>) -> Response {
     if let Err(r) = guard(&app, &headers) {
         return r.into_response();
     }
-    if req.text.trim().is_empty() || req.text.chars().count() > MAX_TASK_CHARS {
-        return fail(StatusCode::BAD_REQUEST, format!("The prompt must be 1 to {MAX_TASK_CHARS} characters.")).into_response();
+    if let Err(r) = check_prompt(&req.text) {
+        return r.into_response();
     }
     match app.board.term(&id).filter(|t| t.exit_code().is_none()) {
         Some(t) => {
             paste(&t, &req.text).await;
             let card = app.board.cards().into_iter().find(|c| c.id == id);
-            crate::record::sent(
-                &crate::record::file_of(&app.board.path),
-                &format!("send {id}"),
-                card.as_ref().map_or("", |c| c.agent.as_str()),
-                card.as_ref().and_then(|c| c.folder.as_deref()),
-                &req.text,
-            );
+            record_sent(&app, &id, card.as_ref(), &req.text);
             StatusCode::NO_CONTENT.into_response()
         }
         None => fail(StatusCode::CONFLICT, "That terminal has ended. Open a new one.").into_response(),
     }
+}
+
+/// records a reply sent from the board terminal bar without pasting it
+pub async fn sent(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<SendReq>) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    if let Err(r) = check_prompt(&req.text) {
+        return r.into_response();
+    }
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
+        return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
+    };
+    record_sent(&app, &id, Some(&card), &req.text);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// Err(why, until) when the usage of the agent behind `key` says stop or limit hit. Not known and slow down do not
@@ -2661,8 +2727,14 @@ async fn round_to_fallback(app: &Arc<App>, c: &Card, fallback: &str, projects_pa
     }
     let (ck, n) = match app.board.take_round(id) {
         Ok(r) => r,
-        Err(_) => {
-            app.board.edit(|cards| cards.iter_mut().filter(|k| k.id == id).for_each(|k| k.hold = None));
+        Err((_, e)) => {
+            let err = e["error"].as_str().unwrap_or("The fallback builder could not take another round.");
+            app.board.edit(|cards| {
+                for k in cards.iter_mut().filter(|k| k.id == id) {
+                    k.hold = None;
+                    k.note = Some(if k.rounds >= ROUND_LIMIT { "Round limit reached: the fallback builder cannot take another round. A person should look.".to_string() } else { err.to_string() });
+                }
+            });
             return;
         }
     };
@@ -4404,6 +4476,8 @@ mod tests {
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert_eq!(body["rounds"].as_u64(), Some(1));
         assert_eq!(app.board.cards()[0].rounds, 1);
+        let recs = crate::record::list(&crate::record::file_of(&app.board.path));
+        assert!(recs.iter().any(|r| r["kind"] == "round" && r["agent"] == "shell" && r["state"] == "sent"), "{recs:?}");
 
         // rounds survive reload
         let reloaded = Board::load(dir.join("board.json"), "127.0.0.1:1");
@@ -4518,6 +4592,11 @@ mod tests {
         wait_for("the agent got both rounds", || plain(&t.attach().0).contains("Round 2 of 3")).await;
         let seen = plain(&t.attach().0);
         assert!(seen.contains("broken line 1") && seen.contains("broken line 2") && !seen.contains("Round 3 of 3"), "{seen}");
+        wait_for("both rounds are recorded", || {
+            let recs = crate::record::list(&crate::record::file_of(&b.path));
+            recs.iter().filter(|r| r["kind"] == "round" && r["agent"] == "shell" && r["state"] == "sent").count() == 2
+        })
+        .await;
         t.stop().await;
         let _ = fs::remove_file(&cnt);
         let _ = fs::remove_dir_all(r);
@@ -5750,6 +5829,11 @@ mod tests {
         }
         assert_eq!(fs::read(&out_brief_arg).unwrap(), brief.as_bytes());
         assert_eq!(fs::read(&out_task_arg).unwrap(), task.as_bytes());
+        wait_for("the card start records reach sent", || {
+            let recs = crate::record::list(&crate::record::file_of(&app.board.path));
+            ["pty_brief", "pty_task"].iter().all(|a| recs.iter().any(|r| r["kind"] == "card start" && r["agent"] == *a && r["state"] == "sent"))
+        })
+        .await;
 
         app.board.stop_all().await;
         let _ = fs::remove_dir_all(dir);
@@ -6003,7 +6087,7 @@ mod tests {
 
         // empty agent with no folder, unknown folder or project with no builder returns the 400 sentence
         for folder in [None, Some(other_dir.display().to_string()), Some(empty_proj_dir.display().to_string())] {
-            let req = NewReq { task: "Need an agent".into(), agent: String::new(), folder: folder.clone(), session: false, model: None, profile: None, from: None };
+            let req = NewReq { task: "Need an agent".into(), agent: String::new(), folder: folder.clone(), session: false, model: None, profile: None, from: None, mode: None };
             let bad = new_card_with(app.clone(), own_origin(), req, &pfile).await;
             assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "folder={folder:?}");
             let err = resp_json(bad).await;
@@ -6050,7 +6134,7 @@ mod tests {
         });
 
         let task = "Run on project builder";
-        let req = NewReq { task: task.into(), agent: String::new(), folder: Some(proj_dir.display().to_string()), session: false, model: None, profile: None, from: None };
+        let req = NewReq { task: task.into(), agent: String::new(), folder: Some(proj_dir.display().to_string()), session: false, model: None, profile: None, from: None, mode: None };
         let created = new_card_with(app.clone(), own_origin(), req, &pfile).await;
         assert_eq!(created.status(), StatusCode::OK);
         let card = resp_json(created).await;
@@ -6434,14 +6518,15 @@ mod tests {
         });
 
         for (folder, rev) in [(Some(rs.clone()), "--output=x"), (Some(rs.clone()), "no-such-commit"), (None, "HEAD")] {
-            let req = NewReq { task: "Bad rev".into(), agent: "sleeper/m".into(), folder, session: false, model: None, profile: None, from: Some(rev.into()) };
+            let req = NewReq { task: "Bad rev".into(), agent: "sleeper/m".into(), folder, session: false, model: None, profile: None, from: Some(rev.into()), mode: None };
             let bad = new_card_with(app.clone(), own_origin(), req, &pfile).await;
             assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
             let msg = resp_json(bad).await["error"].as_str().unwrap().to_string();
             assert!(!msg.is_empty());
         }
 
-        let req = NewReq { task: "Start from first".into(), agent: "sleeper/m".into(), folder: Some(rs.clone()), session: false, model: None, profile: None, from: Some(first[..7].into()) };
+        let req =
+            NewReq { task: "Start from first".into(), agent: "sleeper/m".into(), folder: Some(rs.clone()), session: false, model: None, profile: None, from: Some(first[..7].into()), mode: None };
         let res = new_card_with(app.clone(), own_origin(), req, &pfile).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body = resp_json(res).await;
@@ -6688,7 +6773,275 @@ mod tests {
         assert!(c.note.as_deref().is_some_and(|n| n.starts_with("Round 1 went to pf_fb/m")), "{:?}", c.note);
         let brief = c.brief.unwrap_or_default();
         assert!(brief.starts_with("Do work") && brief.contains("nope") && brief.contains("Round 1 of 3"), "{brief}");
+        let recs = crate::record::list(&crate::record::file_of(&app.board.path));
+        assert!(recs.iter().any(|r| r["kind"] == "round" && r["agent"] == "pf_fb" && r["state"] == "sent"), "{recs:?}");
         b.stop_all().await;
         let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_paused_round_at_the_limit_sets_a_note_and_starts_no_fallback() {
+        let t0 = crate::usage::now();
+        crate::usage::WATCH.note_hit("pfl_main", crate::usage::Reset::In(600), t0);
+        let agents = [("pfl_main", None), ("pfl_fb", None)];
+        let (r, pfile, app, b, _id, _t) = paused_round("usage-fallback-limit", "pfl_main/m", "pfl_fb/m", &agents).await;
+        b.edit(|cards| {
+            cards[0].rounds = ROUND_LIMIT;
+            cards[0].check = Some(CheckResult {
+                ok: false,
+                stopped: false,
+                timed_out: false,
+                exit: Some(1),
+                ran_at: 1,
+                duration_ms: 10,
+                command: "echo nope; exit 1".into(),
+                output: "nope".into(),
+                after_round: ROUND_LIMIT,
+                commit: None,
+            });
+            cards[0].hold = Some(Hold { round: true, until: Some(t0 + 600) });
+            cards[0].note = Some("Round paused: limit hit. pfl_fb/m takes it when its usage allows.".into());
+        });
+        follow_usage(&app, &pfile, t0 + 10).await;
+        let c = b.cards().remove(0);
+        assert_eq!(c.agent, "pfl_main/m", "no fallback started");
+        assert_eq!(c.hold, None, "hold cleared");
+        assert_eq!(c.rounds, ROUND_LIMIT);
+        assert_ne!(c.column, Column::Running);
+        assert_eq!(c.note.as_deref(), Some("Round limit reached: the fallback builder cannot take another round. A person should look."));
+        b.stop_all().await;
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn with_mode_places_flags_right_after_program_and_keeps_task_last() {
+        let v = |s: &[&str]| s.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        for (bin, mode, want) in [
+            ("claude", Some("plan"), vec!["claude", "--permission-mode", "plan", "--add-dir", "/tmp/files", "--settings", "{}", "fix bug"]),
+            ("claude", Some("build"), vec!["claude", "--permission-mode", "acceptEdits", "--add-dir", "/tmp/files", "--settings", "{}", "fix bug"]),
+            ("claude", Some("review"), vec!["claude", "--permission-mode", "plan", "--add-dir", "/tmp/files", "--settings", "{}", "fix bug"]),
+            ("codex", Some("plan"), vec!["codex", "--sandbox", "read-only", "fix bug"]),
+            ("codex", Some("build"), vec!["codex", "--sandbox", "workspace-write", "--ask-for-approval", "on-request", "fix bug"]),
+            ("codex", Some("review"), vec!["codex", "--sandbox", "read-only", "fix bug"]),
+            ("gemini", Some("plan"), vec!["gemini", "--approval-mode", "plan", "fix bug"]),
+            ("gemini", Some("build"), vec!["gemini", "--approval-mode", "auto_edit", "fix bug"]),
+            ("gemini", Some("review"), vec!["gemini", "--approval-mode", "plan", "fix bug"]),
+            ("agy", Some("plan"), vec!["agy", "--mode", "plan", "-i", "fix bug"]),
+            ("agy", Some("build"), vec!["agy", "--mode", "accept-edits", "-i", "fix bug"]),
+            ("agy", Some("review"), vec!["agy", "--mode", "plan", "-i", "fix bug"]),
+            ("pi", Some("plan"), vec!["pi", "--tools", "read,grep,find,ls", "fix bug"]),
+            ("pi", Some("build"), vec!["pi", "fix bug"]),
+            ("pi", Some("review"), vec!["pi", "--tools", "read,grep,find,ls", "fix bug"]),
+            ("claude", None, vec!["claude", "--add-dir", "/tmp/files", "--settings", "{}", "fix bug"]),
+            ("hermes", Some("plan"), vec!["hermes", "chat", "-q", "fix bug"]),
+        ] {
+            let mut cmd = match bin {
+                "claude" => v(&["claude", "--add-dir", "/tmp/files", "--settings", "{}", "fix bug"]),
+                "agy" => v(&["agy", "-i", "fix bug"]),
+                "hermes" => v(&["hermes", "chat", "-q", "fix bug"]),
+                _ => v(&[bin, "fix bug"]),
+            };
+            with_mode(&mut cmd, bin, mode);
+            assert_eq!(cmd, want, "{bin} {mode:?}");
+            assert_eq!(cmd.last().map(String::as_str), Some("fix bug"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn new_card_validates_and_stores_working_mode() {
+        let dir = agent::tests::tmp("working-mode");
+        let pfile = dir.join("projects.json");
+        fs::write(&pfile, "{}").unwrap();
+        let cfg_path = dir.join("agents.json");
+        fs::write(
+            &cfg_path,
+            json!({"agents": [
+                {"name": "claude_stub", "command": ["true"], "interactive": ["claude"], "models": [{"name": "m"}]},
+                {"name": "hermes_stub", "command": ["true"], "interactive": ["hermes"], "models": [{"name": "m"}]},
+                {"name": "opencode_stub", "command": ["true"], "interactive": ["opencode"], "models": [{"name": "m"}]},
+                {"name": "qwen_stub", "command": ["true"], "interactive": ["qwen"], "models": [{"name": "m"}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board: board.clone(),
+            phone: Default::default(),
+        });
+
+        // valid mode is trimmed and stored on the card and in JSON
+        let req = NewReq { task: "Plan work".into(), agent: "claude_stub/m".into(), folder: None, session: false, model: None, profile: None, from: None, mode: Some(" plan ".into()) };
+        let res = new_card_with(app.clone(), own_origin(), req, &pfile).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = resp_json(res).await;
+        assert_eq!(body["mode"].as_str(), Some("plan"));
+        assert_eq!(board.cards()[0].mode.as_deref(), Some("plan"));
+
+        // unknown mode is refused with 400
+        let req_bad = NewReq { task: "Bad mode".into(), agent: "claude_stub/m".into(), folder: None, session: false, model: None, profile: None, from: None, mode: Some("yolo".into()) };
+        let res_bad = new_card_with(app.clone(), own_origin(), req_bad, &pfile).await;
+        assert_eq!(res_bad.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(resp_json(res_bad).await["error"].as_str(), Some("The mode must be plan, build or review."));
+
+        // agents without start modes return 400 with their plain line
+        for (agent_key, want_err) in [
+            ("hermes_stub/m", "Hermes has no start mode. Inside the session /plan writes a plan."),
+            ("opencode_stub/m", "opencode has no start mode. Inside the session Shift+Tab switches its agent."),
+            ("qwen_stub/m", "hi.ai has not checked a start mode for Qwen Code."),
+        ] {
+            let req_none = NewReq { task: "No mode".into(), agent: agent_key.into(), folder: None, session: false, model: None, profile: None, from: None, mode: Some("plan".into()) };
+            let res_none = new_card_with(app.clone(), own_origin(), req_none, &pfile).await;
+            assert_eq!(res_none.status(), StatusCode::BAD_REQUEST, "{agent_key}");
+            assert_eq!(resp_json(res_none).await["error"].as_str(), Some(want_err));
+        }
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn idea_and_board_pages_have_modes_and_idea_box_ui() {
+        let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let idea = fs::read_to_string(web.join("idea.html")).unwrap();
+        let board = fs::read_to_string(web.join("board.html")).unwrap();
+        let line = "Still in the terminal itself: the agent's own menus and pickers, free text answers to its questions, and long back and forth. Write or speak in Your idea for the rest.";
+        for need in [
+            "start as",
+            "as usual",
+            "reads and plans, changes nothing",
+            "may edit files; asks before other risky actions",
+            "read only, for checking someone",
+            "Write or speak",
+            "URLSearchParams(location.search).get('term')",
+            line,
+        ] {
+            assert!(idea.contains(need), "idea.html lacks {need}");
+        }
+        for need in [
+            "Start as",
+            "as usual",
+            "reads and plans, changes nothing",
+            "may edit files; asks before other risky actions",
+            "read only, for checking someone",
+            "modechip",
+            "c.mode + ' mode'",
+            "Write or speak",
+            "/idea?term=",
+            line,
+        ] {
+            assert!(board.contains(need), "board.html lacks {need}");
+        }
+        for page in [&idea, &board] {
+            for bad in ["confirm(", "alert(", "prompt("] {
+                assert!(!page.contains(bad), "page must not call {bad}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_hold_clears_only_a_non_round_hold_and_its_not_started_note() {
+        let dir = agent::tests::tmp("cancel-hold");
+        let b = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let c1 = b.add("Held start", "claude/sonnet", None, false);
+        let c2 = b.add("Paused round", "claude/sonnet", None, false);
+        let c3 = b.add("Plain card", "claude/sonnet", None, false);
+        b.edit(|cards| {
+            cards[0].column = Column::ContextReady;
+            cards[0].hold = Some(Hold { round: false, until: Some(9999) });
+            cards[0].note = Some("Not started: STOP. It starts by itself then.".into());
+            cards[1].column = Column::Running;
+            cards[1].hold = Some(Hold { round: true, until: Some(9999) });
+            cards[1].note = Some("Round paused: STOP.".into());
+        });
+        let app = test_app(b.clone());
+
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        for h in [HeaderMap::new(), foreign] {
+            assert_eq!(cancel_hold(State(app.clone()), Path(c1.id.clone()), h).await.status(), StatusCode::FORBIDDEN);
+        }
+        assert_eq!(cancel_hold(State(app.clone()), Path("missing".into()), own_origin()).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(cancel_hold(State(app.clone()), Path(c3.id.clone()), own_origin()).await.status(), StatusCode::CONFLICT);
+        let round_res = cancel_hold(State(app.clone()), Path(c2.id.clone()), own_origin()).await;
+        assert_eq!(round_res.status(), StatusCode::CONFLICT);
+        assert!(resp_json(round_res).await["error"].as_str().is_some_and(|e| !e.is_empty()));
+
+        assert_eq!(cancel_hold(State(app.clone()), Path(c1.id.clone()), own_origin()).await.status(), StatusCode::NO_CONTENT);
+        let reloaded = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        let cards = reloaded.cards();
+        assert_eq!((cards[0].column, cards[0].hold.clone(), cards[0].note.as_deref()), (Column::ContextReady, None, None));
+        assert_eq!((cards[1].hold.is_some(), cards[1].note.as_deref()), (true, Some("Round paused: STOP.")));
+
+        // a note that did not start with "Not started" stays when the hold is cancelled
+        b.edit(|cards| {
+            cards[0].hold = Some(Hold { round: false, until: None });
+            cards[0].note = Some("Keep this note.".into());
+        });
+        assert_eq!(cancel_hold(State(app), Path(c1.id), own_origin()).await.status(), StatusCode::NO_CONTENT);
+        let k = b.cards().into_iter().next().unwrap();
+        assert_eq!((k.hold, k.note.as_deref()), (None, Some("Keep this note.")));
+
+        let board_html = fs::read_to_string(FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web/board.html")).unwrap();
+        for need in ["Cancel the held start", "/cancel-hold", "c.hold && !c.hold.round"] {
+            assert!(board_html.contains(need), "board.html lacks {need}");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn send_and_sent_record_cockpit_send_and_sent_pastes_nothing() {
+        let dir = agent::tests::tmp("send-record");
+        let work_dir = dir.join("my-app");
+        fs::create_dir_all(&work_dir).unwrap();
+        let b = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let card = b.add("Do work", "claude/sonnet", Some(work_dir.display().to_string()), false);
+        let t = Term::spawn(&["cat".into()], Some(&work_dir.display().to_string()), 4096, |_| {}).unwrap();
+        b.put_term(&card.id, t.clone());
+        let app = test_app(b.clone());
+
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        for h in [HeaderMap::new(), foreign] {
+            assert_eq!(sent(State(app.clone()), Path(card.id.clone()), h, Json(SendReq { text: "hi".into() })).await.status(), StatusCode::FORBIDDEN);
+        }
+        assert_eq!(sent(State(app.clone()), Path(card.id.clone()), own_origin(), Json(SendReq { text: "   ".into() })).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(sent(State(app.clone()), Path(card.id.clone()), own_origin(), Json(SendReq { text: "x".repeat(MAX_TASK_CHARS + 1) })).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(sent(State(app.clone()), Path("missing".into()), own_origin(), Json(SendReq { text: "hi".into() })).await.status(), StatusCode::NOT_FOUND);
+
+        // sent records without pasting into the terminal
+        assert_eq!(sent(State(app.clone()), Path(card.id.clone()), own_origin(), Json(SendReq { text: "from bar".into() })).await.status(), StatusCode::NO_CONTENT);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(plain(&t.attach().0).is_empty(), "sent must paste nothing");
+
+        // send pastes into the terminal and also writes a cockpit send record
+        assert_eq!(send(State(app.clone()), Path(card.id.clone()), own_origin(), Json(SendReq { text: "go on".into() })).await.status(), StatusCode::NO_CONTENT);
+        wait_for("cat echoed the send", || plain(&t.attach().0).contains("go on")).await;
+
+        let recs = crate::record::list(&crate::record::file_of(&app.board.path));
+        assert_eq!(recs.len(), 2);
+        assert_eq!(
+            (recs[0]["kind"].as_str(), recs[0]["agent"].as_str(), recs[0]["model"].as_str(), recs[0]["state"].as_str(), recs[0]["text"].as_str()),
+            (Some("cockpit send"), Some("claude"), Some("sonnet"), Some("sent"), Some("go on"))
+        );
+        assert_eq!(
+            (recs[1]["kind"].as_str(), recs[1]["agent"].as_str(), recs[1]["model"].as_str(), recs[1]["state"].as_str(), recs[1]["text"].as_str()),
+            (Some("cockpit send"), Some("claude"), Some("sonnet"), Some("sent"), Some("from bar"))
+        );
+
+        let board_html = fs::read_to_string(FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web/board.html")).unwrap();
+        assert!(board_html.contains("'/board/' + open + '/sent'") && board_html.contains("t.trim()"), "board.html reply onsubmit must fire /sent");
+
+        t.stop().await;
+        let _ = fs::remove_dir_all(dir);
     }
 }

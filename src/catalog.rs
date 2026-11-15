@@ -674,6 +674,96 @@ pub fn keys(bin: &str) -> Option<Keys> {
     }
 }
 
+/// How hi.ai starts an agent in plan, build or review mode (S94). Checked 15 Nov 2026 against each tool's `--help`
+/// (and Pi's shipped docs); agents without a start flag keep `None` with a plain line telling what to do inside the
+/// session. Every other catalogue agent is unchecked and gets `None` from `modes()`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Modes {
+    Flags { plan: &'static [&'static str], build: &'static [&'static str], review: &'static [&'static str], checked: &'static str },
+    None { line: &'static str, checked: &'static str },
+}
+
+impl Modes {
+    pub fn flags(self, mode: &str) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Flags { plan, build, review, .. } => match mode {
+                "plan" => Some(plan),
+                "build" => Some(build),
+                "review" => Some(review),
+                _ => None,
+            },
+            Self::None { .. } => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn checked(self) -> &'static str {
+        match self {
+            Self::Flags { checked, .. } | Self::None { checked, .. } => checked,
+        }
+    }
+}
+
+pub fn modes(bin: &str) -> Option<Modes> {
+    match bin {
+        "claude" => Some(Modes::Flags {
+            plan: &["--permission-mode", "plan"],
+            build: &["--permission-mode", "acceptEdits"],
+            review: &["--permission-mode", "plan"],
+            checked: "Claude Code 2.1.325, claude --help, 15 Nov 2026",
+        }),
+        "codex" => Some(Modes::Flags {
+            plan: &["--sandbox", "read-only"],
+            build: &["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
+            review: &["--sandbox", "read-only"],
+            checked: "Codex CLI 0.163.0, codex --help, 15 Nov 2026",
+        }),
+        "gemini" => Some(Modes::Flags {
+            plan: &["--approval-mode", "plan"],
+            build: &["--approval-mode", "auto_edit"],
+            review: &["--approval-mode", "plan"],
+            checked: "Gemini CLI 0.64.0, gemini --help, 15 Nov 2026",
+        }),
+        "agy" => Some(Modes::Flags { plan: &["--mode", "plan"], build: &["--mode", "accept-edits"], review: &["--mode", "plan"], checked: "agy 1.5.9, agy --help, 15 Nov 2026" }),
+        "pi" => Some(Modes::Flags { plan: &["--tools", "read,grep,find,ls"], build: &[], review: &["--tools", "read,grep,find,ls"], checked: "Pi 1.3.0, pi --help and its docs, 15 Nov 2026" }),
+        "hermes" => Some(Modes::None { line: "Hermes has no start mode. Inside the session /plan writes a plan.", checked: "Hermes Agent 0.21.6, hermes --help and hermes chat --help, 15 Nov 2026" }),
+        "opencode" => Some(Modes::None { line: "opencode has no start mode. Inside the session Shift+Tab switches its agent.", checked: "OpenCode 2.0.32, opencode --help, 15 Nov 2026" }),
+        _ => None,
+    }
+}
+
+/// Plain sentence when `bin` has no start mode (`None` variant or unchecked agent).
+pub fn mode_none_line(bin: &str) -> String {
+    match modes(bin) {
+        Some(Modes::None { line, .. }) => line.to_string(),
+        _ => {
+            let name = find(bin).map_or(bin, |c| c.name);
+            format!("hi.ai has not checked a start mode for {name}.")
+        }
+    }
+}
+
+fn display_mode(bin: &str, args: &[&str]) -> String {
+    if args.is_empty() {
+        format!("{bin} (no flag)")
+    } else {
+        format!("{bin} {}", args.join(" "))
+    }
+}
+
+fn modes_json(bin: &str, name: &str) -> Value {
+    match modes(bin) {
+        Some(Modes::Flags { plan, build, review, checked }) => json!({
+            "plan": display_mode(bin, plan),
+            "build": display_mode(bin, build),
+            "review": display_mode(bin, review),
+            "checked": checked,
+        }),
+        Some(Modes::None { line, .. }) => json!({ "none": line }),
+        None => json!({ "none": format!("hi.ai has not checked a start mode for {name}.") }),
+    }
+}
+
 pub fn find(bin: &str) -> Option<Cli> {
     all().into_iter().find(|c| c.bin == bin)
 }
@@ -791,6 +881,7 @@ pub fn report(path: &OsStr, f: crate::setup::Family) -> Value {
             v["path"] = json!(at.map(|p| p.display().to_string()));
             v["install"] = json!(install);
             v["keys"] = json!(keys(c.bin));
+            v["modes"] = modes_json(c.bin, c.name);
             v["needs"] = json!(needs(c.bin));
             let mut own_rules = false;
             let mut own_skills = false;
@@ -833,6 +924,7 @@ pub fn report(path: &OsStr, f: crate::setup::Family) -> Value {
                 "path": null,
                 "install": null,
                 "keys": null,
+                "modes": modes_json(k, k),
                 "needs": null,
             }));
         }
@@ -1032,5 +1124,46 @@ mod tests {
         assert!(err.unwrap().contains("agent name cannot be empty"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn modes_match_listed_agents_flags_lines_and_checked_dates() {
+        for bin in CHECKED {
+            assert!(find(bin).is_some(), "{bin} is not in the catalogue");
+            let m = modes(bin).unwrap_or_else(|| panic!("{bin} should have a modes entry"));
+            let checked = m.checked();
+            assert!(checked.contains("15 Nov 2026") && checked.chars().any(|c| c.is_ascii_digit()) && checked.contains('.'), "{bin}: {checked}");
+            match m {
+                Modes::Flags { plan, build, review, .. } => {
+                    for (name, args) in [("plan", plan), ("build", build), ("review", review)] {
+                        if bin == "pi" && name == "build" {
+                            assert!(args.is_empty(), "pi build should have no flags");
+                        } else {
+                            assert!(!args.is_empty() && args[0].starts_with('-'), "{bin} {name}: {args:?}");
+                        }
+                    }
+                }
+                Modes::None { line, .. } => {
+                    assert!(matches!(bin, "hermes" | "opencode"), "{bin} unexpectedly returned Modes::None");
+                    assert!(!line.is_empty());
+                }
+            }
+        }
+        assert!(matches!(modes("hermes"), Some(Modes::None { line, .. }) if line == "Hermes has no start mode. Inside the session /plan writes a plan."));
+        assert!(matches!(modes("opencode"), Some(Modes::None { line, .. }) if line == "opencode has no start mode. Inside the session Shift+Tab switches its agent."));
+        assert!(modes("qwen").is_none() && modes("aider").is_none());
+
+        let r = report(OsStr::new(""), crate::setup::Family::Ubuntu);
+        let arr = r["agents"].as_array().unwrap();
+        let claude = arr.iter().find(|a| a["bin"] == "claude").unwrap();
+        assert_eq!(claude["modes"]["plan"], "claude --permission-mode plan");
+        assert_eq!(claude["modes"]["build"], "claude --permission-mode acceptEdits");
+        assert_eq!(claude["modes"]["review"], "claude --permission-mode plan");
+        let pi = arr.iter().find(|a| a["bin"] == "pi").unwrap();
+        assert_eq!(pi["modes"]["build"], "pi (no flag)");
+        let hermes = arr.iter().find(|a| a["bin"] == "hermes").unwrap();
+        assert_eq!(hermes["modes"]["none"], "Hermes has no start mode. Inside the session /plan writes a plan.");
+        let qwen = arr.iter().find(|a| a["bin"] == "qwen").unwrap();
+        assert_eq!(qwen["modes"]["none"], "hi.ai has not checked a start mode for Qwen Code.");
     }
 }

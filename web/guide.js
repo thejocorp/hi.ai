@@ -44,6 +44,7 @@
     'mesh': ['Private mesh network', 'An encrypted network between your own devices, such as this computer and your phone, that works from anywhere. The phone link uses it, so the board is never open to the internet.'],
     'git': ['Git and host', 'Git tracks the history of changes in a folder. A git host (such as GitHub, GitLab, Gitea or Forgejo) holds a copy of that repository on a server so you can back it up and collaborate.'],
     'ssh-key': ['SSH key', 'A pair of files on your computer used to prove who you are to a git host without typing a password. You keep the private key on this computer and paste the public key (.pub) at the host.'],
+    'working-mode': ['Working mode', 'The mode an agent starts in: as usual, plan (reads and plans, changes nothing), build (may edit files; asks before other risky actions) or review (read only, for checking someone\'s work). Agents without a start flag open as usual and say why.'],
   };
 
   const PAGES = {
@@ -57,9 +58,13 @@
     '/idea': {
       what: 'Your workspace. Your agent (Claude Code, agy, Hermes or a plain shell) runs in a terminal on this page, and hi.ai writes the prompts you send it.',
       why: 'An agent does better work with a clear prompt and only the context that matters. Here you see that context as a graph, switch parts off, and watch what every turn of the session costs.',
-      how: ['Open an agent with one click. It starts in the project folder, like in your own terminal, and also shows on the Board.', 'Write the idea. hi.ai searches your brain notes, skills, repos and code graph, and a model writes the prompt. Each part shows its tokens; click one to leave it out.', 'Send puts the prompt into the open terminal; Copy takes it anywhere else. Tokens of the session shows, turn by turn, what filled the context.'],
-      try: 'Open claude, write one sentence about a small change, press Write the prompt, then Send.',
-      terms: ['skill', 'token', 'rag', 'agent'],
+      how: [
+        'Pick a start mode (as usual, plan, build or review) and open an agent with one click. It starts in the project folder, like in your own terminal, and also shows on the Board.',
+        'Click Write or speak on a terminal pane, then type or speak your idea. hi.ai searches your brain notes, skills, repos and code graph, and a model writes the prompt. Each part shows its tokens; click one to leave it out.',
+        'Send puts the prompt into the focused terminal; Copy takes it anywhere else. Still in the terminal itself: the agent\'s own menus and pickers, free text answers to its questions, and long back and forth. Write or speak in Your idea for the rest.',
+      ],
+      try: 'Pick plan, open claude, write or speak one sentence about a small change, press Write the prompt, then Send.',
+      terms: ['working-mode', 'skill', 'token', 'rag', 'agent'],
     },
     '/board': {
       what: 'The task board for your agents. Each card is one task with its own live terminal, from waiting to running to review.',
@@ -76,7 +81,7 @@
       terms: ['graph-prompting', 'node', 'gate', 'model'],
     },
     '/research': {
-      what: 'Deep research: a question becomes a report in which every claim links to the page it comes from and is checked against it.',
+      what: 'Deep research: a question becomes a report in which every claim links to the page it comes from and is checked against it. You can also paste or pick a report from another tool to check and keep.',
       why: 'A chat answer can sound certain and still be wrong. Here you see which claims are backed, which only partly, and which have no source, and the counter search looks for evidence against them.',
       how: ['The judge plans the questions; the search agent finds pages for each one.', 'hi.ai fetches and keeps every page and cuts it into passages.', 'Claims are written, checked against their passages and challenged by a counter search, then the report is written. A stopped run resumes where it stopped.'],
       try: 'Ask a question you already know the answer to at Standard depth, then compare the marks on each claim with what you know. Deep reads 30 sources and takes longer.',
