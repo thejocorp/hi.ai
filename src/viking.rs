@@ -10,7 +10,12 @@ use crate::{
 };
 use reqwest::Method;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, fs, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// where the vault lives inside OpenViking
 const ROOT: &str = "viking://resources/brain";
@@ -25,7 +30,13 @@ pub struct Viking {
 
 /// HI_AI_VIKING and HI_AI_VIKING_KEY win; without them `~/.config/hi.ai/viking.json` gives the address, the file
 /// that holds the key, and the command that starts a local server: {"url": "...", "key_file": "...", "start": [...]}
+/// None also when the person picked "notes only" on the Brain card in Setup.
 pub fn from_env() -> Option<Viking> {
+    configured().filter(|_| crate::brainchoice::allows_viking(crate::brainchoice::pick().as_deref()))
+}
+
+/// OpenViking as set up, whatever the pick says
+pub fn configured() -> Option<Viking> {
     let get = |k| std::env::var(k).ok().filter(|v: &String| !v.trim().is_empty());
     if let Some(url) = get("HI_AI_VIKING") {
         return Viking::new(&url, &get("HI_AI_VIKING_KEY")?);
@@ -128,6 +139,76 @@ impl Viking {
     }
 }
 
+/// What the vault says about the notes OpenViking returned: the warning line per note, and the notes that are superseded
+/// (path -> replacement). OpenViking sends the text and ranks it itself; the note fields live in the vault.
+async fn local_view(root: PathBuf, paths: Vec<String>) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    tokio::task::spawn_blocking(move || {
+        let idx = brain::Index::new(root);
+        let warn = paths.iter().filter_map(|p| idx.notes.get(p).and_then(brain::Note::warning).map(|w| (p.clone(), w))).collect();
+        let sup = paths.iter().filter(|p| idx.superseded.contains_key(*p)).map(|p| (p.clone(), idx.replacement(p))).collect();
+        (warn, sup)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// the notes under a folder as OpenViking lists them, without the notes the vault marks superseded
+async fn ls(v: &Viking, root: &Path, folder: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let tree = v.tree(folder, false).await?;
+    let (_, sup) = local_view(root.to_path_buf(), tree.iter().filter(|(p, dir, _)| !dir && p.ends_with(".md")).map(|(p, _, _)| p.clone()).collect()).await;
+    for (p, dir, e) in tree {
+        if sup.contains_key(&p) {
+            continue;
+        }
+        if dir {
+            out += &format!("{p}/  {}\n", first_line(&e["abstract"]));
+        } else if p.ends_with(".md") {
+            out += &format!("{p}  (tokens L2 about {})\n", thousands(e["size"].as_u64().unwrap_or(0).div_ceil(4)));
+        }
+    }
+    if out.is_empty() {
+        return Err(format!("nothing under '{folder}'"));
+    }
+    Ok(format!("{out}(served by OpenViking: folders show its one line; hi-ai brain overview <note> for a note's own)\n"))
+}
+
+/// the most hits asked of the index for one search
+const MAX_ASK: usize = 512;
+
+/// OpenViking's meaning search, then the vault's say: superseded notes are dropped after the search, because the server
+/// ranks on its own. When drops leave fewer than 8 notes, more is asked until 8 are found or the index has no more.
+async fn find(v: &Viking, root: &Path, query: &str) -> Result<String, String> {
+    let mut ask = 8;
+    loop {
+        let r = v.call(Method::POST, "/api/v1/search/find", &[], Some(json!({"query": query, "target_uri": uri(""), "limit": ask}))).await?;
+        let hits = r["resources"].as_array().cloned().unwrap_or_default();
+        let (warn, sup) = local_view(root.to_path_buf(), hits.iter().map(|h| hit_path(h["uri"].as_str().unwrap_or(""))).collect()).await;
+        let mut seen: Vec<String> = vec![];
+        let mut out = String::new();
+        for h in &hits {
+            let p = hit_path(h["uri"].as_str().unwrap_or(""));
+            if seen.len() < 8 && !seen.contains(&p) && !sup.contains_key(&p) {
+                out += &format!("{p}  {}{}\n", first_line(&h["abstract"]), warn.get(&p).map_or(String::new(), |w| format!("  {w}")));
+                seen.push(p);
+            }
+        }
+        if seen.len() >= 8 || hits.len() < ask || ask >= MAX_ASK {
+            return Ok(if out.is_empty() { "no note matches\n".into() } else { out });
+        }
+        ask *= 4;
+    }
+}
+
+/// a note read through OpenViking: refused with the replacement named when the vault marks it superseded
+async fn one_view(p: &str) -> Result<Option<String>, String> {
+    let (warn, sup) = local_view(brain::vault_path(), vec![p.to_string()]).await;
+    match sup.get(p) {
+        Some(by) => Err(brain::superseded_msg(p, by)),
+        None => Ok(warn.get(p).cloned()),
+    }
+}
+
 /// One `hi-ai brain` command answered by OpenViking. Same output shape and the same read log as the local vault.
 pub async fn run(v: &Viking, args: &[String], logfile: &Path) -> Result<String, String> {
     let cmd = args.first().map_or("help", String::as_str);
@@ -135,33 +216,14 @@ pub async fn run(v: &Viking, args: &[String], logfile: &Path) -> Result<String, 
     match cmd {
         "ls" => {
             let folder = if arg.is_empty() { String::new() } else { safe(&arg)? };
-            let mut out = String::new();
-            for (p, dir, e) in v.tree(&folder, false).await? {
-                if dir {
-                    out += &format!("{p}/  {}\n", first_line(&e["abstract"]));
-                } else if p.ends_with(".md") {
-                    out += &format!("{p}  (tokens L2 about {})\n", thousands(e["size"].as_u64().unwrap_or(0).div_ceil(4)));
-                }
-            }
-            if out.is_empty() {
-                return Err(format!("nothing under '{folder}'"));
-            }
+            let out = ls(v, &brain::vault_path(), &folder).await?;
             brain::log(logfile, "ls", &folder, "L0");
-            Ok(format!("{out}(served by OpenViking: folders show its one line; hi-ai brain overview <note> for a note's own)\n"))
+            Ok(out)
         }
         "find" if !arg.is_empty() => {
-            let r = v.call(Method::POST, "/api/v1/search/find", &[], Some(json!({"query": arg, "target_uri": uri(""), "limit": 8}))).await?;
+            let out = find(v, &brain::vault_path(), &arg).await?;
             brain::log(logfile, "find", &arg, "L0+L1");
-            let mut seen = vec![];
-            let mut out = String::new();
-            for h in r["resources"].as_array().into_iter().flatten() {
-                let p = hit_path(h["uri"].as_str().unwrap_or(""));
-                if !seen.contains(&p) {
-                    out += &format!("{p}  {}\n", first_line(&h["abstract"]));
-                    seen.push(p);
-                }
-            }
-            Ok(if out.is_empty() { "no note matches\n".into() } else { out })
+            Ok(out)
         }
         "overview" => {
             let p = safe(&arg)?;
@@ -173,15 +235,17 @@ pub async fn run(v: &Viking, args: &[String], logfile: &Path) -> Result<String, 
                 brain::log(logfile, "overview", &path, "L1");
                 return Ok(format!("{path}\nL0: {}\nL1: {}\n(folder summary written by OpenViking)\n", first_line(&line), over.as_str().unwrap_or("").trim()));
             }
+            let w = brain::warn_line(one_view(&p).await?);
             let n = brain::parse(&p, &v.read(&p).await?, (std::time::UNIX_EPOCH, 0));
             brain::log(logfile, "overview", &p, "L1");
-            Ok(format!("{p}\nL0: {}\nL1: {}\n(full text: {} tokens, hi-ai brain read {p})\n", n.line, n.overview, thousands(n.t2())))
+            Ok(format!("{p}\n{w}L0: {}\nL1: {}\n(full text: {} tokens, hi-ai brain read {p})\n", n.line, n.overview, thousands(n.t2())))
         }
         "read" => {
             let p = safe(&arg)?;
+            let w = brain::warn_line(one_view(&p).await?);
             let text = v.read(&p).await?;
             brain::log(logfile, "read", &p, "L2");
-            Ok(format!("{}\n", front_matter(&text).2.trim()))
+            Ok(format!("{w}{}\n", front_matter(&text).2.trim()))
         }
         "sync" => sync(v, &brain::vault_path()).await,
         _ => brain::run(&brain::Index::new(brain::vault_path()), args, logfile),
@@ -190,17 +254,6 @@ pub async fn run(v: &Viking, args: &[String], logfile: &Path) -> Result<String, 
 
 /// Copies the vault into OpenViking: only notes whose hash changed are sent, notes gone from the vault are removed.
 /// Running it twice sends nothing the second time.
-/// one note into OpenViking, tagged with its hash like sync does; never deletes anything, so a process that runs
-/// on another vault (a test, a second checkout) cannot empty the index
-pub async fn put(v: &Viking, root: &Path, p: &str) -> Result<(), String> {
-    let text = fs::read_to_string(root.join(p)).map_err(|e| format!("{p}: {e}"))?;
-    let h = hash(text.as_bytes());
-    v.call(Method::POST, "/api/v1/content/write", &[], Some(json!({"uri": uri(p), "content": text, "mode": "replace", "tags": [format!("{TAG}={h}")], "tag_mode": "replace", "wait": true})))
-        .await
-        .map(|_| ())
-        .map_err(|e| format!("{p}: {e}"))
-}
-
 pub async fn sync(v: &Viking, root: &Path) -> Result<String, String> {
     if !root.is_dir() {
         return Err(format!("no vault at {}", root.display()));
@@ -237,6 +290,10 @@ pub async fn cli(args: &[String]) -> i32 {
     let cmd = args.first().map_or("", String::as_str);
     let v = match from_env() {
         Some(v) if ["ls", "find", "overview", "read", "sync"].contains(&cmd) => v,
+        _ if cmd == "sync" && configured().is_some() && !crate::brainchoice::allows_viking(crate::brainchoice::pick().as_deref()) => {
+            eprintln!("Search by meaning is switched off: the Brain card in Setup has notes only picked. Pick search by meaning there to turn it on.");
+            return 1;
+        }
         _ if cmd == "sync" => {
             eprintln!("Set HI_AI_VIKING (the OpenViking address) and HI_AI_VIKING_KEY first.");
             return 1;
@@ -342,19 +399,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn put_writes_one_note_and_never_deletes() {
-        let root = tmp("put");
-        fs::create_dir_all(root.join("research")).unwrap();
-        fs::write(root.join("research/a.md"), "---\nline: A\n---\nText.").unwrap();
-        let (url, seen) = fake(|_, _, _| Value::Null);
-        put(&Viking::new(&url, "k").unwrap(), &root, "research/a.md").await.unwrap();
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert!(seen[0].starts_with("POST /api/v1/content/write") && seen[0].contains("research/a.md"), "{}", seen[0]);
-        assert!(!seen.iter().any(|r| r.starts_with("DELETE")));
-    }
-
-    #[tokio::test]
     async fn sync_sends_only_changed_notes_and_removes_gone_ones() {
         // the fake keeps files and tags like the server does
         let store: Arc<Mutex<BTreeMap<String, String>>> = Arc::default();
@@ -389,5 +433,59 @@ mod tests {
         let writes: Vec<String> = seen.lock().unwrap().iter().filter(|r| r.starts_with("POST")).cloned().collect();
         assert_eq!(writes.len(), 3);
         assert!(writes[2].contains("# A changed") && writes[2].contains(&format!("vault={}", hash(b"# A changed\n"))));
+    }
+
+    #[tokio::test]
+    async fn the_search_by_meaning_drops_a_superseded_note_and_a_sync_removes_it_from_the_index() {
+        let root = tmp("superseded");
+        fs::write(root.join("old.md"), "---\nline: Subscription only\nstatus: superseded\nsuperseded_by: new.md\n---\nText.").unwrap();
+        fs::write(root.join("new.md"), "---\nline: Weights are public\nkind: preference\nverified: 2026-01-01\ncheck_after: 2099-06-01\n---\nText.").unwrap();
+        let hits = json!({"resources": [{"uri": format!("{ROOT}/old.md"), "abstract": "Subscription only."}, {"uri": format!("{ROOT}/new.md"), "abstract": "Weights are public."}]});
+        let (url, seen) = fake(move |_, p, _| {
+            if p.starts_with("/api/v1/search/find") {
+                hits.clone()
+            } else if p.starts_with("/api/v1/fs/ls") {
+                json!([{"uri": format!("{ROOT}/old.md"), "isDir": false, "size": 4, "tags": []}])
+            } else {
+                Value::Null
+            }
+        });
+        let v = Viking::new(&url, "k").unwrap();
+        assert_eq!(find(&v, &root, "subscription").await.unwrap(), "new.md  Weights are public.\n");
+        // the old copy that is still in the index goes at the next sync, the new note is sent
+        sync(&v, &root).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().any(|r| r.starts_with("DELETE") && r.contains("old.md")), "{seen:?}");
+        assert!(seen.iter().any(|r| r.starts_with("POST /api/v1/content/write") && r.contains("new.md")), "{seen:?}");
+        assert!(!seen.iter().any(|r| r.starts_with("POST /api/v1/content/write") && r.contains("old.md")), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn the_search_asks_for_more_until_eight_active_notes_are_found_and_ls_leaves_superseded_notes_out() {
+        let root = tmp("more");
+        for i in 0..10 {
+            fs::write(root.join(format!("s{i}.md")), "---\nstatus: superseded\n---\nold").unwrap();
+            fs::write(root.join(format!("a{i}.md")), "---\nline: A\n---\nnew").unwrap();
+        }
+        let entries: Vec<Value> =
+            (0..10).map(|i| format!("s{i}")).chain((0..10).map(|i| format!("a{i}"))).map(|n| json!({"uri": format!("{ROOT}/{n}.md"), "abstract": n, "isDir": false, "size": 4})).collect();
+        let all = entries.clone();
+        let (url, seen) = fake(move |_, p, body| {
+            if p.starts_with("/api/v1/search/find") {
+                let n = body["limit"].as_u64().unwrap() as usize;
+                json!({"resources": all.iter().take(n).cloned().collect::<Vec<_>>()})
+            } else if p.starts_with("/api/v1/fs/ls") {
+                Value::Array(all.clone())
+            } else {
+                Value::Null
+            }
+        });
+        let v = Viking::new(&url, "k").unwrap();
+        let out = find(&v, &root, "x").await.unwrap();
+        let notes: Vec<&str> = out.lines().map(|l| l.split("  ").next().unwrap()).collect();
+        assert_eq!(notes, ["a0.md", "a1.md", "a2.md", "a3.md", "a4.md", "a5.md", "a6.md", "a7.md"], "{out}");
+        assert!(seen.lock().unwrap().len() >= 2, "it asked again");
+        let list = ls(&v, &root, "").await.unwrap();
+        assert!(list.contains("a9.md") && !list.contains("s0.md"), "{list}");
     }
 }

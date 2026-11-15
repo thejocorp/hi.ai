@@ -19,41 +19,37 @@ use std::{
 
 const OVERVIEW_CHARS: usize = 600;
 
-/// Every deep research is kept in the vault under research/ and reaches OpenViking.
-/// The note gets the vault's front matter (one line, overview); the same day and title again gets -2, -3, never an
-/// overwrite. Committed when the vault is a git repo; brain-to-vm pushes it. Returns the path in the vault and
-/// whether it was committed.
-pub fn save_research(vault: &Path, title: &str, overview: &str, body: &str) -> Result<(String, bool), String> {
+/// Every deep research goes to the vault under research/ as a proposal, like any other change: the vault is the person's
+/// own repository and waits for a yes on the Brain page. The note gets the vault's front matter (one line, overview) and
+/// the fields of a claim from outside (kind external, a source, the dates). The same day and title again gets -2, -3.
+/// Returns the path it would have in the vault and the proposal's id. Only the vault folder itself is made when it is missing.
+pub fn save_research(dir: &Path, vault: &Path, title: &str, overview: &str, body: &str) -> Result<(String, String), String> {
     let one = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let day = crate::calls::iso(now).chars().take(10).collect::<String>();
+    let day = crate::notemeta::today();
     let words: Vec<String> = title.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).take(8).map(String::from).collect();
     let slug = if words.is_empty() { "research".to_string() } else { words.join("-") };
-    let dir = vault.join("research");
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    let name = (1..1000).map(|n| if n == 1 { format!("{day}-{slug}.md") } else { format!("{day}-{slug}-{n}.md") }).find(|n| !dir.join(n).exists()).ok_or("too many notes with this name")?;
-    let text = format!("---\nline: {}\noverview: |\n  {}\n---\n\n{}\n", one(title), one(overview), body.trim());
-    fs::write(dir.join(&name), text).map_err(|e| format!("cannot write {name}: {e}"))?;
+    fs::create_dir_all(vault).map_err(|e| format!("cannot make {}: {e}", vault.display()))?;
+    let name = (1..1000)
+        .map(|n| if n == 1 { format!("{day}-{slug}.md") } else { format!("{day}-{slug}-{n}.md") })
+        .find(|n| !vault.join("research").join(n).exists())
+        .ok_or("too many notes with this name")?;
+    let text = format!(
+        "---\nline: {}\noverview: |\n  {}\nkind: external\nsource: hi.ai deep research\nstatus: active\nscope: all\n---\n\n{}\n",
+        crate::notemeta::clean(&one(title)),
+        crate::notemeta::clean(&one(overview)),
+        body.trim()
+    );
     let rel = format!("research/{name}");
-    let git = |args: &[&str]| Command::new("git").arg("-C").arg(vault).args(args).output().is_ok_and(|o| o.status.success());
-    let committed = git(&["rev-parse", "--is-inside-work-tree"]) && git(&["add", "--", &rel]) && git(&["commit", "-q", "-m", &format!("research: {}", one(title)), "--", &rel]);
-    Ok((rel, committed))
+    let id = crate::proposal::propose(dir, vault, &rel, &text, &format!("research: {}", one(title)), "hi.ai research", false)?;
+    Ok((rel, id))
 }
 
-/// save_research, then OpenViking gets the vault when it is set up; one line on what happened, and whether it was saved
+/// save_research; one line on what happened, and whether the note was queued
 pub async fn keep_research(vault: &Path, title: &str, overview: &str, body: &str) -> (bool, String) {
-    let (rel, committed) = match save_research(vault, title, overview, body) {
-        Ok(x) => x,
-        Err(e) => return (false, format!("Not kept in the vault: {e}")),
-    };
-    let synced = match crate::viking::from_env() {
-        Some(v) => match crate::viking::put(&v, vault, &rel).await {
-            Ok(_) => ", and OpenViking has it".to_string(),
-            Err(e) => format!(", but OpenViking did not take it ({e})"),
-        },
-        None => String::new(),
-    };
-    (true, format!("Kept in the vault as {rel}{}{synced}.", if committed { ", committed" } else { "" }))
+    match save_research(&crate::proposal::dir(), vault, title, overview, body) {
+        Ok((rel, _)) => (true, format!("Proposed to the vault as {rel}. It waits for your yes on the Brain page.")),
+        Err(e) => (false, format!("Not kept in the vault: {e}")),
+    }
 }
 const GUIDE: &str = "The vault is a folder of notes. Each note has three tiers: L0 one line, L1 an overview, L2 the full text.
 Start with ls, then overview. Read the full file only when the overview is not enough.
@@ -62,9 +58,11 @@ Start with ls, then overview. Read the full file only when the overview is not e
   hi-ai brain overview <path>   the one line and the overview
   hi-ai brain read <path>       the full text
   hi-ai brain raw <path>        the file as stored, with its front matter. Start a proposal from this, so the one line and overview survive
-  hi-ai brain propose <path> --why \"<reason>\"   new full text of a note on stdin; add --delete with empty stdin to remove it
+  hi-ai brain propose <path> --why \"<reason>\" [--kind <kind>] [--checked]   new full text of a note on stdin; add --delete with empty stdin to remove it.
+                                kind is preference, decision, fact, observation, external or guess. Dates are stamped at the yes only when the proposal sets or changes the kind, or you add --checked to say you checked the note again; an edit alone does not make a note checked
   hi-ai brain sync              copy the vault into OpenViking, only notes that changed (needs HI_AI_VIKING and HI_AI_VIKING_KEY)
 Paths are relative to the vault. Every use is logged. With HI_AI_VIKING set, ls, find, overview and read ask OpenViking.
+A note can carry kind, verified, check_after, source, status (active or superseded), superseded_by and scope (a project or all). A warning line comes before a note that is past its check date, a claim from outside or a guess.
 Never write into the vault yourself. To add, change or delete a note, propose it. It waits for a yes on the brain page.";
 
 #[derive(Clone, Debug)]
@@ -75,6 +73,8 @@ pub struct Note {
     pub overview: String,
     pub overview_derived: bool,
     pub body: String,
+    /// the other front matter fields: kind, verified, check_after, source, status, superseded_by, scope
+    pub meta: crate::notemeta::Fields,
     stamp: (SystemTime, u64),
 }
 
@@ -88,12 +88,26 @@ impl Note {
     pub fn t2(&self) -> u64 {
         estimate(&self.body)
     }
+    /// the one line that goes before this note for an agent: old, can change or a guess
+    pub fn warning(&self) -> Option<String> {
+        crate::notemeta::warning(&self.meta, &crate::notemeta::today())
+    }
+    /// the same for the Brain page, which also marks a note nobody has checked
+    pub fn page_warning(&self) -> Option<String> {
+        crate::notemeta::page_warning(&self.meta, &crate::notemeta::today())
+    }
 }
 
 /// `---` block (LF or CRLF) with `key: value` lines; `key: |` or `>` (also with - or +) takes the indented lines below it, joined by spaces. Returns (line, overview, body).
 pub(crate) fn front_matter(text: &str) -> (Option<String>, Option<String>, &str) {
+    let (mut f, body) = front_matter_fields(text);
+    (f.remove("line").filter(|v| !v.is_empty()), f.remove("overview").filter(|v| !v.is_empty()), body)
+}
+
+/// Every `key: value` of the front matter (values without control characters) and the body.
+pub(crate) fn front_matter_fields(text: &str) -> (crate::notemeta::Fields, &str) {
     let Some(rest) = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n")) else {
-        return (None, None, text);
+        return (Default::default(), text);
     };
     let mut end = None;
     let mut pos = 0;
@@ -104,9 +118,9 @@ pub(crate) fn front_matter(text: &str) -> (Option<String>, Option<String>, &str)
         }
         pos += l.len();
     }
-    let Some((block_end, end)) = end else { return (None, None, text) };
+    let Some((block_end, end)) = end else { return (Default::default(), text) };
     let block = &rest[..block_end];
-    let (mut line, mut overview) = (None, None);
+    let mut fields = crate::notemeta::Fields::new();
     let mut lines = block.lines().peekable();
     while let Some(l) = lines.next() {
         let Some((k, v)) = l.split_once(':') else { continue };
@@ -124,13 +138,16 @@ pub(crate) fn front_matter(text: &str) -> (Option<String>, Option<String>, &str)
         } else {
             v.trim_matches(|c| c == '"' || c == '\'').to_string()
         };
-        match k.trim() {
-            "line" if !val.is_empty() => line = Some(val),
-            "overview" if !val.is_empty() => overview = Some(val),
-            _ => {}
+        let k = k.trim().to_string();
+        let val = crate::notemeta::clean(&val);
+        // kind and status are read without regard to case; an empty kind is no kind
+        let val = if k == "kind" || k == "status" { val.trim().to_lowercase() } else { val };
+        if (k == "kind" || k == "status") && val.is_empty() {
+            continue;
         }
+        fields.insert(k, val);
     }
-    (line, overview, &rest[end..])
+    (fields, &rest[end..])
 }
 
 fn cut(s: &str, max: usize) -> String {
@@ -142,8 +159,11 @@ fn cut(s: &str, max: usize) -> String {
 }
 
 pub(crate) fn parse(path: &str, text: &str, stamp: (SystemTime, u64)) -> Note {
-    let (line, overview, body) = front_matter(text);
+    let (mut meta, body) = front_matter_fields(text);
+    let (line, overview) = (meta.remove("line").filter(|v| !v.is_empty()), meta.remove("overview").filter(|v| !v.is_empty()));
     let body = body.trim().replace("\r\n", "\n");
+    // the one-line and overview forms cut from the text get the cleaning the fields get (a tab is a space)
+    let one = |s: String| crate::notemeta::clean(&s.replace('\t', " "));
     let heading = body.lines().find_map(|l| l.strip_prefix('#')).map(|h| h.trim_start_matches('#').trim().to_string());
     let prose: Vec<&str> = body.split("\n\n").map(str::trim).filter(|p| !p.is_empty() && !p.starts_with('#')).collect();
     let derived_line = heading.filter(|h| !h.is_empty()).or_else(|| {
@@ -162,10 +182,11 @@ pub(crate) fn parse(path: &str, text: &str, stamp: (SystemTime, u64)) -> Note {
     Note {
         path: path.to_string(),
         line_derived: line.is_none(),
-        line: line.or(derived_line).unwrap_or_else(|| path.to_string()),
+        line: line.or(derived_line.map(one)).unwrap_or_else(|| path.to_string()),
         overview_derived: overview.is_none(),
-        overview: overview.unwrap_or_else(|| cut(gathered.trim(), OVERVIEW_CHARS)),
+        overview: overview.unwrap_or_else(|| one(cut(gathered.trim(), OVERVIEW_CHARS))),
         body,
+        meta,
         stamp,
     }
 }
@@ -173,6 +194,18 @@ pub(crate) fn parse(path: &str, text: &str, stamp: (SystemTime, u64)) -> Note {
 pub struct Index {
     pub root: PathBuf,
     pub notes: BTreeMap<String, Note>,
+    /// notes marked `status: superseded`: path -> the note that replaces it (empty when the note names none).
+    /// They are not in `notes`, so no search, list, context block or index offers them.
+    pub superseded: BTreeMap<String, String>,
+}
+
+/// what a reader is told instead of a superseded note; `by` is a checked replacement or empty
+pub fn superseded_msg(path: &str, by: &str) -> String {
+    if by.is_empty() {
+        format!("'{path}' is superseded and no replacement is named. Try: hi-ai brain find <words>")
+    } else {
+        format!("'{path}' is superseded. Read its replacement: hi-ai brain read {by}")
+    }
 }
 
 pub fn vault_path() -> PathBuf {
@@ -203,7 +236,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 
 impl Index {
     pub fn new(root: PathBuf) -> Self {
-        let mut i = Index { root, notes: BTreeMap::new() };
+        let mut i = Index { root, notes: BTreeMap::new(), superseded: BTreeMap::new() };
         i.refresh();
         i
     }
@@ -224,10 +257,19 @@ impl Index {
                 continue;
             }
             if let Ok(text) = fs::read_to_string(&f) {
-                self.notes.insert(rel.clone(), parse(&rel, &text, stamp));
+                let n = parse(&rel, &text, stamp);
+                // shortcut: a superseded note is read again on every refresh; keep its stamp when there are many
+                if n.meta.get("status").is_some_and(|s| s == "superseded") {
+                    self.notes.remove(&rel);
+                    self.superseded.insert(rel.clone(), n.meta.get("superseded_by").cloned().unwrap_or_default());
+                } else {
+                    self.superseded.remove(&rel);
+                    self.notes.insert(rel.clone(), n);
+                }
             }
         }
         self.notes.retain(|k, _| seen.contains(k));
+        self.superseded.retain(|k, _| seen.contains(k));
     }
 
     /// folder -> its one line: the line of README.md or index.md, else the note count
@@ -250,8 +292,34 @@ impl Index {
             .collect()
     }
 
+    /// The active note that replaces a superseded one: the note it names, or the end of a chain of replacements (at most
+    /// 8 steps). Empty, meaning "no replacement named", when the name is not a safe note name, the note is missing, is the
+    /// note itself, a chain runs in a circle or ends in a superseded note. The name comes from a note's text: untrusted.
+    pub fn replacement(&self, path: &str) -> String {
+        let (mut cur, mut seen) = (path.to_string(), vec![path.to_string()]);
+        for _ in 0..8 {
+            let Some(by) = self.superseded.get(&cur) else { return String::new() };
+            let Ok(b) = safe(by) else { return String::new() };
+            if !b.ends_with(".md") || b.chars().any(char::is_whitespace) || seen.contains(&b) {
+                return String::new();
+            }
+            if self.notes.contains_key(&b) {
+                return b;
+            }
+            if !self.superseded.contains_key(&b) {
+                return String::new();
+            }
+            seen.push(b.clone());
+            cur = b;
+        }
+        String::new()
+    }
+
     fn note(&self, path: &str) -> Result<&Note, String> {
         let p = safe(path)?;
+        if self.superseded.contains_key(&p) {
+            return Err(superseded_msg(&p, &self.replacement(&p)));
+        }
         self.notes.get(&p).ok_or_else(|| format!("no note '{p}'. Try: hi-ai brain ls"))
     }
 }
@@ -308,6 +376,11 @@ pub(crate) fn log(file: &Path, cmd: &str, path: &str, tier: &str) {
     }
 }
 
+/// a warning as the line before a note's text, with a blank line after it; nothing when there is none
+pub fn warn_line(w: Option<String>) -> String {
+    w.map_or(String::new(), |w| format!("{w}\n\n"))
+}
+
 /// One `hi-ai brain` command. Plain text out, one log line per use.
 pub fn run(idx: &Index, args: &[String], logfile: &Path) -> Result<String, String> {
     let cmd = args.first().map_or("help", String::as_str);
@@ -333,12 +406,12 @@ pub fn run(idx: &Index, args: &[String], logfile: &Path) -> Result<String, Strin
         "overview" => {
             let n = idx.note(&arg)?;
             log(logfile, "overview", &n.path, "L1");
-            Ok(format!("{}\nL0: {}\nL1: {}\n(full text: {} tokens, hi-ai brain read {})\n", n.path, n.line, n.overview, thousands(n.t2()), n.path))
+            Ok(format!("{}\n{}L0: {}\nL1: {}\n(full text: {} tokens, hi-ai brain read {})\n", n.path, warn_line(n.warning()), n.line, n.overview, thousands(n.t2()), n.path))
         }
         "read" => {
             let n = idx.note(&arg)?;
             log(logfile, "read", &n.path, "L2");
-            Ok(format!("{}\n", n.body))
+            Ok(format!("{}{}\n", warn_line(n.warning()), n.body))
         }
         "raw" => {
             let n = idx.note(&arg)?;
@@ -351,7 +424,11 @@ pub fn run(idx: &Index, args: &[String], logfile: &Path) -> Result<String, Strin
             if hits.is_empty() {
                 return Ok("no note matches\n".into());
             }
-            Ok(hits.iter().take(8).map(|(n, head)| format!("{}  {}  [{}]\n", n.path, n.line, if *head { "line or overview" } else { "text only" })).collect())
+            Ok(hits
+                .iter()
+                .take(8)
+                .map(|(n, head)| format!("{}  {}  [{}]{}\n", n.path, n.line, if *head { "line or overview" } else { "text only" }, n.warning().map_or(String::new(), |w| format!("  {w}"))))
+                .collect())
         }
         _ => Err(format!("usage: hi-ai brain ls [folder] | find <words> | overview <path> | read <path> | raw <path> | propose <path> --why <reason> | help\n{GUIDE}")),
     }
@@ -376,20 +453,27 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 fn propose_cli(args: &[String]) -> i32 {
-    let (mut path, mut why, mut delete) = (None, String::new(), false);
+    let (mut path, mut why, mut delete, mut kind, mut checked) = (None, String::new(), false, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--why" => why = it.next().cloned().unwrap_or_default(),
             "--delete" => delete = true,
+            "--kind" => kind = it.next().cloned(),
+            "--checked" => checked = true,
             _ => path = Some(a.clone()),
         }
     }
     let mut text = String::new();
     let r = path.ok_or_else(|| "usage: hi-ai brain propose <path> --why \"<reason>\" [--delete]  (new text on stdin)".to_string()).and_then(|p| {
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|e| e.to_string())?;
+        if let Some(k) = &kind {
+            crate::notemeta::days_for(k).ok_or_else(|| format!("unknown kind '{k}'. Use preference, decision, fact, observation, external or guess."))?;
+            text = crate::notemeta::set_field(&text, "kind", k)?;
+        }
         let agent = std::env::var("HI_AI_AGENT_NAME").unwrap_or_default();
-        crate::proposal::propose(&crate::proposal::dir(), &vault_path(), &p, &text, &why, &agent, delete)
+        let send = if checked { crate::proposal::propose_checked } else { crate::proposal::propose };
+        send(&crate::proposal::dir(), &vault_path(), &p, &text, &why, &agent, delete)
     });
     match r {
         Ok(id) => {
@@ -403,33 +487,86 @@ fn propose_cli(args: &[String]) -> i32 {
     }
 }
 
+/// What the backfill does with the notes that have no kind: the new text per note it can change, and the notes it
+/// leaves alone with one line on why (a note whose front matter is broken is left for the person to fix by hand).
+/// (path, text) per note to change, (path, why) per note skipped
+pub type Plan = (Vec<(String, String)>, Vec<(String, String)>);
+
+pub fn backfill_plan(idx: &Index) -> Plan {
+    let (mut items, mut skipped) = (vec![], vec![]);
+    for note in idx.notes.values().filter(|n| !n.meta.contains_key("kind")) {
+        let text = match fs::read_to_string(idx.root.join(&note.path)) {
+            Ok(t) => t,
+            Err(e) => {
+                skipped.push((note.path.clone(), format!("it cannot be read ({e})")));
+                continue;
+            }
+        };
+        let text =
+            [("kind", "observation"), ("status", "active"), ("scope", "all")].iter().try_fold(text, |t, (k, v)| if note.meta.contains_key(*k) { Ok(t) } else { crate::notemeta::set_field(&t, k, v) });
+        match text {
+            Ok(t) => items.push((note.path.clone(), t)),
+            Err(_) => skipped.push((note.path.clone(), "its front matter is never closed with ---".into())),
+        }
+    }
+    (items, skipped)
+}
+
+/// ONE proposal for every note that has no kind, one yes for all: kind observation (the shortest check time),
+/// status active, scope all, and no dates: "not checked yet", because nobody checked them. A better kind is set per
+/// note afterwards with propose --kind. Returns how many notes it covers (0 when there is nothing to do or a proposal
+/// already waits) and the notes it skipped, each with why.
+pub fn backfill(dir: &Path, root: &Path) -> Result<(usize, Vec<(String, String)>), String> {
+    let idx = Index::new(root.to_path_buf());
+    if crate::proposal::list(dir, root).iter().any(|p| p["kind"] == "batch") {
+        return Ok((0, vec![]));
+    }
+    let (items, skipped) = backfill_plan(&idx);
+    if items.is_empty() {
+        return Ok((0, skipped));
+    }
+    let n = items.len();
+    crate::proposal::propose_batch(dir, root, &items, "note fields for notes that have none", "hi.ai")?;
+    Ok((n, skipped))
+}
+
 static INDEX: Mutex<Option<Index>> = Mutex::new(None);
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
-    let o = Command::new("git").arg("-C").arg(root).args(args).output().ok()?;
-    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    let (ok, out, _) = crate::notemeta::run_limited(Command::new("git").arg("-C").arg(root).args(args), 5)?;
+    ok.then(|| out.trim().to_string())
+}
+
+/// (is a git repo, its last commit), asked with a time limit
+fn vault_git(root: &Path) -> (bool, Option<String>) {
+    let is_git = git(root, &["rev-parse", "--is-inside-work-tree"]).is_some_and(|s| s == "true");
+    (is_git, if is_git { git(root, &["log", "-1", "--format=%h %s (%cr)"]) } else { None })
 }
 
 pub fn state() -> Value {
     let root = vault_path();
+    // the git calls wait on a child process, so they run before the index is locked
+    let (is_git, commit) = vault_git(&root);
     let mut g = INDEX.lock().unwrap_or_else(|e| e.into_inner());
     if g.as_ref().is_none_or(|i| i.root != root) {
         *g = Some(Index::new(root.clone()));
     }
     let idx = g.as_mut().unwrap();
     idx.refresh();
-    let is_git = git(&root, &["rev-parse", "--is-inside-work-tree"]).is_some_and(|s| s == "true");
-    let commit = if is_git { git(&root, &["log", "-1", "--format=%h %s (%cr)"]) } else { None };
-    let notes: Vec<Value> = idx.notes.values().map(|n| json!({"path": n.path, "line": n.line, "t0": n.t0(), "t1": n.t1(), "t2": n.t2(), "derived": n.line_derived || n.overview_derived})).collect();
+    let notes: Vec<Value> =
+        idx.notes.values().map(|n| json!({"path": n.path, "line": n.line, "t0": n.t0(), "t1": n.t1(), "t2": n.t2(), "derived": n.line_derived || n.overview_derived, "warn": n.page_warning(), "unchecked": crate::notemeta::unchecked(&n.meta)})).collect();
     let (short, full) = idx.notes.values().fold((0, 0), |(s, f), n| (s + n.t0() + n.t1(), f + n.t2()));
     let reads: Vec<Value> = fs::read_to_string(log_path()).unwrap_or_default().lines().rev().take(15).filter_map(|l| serde_json::from_str(l).ok()).collect();
-    json!({"backend": {"name": "local vault"}, "vault": root, "exists": root.is_dir(), "git": is_git, "commit": commit, "notes": notes, "short": short, "full": full, "reads": reads, "proposals": crate::proposal::list(&crate::proposal::dir(), &root)})
+    // the button's number counts only the notes the backfill will change; the others are named
+    let (todo, skipped) = backfill_plan(idx);
+    let skipped: Vec<Value> = skipped.into_iter().map(|(path, why)| json!({"path": path, "why": why})).collect();
+    json!({"backend": {"name": "local vault"}, "vault": root, "exists": root.is_dir(), "git": is_git, "commit": commit, "notes": notes, "unchecked": todo.len(), "skipped": skipped, "short": short, "full": full, "reads": reads, "superseded": idx.superseded.keys().map(|p| json!({"path": p, "by": idx.replacement(p)})).collect::<Vec<_>>(), "proposals": crate::proposal::list(&crate::proposal::dir(), &root)})
 }
 
 /// One note's levels for the Brain page, without writing to the agent reads log; refuses paths outside the vault.
 pub fn note(idx: &Index, path: &str) -> Result<Value, String> {
     let n = idx.note(path)?;
-    Ok(json!({"line": n.line, "overview": n.overview, "body": n.body}))
+    Ok(json!({"line": n.line, "overview": n.overview, "body": n.body, "warning": n.page_warning()}))
 }
 
 pub fn note_at(path: &str) -> Result<Value, String> {
@@ -460,20 +597,172 @@ mod tests {
     }
 
     #[test]
-    fn research_is_kept_in_the_vault_with_its_front_matter_never_over_another() {
+    fn research_is_proposed_not_written_and_carries_the_fields_of_a_claim_from_outside() {
         let v = crate::agent::tests::tmp("keep-research");
-        let git = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&v).args(a).output().unwrap().status.success(), "{a:?}");
+        let st = v.join("state");
+        let vault = v.join("vault");
+        let git = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&vault).args(a).output().unwrap().status.success(), "{a:?}");
+        fs::create_dir_all(&vault).unwrap();
         git(&["init", "-q"]);
         git(&["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"]);
-        let (a, _) = save_research(&v, "Is: CPU dictation good enough?", "Checked by hi.ai.\nTwo lines.", "# Body\n\nText.").unwrap();
-        let (b, _) = save_research(&v, "Is: CPU dictation good enough?", "Again.", "Other.").unwrap();
+        let (a, id) = save_research(&st, &vault, "Is: CPU dictation good enough?", "Checked by hi.ai.\nTwo lines.", "# Body\n\nText.").unwrap();
         assert!(a.starts_with("research/") && a.ends_with("-is-cpu-dictation-good-enough.md"), "{a}");
-        assert_eq!(b, a.replace(".md", "-2.md"));
-        let text = fs::read_to_string(v.join(&a)).unwrap();
+        assert!(!vault.join("research").exists(), "nothing is written before a yes");
+        assert_eq!(fs::read_dir(&vault).unwrap().flatten().filter(|e| e.file_name() != ".git").count(), 0);
+        assert!(crate::proposal::answer(&st, &vault, &id, true).unwrap().contains("committed"));
+        let text = fs::read_to_string(vault.join(&a)).unwrap();
         let (line, overview, body) = front_matter(&text);
         assert_eq!((line.as_deref(), overview.as_deref()), (Some("Is: CPU dictation good enough?"), Some("Checked by hi.ai. Two lines.")));
         assert!(body.contains("# Body"));
+        let n = parse(&a, &text, (UNIX_EPOCH, 1));
+        assert_eq!(n.meta.get("kind").map(String::as_str), Some("external"));
+        assert_eq!(n.meta.get("verified"), Some(&crate::notemeta::today()));
+        assert!(n.meta.contains_key("check_after") && n.meta.contains_key("source"));
+        // the same day and title again gets -2, never an overwrite
+        let (b, _) = save_research(&st, &vault, "Is: CPU dictation good enough?", "Again.", "Other.").unwrap();
+        assert_eq!(b, a.replace(".md", "-2.md"));
         let _ = fs::remove_dir_all(&v);
+    }
+
+    fn old_note(kind: &str, verified: &str, check_after: &str) -> String {
+        format!(
+            "---\nline: Old claim.\noverview: Says a model is subscription only.\nkind: {kind}\nverified: {verified}\ncheck_after: {check_after}\n---\n# Claim\n\nThe model is subscription only.\n"
+        )
+    }
+
+    #[test]
+    fn reading_an_expired_note_puts_the_warning_line_before_it_on_every_command() {
+        let v = tmp("warn");
+        fs::write(v.join("a.md"), old_note("fact", "2026-01-01", "2026-01-15")).unwrap();
+        fs::write(v.join("b.md"), old_note("preference", &crate::notemeta::today(), "2099-01-01")).unwrap();
+        fs::write(v.join("c.md"), "---\nline: Maybe.\nkind: guess\n---\nPerhaps.\n").unwrap();
+        let idx = Index::new(v.clone());
+        let log = v.join("log.jsonl");
+        let r = |c: &str| run(&idx, &args(c), &log).unwrap();
+        for c in ["read a.md", "overview a.md"] {
+            let out = r(c);
+            assert!(out.contains("Warning: old: checked 2026-01-01, due again 2026-01-15.") && out.find("Warning").unwrap() < out.find("subscription").unwrap(), "{c}: {out}");
+        }
+        assert!(r("find subscription").contains("a.md  Old claim.  [line or overview]  Warning: old: checked 2026-01-01"));
+        assert!(r("read c.md").starts_with("Warning: a guess, not a source."));
+        assert!(!r("read b.md").contains("Warning"), "a fresh preference needs none");
+        fs::write(v.join("d.md"), "# Plain\n\nNo fields.\n").unwrap();
+        let mut idx = idx;
+        idx.refresh();
+        assert!(!run(&idx, &args("read d.md"), &log).unwrap().contains("Warning"), "a note with no fields gets no line for an agent");
+        assert!(note(&idx, "a.md").unwrap()["warning"].as_str().unwrap().starts_with("Warning: old"));
+        assert!(note(&idx, "b.md").unwrap()["warning"].is_null());
+        let _ = fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn a_warning_value_from_a_note_cannot_carry_control_characters() {
+        let n = parse("a.md", "---\nkind: fact\ncheck_after: 2020-01-01\nverified: 2019-12-01\u{1b}[2J\n---\nx\n", (UNIX_EPOCH, 1));
+        let w = n.page_warning().unwrap();
+        assert!(!w.chars().any(char::is_control), "{w:?}");
+    }
+
+    #[test]
+    fn backfill_makes_one_proposal_for_all_old_notes_with_no_dates_and_writes_nothing_until_the_yes() {
+        let v = tmp("backfill");
+        let (vault, st) = (v.join("vault"), v.join("state"));
+        fs::create_dir_all(&vault).unwrap();
+        let git = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&vault).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(a).output().unwrap().status.success(), "{a:?}");
+        git(&["init", "-q"]);
+        for i in 0..19 {
+            fs::write(vault.join(format!("old{i}.md")), format!("# Old {i}\n\nText.\n")).unwrap();
+        }
+        fs::write(vault.join("done.md"), old_note("fact", "2026-11-01", "2026-11-15")).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "start"]);
+        let before = fs::read(vault.join("old0.md")).unwrap();
+        assert_eq!(backfill(&st, &vault).unwrap(), (19, vec![]), "only the notes without a kind");
+        assert_eq!(backfill(&st, &vault).unwrap().0, 0, "a second run does not queue it again");
+        let l = crate::proposal::list(&st, &vault);
+        assert_eq!((l.len(), l[0]["count"].clone()), (1, json!(19)), "one proposal, one yes");
+        assert_eq!(fs::read(vault.join("old0.md")).unwrap(), before);
+        crate::proposal::answer(&st, &vault, l[0]["id"].as_str().unwrap(), true).unwrap();
+        let n = parse("old0.md", &fs::read_to_string(vault.join("old0.md")).unwrap(), (UNIX_EPOCH, 1));
+        assert_eq!(n.meta.get("kind").map(String::as_str), Some("observation"));
+        assert_eq!(n.meta.get("status").map(String::as_str), Some("active"));
+        assert!(!n.meta.contains_key("verified") && !n.meta.contains_key("check_after"), "nobody checked these notes");
+        assert_eq!(n.warning(), None, "an agent is told nothing about a backfilled note");
+        assert_eq!(n.page_warning().unwrap(), "Warning: not checked yet.", "the page still marks it");
+        assert!(n.body.contains("Text."));
+        let _ = fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn a_backfilled_note_reaches_every_agent_read_without_a_warning_line() {
+        let v = tmp("quiet");
+        fs::write(v.join("a.md"), "---\nline: Backfilled.\nkind: observation\nstatus: active\nscope: all\n---\nText.\n").unwrap();
+        let idx = Index::new(v.clone());
+        let log = v.join("log.jsonl");
+        for c in ["read a.md", "overview a.md", "find backfilled"] {
+            let out = run(&idx, &args(c), &log).unwrap();
+            assert!(!out.contains("Warning"), "{c}: {out}");
+        }
+        assert_eq!(idx.notes["a.md"].page_warning().unwrap(), "Warning: not checked yet.");
+        let _ = fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn the_backfill_counts_only_what_it_will_touch_and_names_the_notes_it_skips() {
+        let v = tmp("skip");
+        let (vault, st) = (v.join("vault"), v.join("state"));
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("good.md"), "# Good\n\nText.\n").unwrap();
+        fs::write(vault.join("broken.md"), "---\nline: never closed\n\n# Broken\n").unwrap();
+        let (items, skipped) = backfill_plan(&Index::new(vault.clone()));
+        assert_eq!(items.len(), 1);
+        assert_eq!(skipped, vec![("broken.md".to_string(), "its front matter is never closed with ---".to_string())]);
+        let (n, skipped) = backfill(&st, &vault).unwrap();
+        assert_eq!((n, skipped.len()), (1, 1));
+        // only broken notes: nothing to propose, and the answer still names them
+        fs::remove_file(vault.join("good.md")).unwrap();
+        let _ = fs::remove_dir_all(&st);
+        let (n, skipped) = backfill(&st, &vault).unwrap();
+        assert_eq!((n, skipped.len()), (0, 1));
+        let _ = fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn the_git_facts_of_the_vault_come_from_limited_calls() {
+        let v = tmp("vgit");
+        assert_eq!(vault_git(&v), (false, None));
+        let g = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&v).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(a).output().unwrap().status.success());
+        g(&["init", "-q"]);
+        g(&["commit", "-q", "--allow-empty", "-m", "start"]);
+        let (is_git, commit) = vault_git(&v);
+        assert!(is_git && commit.unwrap().contains("start"));
+        let _ = fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn the_one_line_and_overview_cut_from_the_text_have_no_control_characters() {
+        let n = parse("a.md", "# Title\u{1b}[2J\n\nFirst\u{7}\tpart.\u{9b}\n", (UNIX_EPOCH, 1));
+        assert_eq!(n.line, "Title[2J");
+        assert_eq!(n.overview, "First part.");
+        let n = parse("b.md", "Plain\u{1b}]0;x\u{7} line. More.\n", (UNIX_EPOCH, 1));
+        assert!(!n.line.chars().chain(n.overview.chars()).any(char::is_control), "{:?} {:?}", n.line, n.overview);
+    }
+
+    #[test]
+    fn kind_and_status_are_read_trimmed_without_regard_to_case_and_empty_means_none() {
+        let n = parse("a.md", "---\nkind:  Guess \nstatus: SUPERSEDED\n---\nx\n", (UNIX_EPOCH, 1));
+        assert_eq!((n.meta["kind"].as_str(), n.meta["status"].as_str()), ("guess", "superseded"));
+        let n = parse("b.md", "---\nkind:\n---\nx\n", (UNIX_EPOCH, 1));
+        assert!(!n.meta.contains_key("kind") && crate::notemeta::unchecked(&n.meta));
+        for spelling in ["Guess", "GUESS", " guess "] {
+            let d = tmp("case");
+            fs::write(d.join("a.md"), format!("---\nline: L\nkind: {spelling}\n---\nx\n")).unwrap();
+            assert_eq!(Index::new(d.clone()).notes["a.md"].warning().unwrap(), "Warning: a guess, not a source.", "{spelling:?}");
+            let _ = fs::remove_dir_all(&d);
+        }
+        let d = tmp("case-sup");
+        fs::write(d.join("a.md"), "---\nstatus: Superseded\n---\nx\n").unwrap();
+        assert!(Index::new(d.clone()).notes.is_empty());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -538,7 +827,7 @@ mod tests {
         for bad in ["../x.md", "/etc/passwd", "a/../../x", "..\\x"] {
             assert!(note(&i, bad).is_err(), "{bad}");
         }
-        assert_eq!(note(&i, "a.md").unwrap(), json!({"line": "One", "overview": "Two", "body": "Three"}));
+        assert_eq!(note(&i, "a.md").unwrap(), json!({"line": "One", "overview": "Two", "body": "Three", "warning": crate::notemeta::page_warning(&Default::default(), &crate::notemeta::today())}));
     }
 
     #[test]
@@ -569,5 +858,85 @@ mod tests {
         assert!(hits[0].1);
         assert_eq!(hits[1].0.path, "body.md");
         assert!(!hits[1].1);
+    }
+
+    fn superseded_pair(d: &Path) {
+        fs::write(d.join("model-old.md"), "---\nline: The model is subscription only\nstatus: superseded\nsuperseded_by: model-new.md\nkind: fact\n---\nThe model is subscription only.\n").unwrap();
+        fs::write(d.join("model-new.md"), "---\nline: The model weights are public\nstatus: active\nkind: fact\n---\nThe model weights are public, the model is no longer subscription only.\n")
+            .unwrap();
+    }
+
+    #[test]
+    fn a_superseded_note_is_left_out_of_every_listing_and_its_replacement_is_named() {
+        let d = tmp("superseded");
+        superseded_pair(&d);
+        let i = Index::new(d.clone());
+        let log = d.join("log.jsonl");
+        let found = run(&i, &args("find subscription model"), &log).unwrap();
+        assert!(found.contains("model-new.md") && !found.contains("model-old.md"), "{found}");
+        let ls = run(&i, &args("ls"), &log).unwrap();
+        assert!(ls.contains("model-new.md") && !ls.contains("model-old.md"), "{ls}");
+        for c in ["read model-old.md", "overview model-old.md", "raw model-old.md"] {
+            assert_eq!(run(&i, &args(c), &log).unwrap_err(), "'model-old.md' is superseded. Read its replacement: hi-ai brain read model-new.md", "{c}");
+        }
+        assert!(note(&i, "model-old.md").is_err());
+        // the person marks a note active again: it is back
+        fs::write(d.join("model-old.md"), "---\nline: The model is subscription only\nstatus: active\n---\nx\n").unwrap();
+        let mut i = i;
+        i.refresh();
+        assert!(i.notes.contains_key("model-old.md") && i.superseded.is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    fn sup(by: &str) -> String {
+        format!("---\nstatus: superseded\nsuperseded_by: {by}\n---\nold\n")
+    }
+
+    #[test]
+    fn a_replacement_is_a_safe_name_of_an_active_note_followed_to_the_end_of_its_chain() {
+        let d = tmp("replace");
+        fs::write(d.join("new.md"), "---\nline: New\n---\nnew\n").unwrap();
+        for (name, by) in [("a.md", "new.md"), ("chain1.md", "chain2.md"), ("chain2.md", "new.md")] {
+            fs::write(d.join(name), sup(by)).unwrap();
+        }
+        let i = Index::new(d.clone());
+        assert_eq!(i.replacement("a.md"), "new.md");
+        assert_eq!(i.replacement("chain1.md"), "new.md", "a chain is followed to its active end");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn no_replacement_is_named_for_an_unsafe_name_a_missing_note_itself_a_circle_a_superseded_end_or_a_long_chain() {
+        let d = tmp("noreplace");
+        fs::write(d.join("new.md"), "---\nline: New\n---\nnew\n").unwrap();
+        let cases = [
+            ("up.md", "../x.md"),
+            ("abs.md", "/etc/passwd.md"),
+            ("ws.md", "new .md"),
+            ("ext.md", "new.txt"),
+            ("missing.md", "nothing.md"),
+            ("me.md", "me.md"),
+            ("c1.md", "c2.md"),
+            ("c2.md", "c1.md"),
+            ("end1.md", "end2.md"),
+            ("end2.md", "end2gone.md"),
+            ("empty.md", ""),
+        ];
+        for (name, by) in cases {
+            fs::write(d.join(name), sup(by)).unwrap();
+        }
+        for n in 0..10 {
+            fs::write(d.join(format!("long{n}.md")), sup(&format!("long{}.md", n + 1))).unwrap();
+        }
+        fs::write(d.join("long10.md"), sup("new.md")).unwrap();
+        let i = Index::new(d.clone());
+        for (name, _) in cases {
+            assert_eq!(i.replacement(name), "", "{name}");
+        }
+        assert_eq!(i.replacement("long0.md"), "", "more than 8 steps");
+        assert_eq!(i.replacement("long5.md"), "new.md");
+        let msg = run(&i, &args("read me.md"), &d.join("l.jsonl")).unwrap_err();
+        assert_eq!(msg, "'me.md' is superseded and no replacement is named. Try: hi-ai brain find <words>");
+        let _ = fs::remove_dir_all(&d);
     }
 }

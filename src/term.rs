@@ -137,6 +137,11 @@ fn killpg(sig: &str, pid: u32) -> bool {
     (sig != "KILL" && run(&["/T", "/PID", &pid])) || run(&["/F", "/T", "/PID", &pid])
 }
 
+/// KILL for whatever is left of a process group whose leader is gone
+pub(crate) fn kill_leftovers(pid: u32) {
+    killpg("KILL", pid);
+}
+
 /// TERM to a process group, KILL after up to 2 seconds; returns as soon as no member remains
 pub async fn kill_group(pid: u32) {
     if killpg("TERM", pid) {

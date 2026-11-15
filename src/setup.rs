@@ -1044,7 +1044,10 @@ fn mesh_item() -> Item {
 /// the optional brain server: OpenViking set in viking.json or HI_AI_VIKING
 async fn brain_item() -> Item {
     let (name, feature, without) = ("Brain server (OpenViking)", "Short summaries and meaning search over your notes on the Brain page.", "Agents read the notes straight from the vault folder.");
-    let mut it = match crate::viking::from_env() {
+    let mut it = match crate::viking::configured() {
+        Some(_) if !crate::brainchoice::allows_viking(crate::brainchoice::pick().as_deref()) => {
+            cfg_item("viking", name, false, Status::Ok, "Set up, but not used: the Brain card picks notes only.", feature, without)
+        }
         Some(v) if v.healthy().await => cfg_item("viking", name, false, Status::Ok, "OpenViking answers. Agents read your notes through it.", feature, without),
         Some(_) => cfg_item("viking", name, false, Status::Warn, "OpenViking is set up but does not answer. hi.ai starts it when hi.ai starts; check its log.", feature, without),
         None => cfg_item("viking", name, false, Status::Missing, "Not set up. Agents read the notes from the vault folder.", feature, without),

@@ -40,6 +40,16 @@ pub struct Project {
     pub check_command: String,
     #[serde(default, skip_serializing_if = "Roles::is_empty")]
     pub roles: Roles,
+    /// when the agent of a card stops, hi.ai runs the check by itself and sends a failure back (up to the round limit)
+    #[serde(default = "yes")]
+    pub auto_rounds: bool,
+    /// the command that serves the card's change for a look; it gets its port in $PORT
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub preview_command: String,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -98,12 +108,16 @@ const MAX_CHECK_CHARS: usize = 1000;
 /// trims a project check command; empty clears it
 /// shortcut: single-line command up to 1000 characters, raise or add multi-line scripts if needed
 pub fn validate_check(cmd: &str) -> Result<String, String> {
+    validate_command(cmd, "check")
+}
+
+fn validate_command(cmd: &str, what: &str) -> Result<String, String> {
     let cmd = cmd.trim();
     if cmd.contains('\0') || cmd.contains('\n') || cmd.contains('\r') {
-        return Err("The check command must be on one line.".into());
+        return Err(format!("The {what} command must be on one line."));
     }
     if cmd.chars().count() > MAX_CHECK_CHARS {
-        return Err(format!("The check command may be at most {MAX_CHECK_CHARS} characters."));
+        return Err(format!("The {what} command may be at most {MAX_CHECK_CHARS} characters."));
     }
     Ok(cmd.to_string())
 }
@@ -124,7 +138,7 @@ pub fn add(s: &mut Store, name: &str, folder: &str, check_command: &str) -> Resu
         return Err(format!("{folder} is already a project."));
     }
     fs::create_dir_all(&real).map_err(|e| format!("Cannot make the folder {folder}: {e}"))?;
-    let p = Project { id: slug(name, &s.projects), name: name.into(), folder: real.display().to_string(), check_command, roles: Roles::default() };
+    let p = Project { id: slug(name, &s.projects), name: name.into(), folder: real.display().to_string(), check_command, roles: Roles::default(), auto_rounds: true, preview_command: String::new() };
     s.projects.push(p.clone());
     s.current = Some(p.id.clone());
     Ok(p)
@@ -174,7 +188,7 @@ fn view(s: &Store) -> serde_json::Value {
     let trees = cur.map(|p| worktrees(&expand(&p.folder))).unwrap_or_default();
     let here = cur.map(|p| {
         let w = s.worktree.as_deref().filter(|w| trees.iter().skip(1).any(|t| t["folder"] == *w));
-        json!({"id": p.id, "name": p.name, "folder": w.unwrap_or(&p.folder), "worktree": w, "check_command": p.check_command, "roles": p.roles})
+        json!({"id": p.id, "name": p.name, "folder": w.unwrap_or(&p.folder), "worktree": w, "check_command": p.check_command, "preview_command": p.preview_command, "roles": p.roles})
     });
     json!({"projects": s.projects, "current": s.current, "found": found(s), "worktrees": trees, "here": here})
 }
@@ -305,6 +319,77 @@ pub async fn remove_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(
     route(app, headers, "remove", r).await
 }
 
+#[derive(Deserialize, Default)]
+pub struct AutoReq {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub on: bool,
+}
+
+fn set_auto_in(proj_path: &Path, r: &AutoReq) -> Result<serde_json::Value, (StatusCode, String)> {
+    let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load(proj_path);
+    let Some(p) = s.projects.iter_mut().find(|p| p.id == r.id) else {
+        return Err((StatusCode::NOT_FOUND, "There is no such project.".into()));
+    };
+    p.auto_rounds = r.on;
+    save(proj_path, &s).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(view(&s))
+}
+
+pub(crate) async fn set_auto_with(app: &Arc<App>, headers: &HeaderMap, r: AutoReq, proj_path: &Path) -> Response {
+    if let Err(r) = board::guard(app, headers) {
+        return r.into_response();
+    }
+    let proj_path = proj_path.to_path_buf();
+    match tokio::task::spawn_blocking(move || set_auto_in(&proj_path, &r)).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err((code, e))) => fail(code, e),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "Changing the projects failed."),
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub struct PreviewReq {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub preview_command: String,
+}
+
+fn set_preview_in(proj_path: &Path, r: &PreviewReq) -> Result<serde_json::Value, (StatusCode, String)> {
+    let cmd = validate_command(&r.preview_command, "preview").map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load(proj_path);
+    let Some(p) = s.projects.iter_mut().find(|p| p.id == r.id) else {
+        return Err((StatusCode::NOT_FOUND, "There is no such project.".into()));
+    };
+    p.preview_command = cmd;
+    save(proj_path, &s).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(view(&s))
+}
+
+pub(crate) async fn set_preview_with(app: &Arc<App>, headers: &HeaderMap, r: PreviewReq, proj_path: &Path) -> Response {
+    if let Err(r) = board::guard(app, headers) {
+        return r.into_response();
+    }
+    let proj_path = proj_path.to_path_buf();
+    match tokio::task::spawn_blocking(move || set_preview_in(&proj_path, &r)).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err((code, e))) => fail(code, e),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "Changing the projects failed."),
+    }
+}
+
+pub async fn preview_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<PreviewReq>) -> Response {
+    set_preview_with(&app, &headers, r, &path()).await
+}
+
+pub async fn auto_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AutoReq>) -> Response {
+    set_auto_with(&app, &headers, r, &path()).await
+}
+
 const MAX_ROLE_CHARS: usize = 200;
 
 #[derive(Deserialize, Default)]
@@ -370,6 +455,64 @@ pub async fn roles_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn automatic_rounds_are_on_by_default_switch_per_project_and_sit_behind_the_guard() {
+        let root = agent::tests::tmp("proj-auto");
+        let store_path = root.join("projects.json");
+        // a project saved before the setting existed counts as on
+        fs::write(&store_path, r#"{"projects":[{"id":"old","name":"Old","folder":"/x","check_command":"true"}]}"#).unwrap();
+        assert!(load(&store_path).projects[0].auto_rounds);
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(std::time::Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
+            usage: Default::default(),
+            board: Arc::new(board::Board::load(root.join("board.json"), "127.0.0.1:1")),
+            phone: Default::default(),
+        });
+        let off = || AutoReq { id: "old".into(), on: false };
+        assert_eq!(set_auto_with(&app, &HeaderMap::new(), off(), &store_path).await.status(), StatusCode::FORBIDDEN);
+        assert!(load(&store_path).projects[0].auto_rounds, "a refused request changes nothing");
+        let mut own = HeaderMap::new();
+        own.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
+        assert_eq!(set_auto_with(&app, &own, AutoReq { id: "nope".into(), on: false }, &store_path).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(set_auto_with(&app, &own, off(), &store_path).await.status(), StatusCode::OK);
+        assert!(!load(&store_path).projects[0].auto_rounds);
+        assert_eq!(set_auto_with(&app, &own, AutoReq { id: "old".into(), on: true }, &store_path).await.status(), StatusCode::OK);
+        assert!(load(&store_path).projects[0].auto_rounds);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn the_preview_command_is_stored_per_project_checked_and_behind_the_guard() {
+        let root = agent::tests::tmp("proj-preview");
+        let store_path = root.join("projects.json");
+        fs::write(&store_path, r#"{"projects":[{"id":"p","name":"P","folder":"/x"}]}"#).unwrap();
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(std::time::Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
+            usage: Default::default(),
+            board: Arc::new(board::Board::load(root.join("board.json"), "127.0.0.1:1")),
+            phone: Default::default(),
+        });
+        let req = |id: &str, c: &str| PreviewReq { id: id.into(), preview_command: c.into() };
+        assert_eq!(set_preview_with(&app, &HeaderMap::new(), req("p", "x"), &store_path).await.status(), StatusCode::FORBIDDEN);
+        let mut own = HeaderMap::new();
+        own.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
+        assert_eq!(set_preview_with(&app, &own, req("nope", "x"), &store_path).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(set_preview_with(&app, &own, req("p", "a\nb"), &store_path).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(set_preview_with(&app, &own, req("p", &"x".repeat(MAX_CHECK_CHARS + 1)), &store_path).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(load(&store_path).projects[0].preview_command, "");
+        assert_eq!(set_preview_with(&app, &own, req("p", "  npm run dev -- --port $PORT  "), &store_path).await.status(), StatusCode::OK);
+        assert_eq!(load(&store_path).projects[0].preview_command, "npm run dev -- --port $PORT");
+        assert_eq!(set_preview_with(&app, &own, req("p", "  "), &store_path).await.status(), StatusCode::OK);
+        assert_eq!(load(&store_path).projects[0].preview_command, "");
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn a_repo_lists_its_own_folder_first_then_each_worktree_with_its_branch() {

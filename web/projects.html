@@ -115,6 +115,31 @@ function show(d) {
       } catch (e) { $('msg').textContent = e.message; syncDirty(); }
     };
     chk.append(lbl, inp, saveBtn);
+    const autoOn = p.auto_rounds !== false;
+    const autoBtn = el('button', autoOn ? 'Automatic rounds: on. Turn off' : 'Automatic rounds: off. Turn on'); autoBtn.type = 'button';
+    autoBtn.onclick = async () => {
+      autoBtn.disabled = true; $('msg').textContent = '';
+      try { show(await post('/projects/auto', { id: p.id, on: !autoOn })); } catch (e) { $('msg').textContent = e.message; autoBtn.disabled = false; }
+    };
+    const pv = el('div', null, 'chk');
+    const pl = el('label', 'Preview command'); pl.setAttribute('for', 'preview-' + p.id);
+    const pi = el('input'); pi.id = 'preview-' + p.id; pi.maxLength = 1000; pi.autocomplete = 'off'; pi.spellcheck = false;
+    pi.value = p.preview_command || ''; pi.placeholder = 'Optional, e.g. npm run dev -- --port $PORT';
+    const pb = el('button', 'Save preview'); pb.type = 'button'; pb.disabled = true;
+    const pDirty = () => { pb.disabled = pi.value.trim() === (p.preview_command || ''); };
+    pi.oninput = pDirty;
+    pi.onkeydown = e => { if (e.key === 'Enter' && !pb.disabled) pb.click(); };
+    pb.onclick = async () => {
+      pb.disabled = true; $('msg').textContent = '';
+      try {
+        show(await post('/projects/preview', { id: p.id, preview_command: pi.value }));
+        const again = $('preview-' + p.id);
+        if (again && again.parentElement) again.parentElement.append(el('span', 'Saved', 'saved'));
+      } catch (e) { $('msg').textContent = e.message; pDirty(); }
+    };
+    pv.append(pl, pi, pb, el('span', 'On a card in Running or Review, Start preview runs this in the card\'s own folder. It gets a free port in $PORT, and the card links to that port. It stops with the card, or after 2 hours.', 'sub'));
+    pv.append(el('span', 'It writes into the card\'s folder. Unless the project ignores those files, the next automatic commit can include them.', 'sub'));
+    chk.append(autoBtn, el('span', 'When a CLI agent that reports its turn end stops, hi.ai commits its work and runs the check. New files that look like secrets stay out of that commit. A failure goes back to the agent, up to 3 rounds. A pass moves the card to Review. Other CLI agents get no automatic run: use Run check on their cards.', 'sub'));
     const roles = el('div', null, 'roles');
     const savedLead = (p.roles && p.roles.lead) || '';
     const savedBuilder = (p.roles && p.roles.builder) || '';
@@ -153,7 +178,7 @@ function show(d) {
     roles.append(leadLbl, leadSel, builderLbl, builderSel, saveRoles);
     const gone = [['lead', savedLead], ['builder', savedBuilder]].filter(([, k]) => k && !agents.some(a => a.key === k));
     if (gone.length) roles.append(el('span', gone.map(([n, k]) => 'The ' + n + ' ' + k + ' is not in Your agents. Pick another one.').join(' '), 'sub err'));
-    li.append(act, chk, roles); return li;
+    li.append(act, chk, pv, roles); return li;
   }));
   if (!d.projects.length) $('list').append(el('li', 'No project yet. Create one below, or add a code folder from this computer.', 'sub'));
   else { const li = el('li', null, d.current ? '' : 'cur'); li.append(el('i', null, 'mark'), el('b', 'All projects'), el('span', 'every task on the board', 'what'));

@@ -107,6 +107,20 @@ Every page works on canned or empty data before you add an agent. To run your ow
 3. **Brain.** One Markdown vault in git for all agents, served in three levels: one line, an overview, the full text. Agents propose changes; you approve them.
    `hi-ai brain propose` is the only write path: hi.ai's own tools write to the vault only after your yes. An agent running as your user could still write files directly, so the guard is that it is told to propose and hi.ai offers only that way in. Isolation in a separate user or a sandbox comes later.
    OpenViking can serve the same vault over its HTTP API, as a separate unmodified service (AGPL); see Brain server.
+
+   **Note fields.** A note can say what it is and how far to trust it, in its front matter: `kind` (preference, decision, fact, observation, external or guess), `verified` (the day someone checked it), `check_after` (the day to check it again), `source`, `status` (active or superseded), `superseded_by` and `scope` (a project, or all). `kind` and `status` are read without regard to case.
+
+   **When a line warns.** Before a note that agents or you read, hi.ai puts one line. A note past its `check_after` says when it was checked and when it was due. A note of kind external says it can change. A note of kind guess says it is a guess, not a source, and never goes into a prompt. A note with a kind but no dates says it is not checked yet. A fresh note and a note with no fields get no line; the Brain page marks a note with no fields as "not checked yet". The check times are estimates: preference 180 days, decision 30, fact 14, observation 7, external 3, guess 0.
+
+   **Dates.** The dates are stamped on the day you say yes, in your local day, and only when a proposal sets or changes a note's kind, or says with `--checked` that the note was checked again. Fixing a typo does not make a note checked. The proposal page shows the note as it will be written. A `verified` date in the future counts as unreadable.
+
+   **Old notes.** On the Brain page, "Propose fields for N notes" makes one proposal for every note that has no kind. They get kind observation and no check date, because nobody checked them. One yes writes all of them in one commit. Change a kind later with `hi-ai brain propose <path> --why "..." --kind fact`.
+
+   **Superseded.** A note with `status: superseded` is left out of find, the list, the Cockpit's notes and the OpenViking index. Reading it names its replacement: the note `superseded_by` points to, or the end of a chain of replacements, when that note exists and is active. Otherwise it says no replacement is named.
+
+   **Research.** A finished research run proposes its note to the vault as a note of kind external; it waits for your yes like any other change.
+
+   **The Brain card.** Setup has a Brain card: notes only, notes plus search by meaning, and other memory tools (listed with why none is offered yet). Each choice says what it needs and what leaves the computer. Search by meaning is recommended only when OpenViking is set up and answers. With notes only picked, hi.ai does not use OpenViking even when it is set up. Picking downloads nothing.
 4. **Graph canvas.** Prompts, skills, rules and repos as nodes with their token weight. Switch them on and off, wire agent flows, save a working graph as a recipe.
 5. **Agents and models.** Any CLI agent, any model. Usage aware: the cheapest one that can do the job.
 6. **Board and live terminals.** Every running agent has a terminal, its own git worktree, and a card. On Unix, a card's terminal stops an ordinary `git push` through its environment (`GIT_CONFIG_COUNT`, needs git 2.31 or newer) and shows why, without writing to your repository; it does not stop `--no-verify`, `git -c`, a push from another folder, or tools with their own stored credentials, and on Windows there is no hook. Its questions arrive as cards you answer. Paste, drop or pick a picture or file in the task or the terminal; long pasted text in the task becomes a `.txt` file. hi.ai saves them in `~/.local/state/hi.ai/files/` and gives the agent the path (a Claude Code agent may read that folder without asking).

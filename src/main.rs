@@ -22,6 +22,7 @@ mod agentedit;
 mod agentsmd;
 mod board;
 mod brain;
+mod brainchoice;
 mod browsers;
 mod budget;
 mod calls;
@@ -36,6 +37,7 @@ mod keys;
 mod ledger;
 mod local;
 mod look;
+mod notemeta;
 mod phone;
 mod projects;
 mod promptcheck;
@@ -635,6 +637,18 @@ async fn brain_note(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Q
     }
 }
 
+/// the person's action on the Brain page: ONE proposal that gives every note without a kind its fields, for one yes
+async fn brain_backfill(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
+        return r.into_response();
+    }
+    match tokio::task::spawn_blocking(|| brain::backfill(&proposal::dir(), &brain::vault_path())).await {
+        Ok(Ok((n, skipped))) => Json(json!({"count": n, "skipped": skipped.iter().map(|(path, why)| json!({"path": path, "why": why})).collect::<Vec<_>>()})).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "The proposal could not be made."}))).into_response(),
+    }
+}
+
 async fn brain_answer(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AnswerReq>) -> Response {
     if let Err(r) = board::guard(&app, &headers) {
         return r.into_response();
@@ -963,6 +977,9 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/idea.json", post(idea_json))
         .route("/enhance.json", get(enhance_state).post(enhance_text))
         .route("/voice.json", get(|| async { Json(voice::status()) }))
+        .route("/brain/options.json", get(brainchoice::options_route))
+        .route("/brain/choose", post(brainchoice::choose))
+        .route("/brain/backfill", post(brain_backfill))
         .route("/voice/options.json", get(voice::options_route))
         .route("/voice/choose", post(voice::choose))
         .route("/voice/setup.json", get(voice::setup_state))
@@ -1016,6 +1033,8 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/projects/current", post(projects::current_route))
         .route("/projects/check", post(projects::check_route))
         .route("/projects/roles", post(projects::roles_route))
+        .route("/projects/auto", post(projects::auto_route))
+        .route("/projects/preview", post(projects::preview_route))
         .route("/projects/remove", post(projects::remove_route))
         .route("/setup", get(|| async { page(SETUP_PAGE, "/setup") }))
         .route("/setup.json", get(setup::state))
@@ -1044,6 +1063,7 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/setup/git-host", post(setup::set_git_host))
         .route("/board", get(|| async { page(BOARD_PAGE, "/board") }))
         .route("/board.json", get(board::state))
+        .route("/board/costs", get(board::costs))
         .route("/board/new", post(board::new_card))
         .route("/relay/{tok}/{name}/{*rest}", any(board::relay))
         .route("/phone.json", get(phone::state))
@@ -1067,6 +1087,9 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/board/{id}/check", post(board::check_card))
         .route("/board/{id}/check/stop", post(board::stop_check_card))
         .route("/board/{id}/round", post(board::round_card))
+        .route("/board/{id}/preview", post(board::preview_card))
+        .route("/board/{id}/preview/stop", post(board::stop_preview_card))
+        .route("/board/{id}/links", post(board::card_links))
         .route("/board/{id}/lesson", get(agentsmd::lesson).post(agentsmd::add))
         .route("/board/{id}/lesson/ask", post(agentsmd::ask))
         .route("/board/{id}/file", get(board::file_view))
@@ -1368,6 +1391,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     desktop::add_local_bin();
     desktop::no_proxy_local();
+    // the local day is learned here, before the runtime, so no async caller ever waits for it
+    notemeta::init_local_offset();
     // the server only: subcommands run as hooks on every tool call and must stay fast
     if is_server_start(&args) {
         desktop::login_env();
@@ -1958,6 +1983,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_brain_card_routes_refuse_a_foreign_page_and_a_missing_cookie_and_check_the_choice() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let mut app = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") });
+        app.board = Arc::new(board::Board::load(std::env::temp_dir().join(format!("hiai-test-board-brain-{}.json", std::process::id())), &addr));
+        let router = gated(routes(Arc::new(app)), &addr);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let (base, c) = (format!("http://{addr}"), reqwest::Client::new());
+        let r = c.get(format!("{base}/board")).send().await.unwrap();
+        let cookie = r.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+        // a page of another origin cannot read the card either
+        let r = c.get(format!("{base}/brain/options.json")).header("origin", "http://evil.example").send().await.unwrap();
+        assert_eq!(r.status(), 403);
+        let post = |path: &str, body: &str, ck: &str, origin: &str| {
+            let mut rq = c.post(format!("{base}{path}")).header("content-type", "application/json").body(body.to_string());
+            for (k, v) in [("cookie", ck), ("origin", origin)] {
+                if !v.is_empty() {
+                    rq = rq.header(k, v);
+                }
+            }
+            rq.send()
+        };
+        for path in ["/brain/choose", "/brain/backfill"] {
+            assert_eq!(post(path, r#"{"choice":"notes"}"#, "", &base).await.unwrap().status(), 403, "{path} without the cookie");
+            assert_eq!(post(path, r#"{"choice":"notes"}"#, &cookie, "http://evil.example").await.unwrap().status(), 403, "{path} from a foreign page");
+        }
+        // with the page's cookie and origin, a choice that is not offered or not known is refused before anything is saved
+        for body in [r#"{"choice":"other"}"#, r#"{"choice":"x"}"#, r#"{"choice":"../x"}"#] {
+            assert_eq!(post("/brain/choose", body, &cookie, &base).await.unwrap().status(), 400, "{body}");
+        }
+    }
+
+    #[tokio::test]
     async fn every_route_that_changes_something_needs_the_page_cookie_and_origin_and_host() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -2230,6 +2288,18 @@ mod tests {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             let text = std::fs::read_to_string(&path).unwrap();
             let non_test = non_test_part(&text);
+            // test code may write the environment only inside a child run of itself (its function holds "_SUBTEST"):
+            // an in-process write races with every other test that reads the environment. This file's own text names the calls.
+            if name != "main.rs" {
+                let tests = &text[non_test.len()..];
+                for bad in env_writes {
+                    for (at, _) in tests.match_indices(bad) {
+                        let start = tests[..at].rfind("\n    fn ").max(tests[..at].rfind("\n    async fn ")).unwrap_or(0);
+                        let end = tests[at..].find("\n    }\n").map_or(tests.len(), |e| at + e);
+                        assert!(tests[start..end].contains("_SUBTEST"), "{name}: a test writes the environment in this process: {bad}");
+                    }
+                }
+            }
             if name != "desktop.rs" {
                 for bad in env_writes {
                     assert!(!non_test.contains(bad), "{name} writes env outside desktop.rs: found {bad}");

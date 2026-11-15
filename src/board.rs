@@ -23,7 +23,7 @@ use std::{
     fs,
     path::{Path as FsPath, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -41,6 +41,13 @@ const CHECK_RING_CAP: usize = 512 * 1024;
 const MAX_CHECK_STORE_CHARS: usize = 16_000;
 const MAX_ROUND_OUTPUT_CHARS: usize = 4_000;
 pub const ROUND_LIMIT: u32 = 3;
+/// a preview that nobody stopped ends after this long
+pub const PREVIEW_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
+/// previews that may run at once on this computer
+const MAX_PREVIEWS: usize = 2;
+const MAX_LINKS: usize = 10;
+/// the part of the agent's terminal output that is searched for links
+const LINK_TEXT_CHARS: usize = 64 * 1024;
 const ROUND_SUFFIX: &str = "Fix the cause, then say when you are done.";
 // shortcut (agents without task_arg only): the task is typed once the agent has printed something and then been quiet this long (or after the limit); a real ready signal later
 const QUIET: Duration = Duration::from_millis(1500);
@@ -118,6 +125,20 @@ pub struct Card {
     /// the brief written by the lead and edited by the person; when set, the builder gets it instead of the task
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<String>,
+    /// seconds the agent has run on this card, without the run that is going on now (cards from before this was kept have none)
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub work_secs: u64,
+    /// when the run that is going on began
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_since: Option<i64>,
+}
+
+fn is_zero_u64(n: &u64) -> bool {
+    *n == 0
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -226,6 +247,37 @@ struct CheckRun {
     done: tokio::sync::watch::Receiver<bool>,
 }
 
+/// a card's preview server: nothing of it is saved, it dies with hi.ai and with its card
+struct PreviewState {
+    port: u16,
+    up: AtomicBool,
+    /// why it ended and the last lines it printed
+    ended: Mutex<Option<(String, String)>>,
+}
+
+struct PreviewRun {
+    state: Arc<PreviewState>,
+    stop: tokio::sync::watch::Sender<bool>,
+    done: tokio::sync::watch::Receiver<bool>,
+}
+
+/// size and modified time of a file: enough to tell that a record changed
+type Stamp = (u64, Option<SystemTime>);
+
+type SeenSession = (Option<Stamp>, Instant, Result<session::Session, String>);
+
+/// what the costs page read last: the answer, the agent log, and each card's session record with the stamp it was read at
+#[derive(Default)]
+struct CostsSeen {
+    answer: Option<(Instant, Value)>,
+    log: Option<(Stamp, String)>,
+    sessions: HashMap<String, SeenSession>,
+}
+
+/// how long a costs answer is kept, and how long a Hermes session export (a process per card, no file to stamp) is kept
+const COSTS_KEEP: Duration = Duration::from_secs(5);
+const EXPORT_KEEP: Duration = Duration::from_secs(30);
+
 pub struct Board {
     pub path: PathBuf,
     /// host:port the server listens on; the only origin allowed to drive a terminal
@@ -233,12 +285,18 @@ pub struct Board {
     cards: Mutex<Vec<Card>>,
     terms: Mutex<HashMap<String, Arc<Term>>>,
     checks: Mutex<HashMap<String, CheckRun>>,
+    previews: Mutex<HashMap<String, PreviewRun>>,
     /// card id to the secret in its HI_AI_HOOK address
     tokens: Mutex<HashMap<String, String>>,
     /// cards whose brief is being written by the lead right now
     brief_writes: Mutex<HashSet<String>>,
     /// one merge at a time, so two cards never fight over the checkout
     git_lock: Mutex<()>,
+    /// one automatic check at a time across the board: a check can be a full build
+    auto_slot: Arc<tokio::sync::Semaphore>,
+    /// the costs page: one reader at a time, and what it read last
+    costs_run: tokio::sync::Mutex<()>,
+    costs_seen: Mutex<CostsSeen>,
     next_question: AtomicU64,
     /// set when board.json could not be read: what happened, for the board page
     notice: Option<String>,
@@ -268,13 +326,23 @@ impl Board {
                 }
             },
         };
+        // shortcut: a run that a restart cut off is counted until the board file was last saved; the exact end is not known
+        let saved_at = fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+        for c in cards.iter_mut() {
+            if let Some(since) = c.work_since.take() {
+                c.work_secs += (saved_at - since).max(0) as u64;
+            }
+        }
         for c in cards.iter_mut().filter(|c| c.column == Column::Running) {
             c.column = Column::Review;
             c.questions.clear();
             // the agent died with the server: save what it left, like the normal exit does
             if let Some(p) = c.worktree.as_deref().filter(|p| std::path::Path::new(p).is_dir()) {
-                match work::commit_all(p, &c.task) {
-                    Ok(h) => c.head = Some(h),
+                match work::commit_work(p, &c.task, c.branch.as_deref()) {
+                    Ok(saved) => {
+                        c.head = Some(saved.head);
+                        c.note = left_out_note(&saved.left_out).or(c.note.take());
+                    }
                     Err(e) => c.note = Some(format!("The agent's work could not be saved as a commit: {e}")),
                 }
             }
@@ -287,9 +355,13 @@ impl Board {
             cards: Mutex::new(cards),
             terms: Mutex::new(HashMap::new()),
             checks: Mutex::new(HashMap::new()),
+            previews: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
             brief_writes: Mutex::new(HashSet::new()),
             git_lock: Mutex::new(()),
+            auto_slot: Arc::new(tokio::sync::Semaphore::new(1)),
+            costs_run: Default::default(),
+            costs_seen: Default::default(),
             next_question: AtomicU64::new(1),
             notice,
             frozen,
@@ -324,6 +396,19 @@ impl Board {
 
     /// stops every live terminal (TERM, then KILL) and running check, and gives exit handlers a moment to save the work
     pub async fn stop_all(&self) {
+        let previews: Vec<_> = self
+            .previews
+            .lock()
+            .unwrap()
+            .values()
+            .map(|r| {
+                let _ = r.stop.send(true);
+                r.done.clone()
+            })
+            .collect();
+        for mut done in previews {
+            let _ = tokio::time::timeout(Duration::from_secs(4), wait_flag(&mut done)).await;
+        }
         let checks: Vec<_> = self
             .checks
             .lock()
@@ -356,6 +441,12 @@ impl Board {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+
+    /// the agent's work as a commit on the card's own branch, under the board's git lock like a merge
+    fn save_work(&self, worktree: &str, task: &str, branch: Option<&str>) -> Result<work::Saved, String> {
+        let _one = self.git_lock.lock().map_err(|_| POISONED_GIT_LOCK.to_string())?;
+        work::commit_work(worktree, task, branch)
     }
 
     pub fn check_running(&self, id: &str) -> bool {
@@ -392,6 +483,8 @@ impl Board {
                 findings: vec![],
                 exit: None,
                 created,
+                work_secs: 0,
+                work_since: None,
                 worktree: None,
                 branch: None,
                 repo: None,
@@ -444,6 +537,23 @@ pub(crate) fn guard_read(app: &App, headers: &HeaderMap) -> Result<(), Reply> {
     Ok(())
 }
 
+/// files a person would lose with the card's folder, as a short list
+fn loose_list(files: &[String]) -> String {
+    let more = files.len().saturating_sub(5);
+    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+    format!("{}{more}", files.iter().take(5).cloned().collect::<Vec<_>>().join(", "))
+}
+
+/// the card's line for new files that look like secrets and stayed out of the commit
+fn left_out_note(files: &[String]) -> Option<String> {
+    if files.is_empty() {
+        return None;
+    }
+    let more = files.len().saturating_sub(5);
+    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+    Some(format!("Left out of the commit: {}{more}. These look like secrets.", files.iter().take(5).map(|f| work::plain_name(f)).collect::<Vec<_>>().join(", ")))
+}
+
 /// a desktop notice that a card waits for the person
 /// shortcut: Linux only (notify-send); macOS and Windows come with the window for every system (S65)
 fn notice(c: &Card, exe: Option<String>) {
@@ -463,11 +573,13 @@ fn notice(c: &Card, exe: Option<String>) {
     });
 }
 
-/// once a second: a card whose agent went quiet after working waits for the person; typing or new work clears it
+/// once a second: a card whose agent went quiet after working waits for the person; typing or new work clears it.
+/// The quiet guess only lights that mark: it is never a turn end, so no commit, check or round follows from it.
 pub async fn watch_waits(board: Arc<Board>) {
     let mut every = tokio::time::interval(Duration::from_secs(1));
     loop {
         every.tick().await;
+        board.reap_previews();
         let terms: Vec<(String, Arc<Term>)> = board.terms.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let cards = board.cards();
         for (id, t) in terms {
@@ -956,6 +1068,7 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
         .iter()
         .map(|c| {
             let spec = cfg.resolve_interactive(&c.agent);
+            let hooks = c.hooked || spec.as_ref().is_ok_and(|s| s.hooks.is_some());
             // the model the pane was started with, as far as hi.ai knows it: the picked server's, else its command's
             let (runs, local) = match models.iter().find(|m| c.model.as_deref().is_some_and(|k| m["key"] == k)) {
                 Some(m) => (m["id"].clone(), m["local"].clone()),
@@ -981,7 +1094,12 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
                 v["check_running_command"] = json!(cmd);
             }
             v["round_limit"] = json!(ROUND_LIMIT);
+            v["hooks"] = json!(hooks);
+            if let Some(pv) = app.board.preview_view(&c.id) {
+                v["preview"] = pv;
+            }
             if let Some(p) = proj {
+                v["preview_command"] = json!(p.preview_command);
                 v["project_id"] = json!(p.id);
                 v["project_name"] = json!(p.name);
                 v["check_command"] = json!(p.check_command);
@@ -1130,9 +1248,17 @@ pub async fn delete_card(State(app): State<Arc<App>>, Path(id): Path<String>, Qu
         return fail(StatusCode::CONFLICT, "Stop the card's check first.").into_response();
     }
     if let (Some(repo), Some(branch), Some(path)) = (&card.repo, &card.branch, &card.worktree) {
-        let lose = !work::merged(repo, branch) || work::worktree_dirty(path);
+        let (loose, unsaved) = (work::untracked_files(path), !work::merged(repo, branch) || work::tracked_dirty(path));
+        let lose = unsaved || !loose.is_empty();
         if lose && !q.contains_key("force") {
-            return (StatusCode::CONFLICT, Json(json!({"error": "This card has work that is not merged. Removing it deletes that work.", "unmerged": true}))).into_response();
+            let mut say = vec![];
+            if unsaved {
+                say.push("This card has work that is not merged. Removing it deletes that work.".to_string());
+            }
+            if !loose.is_empty() {
+                say.push(format!("These files are in no commit: {}. Removing the card deletes them unless you copy them first.", loose_list(&loose)));
+            }
+            return (StatusCode::CONFLICT, Json(json!({"error": say.join(" "), "unmerged": true}))).into_response();
         }
         // a card must stay removable even when its branch is already gone
         let _ = work::drop_tree(repo, path, branch, lose);
@@ -1224,10 +1350,17 @@ pub(crate) async fn merge_card_with(app: &Arc<App>, id: &str, projects_path: &Fs
         let (Some(repo), Some(branch), Some(path)) = (c.repo.clone(), c.branch.clone(), c.worktree.clone()) else {
             return MergeOutcome::Refused(StatusCode::BAD_REQUEST, "This card has no branch to merge.".into());
         };
-        if work::worktree_dirty(&path) {
+        if work::tracked_dirty(&path) {
             return MergeOutcome::Failed(StatusCode::CONFLICT, "The agent's work is not saved as a commit yet, so it cannot be merged.".into());
         }
         if !confirm {
+            let loose = work::untracked_files(&path);
+            if !loose.is_empty() {
+                return MergeOutcome::NeedConfirm(format!(
+                    "These files are in no commit: {}. They are removed with the card's folder when it is merged, unless you copy them first.",
+                    loose_list(&loose)
+                ));
+            }
             if let Some(ck) = &c.check {
                 let head_now = work::head(FsPath::new(&path));
                 if let Some(reason) = merge_confirm_reason(ck, head_now.as_deref()) {
@@ -1284,13 +1417,17 @@ pub async fn hook(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q):
     }
     // a permission prompt or a question waits for the person as much as a finished turn
     let qs = questions_from(&v);
-    app.board.ask(&id, &qs, clears(event), Some(event == "Stop" || !qs.is_empty()), "hook");
+    let waits = app.board.ask(&id, &qs, clears(event), Some(event == "Stop" || !qs.is_empty()), "hook");
+    // a finished turn (not a question) is where the project's check runs by itself
+    if waits && event == "Stop" {
+        app.board.turn_ended(&id);
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 
 impl Board {
     /// adds the questions an agent opened (once each), after clearing the old ones when the agent went on
-    fn ask(&self, id: &str, qs: &[Question], clear: bool, idle: Option<bool>, by: &str) {
+    fn ask(&self, id: &str, qs: &[Question], clear: bool, idle: Option<bool>, by: &str) -> bool {
         let mut tell = None;
         self.edit(|cards| {
             for c in cards.iter_mut().filter(|c| c.id == id) {
@@ -1314,9 +1451,11 @@ impl Board {
                 }
             }
         });
+        let newly_idle = tell.is_some();
         if let Some(c) = tell {
             notice(&c, self.term(&c.id).map(|t| t.exe.clone()));
         }
+        newly_idle
     }
 }
 
@@ -1585,14 +1724,25 @@ fn clean_brief(s: &str) -> String {
 /// (checked 15 Nov 2026: claude --permission-mode plan, codex exec --sandbox read-only, gemini --approval-mode plan,
 /// agy --mode plan, opencode run --agent plan); false when the agent has none or the command already sets another value
 fn apply_read_only(command: &mut Vec<String>) -> bool {
-    let (sub, flag): (Option<&str>, [&str; 2]) = match exe_of(command).as_str() {
-        "claude" => (None, ["--permission-mode", "plan"]),
-        "codex" => (Some("exec"), ["--sandbox", "read-only"]),
-        "gemini" => (None, ["--approval-mode", "plan"]),
-        "agy" => (None, ["--mode", "plan"]),
-        "opencode" => (Some("run"), ["--agent", "plan"]),
+    // switches that give the agent back its write rights, from each tool's own --help (15 Nov 2026)
+    let (sub, flag, overrides): (Option<&str>, [&str; 2], &[&str]) = match exe_of(command).as_str() {
+        "claude" => (None, ["--permission-mode", "plan"], &["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--allowedTools", "--allowed-tools"]),
+        "codex" => (Some("exec"), ["--sandbox", "read-only"], &["--full-auto", "--yolo", "--dangerously-bypass-approvals-and-sandbox"]),
+        "gemini" => (None, ["--approval-mode", "plan"], &["--yolo", "-y"]),
+        "agy" => (None, ["--mode", "plan"], &["--dangerously-skip-permissions"]),
+        "opencode" => (Some("run"), ["--agent", "plan"], &[]),
         _ => return false,
     };
+    let is_switch = |a: &str, o: &str| a == o || a.strip_prefix(o).is_some_and(|r| r.starts_with('='));
+    if command.iter().any(|a| overrides.iter().any(|o| is_switch(a, o))) {
+        return false;
+    }
+    // codex also takes its sandbox as -s
+    if flag[0] == "--sandbox" {
+        if let Some(i) = command.iter().position(|a| a == "-s") {
+            return command.get(i + 1).is_some_and(|v| v == flag[1]);
+        }
+    }
     if let Some(i) = command.iter().position(|a| a == flag[0]) {
         return command.get(i + 1).is_some_and(|v| v == flag[1]);
     }
@@ -2028,6 +2178,7 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
     let b = app.board.clone();
     let (cid, task, done) = (card.id.clone(), card.task.clone(), if card.session { Column::Done } else { Column::Review });
     let exit_wt = wt.clone();
+    let exit_branch = tree.as_ref().map(|t| t.branch.clone()).or(card.branch.clone());
     let (env, guard_note) = card_env_with(hook, model_vars, wt.is_some(), hooks_dir);
     let note = match (note, guard_note) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
@@ -2039,6 +2190,7 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
             if note.is_some() || c.note.as_deref() == Some(STARTING_NOTE) {
                 c.note.clone_from(&note);
             }
+            c.work_since = Some(now_secs());
             if let Some(t) = &tree {
                 (c.worktree, c.branch, c.repo, c.base, c.head) = (Some(t.path.clone()), Some(t.branch.clone()), Some(t.repo.clone()), Some(t.base.clone()), None);
             }
@@ -2049,8 +2201,8 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
         drop(lease);
         // the agent's work becomes a commit on its branch, so Review has something to diff
         let (head, note) = match &exit_wt {
-            Some(p) => match work::commit_all(p, &task) {
-                Ok(h) => (Some(h), None),
+            Some(p) => match b.save_work(p, &task, exit_branch.as_deref()) {
+                Ok(saved) => (Some(saved.head), left_out_note(&saved.left_out)),
                 Err(e) => (None, Some(format!("The agent's work could not be saved as a commit: {e}"))),
             },
             None => (None, None),
@@ -2058,6 +2210,9 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
         b.edit(|cards| {
             for c in cards.iter_mut().filter(|c| c.id == cid) {
                 (c.column, c.exit, c.note, c.idle) = (done, Some(code), note.clone(), false);
+                if let Some(since) = c.work_since.take() {
+                    c.work_secs += (now_secs() - since).max(0) as u64;
+                }
                 c.questions.clear();
                 if head.is_some() {
                     c.head = head.clone();
@@ -2270,6 +2425,12 @@ async fn wait_flag(rx: &mut tokio::sync::watch::Receiver<bool>) {
     }
 }
 
+/// the result of a check that was stopped before it began
+fn stopped_result(cmd: &str) -> CheckResult {
+    let ran_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    CheckResult { ok: false, stopped: true, timed_out: false, exit: None, ran_at, duration_ms: 0, command: cmd.to_string(), output: String::new(), after_round: 0, commit: None }
+}
+
 async fn run_check_cmd(cmd: &str, dir: &FsPath, timeout: Duration, mut stop: tokio::sync::watch::Receiver<bool>, words: &[String]) -> CheckResult {
     let started = Instant::now();
     let ran_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
@@ -2349,6 +2510,11 @@ async fn run_check_cmd(cmd: &str, dir: &FsPath, timeout: Duration, mut stop: tok
 impl Board {
     /// starts the project's check command on `id`; refuses if one is already running on the same card or a merge is running
     pub(crate) fn start_check_with(self: &Arc<Board>, id: &str, projects_path: &FsPath, timeout: Duration, words: Option<Vec<String>>) -> Result<(), Reply> {
+        self.start_check_inner(id, projects_path, timeout, words, false)
+    }
+
+    /// `auto`: the check was started by a finished turn, so its result also moves the card on (see `after_auto_check`)
+    fn start_check_inner(self: &Arc<Board>, id: &str, projects_path: &FsPath, timeout: Duration, words: Option<Vec<String>>, auto: bool) -> Result<(), Reply> {
         let _git = match self.git_lock.try_lock() {
             Ok(g) => g,
             Err(std::sync::TryLockError::WouldBlock) => {
@@ -2381,7 +2547,19 @@ impl Board {
         }
         let board = Arc::clone(self);
         let card_id = id.to_string();
+        let slot = Arc::clone(&self.auto_slot);
+        let mut stop_wait = stop_rx.clone();
         tokio::spawn(async move {
+            // the others wait their turn; a stop ends the wait
+            let turn = if auto {
+                tokio::select! {
+                    p = slot.acquire_owned() => p.ok(),
+                    _ = wait_flag(&mut stop_wait) => None,
+                }
+            } else {
+                None
+            };
+            let skipped = auto && turn.is_none();
             let commit = tokio::task::spawn_blocking({
                 let dir = cwd.clone();
                 move || work::head(&dir)
@@ -2390,7 +2568,8 @@ impl Board {
             .ok()
             .flatten();
             let words = words.unwrap_or_else(rules::private_words);
-            let res = run_check_cmd(&cmd, &cwd, timeout, stop_rx, &words).await;
+            let res = if skipped { stopped_result(&cmd) } else { run_check_cmd(&cmd, &cwd, timeout, stop_rx, &words).await };
+            drop(turn);
             board.edit(|cards| {
                 if let Some(c) = cards.iter_mut().find(|c| c.id == card_id) {
                     let mut saved = res;
@@ -2401,8 +2580,81 @@ impl Board {
             });
             board.checks.lock().unwrap().remove(&card_id);
             let _ = done_tx.send(true);
+            if auto {
+                board.after_auto_check(&card_id).await;
+            }
         });
         Ok(())
+    }
+
+    /// the agent of a card finished a turn: when its project has a check command and automatic rounds are on, the work is
+    /// committed and the check runs; a fail is sent back as the next round, a pass or the round limit moves the card to Review
+    pub(crate) fn turn_ended(self: &Arc<Board>, id: &str) {
+        drop(self.turn_ended_with(id, projects::path(), CHECK_TIMEOUT, None));
+    }
+
+    pub(crate) fn turn_ended_with(self: &Arc<Board>, id: &str, projects_path: PathBuf, timeout: Duration, words: Option<Vec<String>>) -> tokio::task::JoinHandle<()> {
+        let (board, id) = (Arc::clone(self), id.to_string());
+        tokio::spawn(async move {
+            let Some(card) = board.cards().into_iter().find(|c| c.id == id) else { return };
+            // only a turn end the agent's hook reported counts (it sets wait_by to "hook"); a quiet guess does not
+            if card.column != Column::Running || card.session || card.wait_by.as_deref() != Some("hook") || board.check_running(&id) || board.term(&id).is_none_or(|t| t.exit_code().is_some()) {
+                return;
+            }
+            let Some(worktree) = card.worktree.clone() else { return };
+            let (path, task, b) = (projects_path.clone(), card.task.clone(), Arc::clone(&board));
+            let saved = tokio::task::spawn_blocking(move || {
+                let proj = card_project(&projects::load(&path), &card).filter(|p| p.auto_rounds && !p.check_command.trim().is_empty())?;
+                // the check is tied to a commit, so what the agent left is saved first, as when it ends
+                Some(b.save_work(&worktree, &task, card.branch.as_deref()).map(|s| (proj, s)))
+            })
+            .await
+            .ok()
+            .flatten();
+            match saved {
+                None => {}
+                Some(Err(e)) => {
+                    board.edit(|cards| cards.iter_mut().filter(|c| c.id == id).for_each(|c| c.note = Some(format!("The agent's work could not be saved as a commit, so the check did not run: {e}"))))
+                }
+                Some(Ok((_, saved))) => {
+                    board.edit(|cards| {
+                        for c in cards.iter_mut().filter(|c| c.id == id) {
+                            c.head = Some(saved.head.clone());
+                            if let Some(n) = left_out_note(&saved.left_out) {
+                                c.note = Some(n);
+                            }
+                        }
+                    });
+                    let _ = board.start_check_inner(&id, &projects_path, timeout, words, true);
+                }
+            }
+        })
+    }
+
+    async fn after_auto_check(self: &Arc<Board>, id: &str) {
+        let Some(card) = self.cards().into_iter().find(|c| c.id == id) else { return };
+        let Some(ck) = card.check.clone().filter(|ck| !ck.stopped) else { return };
+        let note = if ck.ok {
+            Some(format!("Check passed on {}.", ck.commit.as_deref().map_or("a commit that is not known", |c| &c[..c.len().min(7)])))
+        } else if ck.timed_out {
+            Some("The check ran past its time limit, so no round was sent. A person should look.".to_string())
+        } else if card.rounds >= ROUND_LIMIT {
+            Some("Three rounds did not fix it. A person should look.".to_string())
+        } else {
+            None
+        };
+        match note {
+            Some(note) => self.edit(|cards| {
+                for c in cards.iter_mut().filter(|c| c.id == id && c.column == Column::Running) {
+                    c.column = Column::Review;
+                    c.note = Some(c.note.take().map_or(note.clone(), |old| format!("{old} {note}")));
+                }
+            }),
+            // an agent that is gone already left for Review by itself, so a refused round needs no second word
+            None => {
+                let _ = self.send_round(id).await;
+            }
+        }
     }
 
     pub(crate) async fn stop_check(&self, id: &str) -> Result<(), Reply> {
@@ -2417,6 +2669,251 @@ impl Board {
         let _ = tokio::time::timeout(Duration::from_secs(4), wait_flag(&mut done)).await;
         Ok(())
     }
+}
+
+/// a free port on this computer's own address; shortcut: it is found by binding and letting go, so another program could take it before the preview does, upgrade when a preview command can take port 0
+fn free_port() -> Result<u16, String> {
+    std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|e| format!("No free port for the preview: {e}"))
+}
+
+/// The preview command runs under an outer shell that leads its own process group. That shell ends the whole group when it
+/// gets TERM (a stop, or on Linux the parent-death signal when hi.ai itself dies, even by KILL), also what ignores TERM.
+/// shortcut: the parent-death signal follows the thread that started the preview, and a hi.ai that is killed hard while a
+/// preview starts could miss it; macOS and Windows have no parent-death signal, there the preview ends at stop, limit, card end and normal exit only.
+#[cfg(unix)]
+fn preview_command(cmd: &str) -> tokio::process::Command {
+    let mut c = tokio::process::Command::new("sh");
+    c.args(["-c", "trap 'kill -9 0' TERM; sh -c \"$0\" & wait $!", cmd]);
+    c.process_group(0);
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn prctl(option: i32, ...) -> i32;
+            fn getppid() -> i32;
+        }
+        let app = std::process::id() as i32;
+        // SAFETY: between fork and exec only these system calls run (PR_SET_PDEATHSIG = 1, SIGTERM = 15). A parent that
+        // died before the signal was set shows as another parent id: the child then does not start.
+        unsafe {
+            c.pre_exec(move || {
+                if prctl(1, 15 as std::ffi::c_ulong) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if getppid() != app {
+                    return Err(std::io::Error::other("hi.ai ended while the preview started"));
+                }
+                Ok(())
+            });
+        }
+    }
+    c
+}
+
+#[cfg(not(unix))]
+fn preview_command(cmd: &str) -> tokio::process::Command {
+    check_command(cmd)
+}
+
+async fn run_preview(cmd: &str, dir: &FsPath, limit: Duration, mut stop: tokio::sync::watch::Receiver<bool>, st: Arc<PreviewState>, words: &[String]) {
+    let mut c = preview_command(cmd);
+    c.current_dir(dir).env("PORT", st.port.to_string());
+    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    for (k, _) in std::env::vars_os() {
+        if k.to_str().is_some_and(term::inherited_session) {
+            c.env_remove(&k);
+        }
+    }
+    let mut child = match c.spawn() {
+        Ok(ch) => ch,
+        Err(e) => {
+            *st.ended.lock().unwrap() = Some((format!("Cannot start the preview command: {e}"), String::new()));
+            return;
+        }
+    };
+    let pid = child.id();
+    let ring = Arc::new(Mutex::new(term::Ring::new(CHECK_RING_CAP)));
+    let tasks: Vec<_> = [child.stdout.take().map(|o| tokio::spawn(read_into_ring(o, Arc::clone(&ring)))), child.stderr.take().map(|e| tokio::spawn(read_into_ring(e, Arc::clone(&ring))))]
+        .into_iter()
+        .flatten()
+        .collect();
+    let deadline = tokio::time::sleep(limit);
+    tokio::pin!(deadline);
+    let mut probe = tokio::time::interval(Duration::from_millis(250));
+    let reason = loop {
+        tokio::select! {
+            status = child.wait() => {
+                break match status.ok().and_then(|s| s.code()) {
+                    Some(code) => format!("The preview command ended (code {code})."),
+                    None => "The preview command ended.".to_string(),
+                };
+            }
+            _ = &mut deadline => {
+                if let Some(p) = pid { term::kill_child_group(p, &mut child).await; }
+                let span = if limit.as_secs() >= 120 { format!("{} minutes", limit.as_secs() / 60) } else { format!("{} seconds", limit.as_secs()) };
+                break format!("The preview ran for {span} and was stopped.");
+            }
+            _ = wait_flag(&mut stop) => {
+                if let Some(p) = pid { term::kill_child_group(p, &mut child).await; }
+                break "The preview was stopped.".to_string();
+            }
+            _ = probe.tick(), if !st.up.load(Ordering::Relaxed) => {
+                let reach = tokio::net::TcpStream::connect(("127.0.0.1", st.port));
+                if tokio::time::timeout(Duration::from_millis(200), reach).await.is_ok_and(|r| r.is_ok()) {
+                    st.up.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    };
+    // a leader that ended on its own may leave children running: the rest of its group goes too
+    if let Some(p) = pid {
+        term::kill_leftovers(p);
+    }
+    for t in tasks {
+        let _ = tokio::time::timeout(Duration::from_millis(500), t).await;
+    }
+    let raw = ring.lock().unwrap().bytes();
+    *st.ended.lock().unwrap() = Some((reason, format_check_output(&raw, words)));
+}
+
+impl Board {
+    /// what the card shows of its preview: starting, up with its link, or ended with the reason
+    pub(crate) fn preview_view(&self, id: &str) -> Option<Value> {
+        let previews = self.previews.lock().unwrap();
+        let st = &previews.get(id)?.state;
+        let ended = st.ended.lock().unwrap().clone();
+        Some(match ended {
+            Some((reason, output)) => json!({"state": "ended", "reason": reason, "output": output}),
+            None => json!({"state": if st.up.load(Ordering::Relaxed) { "up" } else { "starting" }, "url": format!("http://127.0.0.1:{}/", st.port)}),
+        })
+    }
+
+    /// starts the project's preview command in the card's worktree on a port of its own ($PORT)
+    /// shortcut: a preview command must take its port from $PORT, hi.ai does not check that it does, upgrade when a command can say so in the project
+    pub(crate) fn start_preview_with(&self, id: &str, projects_path: &FsPath, limit: Duration, words: Option<Vec<String>>) -> Result<(), Reply> {
+        let card = self.cards().into_iter().find(|c| c.id == id).ok_or_else(|| fail(StatusCode::NOT_FOUND, "No such card."))?;
+        if card.session || !matches!(card.column, Column::Running | Column::Review) {
+            return Err(fail(StatusCode::CONFLICT, "A preview runs only while the card is in Running or Review."));
+        }
+        let dir = card.worktree.as_deref().and(check_cwd(&card)).ok_or_else(|| fail(StatusCode::CONFLICT, "This card has no worktree on disk to preview."))?;
+        let cmd = card_project(&projects::load(projects_path), &card).map(|p| p.preview_command).unwrap_or_default();
+        if cmd.trim().is_empty() {
+            return Err(fail(StatusCode::BAD_REQUEST, "No preview command is saved for this project."));
+        }
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let (done_tx, done_rx) = tokio::sync::watch::channel(false);
+        let st = {
+            let mut previews = self.previews.lock().unwrap();
+            if previews.get(id).is_some_and(|r| r.state.ended.lock().unwrap().is_none()) {
+                return Err(fail(StatusCode::CONFLICT, "A preview is already running on this card."));
+            }
+            if previews.values().filter(|r| r.state.ended.lock().unwrap().is_none()).count() >= MAX_PREVIEWS {
+                return Err(fail(StatusCode::CONFLICT, format!("{MAX_PREVIEWS} previews are running. Stop one first.")));
+            }
+            let st = Arc::new(PreviewState { port: free_port().map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?, up: AtomicBool::new(false), ended: Mutex::new(None) });
+            previews.insert(id.into(), PreviewRun { state: Arc::clone(&st), stop: stop_tx, done: done_rx });
+            st
+        };
+        tokio::spawn(async move {
+            let words = words.unwrap_or_else(rules::private_words);
+            run_preview(&cmd, &dir, limit, stop_rx, st, &words).await;
+            let _ = done_tx.send(true);
+        });
+        Ok(())
+    }
+
+    pub(crate) async fn stop_preview(&self, id: &str) -> Result<(), Reply> {
+        let mut done = {
+            let previews = self.previews.lock().unwrap();
+            let Some(run) = previews.get(id).filter(|r| r.state.ended.lock().unwrap().is_none()) else {
+                return Err(fail(StatusCode::CONFLICT, "No preview is running on this card."));
+            };
+            let _ = run.stop.send(true);
+            run.done.clone()
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(4), wait_flag(&mut done)).await;
+        Ok(())
+    }
+
+    /// once a second: a preview whose card is gone, in Backlog or Done, or merged ends with it
+    pub(crate) fn reap_previews(&self) {
+        let cards = self.cards();
+        let alive: HashSet<&str> = cards.iter().filter(|c| matches!(c.column, Column::Running | Column::Review)).map(|c| c.id.as_str()).collect();
+        let all: HashSet<&str> = cards.iter().map(|c| c.id.as_str()).collect();
+        let mut previews = self.previews.lock().unwrap();
+        previews.retain(|id, r| all.contains(id.as_str()) || r.state.ended.lock().unwrap().is_none());
+        for (_, r) in previews.iter().filter(|(id, _)| !alive.contains(id.as_str())) {
+            let _ = r.stop.send(true);
+        }
+    }
+}
+
+/// starts the preview of a card
+pub async fn preview_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    match app.board.start_preview_with(&id, &projects::path(), PREVIEW_LIMIT, None) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(r) => r.into_response(),
+    }
+}
+
+pub async fn stop_preview_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    match app.board.stop_preview(&id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(r) => r.into_response(),
+    }
+}
+
+/// each address through the report checker's fetch: it opens, it does not open (not found, or the name does not
+/// resolve: it may be made up) or it could not be checked; `own` is the card's own preview, which is not fetched
+async fn link_marks(urls: Vec<String>, own: Option<String>, allow_local: bool) -> Vec<Value> {
+    let mut set = tokio::task::JoinSet::new();
+    for (i, url) in urls.into_iter().enumerate() {
+        let own = own.clone();
+        set.spawn(async move {
+            if own.as_deref().is_some_and(|o| url.starts_with(o)) {
+                return (i, json!({"url": url, "mark": "preview", "why": "This card's own preview."}));
+            }
+            let f = crate::report::fetch(&url, allow_local).await;
+            let (mark, why) = match f.status {
+                "ok" | "not_text" | "too_big" => ("opens", String::new()),
+                "http_error" if f.detail == "HTTP 404" || f.detail == "HTTP 410" => ("does_not_open", f.detail),
+                // with a proxy set, a name that does not resolve here may resolve there: it is not proven made up
+                "error" if f.detail == "The name did not resolve." && !crate::report::proxy_configured() => ("does_not_open", f.detail),
+                _ => ("not_checked", f.detail),
+            };
+            (i, json!({"url": url, "mark": mark, "why": why}))
+        });
+    }
+    let mut out = vec![];
+    while let Some(Ok(x)) = set.join_next().await {
+        out.push(x);
+    }
+    out.sort_by_key(|x| x.0);
+    out.into_iter().map(|x| x.1).collect()
+}
+
+/// the links in the card's agent output (what it last printed), each fetched once on the person's ask
+pub async fn card_links(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    let Some(t) = app.board.term(&id) else {
+        return fail(StatusCode::CONFLICT, "This card has no terminal output to read. The agent's output is kept until hi.ai stops.").into_response();
+    };
+    let text = plain(&t.attach().0);
+    let tail: String = text.chars().rev().take(LINK_TEXT_CHARS).collect::<Vec<_>>().into_iter().rev().collect();
+    // text from an agent is data: keys and private words are masked and the links are shown as text, never as anchors
+    let clean = session::sanitize_text(&tail, &rules::private_words());
+    let mut urls = crate::report::urls_in(&clean);
+    let more = urls.len().saturating_sub(MAX_LINKS);
+    urls.truncate(MAX_LINKS);
+    let own = app.board.preview_view(&id).filter(|v| v["state"] != "ended").and_then(|v| v["url"].as_str().map(|u| u.trim_end_matches('/').to_string()));
+    Json(json!({"links": link_marks(urls, own, false).await, "more": more})).into_response()
 }
 
 /// runs the project's saved check command inside the card's worktree
@@ -2455,46 +2952,51 @@ pub(crate) fn round_message(check: &CheckResult, next_round: u32, words: &[Strin
     }
 }
 
+impl Board {
+    /// sends a failing check's output to the card's running agent as the next round; the round is counted first, so a second request cannot send the same one
+    async fn send_round(&self, id: &str) -> Result<u32, Reply> {
+        if self.cards().iter().find(|c| c.id == id).is_some_and(|c| c.rounds >= ROUND_LIMIT) {
+            return Err(fail(StatusCode::CONFLICT, "Three rounds did not fix it. A person should look."));
+        }
+        if self.check_running(id) {
+            return Err(fail(StatusCode::CONFLICT, "Wait for the running check to finish."));
+        }
+        let Some(t) = self.term(id).filter(|t| t.exit_code().is_none()) else {
+            return Err(fail(StatusCode::CONFLICT, "The card's agent is not running."));
+        };
+        let (ck, next_round) = self.edit(|cards| {
+            let Some(c) = cards.iter_mut().find(|c| c.id == id) else {
+                return Err(fail(StatusCode::NOT_FOUND, "No such card."));
+            };
+            if c.rounds >= ROUND_LIMIT {
+                return Err(fail(StatusCode::CONFLICT, "Three rounds did not fix it. A person should look."));
+            }
+            let Some(ck) = c.check.clone() else {
+                return Err(fail(StatusCode::CONFLICT, "Run the check first."));
+            };
+            if ck.ok {
+                return Err(fail(StatusCode::CONFLICT, "The last check passed."));
+            }
+            if ck.stopped {
+                return Err(fail(StatusCode::CONFLICT, "The last check was stopped. Run it again first."));
+            }
+            c.rounds = c.rounds.saturating_add(1);
+            Ok((ck, c.rounds))
+        })?;
+        paste(&t, &round_message(&ck, next_round, &rules::private_words())).await;
+        Ok(next_round)
+    }
+}
+
 /// sends a failing check's output to the card's running agent as the next round
 pub async fn round_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
     if let Err(r) = guard(&app, &headers) {
         return r.into_response();
     }
-    if app.board.cards().iter().find(|c| c.id == id).is_some_and(|c| c.rounds >= ROUND_LIMIT) {
-        return fail(StatusCode::CONFLICT, "Three rounds did not fix it. A person should look.").into_response();
+    match app.board.send_round(&id).await {
+        Ok(n) => Json(json!({"rounds": n})).into_response(),
+        Err(r) => r.into_response(),
     }
-    if app.board.check_running(&id) {
-        return fail(StatusCode::CONFLICT, "Wait for the running check to finish.").into_response();
-    }
-    let Some(t) = app.board.term(&id).filter(|t| t.exit_code().is_none()) else {
-        return fail(StatusCode::CONFLICT, "The card's agent is not running.").into_response();
-    };
-    let claimed = app.board.edit(|cards| {
-        let Some(c) = cards.iter_mut().find(|c| c.id == id) else {
-            return Err(fail(StatusCode::NOT_FOUND, "No such card."));
-        };
-        if c.rounds >= ROUND_LIMIT {
-            return Err(fail(StatusCode::CONFLICT, "Three rounds did not fix it. A person should look."));
-        }
-        let Some(ck) = c.check.clone() else {
-            return Err(fail(StatusCode::CONFLICT, "Run the check first."));
-        };
-        if ck.ok {
-            return Err(fail(StatusCode::CONFLICT, "The last check passed."));
-        }
-        if ck.stopped {
-            return Err(fail(StatusCode::CONFLICT, "The last check was stopped. Run it again first."));
-        }
-        c.rounds = c.rounds.saturating_add(1);
-        Ok((ck, c.rounds))
-    });
-    let (ck, next_round) = match claimed {
-        Ok(v) => v,
-        Err(r) => return r.into_response(),
-    };
-    let msg = round_message(&ck, next_round, &rules::private_words());
-    paste(&t, &msg).await;
-    Json(json!({"rounds": next_round})).into_response()
 }
 
 #[derive(Clone)]
@@ -2524,6 +3026,197 @@ fn session_source(app: &App, card: &Card) -> SessionSource {
     SessionSource { exe, program, profile, local, log, folder, tty, transcript: card.transcript.clone(), created: card.created }
 }
 
+/// the session of a card's agent as its own records give it: Err(why) when the agent has no record to read yet
+fn read_card_session(src: &SessionSource) -> Result<Result<session::Session, String>, &'static str> {
+    match src.exe.as_str() {
+        "agy" => match session::agy_transcript(&src.log).filter(|p| p.is_file()) {
+            Some(p) => Ok(session::read_agy(&p)),
+            None => Err("agy names its conversation after your first message."),
+        },
+        "hermes" => match src.tty.clone().map_or(Ok(None), |t| session::hermes(&src.program, src.profile.as_deref(), &t, std::path::Path::new(&src.folder), src.created)) {
+            Ok(Some(s)) => Ok(Ok(s)),
+            Ok(None) => Err("Hermes names this terminal's session after its first answer (with its session.terminal_continue setting on, the default)."),
+            Err(e) => Ok(Err(e)),
+        },
+        _ => match src.transcript.as_deref().and_then(session::allowed) {
+            Some(p) if p.is_file() => Ok(session::read(&p)),
+            Some(_) => Err("The session has not written its first turn yet."),
+            None => Err("This agent has not reported a session file yet. Claude Code reports it with its first prompt."),
+        },
+    }
+}
+
+/// what one role cost on one card, or summed for a project
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct RoleCost {
+    /// runs of the role (the lead's brief runs, the builder's one session)
+    pub runs: u32,
+    /// seconds of work; none when hi.ai did not keep the time
+    pub secs: Option<u64>,
+    /// tokens in and out of every run that reported them, cache reads included; none when no run did
+    pub tokens: Option<u64>,
+    /// runs whose tokens could not be read
+    pub unknown: u32,
+    /// why the builder's tokens cannot be read
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// at least one count is an estimate, not the agent's own
+    pub estimated: bool,
+}
+
+impl RoleCost {
+    fn add(&mut self, o: &RoleCost) {
+        self.runs += o.runs;
+        self.unknown += o.unknown;
+        self.estimated |= o.estimated;
+        for (a, b) in [(&mut self.secs, o.secs), (&mut self.tokens, o.tokens)] {
+            *a = match (*a, b) {
+                (None, None) => None,
+                (x, y) => Some(x.unwrap_or(0) + y.unwrap_or(0)),
+            };
+        }
+    }
+}
+
+/// shortcut: a review run by another agent is not counted as the lead's cost, only the brief runs are; upgrade when the review's own time and tokens are kept
+/// the lead writes the card's brief: its runs are in the agent log under the node "brief <card>"
+fn lead_cost(log: &str, id: &str) -> RoleCost {
+    let node = format!("brief {id}");
+    let mut c = RoleCost::default();
+    for v in log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["node"] == node.as_str()) {
+        c.runs += 1;
+        c.secs = Some(c.secs.unwrap_or(0) + v["secs"].as_f64().unwrap_or(0.0).round() as u64);
+        match (v["in_tokens"].as_u64(), v["out_tokens"].as_u64()) {
+            (None, None) => c.unknown += 1,
+            (i, o) => c.tokens = Some(c.tokens.unwrap_or(0) + i.unwrap_or(0) + o.unwrap_or(0)),
+        }
+    }
+    c
+}
+
+/// the builder is the agent in the card's terminal: its time is kept by the board, its tokens are its own session record
+fn builder_cost(card: &Card, now: i64, session: Result<session::Session, String>) -> RoleCost {
+    let live = card.work_since.map_or(0, |s| (now - s).max(0) as u64);
+    let mut c = RoleCost { runs: 1, secs: (card.work_secs + live > 0).then_some(card.work_secs + live), ..Default::default() };
+    match session {
+        Ok(s) => {
+            c.tokens = Some(s.fresh + s.cache_read + s.cache_new + s.output);
+            c.estimated = s.estimated.is_some();
+        }
+        Err(why) => (c.unknown, c.why) = (1, Some(why)),
+    }
+    c
+}
+
+/// per card and per project: what the lead and the builders cost; `read` gives a card's session record
+fn costs_in(cards: &[Card], store: &projects::Store, log: &str, now: i64, read: impl Fn(&Card) -> Result<session::Session, String>) -> Value {
+    let mut per_card = serde_json::Map::new();
+    let mut per_project: Vec<(String, String, RoleCost, RoleCost)> = vec![];
+    for c in cards.iter().filter(|c| !c.session) {
+        let lead = lead_cost(log, &c.id);
+        let started = !matches!(c.column, Column::Backlog | Column::ContextReady);
+        let builder = started.then(|| builder_cost(c, now, read(c)));
+        let proj = card_project(store, c);
+        if let Some(p) = &proj {
+            let i = per_project.iter().position(|x| x.0 == p.id).unwrap_or_else(|| {
+                per_project.push((p.id.clone(), p.name.clone(), RoleCost::default(), RoleCost::default()));
+                per_project.len() - 1
+            });
+            per_project[i].2.add(&lead);
+            if let Some(b) = &builder {
+                per_project[i].3.add(b);
+            }
+        }
+        if lead.runs > 0 || builder.is_some() {
+            per_card.insert(c.id.clone(), json!({"lead": lead, "builder": builder}));
+        }
+    }
+    let projects: Vec<Value> = per_project.into_iter().map(|(id, name, lead, builder)| json!({"id": id, "name": name, "lead": lead, "builder": builder})).collect();
+    json!({"cards": per_card, "projects": projects})
+}
+
+fn file_stamp(p: &FsPath) -> Option<Stamp> {
+    let m = fs::metadata(p).ok()?;
+    Some((m.len(), m.modified().ok()))
+}
+
+/// the record a card's session is read from, for its stamp; Hermes keeps no file hi.ai can stamp
+fn session_stamp(src: &SessionSource) -> Option<Stamp> {
+    match src.exe.as_str() {
+        "agy" => session::agy_transcript(&src.log).and_then(|p| file_stamp(&p)),
+        "hermes" => None,
+        _ => src.transcript.as_deref().and_then(session::allowed).and_then(|p| file_stamp(&p)),
+    }
+}
+
+impl Board {
+    /// a card's session record, read again only when its file changed (a Hermes export: after EXPORT_KEEP)
+    fn cached_session(&self, id: &str, stamp: Option<Stamp>, export: bool, read: impl FnOnce() -> Result<session::Session, String>) -> Result<session::Session, String> {
+        if let Some((old, at, r)) = self.costs_seen.lock().unwrap().sessions.get(id) {
+            let same = match (&stamp, old) {
+                (Some(a), Some(b)) => a == b,
+                _ => export && at.elapsed() < EXPORT_KEEP,
+            };
+            if same {
+                return r.clone();
+            }
+        }
+        let r = read();
+        self.costs_seen.lock().unwrap().sessions.insert(id.to_string(), (stamp, Instant::now(), r.clone()));
+        r
+    }
+
+    /// the agent log, read again only when its file changed
+    fn cached_log(&self, path: &FsPath) -> String {
+        let stamp = file_stamp(path);
+        if let Some((old, text)) = &self.costs_seen.lock().unwrap().log {
+            if stamp.as_ref() == Some(old) {
+                return text.clone();
+            }
+        }
+        let text = fs::read_to_string(path).unwrap_or_default();
+        self.costs_seen.lock().unwrap().log = stamp.map(|s| (s, text.clone()));
+        text
+    }
+}
+
+/// time and tokens per role for every card and project; read only.
+/// The page asks every 10 s: the answer is kept for COSTS_KEEP, a record is read again only when its file changed, and
+/// one reader runs at a time (a Hermes card costs a process).
+pub async fn costs(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    let _one = app.board.costs_run.lock().await;
+    if let Some((at, v)) = &app.board.costs_seen.lock().unwrap().answer {
+        if at.elapsed() < COSTS_KEEP {
+            return Json(v.clone()).into_response();
+        }
+    }
+    let a = app.clone();
+    let got = tokio::task::spawn_blocking(move || {
+        let (cards, store) = (a.board.cards(), projects::load(&projects::path()));
+        let log = a.board.cached_log(&a.files.log);
+        a.board.costs_seen.lock().unwrap().sessions.retain(|id, _| cards.iter().any(|c| &c.id == id));
+        let sources: HashMap<String, SessionSource> = cards.iter().filter(|c| !c.session).map(|c| (c.id.clone(), session_source(&a, c))).collect();
+        costs_in(&cards, &store, &log, now_secs(), |c| match sources.get(&c.id) {
+            Some(src) => a.board.cached_session(&c.id, session_stamp(src), src.exe == "hermes", || match read_card_session(src) {
+                Ok(r) => r,
+                Err(why) => Err(why.to_string()),
+            }),
+            None => Err("This card has no agent session.".to_string()),
+        })
+    })
+    .await;
+    match got {
+        Ok(v) => {
+            app.board.costs_seen.lock().unwrap().answer = Some((Instant::now(), v.clone()));
+            Json(v).into_response()
+        }
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "The costs could not be read.").into_response(),
+    }
+}
+
 /// what the card's agent session spent, turn by turn, when its agent reports a transcript
 pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
     if let Err(r) = guard_read(&app, &headers) {
@@ -2535,23 +3228,7 @@ pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, h
     let src = session_source(&app, &card);
     let local = src.local;
     // each agent keeps its session its own way: Claude Code reports a transcript, agy names it in its log, Hermes exports it
-    let got = tokio::task::spawn_blocking(move || match src.exe.as_str() {
-        "agy" => match session::agy_transcript(&src.log).filter(|p| p.is_file()) {
-            Some(p) => Ok(session::read_agy(&p)),
-            None => Err("agy names its conversation after your first message."),
-        },
-        "hermes" => match src.tty.map_or(Ok(None), |t| session::hermes(&src.program, src.profile.as_deref(), &t, std::path::Path::new(&src.folder), src.created)) {
-            Ok(Some(s)) => Ok(Ok(s)),
-            Ok(None) => Err("Hermes names this terminal's session after its first answer (with its session.terminal_continue setting on, the default)."),
-            Err(e) => Ok(Err(e)),
-        },
-        _ => match src.transcript.as_deref().and_then(session::allowed) {
-            Some(p) if p.is_file() => Ok(session::read(&p)),
-            Some(_) => Err("The session has not written its first turn yet."),
-            None => Err("This agent has not reported a session file yet. Claude Code reports it with its first prompt."),
-        },
-    })
-    .await;
+    let got = tokio::task::spawn_blocking(move || read_card_session(&src)).await;
     match got {
         Ok(Ok(Ok(mut s))) => {
             s.local |= local;
@@ -3391,6 +4068,323 @@ mod tests {
         (r, pfile, store, b, c.id, t.path, h)
     }
 
+    #[cfg(unix)]
+    async fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+        for _ in 0..200 {
+            if ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("did not happen in time: {what}");
+    }
+
+    /// the agent's hook says its turn ended, then the board acts on it
+    #[cfg(unix)]
+    async fn turn_end(b: &Arc<Board>, id: &str, pfile: PathBuf, timeout: Duration) {
+        b.ask(id, &[], false, Some(true), "hook");
+        b.turn_ended_with(id, pfile, timeout, Some(vec![])).await.unwrap();
+    }
+
+    /// a card whose stand-in agent (`cat`) is running in its worktree, in Running, with the project's check saved
+    #[cfg(unix)]
+    fn running_card(tag: &str, check_cmd: &str, auto: bool) -> (PathBuf, PathBuf, Arc<Board>, String, String, Arc<Term>) {
+        let (r, pfile, mut store, b, id, wt, _) = review_card_repo(tag, check_cmd);
+        store.projects[0].auto_rounds = auto;
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        b.edit(|cards| cards[0].column = Column::Running);
+        let t = Term::spawn(&["cat".into()], Some(&wt), 1 << 16, |_| {}).unwrap();
+        b.put_term(&id, t.clone());
+        (r, pfile, b, id, wt, t)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_that_fails_twice_and_then_passes_lands_in_review_on_its_head() {
+        let tag = "auto-rounds-pass";
+        let cnt = std::env::temp_dir().join(format!("hiai-{tag}-{}", std::process::id()));
+        let cmd = format!("n=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}; if [ $n -ge 3 ]; then echo fine; else echo \"broken line $n\"; exit 1; fi", c = cnt.display());
+        let (r, pfile, b, id, wt, t) = running_card(tag, &cmd, true);
+        for turn in 1u32..=3 {
+            turn_end(&b, &id, pfile.clone(), Duration::from_secs(20)).await;
+            if turn < 3 {
+                wait_for("a round is sent", || b.cards()[0].rounds == turn && !b.check_running(&id)).await;
+                assert_eq!(b.cards()[0].column, Column::Running, "a failed check keeps the card with its agent");
+            } else {
+                wait_for("the card moves to Review", || b.cards()[0].column == Column::Review).await;
+            }
+        }
+        let c = b.cards().remove(0);
+        let head = work::head(FsPath::new(&wt)).unwrap();
+        assert_eq!(c.rounds, 2);
+        assert!(c.check.as_ref().is_some_and(|k| k.ok && k.commit.as_deref() == Some(head.as_str())), "{:?}", c.check);
+        assert_eq!(c.note.as_deref(), Some(format!("Check passed on {}.", &head[..7]).as_str()));
+        wait_for("the agent got both rounds", || plain(&t.attach().0).contains("Round 2 of 3")).await;
+        let seen = plain(&t.attach().0);
+        assert!(seen.contains("broken line 1") && seen.contains("broken line 2") && !seen.contains("Round 3 of 3"), "{seen}");
+        t.stop().await;
+        let _ = fs::remove_file(&cnt);
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_round_limit_a_hanging_check_and_the_off_switch() {
+        // always failing: three rounds are sent, the fourth fail goes to Review with the limit note
+        let (r, pfile, b, id, _wt, t) = running_card("auto-rounds-limit", "echo nope; exit 1", true);
+        for turn in 1u32..=ROUND_LIMIT {
+            turn_end(&b, &id, pfile.clone(), Duration::from_secs(20)).await;
+            wait_for("a round is sent", || b.cards()[0].rounds == turn && !b.check_running(&id)).await;
+        }
+        turn_end(&b, &id, pfile.clone(), Duration::from_secs(20)).await;
+        wait_for("the limit moves the card", || b.cards()[0].column == Column::Review).await;
+        assert_eq!((b.cards()[0].rounds, b.cards()[0].note.as_deref()), (ROUND_LIMIT, Some("Three rounds did not fix it. A person should look.")));
+        t.stop().await;
+        let _ = fs::remove_dir_all(r);
+
+        // a check that hangs ends at its time limit and the card goes to Review without a round
+        let (r, pfile, b, id, _wt, t) = running_card("auto-rounds-hang", "sleep 30", true);
+        let started = Instant::now();
+        turn_end(&b, &id, pfile, Duration::from_secs(1)).await;
+        wait_for("the hanging check ends", || b.cards()[0].column == Column::Review).await;
+        let c = b.cards().remove(0);
+        assert!(started.elapsed() < Duration::from_secs(10) && c.check.is_some_and(|k| k.timed_out) && c.rounds == 0);
+        assert!(c.note.unwrap_or_default().contains("time limit"));
+        t.stop().await;
+        let _ = fs::remove_dir_all(r);
+
+        // switched off: no check runs, nothing is committed, the card stays as it is
+        let marker = std::env::temp_dir().join(format!("hiai-auto-off-{}", std::process::id()));
+        let (r, pfile, b, id, wt, t) = running_card("auto-rounds-off", &format!("touch {}", marker.display()), false);
+        fs::write(FsPath::new(&wt).join("loose.txt"), "x").unwrap();
+        turn_end(&b, &id, pfile, Duration::from_secs(5)).await;
+        let c = b.cards().remove(0);
+        assert!(!marker.exists() && !b.check_running(&id) && c.check.is_none() && c.column == Column::Running && c.rounds == 0);
+        assert!(work::worktree_dirty(&wt), "the person's switch also stops the commit");
+        t.stop().await;
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn only_the_first_idle_event_of_a_turn_counts_as_a_turn_end() {
+        let dir = agent::tests::tmp("turn-end");
+        let b = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        let id = b.add("Go", "tool/small", None, false).id;
+        assert!(b.ask(&id, &[], clears("Stop"), Some(true), "hook"));
+        assert!(!b.ask(&id, &[], clears("Stop"), Some(true), "hook"), "a second Stop with no work between is no new turn");
+        assert!(!b.ask(&id, &[], clears("UserPromptSubmit"), Some(false), "hook"));
+        assert!(b.ask(&id, &[], clears("Stop"), Some(true), "hook"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn costs_add_up_per_role_and_say_when_a_count_cannot_be_read() {
+        let dir = agent::tests::tmp("role-cost");
+        let rec = dir.join("builder.jsonl");
+        // two answers of the stand-in builder: 10+100+5 in and 20 out, then 1+200+0 in and 7 out
+        let lines = [
+            r#"{"type":"assistant","timestamp":"t1","message":{"id":"m1","content":[],"usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":5,"output_tokens":20}}}"#,
+            r#"{"type":"assistant","timestamp":"t2","message":{"id":"m2","content":[],"usage":{"input_tokens":1,"cache_read_input_tokens":200,"cache_creation_input_tokens":0,"output_tokens":7}}}"#,
+        ];
+        fs::write(&rec, lines.join("\n")).unwrap();
+        let log = [
+            r#"{"node":"brief c1","secs":12.4,"in_tokens":1000,"out_tokens":200}"#,
+            r#"{"node":"brief c1","secs":3.0,"in_tokens":null,"out_tokens":null}"#,
+            r#"{"node":"brief c1","secs":1.0,"in_tokens":50,"out_tokens":null}"#,
+            r#"{"node":"review c1","secs":99.0,"in_tokens":7777,"out_tokens":1}"#,
+            r#"{"node":"brief c2","secs":5.0,"in_tokens":300,"out_tokens":30}"#,
+            "not json",
+        ]
+        .join("\n");
+        let root = dir.join("proj");
+        fs::create_dir_all(&root).unwrap();
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &root.display().to_string(), "").unwrap();
+        let b = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        for _ in 0..3 {
+            b.add("t", "shell/default", Some(root.display().to_string()), false);
+        }
+        b.edit(|cs| {
+            cs[0].column = Column::Review;
+            cs[0].work_secs = 90;
+            cs[1].column = Column::Running;
+            cs[1].work_since = Some(1000);
+            cs[2].column = Column::Backlog;
+        });
+        let read = |c: &Card| if c.id == "c1" { session::read(&rec) } else { Err("The agent keeps no record.".to_string()) };
+        let v = costs_in(&b.cards(), &store, &log, 1075, read);
+        let (c1, c2, c3) = (&v["cards"]["c1"], &v["cards"]["c2"], &v["cards"]["c3"]);
+        // lead of c1: three brief runs, 12 + 3 + 1 seconds, 1,200 + 50 tokens, one run with no count at all; the review is not the lead
+        assert_eq!((c1["lead"]["runs"].as_u64(), c1["lead"]["secs"].as_u64(), c1["lead"]["tokens"].as_u64(), c1["lead"]["unknown"].as_u64()), (Some(3), Some(16), Some(1250), Some(1)));
+        // builder of c1: 90 s kept, tokens = (10+100+5+20) + (1+200+0+7) = 343
+        assert_eq!((c1["builder"]["secs"].as_u64(), c1["builder"]["tokens"].as_u64()), (Some(90), Some(343)));
+        // builder of c2: still running for 75 s, its tokens cannot be read: no number, the reason instead
+        assert_eq!((c2["builder"]["secs"].as_u64(), c2["builder"]["unknown"].as_u64(), c2["builder"]["why"].as_str()), (Some(75), Some(1), Some("The agent keeps no record.")));
+        assert!(c2["builder"]["tokens"].is_null());
+        // c3 is in Backlog and has no brief run: nothing to show
+        assert!(c3.is_null());
+        let p = &v["projects"][0];
+        assert_eq!((p["lead"]["runs"].as_u64(), p["lead"]["secs"].as_u64(), p["lead"]["tokens"].as_u64()), (Some(4), Some(21), Some(1580)));
+        assert_eq!((p["builder"]["secs"].as_u64(), p["builder"]["tokens"].as_u64(), p["builder"]["unknown"].as_u64()), (Some(165), Some(343), Some(1)));
+        // a card from before the time was kept shows no time, not a zero
+        let old = Card { work_secs: 0, work_since: None, ..b.cards().remove(0) };
+        assert_eq!(builder_cost(&old, 5, Err("x".into())).secs, None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_run_cut_off_by_a_restart_is_counted_until_the_board_was_last_saved() {
+        let dir = agent::tests::tmp("work-secs");
+        let p = dir.join("board.json");
+        let b = Board::load(p.clone(), "127.0.0.1:1");
+        let id = b.add("t", "shell/default", None, false).id;
+        let since = now_secs() - 50;
+        b.edit(|cs| (cs[0].column, cs[0].work_since, cs[0].work_secs) = (Column::Running, Some(since), 10));
+        let again = Board::load(p, "127.0.0.1:1");
+        let c = again.cards().remove(0);
+        assert_eq!((c.id, c.column, c.work_since), (id, Column::Review, None));
+        assert!((59..=61).contains(&c.work_secs), "{}", c.work_secs);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_costs_route_is_read_only_behind_the_origin_guard() {
+        let dir = agent::tests::tmp("costs-route");
+        let app = test_app(Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1")));
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        assert_eq!(costs(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
+        let ok = costs(State(app), own_origin()).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        assert!(resp_json(ok).await["cards"].as_object().is_some_and(|m| m.is_empty()));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    fn preview_card_repo(tag: &str, cmd: &str) -> (PathBuf, PathBuf, Arc<Board>, String) {
+        let (r, pfile, mut store, b, id, _, _) = review_card_repo(tag, "");
+        store.projects[0].preview_command = cmd.into();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        (r, pfile, b, id)
+    }
+
+    #[cfg(unix)]
+    fn preview_state(b: &Board, id: &str) -> String {
+        b.preview_view(id).map_or("none".to_string(), |v| v["state"].as_str().unwrap_or("").to_string())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_preview_gets_its_port_stops_on_ask_ends_at_its_limit_and_is_refused_where_it_must() {
+        let words = || Some(vec![]);
+        // nothing saved: refused; a card outside Running and Review: refused
+        let (r, pfile, b, id) = preview_card_repo("preview-refuse", "");
+        assert_eq!(b.start_preview_with(&id, &pfile, Duration::from_secs(5), words()).unwrap_err().0, StatusCode::BAD_REQUEST);
+        let (r2, pfile2, b2, id2) = preview_card_repo("preview-refuse2", "sleep 30");
+        b2.edit(|cs| cs[0].column = Column::Backlog);
+        assert_eq!(b2.start_preview_with(&id2, &pfile2, Duration::from_secs(5), words()).unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(b2.start_preview_with("nope", &pfile2, Duration::from_secs(5), words()).unwrap_err().0, StatusCode::NOT_FOUND);
+        assert!(b2.preview_view(&id2).is_none());
+        // the command gets $PORT, the link names that port, a second start is refused, Stop ends it
+        let portfile = std::env::temp_dir().join(format!("hiai-preview-port-{}", std::process::id()));
+        let (r3, pfile3, b3, id3) = preview_card_repo("preview-port", &format!("echo $PORT > {}; sleep 30", portfile.display()));
+        b3.start_preview_with(&id3, &pfile3, Duration::from_secs(60), words()).unwrap();
+        let url = b3.preview_view(&id3).unwrap()["url"].as_str().unwrap().to_string();
+        assert!(url.starts_with("http://127.0.0.1:") && url.ends_with('/'), "{url}");
+        assert_eq!(b3.start_preview_with(&id3, &pfile3, Duration::from_secs(60), words()).unwrap_err().0, StatusCode::CONFLICT);
+        // the command has written the port it was given before it is stopped
+        wait_for("the command ran", || fs::read_to_string(&portfile).is_ok_and(|t| !t.trim().is_empty())).await;
+        b3.stop_preview(&id3).await.unwrap();
+        let v = b3.preview_view(&id3).unwrap();
+        assert_eq!(v["state"], "ended");
+        assert_eq!(v["reason"], "The preview was stopped.");
+        let port = url.trim_start_matches("http://127.0.0.1:").trim_end_matches('/');
+        assert_eq!(fs::read_to_string(&portfile).unwrap().trim(), port, "the command got the port of the link");
+        let _ = fs::remove_file(&portfile);
+        assert_eq!(b3.stop_preview(&id3).await.unwrap_err().0, StatusCode::CONFLICT);
+        // a preview nobody stops ends at its limit
+        let (r4, pfile4, b4, id4) = preview_card_repo("preview-limit", "sleep 30");
+        let started = Instant::now();
+        b4.start_preview_with(&id4, &pfile4, Duration::from_secs(1), words()).unwrap();
+        wait_for("the limit ends the preview", || preview_state(&b4, &id4) == "ended").await;
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(b4.preview_view(&id4).unwrap()["reason"].as_str().unwrap().contains("was stopped"));
+        for d in [r, r2, r3, r4] {
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_preview_link_lives_with_its_card_and_dies_when_the_card_ends() {
+        if !std::process::Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let (r, pfile, b, id) = preview_card_repo("preview-life", "python3 -m http.server $PORT --bind 127.0.0.1");
+        b.start_preview_with(&id, &pfile, Duration::from_secs(60), Some(vec![])).unwrap();
+        wait_for("the server answers", || preview_state(&b, &id) == "up").await;
+        let url = b.preview_view(&id).unwrap()["url"].as_str().unwrap().to_string();
+        let addr = url.trim_start_matches("http://").trim_end_matches('/').to_string();
+        assert!(std::net::TcpStream::connect(&addr).is_ok(), "the link answers while the card lives");
+        // the card goes to Done: the watcher's next tick ends the preview and its port goes quiet
+        b.edit(|cs| cs[0].column = Column::Done);
+        b.reap_previews();
+        wait_for("the preview ends with the card", || preview_state(&b, &id) == "ended").await;
+        wait_for("the port is closed", || std::net::TcpStream::connect(&addr).is_err()).await;
+        b.reap_previews();
+        assert!(b.preview_view(&id).is_some(), "the card is still there, so its note of the end stays");
+        // a removed card takes its preview and the note with it
+        b.edit(|cs| cs[0].column = Column::Review);
+        b.start_preview_with(&id, &pfile, Duration::from_secs(60), Some(vec![])).unwrap();
+        wait_for("the second preview answers", || preview_state(&b, &id) == "up").await;
+        b.edit(|cs| cs.clear());
+        b.reap_previews();
+        wait_for("the removed card's preview ends", || b.previews.lock().unwrap().get(&id).is_some_and(|r| r.state.ended.lock().unwrap().is_some())).await;
+        b.reap_previews();
+        assert!(b.preview_view(&id).is_none());
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn links_an_agent_cites_are_fetched_and_a_made_up_one_is_marked() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // a stand-in site on a port held for the whole test: /real exists, everything else is a 404
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let real = String::from_utf8_lossy(&buf[..n]).starts_with("GET /real ");
+                    let (status, body) = if real { ("200 OK", "<p>a real page</p>") } else { ("404 Not Found", "no") };
+                    let _ = sock.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                });
+            }
+        });
+        let said = format!("Done. See [the docs](http://127.0.0.1:{port}/real) and http://127.0.0.1:{port}/invented-page. The look is at http://127.0.0.1:{port}/own.");
+        let urls = crate::report::urls_in(&said);
+        assert_eq!(urls.len(), 3, "{urls:?}");
+        let marks = link_marks(urls.clone(), Some(format!("http://127.0.0.1:{port}/own")), true).await;
+        let m = |i: usize| (marks[i]["mark"].as_str().unwrap().to_string(), marks[i]["why"].as_str().unwrap().to_string());
+        assert_eq!(m(0), ("opens".to_string(), String::new()));
+        assert_eq!(m(1), ("does_not_open".to_string(), "HTTP 404".to_string()));
+        assert_eq!(m(2).0, "preview");
+        // the real checker never fetches a local address: such a link is not checked, not called real
+        let local = link_marks(vec![urls[0].clone()], None, false).await;
+        assert_eq!(local[0]["mark"], "not_checked");
+        // the route is behind the guard and needs the card's output
+        let dir = agent::tests::tmp("links-route");
+        let app = test_app(Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1")));
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        assert_eq!(card_links(State(app.clone()), Path("c1".into()), foreign).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(card_links(State(app), Path("c1".into()), own_origin()).await.status(), StatusCode::CONFLICT);
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn old_board_json_without_check_commit_loads() {
         let dir = agent::tests::tmp("old-check");
@@ -3718,7 +4712,18 @@ mod tests {
     fn board_and_projects_pages_have_check_and_round_ui() {
         let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
         let projects = fs::read_to_string(web.join("projects.html")).unwrap();
-        for need in ["id=\"check_cmd\"", "Check command", "Save check", "/projects/check", "'check-' + p.id"] {
+        for need in [
+            "id=\"check_cmd\"",
+            "Check command",
+            "Save check",
+            "/projects/check",
+            "'check-' + p.id",
+            "/projects/auto",
+            "Automatic rounds: on. Turn off",
+            "/projects/preview",
+            "Preview command",
+            "Save preview",
+        ] {
             assert!(projects.contains(need), "projects.html lacks {need}");
         }
         let board = fs::read_to_string(web.join("board.html")).unwrap();
@@ -3743,6 +4748,15 @@ mod tests {
             "hiaiAsk(",
             "Merge anyway?",
             "(c.rounds || 0) < (c.round_limit || 3)",
+            "/board/costs",
+            "Time and tokens",
+            "tokens not readable",
+            "time not kept",
+            "/preview/stop",
+            "Start preview",
+            "Open preview ",
+            "/links",
+            "Does not open",
         ] {
             assert!(board.contains(need), "board.html lacks {need}");
         }
@@ -4412,6 +5426,34 @@ mod tests {
     }
 
     #[test]
+    fn read_only_is_not_claimed_when_the_command_overrides_it() {
+        let v = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        for bad in [
+            "claude -p --dangerously-skip-permissions",
+            "claude -p --allow-dangerously-skip-permissions",
+            "claude -p --allowedTools Bash",
+            "claude -p --allowed-tools=Bash",
+            "claude -p --permission-mode plan --dangerously-skip-permissions",
+            "codex exec --full-auto",
+            "codex exec --yolo",
+            "codex exec --dangerously-bypass-approvals-and-sandbox",
+            "codex exec -s danger-full-access",
+            "codex exec --sandbox=danger-full-access",
+            "gemini -p hi --yolo",
+            "gemini -y -p hi",
+            "gemini --yolo=true",
+            "gemini --approval-mode yolo",
+            "agy -p --dangerously-skip-permissions",
+        ] {
+            let mut c = v(bad);
+            assert!(!apply_read_only(&mut c), "{bad} must not count as read only");
+            assert_eq!(c.join(" "), bad, "{bad} is left as it is");
+        }
+        let mut c = v("codex exec -s read-only");
+        assert!(apply_read_only(&mut c) && c.join(" ") == "codex exec -s read-only");
+    }
+
+    #[test]
     fn board_page_has_brief_ui() {
         let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
         let board = fs::read_to_string(web.join("board.html")).unwrap();
@@ -4661,5 +5703,239 @@ mod tests {
                 assert!(!page.contains(bad), "page must not contain {bad}");
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_without_a_hook_gets_no_automatic_round() {
+        let marker = std::env::temp_dir().join(format!("hiai-no-hook-{}", std::process::id()));
+        let (r, pfile, b, id, wt, t) = running_card("auto-no-hook", &format!("touch {}", marker.display()), true);
+        fs::write(FsPath::new(&wt).join("loose.txt"), "x").unwrap();
+        // the quiet guess marks the card as waiting, as the watcher does; it is no turn end
+        b.ask(&id, &[], false, Some(true), "quiet");
+        b.turn_ended_with(&id, pfile, Duration::from_secs(5), Some(vec![])).await.unwrap();
+        let c = b.cards().remove(0);
+        assert!(c.idle && c.wait_by.as_deref() == Some("quiet") && !c.hooked);
+        assert!(!marker.exists() && !b.check_running(&id) && c.check.is_none() && c.column == Column::Running && c.rounds == 0);
+        assert!(work::worktree_dirty(&wt), "nothing was committed");
+        // the card says so in one line
+        assert!(include_str!("../web/board.html").contains("so you start the check with Run check"));
+        t.stop().await;
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_automatic_commit_on_another_branch_commits_nothing_and_says_so() {
+        let (r, pfile, b, id, wt, t) = running_card("auto-other-branch", "echo ran", true);
+        let w = FsPath::new(&wt);
+        work::git(w, &["checkout", "-q", "-b", "elsewhere"]).unwrap();
+        fs::write(w.join("loose.txt"), "x").unwrap();
+        let before = work::head(w);
+        turn_end(&b, &id, pfile, Duration::from_secs(5)).await;
+        let c = b.cards().remove(0);
+        let note = c.note.unwrap_or_default();
+        assert!(note.contains("elsewhere") && note.contains("nothing was committed"), "{note}");
+        assert!(!b.check_running(&id) && c.check.is_none() && work::head(w) == before && work::worktree_dirty(&wt));
+        t.stop().await;
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_untracked_env_file_stays_out_of_the_automatic_commit_and_is_named() {
+        let (r, pfile, b, id, wt, t) = running_card("auto-env", "echo fine", true);
+        let w = FsPath::new(&wt);
+        fs::write(w.join(".env"), "TOKEN=x\n").unwrap();
+        fs::write(w.join("keep.txt"), "k\n").unwrap();
+        turn_end(&b, &id, pfile, Duration::from_secs(20)).await;
+        wait_for("the card moves to Review", || b.cards()[0].column == Column::Review).await;
+        let tree = work::git(w, &["ls-tree", "-r", "--name-only", "HEAD"]).unwrap();
+        assert!(tree.lines().any(|l| l == "keep.txt") && !tree.lines().any(|l| l == ".env"), "{tree}");
+        let note = b.cards()[0].note.clone().unwrap_or_default();
+        assert!(note.contains("Left out of the commit: .env"), "{note}");
+        assert!(w.join(".env").is_file());
+        t.stop().await;
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_automatic_commit_waits_for_the_boards_git_lock() {
+        let (r, _, _, b, _, wt, _) = review_card_repo("auto-git-lock", "");
+        fs::write(FsPath::new(&wt).join("x.txt"), "x\n").unwrap();
+        let guard = b.git_lock.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let b2 = b.clone();
+        let saver = std::thread::spawn(move || tx.send(b2.save_work(&wt, "Work", None).is_ok()).unwrap());
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "it waits while a merge holds the lock");
+        drop(guard);
+        assert!(rx.recv_timeout(Duration::from_secs(30)).unwrap());
+        saver.join().unwrap();
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn only_one_automatic_check_runs_at_a_time() {
+        let release = std::env::temp_dir().join(format!("hiai-release-{}", std::process::id()));
+        let _ = fs::remove_file(&release);
+        let cmd = format!("touch started; while [ ! -f {} ]; do sleep 0.05; done", release.display());
+        let (r, pfile, b, id1, wt1, t1) = running_card("auto-serial", &cmd, true);
+        let rs = r.display().to_string();
+        let t2 = work::make_tree(&rs, "c2").unwrap().unwrap();
+        fs::write(FsPath::new(&t2.path).join("work2.txt"), "w\n").unwrap();
+        let h2 = work::commit_all(&t2.path, "Work two").unwrap();
+        let id2 = b.add("Second", "shell/default", Some(rs.clone()), false).id;
+        b.edit(|cards| {
+            let c = cards.iter_mut().find(|c| c.id == id2).unwrap();
+            (c.column, c.worktree, c.branch, c.repo, c.base, c.head) = (Column::Running, Some(t2.path.clone()), Some(t2.branch.clone()), Some(rs), Some(t2.base.clone()), Some(h2));
+        });
+        let term2 = Term::spawn(&["cat".into()], Some(&t2.path), 1 << 16, |_| {}).unwrap();
+        b.put_term(&id2, term2.clone());
+        turn_end(&b, &id1, pfile.clone(), Duration::from_secs(60)).await;
+        turn_end(&b, &id2, pfile, Duration::from_secs(60)).await;
+        let (s1, s2) = (FsPath::new(&wt1).join("started"), FsPath::new(&t2.path).join("started"));
+        wait_for("one check starts", || s1.exists() || s2.exists()).await;
+        // the other one waits for its turn: it is on the card as running, and its command has not begun
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(s1.exists() != s2.exists(), "both checks ran at once");
+        assert!(b.check_running(&id1) && b.check_running(&id2));
+        fs::write(&release, "").unwrap();
+        wait_for("both cards reach Review", || b.cards().iter().all(|c| c.column == Column::Review)).await;
+        assert!(s1.exists() && s2.exists());
+        t1.stop().await;
+        term2.stop().await;
+        let _ = fs::remove_file(&release);
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn costs_read_a_record_again_only_when_its_file_changed() {
+        let dir = agent::tests::tmp("costs-cache");
+        let b = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        let f = dir.join("record.jsonl");
+        fs::write(&f, "one\n").unwrap();
+        let reads = std::cell::Cell::new(0);
+        let read = || {
+            reads.set(reads.get() + 1);
+            Ok(session::Session::default())
+        };
+        for _ in 0..3 {
+            b.cached_session("c", file_stamp(&f), false, read).unwrap();
+        }
+        assert_eq!(reads.get(), 1, "an unchanged file is read once");
+        fs::write(&f, "one\ntwo\n").unwrap();
+        b.cached_session("c", file_stamp(&f), false, read).unwrap();
+        assert_eq!(reads.get(), 2);
+        // no file to stamp: read each time, except a Hermes export, which costs a process and is kept for a while
+        for _ in 0..2 {
+            b.cached_session("d", None, false, read).unwrap();
+        }
+        assert_eq!(reads.get(), 4);
+        for _ in 0..2 {
+            b.cached_session("e", None, true, read).unwrap();
+        }
+        assert_eq!(reads.get(), 5);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_costs_answer_is_kept_for_a_short_time() {
+        let dir = agent::tests::tmp("costs-keep");
+        let app = test_app(Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1")));
+        assert_eq!(costs(State(app.clone()), own_origin()).await.status(), StatusCode::OK);
+        let sentinel = json!({"cards": {}, "projects": [], "kept": true});
+        app.board.costs_seen.lock().unwrap().answer = Some((Instant::now(), sentinel.clone()));
+        assert_eq!(resp_json(costs(State(app.clone()), own_origin()).await).await, sentinel, "a second ask inside the window is not read again");
+        app.board.costs_seen.lock().unwrap().answer = Some((Instant::now() - COSTS_KEEP - Duration::from_secs(1), sentinel.clone()));
+        assert_ne!(resp_json(costs(State(app), own_origin()).await).await, sentinel, "an old answer is read again");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// a process is gone when it has no /proc entry or is only a zombie
+    #[cfg(target_os = "linux")]
+    fn gone(pid: &str) -> bool {
+        fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |t| t.rsplit(')').next().is_some_and(|r| r.trim_start().starts_with('Z')))
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn pid_in(file: &FsPath) -> String {
+        wait_for("the command wrote its pid", || fs::read_to_string(file).is_ok_and(|t| !t.trim().is_empty())).await;
+        fs::read_to_string(file).unwrap().trim().to_string()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_preview_that_ignores_term_is_killed_and_a_leader_that_exits_takes_its_group_along() {
+        let base = std::env::temp_dir().join(format!("hiai-pv-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let words = || Some(vec![]);
+        let pf = base.join("ignores");
+        let (r, pfile, b, id) = preview_card_repo("preview-term", &format!("echo $$ > {}; trap '' TERM; exec sleep 60", pf.display()));
+        b.start_preview_with(&id, &pfile, Duration::from_secs(60), words()).unwrap();
+        let pid = pid_in(&pf).await;
+        assert!(!gone(&pid));
+        b.stop_preview(&id).await.unwrap();
+        wait_for("the preview that ignores TERM is gone", || gone(&pid)).await;
+        assert_eq!(b.preview_view(&id).unwrap()["state"], "ended");
+        // the shell ends on its own and leaves a child behind: the child goes with the group
+        let cf = base.join("child");
+        let (r2, pfile2, b2, id2) = preview_card_repo("preview-leader", &format!("sleep 60 & echo $! > {}", cf.display()));
+        b2.start_preview_with(&id2, &pfile2, Duration::from_secs(60), words()).unwrap();
+        wait_for("the preview ends", || preview_state(&b2, &id2) == "ended").await;
+        let child = pid_in(&cf).await;
+        wait_for("the child is gone", || gone(&child)).await;
+        for d in [r, r2, base] {
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn shutdown_with_a_live_preview_leaves_no_process() {
+        let base = std::env::temp_dir().join(format!("hiai-pv-down-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let (shell, child) = (base.join("shell"), base.join("child"));
+        let cmd = format!("sleep 60 & echo $! > {}; echo $$ > {}; wait", child.display(), shell.display());
+        let (r, pfile, b, id) = preview_card_repo("preview-down", &cmd);
+        b.start_preview_with(&id, &pfile, Duration::from_secs(60), Some(vec![])).unwrap();
+        let (s, c) = (pid_in(&shell).await, pid_in(&child).await);
+        assert!(!gone(&s) && !gone(&c));
+        b.stop_all().await;
+        wait_for("no process of the preview is left", || gone(&s) && gone(&c)).await;
+        for d in [r, base] {
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_card_with_files_in_no_commit_asks_before_merge_and_before_removal_and_names_them() {
+        let (r, pfile, _, b, id, wt, _) = review_card_repo("loose-files", "");
+        fs::write(FsPath::new(&wt).join(".env"), "TOKEN=x\n").unwrap();
+        fs::write(FsPath::new(&wt).join("odd\u{1b}[2Jname.txt"), "x\n").unwrap();
+        let app = test_app(b.clone());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            // merge: it asks, names the files without control characters, and loses nothing yet
+            let res = merge_card_with(&app, &id, &pfile, false).await;
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            let j = resp_json(res).await;
+            let msg = j["error"].as_str().unwrap();
+            assert!(j["needs_confirm"] == true && msg.contains(".env") && msg.contains("odd[2Jname.txt") && !msg.contains('\u{1b}') && msg.contains("copy them first"), "{msg}");
+            assert!(FsPath::new(&wt).join(".env").is_file() && b.cards()[0].column == Column::Review);
+            // removal: it asks the same, and with the force flag it goes
+            let q = |f: bool| Query(if f { HashMap::from([("force".to_string(), "1".to_string())]) } else { HashMap::new() });
+            let res = delete_card(State(app.clone()), Path(id.clone()), q(false), own_origin()).await;
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            let msg = resp_json(res).await["error"].as_str().unwrap().to_string();
+            assert!(msg.contains(".env") && msg.contains("copy them first"), "{msg}");
+            // a confirmed merge goes through
+            assert_eq!(merge_card_with(&app, &id, &pfile, true).await.status(), StatusCode::NO_CONTENT);
+        });
+        let _ = fs::remove_dir_all(r);
     }
 }

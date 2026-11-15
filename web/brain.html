@@ -106,6 +106,10 @@ ol.hits span{color:var(--dim);font-size:14px;line-height:1.5}
       <thead><tr><th>Note</th><th>One line</th><th class="n">L0</th><th class="n">L1</th><th class="n">L2</th><th>Tiers</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
+    <p class="sub" id="sup" hidden></p>
+    <div class="btns" id="fillrow" hidden><button type="button" id="fill"></button></div>
+    <p class="sub" id="fillmsg" role="status"></p>
+    <p class="sub err" id="skipped" role="status" hidden></p>
     <p class="note">Tokens per tier: L0 abstract (one line), L1 overview, L2 full text. Click L0, L1 or L2 on a note to open that level. Derived means the one line or the overview was cut from the text, so the note still needs a written one.</p>
   </section>
   <section class="card">
@@ -152,7 +156,9 @@ function proposals(list) {
   for (const p of list) {
     const box = el('div', null, 'prop');
     box.append(el('h3', p.why));
-    box.append(el('p', p.path + '  |  ' + p.kind + '  |  ' + (p.agent || 'an agent') + '  |  ' + ago(p.t), 'sub'));
+    box.append(el('p', (p.kind === 'batch' ? p.count + ' notes' : p.path) + '  |  ' + p.kind + '  |  ' + (p.agent || 'an agent') + '  |  ' + ago(p.t), 'sub'));
+    if (p.stamp) box.append(el('p', 'The dates are stamped on the day you say yes.', 'sub'));
+    if (p.checked) box.append(el('p', 'This proposal claims the note was checked again. A yes stamps it as checked on the day you answer.', 'sub err'));
     if (p.stale) box.append(el('p', 'This note changed after the proposal, so a yes is refused. Answer No and ask for a new one.', 'sub err'));
     if (p.drops_tiers) box.append(el('p', 'This change drops the note\'s one line and overview. Answer No unless that is meant.', 'sub err'));
     const d = el('div', null, 'diff');
@@ -189,10 +195,39 @@ function proposals(list) {
       $('small').textContent = 'Every one line: ' + num(lines) + ' tokens. Every full text: ' + num(d.full) + ' tokens. Then an overview costs about ' + num(Math.round((d.short - lines) / d.notes.length)) + ' tokens a note.';
       $('saving').hidden = false;
     }
+    // notes the fields cannot be added to are named, with why, even when no button shows
+    const skipText = list => 'Left out, because the notes need a hand fix: ' + list.map(s => s.path + ' (' + s.why + ')').join(', ') + '.';
+    if ((d.skipped || []).length) { $('skipped').hidden = false; $('skipped').textContent = skipText(d.skipped); }
+    if (d.unchecked > 0 && !(d.proposals || []).some(p => p.kind === 'batch')) {
+      $('fillrow').hidden = false;
+      $('fill').textContent = 'Propose fields for ' + d.unchecked + ' notes';
+      $('fillmsg').textContent = 'One proposal for all of them, with one yes. They get the kind observation and no check date, because nobody has checked them.';
+      $('fill').onclick = async () => {
+        $('fill').disabled = true;
+        try {
+          const r = await fetch('/brain/backfill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          const j = await r.json();
+          if (!r.ok) throw new Error(j.error || 'The proposal could not be made.');
+          if (!j.count) {
+            $('fillmsg').textContent = 'No proposal was made: there was nothing to change.';
+            if ((j.skipped || []).length) { $('skipped').hidden = false; $('skipped').textContent = skipText(j.skipped); }
+            $('fill').disabled = false;
+            return;
+          }
+          location.reload();
+        } catch (x) { $('fillmsg').className = 'sub err'; $('fillmsg').textContent = x.message; $('fill').disabled = false; }
+      };
+    }
+    if ((d.superseded || []).length) {
+      $('sup').hidden = false;
+      $('sup').textContent = 'Not listed, because they are superseded: ' + d.superseded.map(s => s.path + (s.by ? ' (now ' + s.by + ')' : '')).join(', ') + '.';
+    }
     for (const n of d.notes) {
       const tr = document.createElement('tr'), det = document.createElement('tr'), box = document.createElement('td');
       det.className = 'levels'; det.hidden = true; box.colSpan = 6; det.append(box);
       cell(tr, n.path); cell(tr, n.line);
+      if (n.warn) tr.lastChild.append(el('div', n.warn, 'sub err'));
+      else if (n.unchecked) tr.lastChild.append(el('div', 'not checked yet', 'sub'));
       let full = null, loading = null;
       const panes = {};
       const load = async () => {
@@ -205,6 +240,7 @@ function proposals(list) {
             const j = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error(j.error || 'The note could not be read.');
             full = j;
+            if (j.warning) box.prepend(el('p', j.warning, 'sub err'));
             panes.overview.textContent = j.overview || '(empty)';
             panes.body.textContent = j.body || '(empty)';
           } catch (x) {
@@ -229,7 +265,7 @@ function proposals(list) {
         b.onclick = () => {
           pane.hidden = !pane.hidden;
           b.setAttribute('aria-expanded', String(!pane.hidden));
-          det.hidden = [...box.children].every(c => c.hidden);
+          det.hidden = [...box.querySelectorAll('.tier')].every(c => c.hidden);
           if (!pane.hidden && field !== 'line') load();
         };
         td.append(b); tr.append(td);

@@ -359,7 +359,7 @@ fn picks(models: &[Value], ram: f64) -> Option<[String; 3]> {
 
 /// S73b: the brain's embedding model: the base one, the small one on a computer under 4 GB; the multilingual one is
 /// the person's pick for notes in other languages
-fn embed_pick(ram: Option<f64>) -> &'static str {
+pub(crate) fn embed_pick(ram: Option<f64>) -> &'static str {
     if ram.is_some_and(|r| r < 4.0) {
         "bge-small-en-v1.5"
     } else {

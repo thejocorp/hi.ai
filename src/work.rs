@@ -210,15 +210,96 @@ pub fn head(dir: &Path) -> Option<String> {
     git(dir, &["rev-parse", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-/// commits whatever the agent left, with the person's own git identity; returns the branch tip
-pub fn commit_all(path: &str, task: &str) -> Result<String, String> {
-    let p = Path::new(path);
-    // the agent's local permission file is not work
-    git(p, &["add", "-A", "--", ".", ":(exclude).claude/settings.local.json"])?;
-    if !git(p, &["status", "--porcelain", "--untracked-files=no"])?.trim().is_empty() {
-        git(p, &["commit", "-q", "-m", &subject(task)])?;
+/// a file name as a card shows it: no control characters, which could rewrite the line
+pub fn plain_name(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// new files git does not track and does not ignore: they are in no commit, and go with the card's folder
+pub fn untracked_files(path: &str) -> Vec<String> {
+    let out = git(Path::new(path), &["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
+    out.split('\0').filter(|f| !f.is_empty() && *f != ".claude/settings.local.json").map(plain_name).collect()
+}
+
+/// changes to tracked files that no commit holds
+pub fn tracked_dirty(path: &str) -> bool {
+    git(Path::new(path), &["status", "--porcelain", "--untracked-files=no"]).is_ok_and(|s| !s.trim().is_empty())
+}
+
+/// what a commit of the agent's work saved: the branch tip, and the secret-looking new files it left out
+pub struct Saved {
+    pub head: String,
+    pub left_out: Vec<String>,
+}
+
+/// File names hi.ai never puts into a commit by itself when they are new (untracked): the usual places for keys and tokens.
+/// shortcut: names only, the content is not read; a secret in another name or inside a source file still goes in, upgrade with a content scan.
+/// id_rsa.pub and id_ed25519.pub are public keys and stay out of this rule.
+fn secret_looking(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    // a template holds no secret: .env.example and the like go in
+    if [".example", ".sample", ".template", ".dist"].iter().any(|t| name.ends_with(t)) {
+        return false;
     }
-    Ok(git(p, &["rev-parse", "HEAD"])?.trim().to_string())
+    let stem = name.split('.').next().unwrap_or("");
+    name == ".env"
+        || name == ".npmrc"
+        || name == ".netrc"
+        || name == "id_ecdsa"
+        || name.ends_with(".pfx")
+        || name.ends_with(".keystore")
+        || name.starts_with(".env.")
+        || name.ends_with(".pem")
+        || name.ends_with(".key")
+        || name.ends_with(".p12")
+        || name == "id_rsa"
+        || name == "id_ed25519"
+        || matches!(stem, "credentials" | "secrets" | "secret")
+}
+
+const LOCK_TRIES: u32 = if cfg!(test) { 30 } else { 5 };
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 100 } else { 400 });
+
+/// commits whatever the agent left, with the person's own git identity.
+/// With `branch`, nothing is committed when the worktree has another branch checked out.
+/// New files that look like secrets are left out and named; files git already tracks are committed as before.
+pub fn commit_work(path: &str, task: &str, branch: Option<&str>) -> Result<Saved, String> {
+    let p = Path::new(path);
+    if let Some(want) = branch {
+        let now = git(p, &["symbolic-ref", "--short", "-q", "HEAD"]).map(|s| s.trim().to_string()).unwrap_or_default();
+        if now != want {
+            let on = if now.is_empty() { "no branch".to_string() } else { format!("branch {now}") };
+            return Err(format!("The worktree is on {on}, not on the card's branch {want}, so nothing was committed."));
+        }
+    }
+    let new = git(p, &["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard", "-z"])?;
+    let left_out: Vec<String> = new.split('\0').filter(|f| !f.is_empty() && secret_looking(f)).map(String::from).collect();
+    let mut add: Vec<String> = ["add", "-A", "--", ".", ":(exclude).claude/settings.local.json"].map(String::from).to_vec();
+    add.extend(left_out.iter().map(|f| format!(":(exclude,literal){f}")));
+    let add: Vec<&str> = add.iter().map(String::as_str).collect();
+    // the agent's own git may hold the index for a moment: wait for the lock file to go, a few times
+    for turn in 1..=LOCK_TRIES {
+        let step = (|| {
+            git(p, &add)?;
+            if !git(p, &["status", "--porcelain", "--untracked-files=no"])?.trim().is_empty() {
+                git(p, &["commit", "-q", "-m", &subject(task)])?;
+            }
+            Ok::<_, String>(git(p, &["rev-parse", "HEAD"])?.trim().to_string())
+        })();
+        match step {
+            Ok(head) => return Ok(Saved { head, left_out }),
+            Err(e) if e.contains("index.lock") && turn < LOCK_TRIES => std::thread::sleep(LOCK_WAIT),
+            Err(e) if e.contains("index.lock") => return Err("git's index in the card's folder stayed locked by another git command, so nothing was committed.".into()),
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
+}
+
+/// commits whatever the agent left: the branch tip (tests)
+#[cfg(test)]
+pub fn commit_all(path: &str, task: &str) -> Result<String, String> {
+    commit_work(path, task, None).map(|s| s.head)
 }
 
 pub struct Change {
@@ -276,6 +357,7 @@ pub fn merged(repo: &str, branch: &str) -> bool {
     Command::new("git").arg("-C").arg(repo).args(["merge-base", "--is-ancestor", branch, "HEAD"]).status().is_ok_and(|s| s.success())
 }
 
+#[cfg(test)]
 pub fn worktree_dirty(path: &str) -> bool {
     // new files the agent made count: they are work too
     git(Path::new(path), &["status", "--porcelain", "--untracked-files=all"]).is_ok_and(|s| !s.trim().is_empty())
@@ -603,5 +685,99 @@ pub mod tests {
         assert_eq!(cached_hooks_dir(&cache, &hooks).unwrap(), abs);
 
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_commit_leaves_new_secret_looking_files_out_and_names_them() {
+        let r = repo("secret-files");
+        let t = make_tree(&r.display().to_string(), "s1").unwrap().unwrap();
+        let w = Path::new(&t.path);
+        // a tracked key file is work like any other: its change is committed
+        fs::write(w.join("app.pem"), "one\n").unwrap();
+        git(w, &["add", "-f", "app.pem"]).unwrap();
+        git(w, &["commit", "-q", "-m", "track the key"]).unwrap();
+        fs::write(w.join("app.pem"), "two\n").unwrap();
+        fs::create_dir_all(w.join("sub")).unwrap();
+        for f in [
+            ".env",
+            ".env.local",
+            "sub/.env.production",
+            "id_rsa",
+            "id_ed25519",
+            "x.p12",
+            "server.key",
+            "credentials.json",
+            "secrets.yml",
+            "id_rsa.pub",
+            "id_ed25519.pub",
+            "note.txt",
+            "environment.md",
+            "id_ecdsa",
+            ".npmrc",
+            ".netrc",
+            "x.pfx",
+            "x.keystore",
+            ".env.example",
+            ".env.sample",
+            "app.key.template",
+            "x.pem.dist",
+        ] {
+            fs::write(w.join(f), "x\n").unwrap();
+        }
+        let saved = commit_work(&t.path, "Work", Some(&t.branch)).unwrap();
+        let mut out = saved.left_out.clone();
+        out.sort();
+        let mut want: Vec<String> =
+            [".env", ".env.local", "id_ecdsa", "id_ed25519", "id_rsa", ".npmrc", ".netrc", "credentials.json", "secrets.yml", "server.key", "sub/.env.production", "x.p12", "x.pfx", "x.keystore"]
+                .map(String::from)
+                .to_vec();
+        want.sort();
+        assert_eq!(out, want);
+        let committed = git(w, &["show", "--name-only", "--format=", "HEAD"]).unwrap();
+        let mut got: Vec<&str> = committed.lines().collect();
+        got.sort();
+        assert_eq!(got, [".env.example", ".env.sample", "app.key.template", "app.pem", "environment.md", "id_ed25519.pub", "id_rsa.pub", "note.txt", "x.pem.dist"]);
+        assert!(w.join(".env").is_file(), "a file that is left out stays where it is");
+    }
+
+    #[test]
+    fn a_commit_on_another_branch_commits_nothing() {
+        let r = repo("other-branch");
+        let t = make_tree(&r.display().to_string(), "o1").unwrap().unwrap();
+        let w = Path::new(&t.path);
+        git(w, &["checkout", "-q", "-b", "elsewhere"]).unwrap();
+        fs::write(w.join("x.txt"), "x\n").unwrap();
+        let before = head(w);
+        let e = commit_work(&t.path, "Work", Some(&t.branch)).err().unwrap();
+        assert!(e.contains("elsewhere") && e.contains("nothing was committed"), "{e}");
+        assert_eq!(head(w), before);
+        assert!(git(w, &["status", "--porcelain"]).unwrap().contains("x.txt"));
+        git(w, &["checkout", "-q", &t.branch]).unwrap();
+        assert!(commit_work(&t.path, "Work", Some(&t.branch)).is_ok());
+    }
+
+    #[test]
+    fn a_held_index_lock_is_waited_for_and_then_reported() {
+        let r = repo("index-lock");
+        let t = make_tree(&r.display().to_string(), "l1").unwrap().unwrap();
+        let w = Path::new(&t.path);
+        let lock = PathBuf::from(git(w, &["rev-parse", "--path-format=absolute", "--git-path", "index.lock"]).unwrap().trim());
+        fs::write(w.join("x.txt"), "x\n").unwrap();
+        // another git command lets go of the index while the commit waits
+        fs::write(&lock, "").unwrap();
+        let l = lock.clone();
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            fs::remove_file(l).unwrap();
+        });
+        let saved = commit_work(&t.path, "Work", Some(&t.branch)).unwrap();
+        other.join().unwrap();
+        assert!(Some(saved.head.clone()) == head(w) && saved.head != t.base);
+        // one that never goes is reported
+        fs::write(w.join("y.txt"), "y\n").unwrap();
+        fs::write(&lock, "").unwrap();
+        let e = commit_work(&t.path, "Work", Some(&t.branch)).err().unwrap();
+        fs::remove_file(&lock).unwrap();
+        assert!(e.contains("locked") && e.contains("nothing was committed"), "{e}");
     }
 }

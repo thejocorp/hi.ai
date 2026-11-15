@@ -372,6 +372,14 @@ ul.git-rem li:first-child{border-top:0}
     <progress id="voicebar" hidden></progress>
     <p class="sub" id="voicemsg" role="status"></p>
   </section>
+  <section class="card" id="brainchoice">
+    <h2>Brain</h2>
+    <p class="lead">The brain is the folder of notes your agents read. Pick how they read it. You can change it here later.</p>
+    <p class="hw" id="brainhw">Reading this computer.</p>
+    <div class="paths" id="brainopts" role="group" aria-label="How agents read your notes"></div>
+    <div class="btns"><button type="button" class="go" id="braingo" disabled>Pick one above</button></div>
+    <p class="sub" id="brainmsg" role="status"></p>
+  </section>
   <section class="card" id="git">
     <h2>Git and hosts</h2>
     <p class="lead">What hi.ai finds on this computer and in the open project. Copy any command you need into your own terminal; hi.ai runs none of them.</p>
@@ -446,7 +454,7 @@ const STEPS = [
   { id: 'local', title: 'Local AI', show: ['start'] },
   { id: 'voice', title: 'Voice', show: ['voice'] },
   { id: 'git', title: 'Git', show: ['git'] },
-  { id: 'brain', title: 'Brain', show: [] },
+  { id: 'brain', title: 'Brain', show: ['brainchoice'] },
   { id: 'answer', title: 'First answer', show: [] },
 ];
 function wizShow() {
@@ -550,7 +558,7 @@ function renderLater() {
   if (item('agents').status && item('agents').status !== 'ok') cards.push(card('#agentdir', 'A CLI agent', 'Board tasks need one that edits files and runs commands.'));
   if (voiceData && !voiceData.choice) cards.push(card('#voice', 'Voice', 'Speak instead of typing. Off until you pick how speech becomes text.'));
   if (gitData && (!gitData.git.installed || !gitData.user_name || !gitData.user_email)) cards.push(card('#git', 'Git', 'Name, email, SSH key and host remotes for your projects.'));
-  if (item('viking').status === 'missing') cards.push(card('#checks', 'Brain server', 'Optional: summaries and search by meaning over your notes.'));
+  if (brainData && !brainData.choice) cards.push(card('#brainchoice', 'Brain', 'Pick how agents read your notes: the folder alone, or with search by meaning.'));
   $('laterlist').replaceChildren(...cards); $('later').hidden = !cards.length;
 }
 
@@ -1137,7 +1145,7 @@ agentDirectory(document.getElementById('dirbox'), {install(a, ask, b) {
 
 // Voice (S70b): each option with its facts and the one that fits this computer; nothing downloads before the
 // person picks one and presses the button, which names the size
-let voiceSel = null, voiceData = null;
+let voiceSel = null, voiceData = null, brainSel = null, brainData = null;
 const gb = x => x.toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' GB';
 function voiceFacts(o) {
   const f = [o.runs];
@@ -1212,6 +1220,44 @@ async function voicePick(fileOk) {
   } catch (x) { msg.textContent = x.message; msg.className = 'sub err'; $('voicebar').hidden = true; voiceBtn(); }
 }
 $('voicego').onclick = () => voicePick(false);
+// Brain (S88): how agents read the notes. Picking saves the choice and downloads nothing.
+function brainBtn() {
+  const d = brainData, go = $('braingo'), o = d.options.find(x => x.id === brainSel);
+  go.disabled = !o || o.id === d.choice;
+  go.textContent = !o ? 'Pick one above' : o.id === d.choice ? 'In use' : 'Use it';
+}
+function showBrain(d) {
+  brainData = d;
+  renderLater();
+  $('brainhw').textContent = 'hi.ai may use ' + (d.ram_gb ? gb(d.ram_gb) : 'an unknown amount') + ' of memory here.' + (d.meaning_needs ? ' ' + d.meaning_needs : '');
+  if (!d.options.some(o => o.id === brainSel && o.offered)) brainSel = d.choice || d.recommended;
+  $('brainopts').replaceChildren(...d.options.map(o => {
+    const b = el(o.offered ? 'button' : 'div', null, 'path');
+    if (o.offered) { b.type = 'button'; b.setAttribute('aria-pressed', String(o.id === brainSel)); b.onclick = () => { brainSel = o.id; showBrain(brainData); }; }
+    b.append(el('b', o.name));
+    if (o.id === d.recommended) b.append(el('em', 'Recommended for this computer', 'rec'));
+    if (o.id === d.choice) b.append(el('em', 'In use now', 'rec now'));
+    b.append(el('span', o.about));
+    const f = el('span', null, 'facts');
+    f.append(...o.needs.map(t => el('span', 'Needs: ' + t)));
+    if (o.leaves) f.append(el('span', 'What leaves this computer: ' + o.leaves));
+    for (const t of o.tools || []) f.append(el('span', t.name + ': ' + t.why));
+    if (o.tools) f.append(el('span', 'Taken from a research report of 15 Nov 2026. hi.ai has not tested these.'));
+    b.append(f);
+    return b;
+  }));
+  brainBtn();
+}
+$('braingo').onclick = async () => {
+  const msg = $('brainmsg'), go = $('braingo'), o = brainData.options.find(x => x.id === brainSel);
+  go.disabled = true; msg.className = 'sub'; msg.textContent = '';
+  try {
+    const j = await post('/brain/choose', { choice: brainSel });
+    msg.textContent = 'Saved: ' + o.name + '.' + (o.id === 'meaning' && !o.ready ? ' Until OpenViking runs, agents read the vault folder.' : '');
+    showBrain(j);
+  } catch (x) { msg.textContent = x.message; msg.className = 'sub err'; brainBtn(); }
+};
+fetch('/brain/options.json').then(r => r.json()).then(showBrain).catch(x => { $('brainmsg').textContent = x.message; $('brainmsg').className = 'sub err'; });
 fetch('/voice/options.json').then(r => r.json()).then(d => {
   showVoice(d);
   // a download that runs on after a reload keeps its progress here

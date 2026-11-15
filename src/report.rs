@@ -152,6 +152,11 @@ fn cites(s: &str, defs: &HashMap<String, String>) -> (String, Vec<String>) {
     (plain.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".").replace(" ,", ","), urls)
 }
 
+/// the web addresses a text names, inline or as markdown links, each once, in order
+pub fn urls_in(text: &str) -> Vec<String> {
+    cites(text, &HashMap::new()).1
+}
+
 /// length of a citation marker at the start of s: `[3]`, `[^3]`, `^3`, `[[3]](url)`, `[3](url)`
 fn marker_at(s: &str) -> usize {
     let b = s.as_bytes();
@@ -340,12 +345,22 @@ pub struct Fetched {
     pub text: String,
 }
 
+/// a proxy is set for this process (the link check ignores it, see `get`)
+pub fn proxy_configured() -> bool {
+    ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].iter().any(|k| [k.to_string(), k.to_lowercase()].iter().any(|n| std::env::var_os(n).is_some_and(|v| !v.is_empty())))
+}
+
 /// public internet only
 pub fn public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
             let o = v.octets();
-            !(v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.is_multicast() || (o[0] == 100 && (o[1] & 0xc0) == 64) || o[0] == 0)
+            !(v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.is_multicast() || (o[0] == 100 && (o[1] & 0xc0) == 64)
+                    || o[0] == 0
+                    // reserved: IETF protocol assignments 192.0.0.0/24, the benchmark range 198.18.0.0/15, and 240.0.0.0/4 (reserved, broadcast included)
+                    || (o[..3] == [192, 0, 0])
+                    || (o[0] == 198 && (o[1] & 0xfe) == 18)
+                    || o[0] >= 240)
         }
         IpAddr::V6(v) => {
             let s = v.segments();
@@ -390,7 +405,8 @@ async fn get(url: &str, allow_local: bool) -> Result<(Vec<u8>, String), Fail> {
         if !allow_local && addrs.iter().any(|a| !public_ip(a.ip())) {
             return Err(("refused", "Local and private addresses are not fetched.".into()));
         }
-        let mut cb = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(FETCH_TIMEOUT).user_agent(UA);
+        // no proxy, ever: the checks above pin the connection to the checked addresses, and a proxy would resolve the name itself
+        let mut cb = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(FETCH_TIMEOUT).user_agent(UA);
         if literal.is_none() {
             cb = cb.resolve_to_addrs(&host, &addrs);
         }
@@ -1245,5 +1261,40 @@ Fishing boats leave before dawn each day [the harbour guide](https://example.org
         assert_eq!(r["totals"], json!({"supported": 1, "partly": 0, "contradicted": 1, "not_checked": 2}));
         assert_eq!(r["claims"][1]["mark"], "contradicted");
         assert_eq!(r["claims"][2]["mark"], "not_checked");
+    }
+
+    #[test]
+    fn reserved_ranges_are_refused() {
+        for a in ["192.0.0.1", "192.0.0.255", "198.18.0.1", "198.19.255.254", "240.0.0.1", "250.1.2.3", "255.255.255.255"] {
+            assert!(!public_ip(a.parse().unwrap()), "{a}");
+        }
+        // the neighbours of those ranges are public
+        for a in ["192.0.1.1", "192.0.2.1", "198.17.255.255", "198.20.0.1", "223.255.255.254"] {
+            assert!(public_ip(a.parse().unwrap()), "{a}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_configured_proxy_is_never_used() {
+        // the proxy variables are set for a child run of this test, never in this shared process
+        if std::env::var_os("HIAI_FETCH_PROXY_SUBTEST").is_none() {
+            let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let proxy = format!("http://127.0.0.1:{closed}");
+            let exe = std::env::current_exe().unwrap();
+            let name = format!("{}::a_configured_proxy_is_never_used", module_path!().split_once("::").map_or("", |x| x.1));
+            let mut c = std::process::Command::new(exe);
+            c.args(["--exact", &name, "--nocapture"]).env("HIAI_FETCH_PROXY_SUBTEST", "1").env_remove("NO_PROXY").env_remove("no_proxy");
+            for k in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+                c.env(k, &proxy);
+            }
+            let out = c.output().unwrap();
+            assert!(out.status.success(), "subtest failed:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        // a proxy that nobody listens on: a fetch that used it would fail
+        assert!(proxy_configured());
+        let port = serve(vec![("/ok", "text/html", 200, b"<html><body><p>Some page text that is long enough to keep.</p></body></html>".to_vec())]).await;
+        let f = fetch(&format!("http://127.0.0.1:{port}/ok"), true).await;
+        assert_eq!(f.status, "ok", "{}", f.detail);
     }
 }

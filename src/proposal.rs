@@ -67,12 +67,68 @@ fn random8() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// How a proposal is stamped: with verified = the day of the yes and check_after from the kind.
+#[derive(PartialEq, Clone, Copy)]
+enum Stamp {
+    /// only when the proposal sets or changes the note's kind: an edit alone does not make a note checked
+    WhenKindChanges,
+    /// the proposer says the note was checked again
+    Checked,
+}
+
+/// A proposal for a note. An edit leaves the dates alone; setting or changing the kind stamps them.
 pub fn propose(dir: &Path, root: &Path, path: &str, text: &str, why: &str, agent: &str, delete: bool) -> Result<String, String> {
+    queue(dir, root, path, text, (why, agent), delete, Stamp::WhenKindChanges)
+}
+
+/// A proposal that says the note was checked again: the dates are stamped at the yes.
+pub fn propose_checked(dir: &Path, root: &Path, path: &str, text: &str, why: &str, agent: &str, delete: bool) -> Result<String, String> {
+    queue(dir, root, path, text, (why, agent), delete, Stamp::Checked)
+}
+
+fn kind_in(text: &str) -> Option<&'static str> {
+    crate::notemeta::kind_of(&crate::brain::front_matter_fields(text).0)
+}
+
+/// ONE proposal that changes several notes with one yes (the fields for old notes). Never stamped: the texts are written as shown.
+pub fn propose_batch(dir: &Path, root: &Path, items: &[(String, String)], why: &str, agent: &str) -> Result<String, String> {
+    if items.is_empty() || why.trim().is_empty() {
+        return Err("a batch needs notes and a reason".into());
+    }
+    let mut v = vec![];
+    for (path, text) in items {
+        let path = md_path(root, path)?;
+        let base = current(root, &path).as_deref().map(hash).unwrap_or_default();
+        v.push(json!({"path": path, "text": text, "base": base}));
+    }
+    store(dir, json!({"path": "", "kind": "batch", "items": v, "why": why.trim(), "agent": agent, "stamp": false, "base": ""}))
+}
+
+/// writes the proposal file under a new id
+fn store(dir: &Path, mut p: Value) -> Result<String, String> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    // the process id and random bytes keep two processes in one millisecond apart
+    let id = format!("{ms:x}{:x}{}{:02x}", std::process::id(), random8(), N.fetch_add(1, Ordering::Relaxed) % 256);
+    p["id"] = json!(id);
+    p["t"] = json!(now());
+    fs::create_dir_all(dir).map_err(|e| format!("cannot write {}: {e}", dir.display()))?;
+    fs::write(dir.join(format!("{id}.json")), p.to_string()).map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+fn queue(dir: &Path, root: &Path, path: &str, text: &str, (why, agent): (&str, &str), delete: bool, how: Stamp) -> Result<String, String> {
     let path = md_path(root, path)?;
     if why.trim().is_empty() {
         return Err("give a reason: --why \"<reason>\"".into());
     }
     let old = current(root, &path);
+    let stamp = !delete
+        && match how {
+            Stamp::Checked => true,
+            Stamp::WhenKindChanges => kind_in(text).is_some() && kind_in(text) != old.as_deref().and_then(|o| kind_in(&String::from_utf8_lossy(o))),
+        };
+    let text = &if stamp { crate::notemeta::stamp(text, &crate::notemeta::today()) } else { text.to_string() };
     let kind = match (&old, delete) {
         (None, true) => return Err(format!("no note '{path}' to delete")),
         (Some(_), true) => "delete",
@@ -83,15 +139,11 @@ pub fn propose(dir: &Path, root: &Path, path: &str, text: &str, why: &str, agent
     if kind != "delete" && text.trim().is_empty() {
         return Err("empty text. To propose a delete, add --delete.".into());
     }
-    static N: AtomicU32 = AtomicU32::new(0);
-    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    // the process id and random bytes keep two processes in one millisecond apart
-    let id = format!("{ms:x}{:x}{}{:02x}", std::process::id(), random8(), N.fetch_add(1, Ordering::Relaxed) % 256);
-    let p = json!({"id": id, "path": path, "kind": kind, "text": if delete { "" } else { text }, "why": why.trim(), "t": now(),
-        "agent": agent, "base": old.as_deref().map(hash).unwrap_or_default()});
-    fs::create_dir_all(dir).map_err(|e| format!("cannot write {}: {e}", dir.display()))?;
-    fs::write(dir.join(format!("{id}.json")), p.to_string()).map_err(|e| e.to_string())?;
-    Ok(id)
+    store(
+        dir,
+        json!({"path": path, "kind": kind, "text": if delete { "" } else { text }, "why": why.trim(),
+        "agent": agent, "stamp": stamp, "checked": !delete && how == Stamp::Checked, "base": old.as_deref().map(hash).unwrap_or_default()}),
+    )
 }
 
 /// Line diff by longest common subsequence: (' ' | '+' | '-', line).
@@ -133,12 +185,30 @@ fn load(dir: &Path, id: &str) -> Result<Value, String> {
     serde_json::from_str(&s).map_err(|e| e.to_string())
 }
 
-fn is_stale(root: &Path, p: &Value) -> bool {
-    let path = p["path"].as_str().unwrap_or("");
-    current(root, path).as_deref().map(hash).unwrap_or_default() != p["base"].as_str().unwrap_or("")
+/// the notes a proposal covers: (path, text as it will be written, hash of the file it was made from)
+fn parts(p: &Value) -> Vec<(String, String, String)> {
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    if p["kind"] == "batch" {
+        p["items"].as_array().into_iter().flatten().map(|i| (s(&i["path"]), s(&i["text"]), s(&i["base"]))).collect()
+    } else {
+        vec![(s(&p["path"]), s(&p["text"]), s(&p["base"]))]
+    }
 }
 
-/// Open proposals, oldest first, each with its diff against the file as it is now.
+fn is_stale(root: &Path, p: &Value) -> bool {
+    parts(p).iter().any(|(path, _, base)| current(root, path).as_deref().map(hash).unwrap_or_default() != *base)
+}
+
+/// The text of a note as it will be written at the yes: with the dates of that day when the proposal stamps them
+fn as_written(p: &Value, text: &str) -> String {
+    if p["stamp"] == true {
+        crate::notemeta::stamp(text, &crate::notemeta::today())
+    } else {
+        text.to_string()
+    }
+}
+
+/// Open proposals, oldest first, each with its diff against the files as they are now, shown as they will be written.
 pub fn list(dir: &Path, root: &Path) -> Vec<Value> {
     let mut v: Vec<Value> = fs::read_dir(dir)
         .into_iter()
@@ -148,28 +218,43 @@ pub fn list(dir: &Path, root: &Path) -> Vec<Value> {
         .filter_map(|e| serde_json::from_str::<Value>(&fs::read_to_string(e.path()).ok()?).ok())
         .collect();
     v.sort_by_key(|p| p["t"].as_u64().unwrap_or(0));
+    // an agent that rewrote the note from `brain read` loses the tiers; say so before the yes
+    let tiers = |t: &str| {
+        let (l, o, _) = crate::brain::front_matter(t);
+        l.is_some() || o.is_some()
+    };
     for p in &mut v {
-        let old = current(root, p["path"].as_str().unwrap_or("")).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        let d: Vec<Value> = diff(&old, p["text"].as_str().unwrap_or("")).into_iter().map(|(c, l)| json!([c.to_string(), l])).collect();
+        let (mut d, mut drops) = (vec![], false);
+        let many = p["kind"] == "batch";
+        for (path, text, _) in parts(p) {
+            let old = current(root, &path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let new = as_written(p, &text);
+            if many {
+                d.push(json!([" ", format!("== {path}")]));
+            }
+            d.extend(diff(&old, &new).into_iter().filter(|(c, _)| !many || *c != ' ').map(|(c, l)| json!([c.to_string(), l])));
+            drops |= p["kind"] == "change" && tiers(&old) && !tiers(&new);
+        }
         p["stale"] = json!(is_stale(root, p));
-        // an agent that rewrote the note from `brain read` loses the tiers; say so before the yes
-        let tiers = |t: &str| {
-            let (l, o, _) = crate::brain::front_matter(t);
-            l.is_some() || o.is_some()
-        };
-        p["drops_tiers"] = json!(p["kind"] == "change" && tiers(&old) && !tiers(p["text"].as_str().unwrap_or("")));
+        p["drops_tiers"] = json!(drops);
+        p["count"] = json!(parts(p).len());
         p["diff"] = json!(d);
-        p.as_object_mut().map(|o| o.remove("text"));
+        if let Some(o) = p.as_object_mut() {
+            o.remove("text");
+            o.remove("items");
+        }
     }
     v
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let o = Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| e.to_string())?;
-    if o.status.success() {
-        Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
-    } else {
-        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+    let mut c = Command::new("git");
+    c.arg("-C").arg(root).args(args);
+    // a git that hangs is ended after a minute
+    match crate::notemeta::run_limited(&mut c, 60) {
+        Some((true, out, _)) => Ok(out.trim().to_string()),
+        Some((false, _, err)) => Err(err.trim().to_string()),
+        None => Err("git did not answer in time".into()),
     }
 }
 
@@ -182,7 +267,7 @@ fn archive(dir: &Path, mut p: Value, outcome: &str) -> Result<(), String> {
     fs::remove_file(dir.join(format!("{id}.json"))).map_err(|e| e.to_string())
 }
 
-/// Yes writes the note (and commits it when the vault is a git repo), No drops it. Either way the proposal is archived.
+/// Yes writes the notes (and commits them when the vault is a git repo, as one commit), No drops the proposal. Either way it is archived.
 pub fn answer(dir: &Path, root: &Path, id: &str, yes: bool) -> Result<String, String> {
     let p = load(dir, id)?;
     if !yes {
@@ -192,24 +277,31 @@ pub fn answer(dir: &Path, root: &Path, id: &str, yes: bool) -> Result<String, St
     if is_stale(root, &p) {
         return Err("This note changed after the proposal. The yes is refused. Answer No and ask for a new proposal.".into());
     }
-    let path = md_path(root, p["path"].as_str().unwrap_or(""))?;
-    let file = root.join(&path);
-    if p["kind"] == "delete" {
-        fs::remove_file(&file).map_err(|e| e.to_string())?;
-    } else {
-        let tmp = file.with_file_name(format!(".proposal-{id}.tmp"));
-        fs::create_dir_all(file.parent().unwrap_or(root)).map_err(|e| e.to_string())?;
-        fs::write(&tmp, p["text"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
-        fs::rename(&tmp, &file).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            e.to_string()
-        })?;
+    let mut paths = vec![];
+    for (path, text, _) in parts(&p) {
+        let path = md_path(root, &path)?;
+        let file = root.join(&path);
+        if p["kind"] == "delete" {
+            fs::remove_file(&file).map_err(|e| e.to_string())?;
+        } else {
+            let tmp = file.with_file_name(format!(".proposal-{id}.tmp"));
+            fs::create_dir_all(file.parent().unwrap_or(root)).map_err(|e| e.to_string())?;
+            fs::write(&tmp, as_written(&p, &text)).map_err(|e| e.to_string())?;
+            fs::rename(&tmp, &file).map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                e.to_string()
+            })?;
+        }
+        paths.push(path);
     }
     let mut outcome = "applied".to_string();
     if git(root, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|s| s == "true") {
         let msg = format!("brain: {}", p["why"].as_str().unwrap_or(""));
-        let r = git(root, &["add", "--", &path]).and_then(|_| git(root, &["commit", "-m", &msg, "--", &path]));
-        outcome = match r {
+        let mut add = vec!["add", "--"];
+        add.extend(paths.iter().map(String::as_str));
+        let mut commit = vec!["commit", "-m", &msg, "--"];
+        commit.extend(paths.iter().map(String::as_str));
+        outcome = match git(root, &add).and_then(|_| git(root, &commit)) {
             Ok(_) => "applied and committed".into(),
             Err(e) => format!("applied, not committed: {e}"),
         };
@@ -371,5 +463,80 @@ mod tests {
         let s: String = d.iter().map(|(c, l)| format!("{c}{l};")).collect();
         assert_eq!(s, " a;-b;+x; c;+d;");
         assert_eq!(diff("", "n\n"), vec![('+', "n".to_string())]);
+    }
+
+    const FACT: &str = "---\nline: A fact.\nkind: fact\n---\n\n# Fact\n";
+
+    #[test]
+    fn a_new_note_with_a_kind_is_stamped_and_the_proposal_shows_the_dates_of_the_day_of_the_yes() {
+        let (st, root) = setup("stamp");
+        let before = snap(&root);
+        let id = propose(&st, &root, "fact.md", FACT, "a fact", "coder", false).unwrap();
+        assert_eq!(snap(&root), before, "the vault is unchanged until a yes");
+        let shown = list(&st, &root).remove(0);
+        assert_eq!(shown["stamp"], true);
+        let plus: String = shown["diff"].as_array().unwrap().iter().filter(|d| d[0] == "+").map(|d| format!("{}\n", d[1].as_str().unwrap())).collect();
+        let today = crate::notemeta::today();
+        assert!(plus.contains(&format!("verified: {today}")) && plus.contains(&format!("check_after: {}", crate::notemeta::add_days(&today, 14).unwrap())), "{plus}");
+        // the stored text was made on an older day: the page and the file both get the day of the yes
+        let f = st.join(format!("{id}.json"));
+        let mut p: Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
+        p["text"] = json!(crate::notemeta::stamp(FACT, "2020-01-01"));
+        fs::write(&f, p.to_string()).unwrap();
+        assert!(list(&st, &root)[0]["diff"].to_string().contains(&format!("verified: {today}")));
+        answer(&st, &root, &id, true).unwrap();
+        let written = fs::read_to_string(root.join("fact.md")).unwrap();
+        assert!(written.contains(&format!("verified: {today}")) && !written.contains("2020-01-01"), "{written}");
+    }
+
+    #[test]
+    fn fixing_a_typo_in_a_stale_fact_does_not_make_it_checked() {
+        let (st, root) = setup("typo");
+        let old = "---\nline: A fact.\nkind: fact\nverified: 2026-01-01\ncheck_after: 2026-01-15\n---\nThe modle is closed.\n";
+        fs::write(root.join("fact.md"), old).unwrap();
+        run(&root, &["add", "."]);
+        run(&root, &["commit", "-q", "-m", "fact"]);
+        let id = propose(&st, &root, "fact.md", &old.replace("modle", "model"), "typo", "coder", false).unwrap();
+        assert_eq!((list(&st, &root)[0]["stamp"].clone(), list(&st, &root)[0]["checked"].clone()), (json!(false), json!(false)));
+        answer(&st, &root, &id, true).unwrap();
+        let n = crate::brain::parse("fact.md", &fs::read_to_string(root.join("fact.md")).unwrap(), (UNIX_EPOCH, 1));
+        assert_eq!(n.meta["verified"], "2026-01-01");
+        assert!(n.warning().unwrap().starts_with("Warning: old: checked 2026-01-01"), "{:?}", n.warning());
+        // the same edit that says the note was checked again does stamp
+        let id = propose_checked(&st, &root, "fact.md", &old.replace("modle", "model").replace("closed", "open"), "checked", "coder", false).unwrap();
+        assert_eq!(list(&st, &root)[0]["checked"], true, "the page is told this is the proposer's claim");
+        answer(&st, &root, &id, true).unwrap();
+        let n = crate::brain::parse("fact.md", &fs::read_to_string(root.join("fact.md")).unwrap(), (UNIX_EPOCH, 1));
+        assert_eq!(n.meta["verified"], crate::notemeta::today());
+        // and changing the kind stamps too
+        let id = propose(&st, &root, "fact.md", &fs::read_to_string(root.join("fact.md")).unwrap().replace("kind: fact", "kind: decision"), "kind", "coder", false).unwrap();
+        let shown = list(&st, &root).into_iter().find(|p| p["id"] == id.as_str()).unwrap();
+        assert_eq!((shown["stamp"].clone(), shown["checked"].clone()), (json!(true), json!(false)), "a kind change stamps but claims nothing");
+    }
+
+    #[test]
+    fn a_note_without_a_kind_is_written_as_proposed() {
+        let (st, root) = setup("nokind");
+        let id = propose(&st, &root, "plain.md", "# Plain\n", "plain", "coder", false).unwrap();
+        answer(&st, &root, &id, true).unwrap();
+        assert_eq!(fs::read_to_string(root.join("plain.md")).unwrap(), "# Plain\n");
+    }
+
+    #[test]
+    fn one_batch_proposal_changes_many_notes_with_one_yes_and_one_commit() {
+        let (st, root) = setup("batch");
+        let items = vec![("ops/backup.md".to_string(), "---\nkind: observation\n---\n# Backup\n".to_string()), ("other.md".to_string(), "---\nkind: observation\n---\n# Other\n".to_string())];
+        let before = snap(&root);
+        let id = propose_batch(&st, &root, &items, "fields", "hi.ai").unwrap();
+        assert_eq!(snap(&root), before);
+        let l = list(&st, &root);
+        assert_eq!((l.len(), l[0]["count"].clone(), l[0]["kind"].clone()), (1, json!(2), json!("batch")));
+        // a change to one of the notes after the proposal makes the yes refuse
+        fs::write(root.join("other.md"), "# Other changed\n").unwrap();
+        assert!(answer(&st, &root, &id, true).is_err());
+        fs::write(root.join("other.md"), "# Other\n").unwrap();
+        answer(&st, &root, &id, true).unwrap();
+        assert!(fs::read_to_string(root.join("other.md")).unwrap().contains("kind: observation"));
+        assert_eq!(run(&root, &["rev-list", "--count", "HEAD"]), "2", "one commit for both notes");
     }
 }

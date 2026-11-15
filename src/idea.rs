@@ -200,7 +200,15 @@ pub fn candidates(idea: &str) -> (Vec<Hit>, Vec<Hit>) {
 
 pub fn agent_prompt(idea: &str, skills: &[Hit], repos: &[Hit], notes: &[Node]) -> String {
     let list = |h: &[Hit]| h.iter().map(|h| format!("- {}: {}", h.cand.name, one_line(&h.cand.desc, 160))).collect::<Vec<_>>().join("\n");
-    let facts = if notes.is_empty() { "(none found)".to_string() } else { notes.iter().map(|n| format!("- {}: {}", n.name, one_line(&n.desc, 600))).collect::<Vec<_>>().join("\n") };
+    let facts = if notes.is_empty() {
+        "(none found)".to_string()
+    } else {
+        notes
+            .iter()
+            .map(|n| format!("- {}: {}{}", n.name, n.why.iter().find(|l| l.trim_start().starts_with("Warning:")).map_or(String::new(), |w| format!("{} ", w.trim())), one_line(&n.desc, 600)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     format!(
         "Turn this idea into a prompt for a coding agent.\n\nIdea:\n{idea}\n\nWhat the person's brain notes say (facts about the project):\n{facts}\n\n\
          Candidate skills:\n{}\n\nCandidate repos:\n{}\n\n\
@@ -314,15 +322,40 @@ fn note_rows(text: &str) -> Vec<(String, String)> {
 pub const MAX_NOTES: usize = 4;
 
 /// One brain note as a context node: carries L0 and L1 only; L2 stays in the vault for `hi-ai brain read <path>`.
-pub fn note_node(path: &str, line: &str, overview: &str) -> Node {
+pub fn note_node(path: &str, line: &str, overview: &str, warning: Option<&str>) -> Node {
     let line = one_line(line, 200);
     let overview = one_line(overview, 600);
     let mut why = vec![format!("- {path} (L0): {line}")];
+    if let Some(w) = warning {
+        why.push(format!("  {w}"));
+    }
     if !overview.is_empty() {
         why.push(format!("  L1: {overview}"));
     }
     let desc = if overview.is_empty() { line } else { format!("{line} {overview}") };
     Node { kind: "note", name: path.to_string(), desc: one_line(&desc, 600), tokens: estimate(&why.join("\n")), why, path: path.to_string() }
+}
+
+/// the context nodes of a brain search answer: at most MAX_NOTES, each with its warning, guesses left out
+fn nodes_from(idx: &crate::brain::Index, text: &str) -> Vec<Node> {
+    let mut out = vec![];
+    for (path, _) in note_rows(text) {
+        if out.len() == MAX_NOTES {
+            break;
+        }
+        if idx.superseded.contains_key(&path) {
+            continue;
+        }
+        let (line, overview, warning) = match idx.notes.get(&path) {
+            // a guess is not a fact: it stays out of the prompt and the context block
+            Some(n) if n.meta.get("kind").is_some_and(|k| k == "guess") => continue,
+            Some(n) => (n.line.clone(), n.overview.clone(), n.warning()),
+            // a path the index returned but the vault does not have never enters a prompt
+            None => continue,
+        };
+        out.push(note_node(&path, &line, &overview, warning.as_deref()));
+    }
+    out
 }
 
 /// The brain's notes for an idea (the retrieval in this prompt): OpenViking's meaning search when it is set up, else
@@ -337,15 +370,7 @@ pub async fn notes_for(idea: &str) -> Vec<Node> {
     let local = tokio::task::spawn_blocking(move || {
         let idx = crate::brain::Index::new(crate::brain::vault_path());
         let text = text.unwrap_or_else(|| crate::brain::run(&idx, &args, &log).unwrap_or_default());
-        let mut out = vec![];
-        for (path, line) in note_rows(&text).into_iter().take(MAX_NOTES) {
-            let (line, overview) = match idx.notes.get(&path) {
-                Some(n) => (n.line.clone(), n.overview.clone()),
-                None => (line, String::new()),
-            };
-            out.push(note_node(&path, &line, &overview));
-        }
-        out
+        nodes_from(&idx, &text)
     });
     local.await.unwrap_or_default()
 }
@@ -641,7 +666,7 @@ mod tests {
     fn the_context_block_carries_l0_and_l1_and_the_read_command_without_l2_text() {
         let raw = "---\nline: SQLite runs in WAL mode\noverview: |\n  One file on disk with concurrent reads and a busy timeout.\n---\n# Storage\n\nThis L2 paragraph stays in the vault until the agent reads the note.\n";
         let parsed = crate::brain::parse("arch/storage.md", raw, (std::time::UNIX_EPOCH, 1));
-        let node = note_node(&parsed.path, &parsed.line, &parsed.overview);
+        let node = note_node(&parsed.path, &parsed.line, &parsed.overview, None);
         let block = node.why.join("\n");
         assert!(block.contains("SQLite runs in WAL mode"), "{block}");
         assert!(block.contains("One file on disk with concurrent reads and a busy timeout."), "{block}");
@@ -649,5 +674,43 @@ mod tests {
         assert!(!node.desc.contains("This L2 paragraph stays in the vault"));
         assert_eq!(node.tokens, estimate(&block));
         assert!(include_str!("../web/idea.html").contains("`hi-ai brain read <path>` prints a note's full text"));
+    }
+
+    #[test]
+    fn a_backfilled_note_reaches_a_prompt_with_no_warning_line() {
+        let dir = crate::agent::tests::tmp("ctx-quiet");
+        fs::write(dir.join("b.md"), "---\nline: Model is open\nkind: observation\nstatus: active\nscope: all\n---\nText.\n").unwrap();
+        fs::write(dir.join("e.md"), "---\nline: Model price\nkind: external\nverified: 2026-11-15\ncheck_after: 2099-01-01\n---\nText.\n").unwrap();
+        let idx = crate::brain::Index::new(dir.clone());
+        let nodes = nodes_from(&idx, "b.md  x  [t]\ne.md  x  [t]\n");
+        assert_eq!(nodes.len(), 2);
+        let prompt = agent_prompt("x", &[], &[], &nodes);
+        assert!(!nodes[0].why.iter().any(|l| l.contains("Warning")), "{:?}", nodes[0].why);
+        assert!(nodes[1].why.iter().any(|l| l.contains("Warning: can change.")), "a claim from outside still says so");
+        assert_eq!(prompt.matches("not checked yet").count(), 0, "{prompt}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_context_block_warns_once_before_an_old_note_and_a_guess_in_any_spelling_never_enters_a_prompt() {
+        let dir = crate::agent::tests::tmp("ctx-warn");
+        fs::write(dir.join("old.md"), "---\nline: Model is subscription only\nkind: fact\nverified: 2026-01-01\ncheck_after: 2026-01-15\n---\nText.\n").unwrap();
+        fs::write(dir.join("fresh.md"), "---\nline: Model is open\nkind: fact\nverified: 2026-11-01\ncheck_after: 2099-01-15\n---\nText.\n").unwrap();
+        fs::write(dir.join("plain.md"), "# Plain note\n\nNo fields.\n").unwrap();
+        for (i, k) in ["guess", "Guess", "GUESS", " guess "].iter().enumerate() {
+            fs::write(dir.join(format!("g{i}.md")), format!("---\nline: Model maybe {i}\nkind: {k}\n---\nText.\n")).unwrap();
+        }
+        fs::write(dir.join("gone.md"), "---\nline: Model old\nstatus: superseded\nsuperseded_by: old.md\n---\nText.\n").unwrap();
+        let idx = crate::brain::Index::new(dir.clone());
+        let rows = "gone.md  x  [t]\ng0.md  x  [t]\ng1.md  x  [t]\ng2.md  x  [t]\ng3.md  x  [t]\nnot-in-vault.md  x  [t]\nold.md  x  [t]\nfresh.md  x  [t]\nplain.md  x  [t]\n";
+        let nodes = nodes_from(&idx, rows);
+        assert_eq!(nodes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["old.md", "fresh.md", "plain.md"], "guesses, the superseded note and a path the vault lacks stay out");
+        assert_eq!(nodes[0].why[1], "  Warning: old: checked 2026-01-01, due again 2026-01-15.");
+        assert!(nodes[1].why.iter().chain(nodes[2].why.iter()).all(|l| !l.contains("Warning")), "a fresh note and a note with no fields get no line");
+        assert!(!nodes[0].desc.contains("Warning"), "the line is in the block, not again in the description");
+        let prompt = agent_prompt("x", &[], &[], &nodes);
+        assert_eq!(prompt.matches("Warning: old: checked 2026-01-01").count(), 1, "{prompt}");
+        assert!(!prompt.contains("Model maybe"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -148,6 +148,7 @@ button.main{border-color:var(--live)}
   <p class="sub err" id="notice" role="status" hidden></p>
 
   <p class="sub" id="scope" hidden></p>
+  <div class="sub" id="cost" hidden></div>
   <div class="cols" id="cols"></div>
 
   <section class="card" id="termbox" hidden>
@@ -193,7 +194,77 @@ const say = (t, bad) => { $('msg').className = bad ? 'sub err' : 'sub'; $('msg')
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const act = (label, fn, cls) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = async () => { b.disabled = true; try { await fn(); await load(true); } catch (e) { say(e.message, true); } finally { b.disabled = false; } }; return b; };
 
-const openChecks = new Set();
+const openChecks = new Set(), openCosts = new Set(), openLinks = new Set(), linkResults = {};
+const LOOK = {opens: 'Opens', does_not_open: 'Does not open', not_checked: 'Not checked', preview: 'This card\'s preview'};
+// the preview of a card: a link while it runs; the address is the one hi.ai itself chose, and it is checked once more here
+function previewView(c) {
+  const v = c.preview;
+  if (!v) return null;
+  const box = el('div', 'chk');
+  if (v.state === 'ended') {
+    box.append(el('div', 'meta', v.reason));
+    if (v.output) { const d = el('details', 'diff'); d.append(el('summary', '', 'Preview output'), el('pre', '', v.output)); box.append(d); }
+    return box;
+  }
+  if (v.state === 'starting' || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(v.url || '')) { box.append(el('div', 'meta', 'Preview starting. The link shows when it answers.')); return box; }
+  const a = el('a', '', 'Open preview ' + v.url); a.href = v.url; a.target = '_blank'; a.rel = 'noopener';
+  box.append(a);
+  return box;
+}
+function linksView(c) {
+  if (!c.has_term) return null;
+  const d = el('details', 'diff');
+  d.open = openLinks.has(c.id);
+  d.ontoggle = () => { if (d.open) openLinks.add(c.id); else openLinks.delete(c.id); };
+  d.append(el('summary', '', 'Links the agent cited'));
+  d.append(el('div', 'meta', 'hi.ai fetches links directly, never through a proxy. Behind a proxy they show as not checked.'));
+  const out = el('div');
+  const draw = r => {
+    out.replaceChildren(...(r.links.length ? r.links.map(l => el('div', 'meta', (LOOK[l.mark] || l.mark) + ': ' + l.url + (l.why ? ' (' + l.why + ')' : '') + (l.mark === 'does_not_open' ? '. It may be made up.' : ''))) : [el('div', 'meta', 'The agent printed no links.')]));
+    if (r.more) out.append(el('div', 'meta', r.more + ' more links were not checked.'));
+  };
+  if (linkResults[c.id]) draw(linkResults[c.id]);
+  const b = el('button', '', 'Check the links'); b.type = 'button';
+  b.title = 'Fetches each link the agent printed last, from this computer, once.';
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await fetch('/board/' + c.id + '/links', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      linkResults[c.id] = j; draw(j);
+    } catch (e) { say(e.message, true); } finally { b.disabled = false; }
+  };
+  d.append(b, out);
+  return d;
+}
+// time and tokens per role (GET /board/costs), read at most every 10 s because it reads the agents' session records
+let costs = {cards: {}, projects: []}, costsAt = 0;
+const fmtSecs = n => n == null ? 'time not kept' : n < 60 ? n + ' s' : Math.floor(n / 60) + ' min' + (n % 60 ? ' ' + (n % 60) + ' s' : '');
+function roleLine(who, r) {
+  if (!r) return who + ': nothing yet';
+  const tok = r.tokens != null ? r.tokens.toLocaleString('en') + ' tokens' + (r.estimated ? ' (estimated)' : '') : 'tokens not readable' + (r.why ? ': ' + r.why : '');
+  return who + ': ' + fmtSecs(r.secs) + ', ' + tok + (r.tokens != null && r.unknown ? ' (' + r.unknown + (r.unknown === 1 ? ' run' : ' runs') + ' without a count)' : '');
+}
+function costView(c) {
+  const v = costs.cards[c.id];
+  if (!v) return null;
+  const d = el('details', 'diff');
+  d.open = openCosts.has(c.id);
+  d.ontoggle = () => { if (d.open) openCosts.add(c.id); else openCosts.delete(c.id); };
+  d.append(el('summary', '', 'Time and tokens'), el('div', 'meta', roleLine('Lead', v.lead.runs ? v.lead : null)), el('div', 'meta', roleLine('Builder', v.builder)));
+  return d;
+}
+function renderCost() {
+  const box = $('cost'), rows = costs.projects.filter(p => !project || p.id === project.id);
+  box.hidden = !rows.length;
+  box.replaceChildren(...rows.map(p => el('div', '', p.name + ' \u00b7 ' + roleLine('lead', p.lead.runs ? p.lead : null) + ' \u00b7 ' + roleLine('builders', p.builder.runs ? p.builder : null))));
+}
+async function loadCosts() {
+  if (Date.now() - costsAt < 10000) return;
+  costsAt = Date.now();
+  try { const r = await fetch('/board/costs'); if (r.ok) { const d = await r.json(); if (JSON.stringify(d) !== JSON.stringify(costs)) { costs = d; if (data) render(); } } } catch {}
+}
 const briefDrafts = {};
 // a new brief was asked for: the old text stays in the box until the answer or an error has arrived
 const briefWaiting = {};
@@ -339,8 +410,9 @@ function card(c) {
   }
   if (c.exit != null && c.column === 'review') k.append(el('div', 'meta', c.exit === 0 ? 'The agent ended.' : c.exit === 143 || c.exit === 137 ? 'The agent was stopped.' : 'The agent ended with code ' + c.exit + '.'));
   if (c.column === 'running' && c.idle && !c.questions.length) k.append(el('div', 'meta', (c.wait_by === 'hook' ? 'The agent is waiting for you (its hook says so).' : 'The agent seems to wait for you (it went quiet for 3 s).') + ' Type in its terminal, or press Stop to send its work to Review.'));
+  if (c.column === 'running' && c.check_command && c.hooks === false) k.append(el('div', 'meta', 'hi.ai cannot tell when this agent\'s turn ends, so you start the check with Run check.'));
   if (c.why_not && c.column !== 'running' && c.column !== 'done') k.append(el('div', 'why', 'Cannot start: ' + c.why_not));
-  if (c.note) k.append(el('div', /^(Merged|.+ (is writing|wrote) the brief)/.test(c.note) ? 'meta' : 'why', c.note));
+  if (c.note) k.append(el('div', /^(Merged|Check passed|.+ (is writing|wrote) the brief)/.test(c.note) ? 'meta' : 'why', c.note));
   if (c.column === 'running' && c.questions.length) {
     k.append(el('span', 'need', 'Needs you'));
     c.questions.forEach(q => {
@@ -358,6 +430,10 @@ function card(c) {
   if (c.column === 'backlog') { const b = act('Start', go); b.disabled = !!c.why_not; bar.append(b, act('Context ready', () => post('/board/' + c.id + '/move', {column: 'context_ready'}))); }
   if (c.column === 'context_ready') { const b = act('Start', go); b.disabled = !!c.why_not; bar.append(b, act('Back to backlog', () => post('/board/' + c.id + '/move', {column: 'backlog'}))); }
   if (c.column === 'running') bar.append(act('Stop', () => post('/board/' + c.id + '/stop')));
+  if (c.preview_command && c.worktree && (c.column === 'running' || c.column === 'review')) {
+    if (c.preview && c.preview.state !== 'ended') bar.append(act('Stop preview', () => post('/board/' + c.id + '/preview/stop')));
+    else bar.append(act('Start preview', () => post('/board/' + c.id + '/preview')));
+  }
   if (c.check_running) bar.append(act('Stop check', () => post('/board/' + c.id + '/check/stop')));
   else if (c.check_command && (c.worktree || c.folder)) bar.append(act('Run check', () => post('/board/' + c.id + '/check')));
   if (c.live && !c.check_running && c.check && !c.check.ok && !c.check.stopped && (c.rounds || 0) < (c.round_limit || 3)) bar.append(act('Send to the agent', () => post('/board/' + c.id + '/round')));
@@ -375,12 +451,15 @@ function card(c) {
   if (c.column === 'done') bar.append(act('Back to review', () => post('/board/' + c.id + '/move', {column: 'review'})));
   if (c.column !== 'running') bar.append(act('Remove', async () => {
     try { await post('/board/' + c.id + '/delete'); } catch (e) {
-      if (!e.unmerged || !await hiaiAsk('This card has work that is not merged. Remove it and lose that work?', {yes: 'Remove and lose it', no: 'Keep it', danger: true})) throw e;
+      if (!e.unmerged || !await hiaiAsk(e.message + ' Remove it anyway?', {yes: 'Remove and lose it', no: 'Keep it', danger: true})) throw e;
       await post('/board/' + c.id + '/delete?force=1');
     }
   }));
   k.append(bar);
   const cv = checkView(c); if (cv) k.append(cv);
+  const kv = costView(c); if (kv) k.append(kv);
+  const pvw = previewView(c); if (pvw) k.append(pvw);
+  const lv = linksView(c); if (lv) k.append(lv);
   if (c.branch && (c.column === 'review' || c.column === 'done')) k.append(diffView(c));
   const f = el('form'); const i = el('input'); i.placeholder = 'Add a finding'; i.setAttribute('aria-label', 'Add a finding'); i.maxLength = 2000;
   const s = el('button', '', 'Add'); s.type = 'submit'; f.append(i, s);
@@ -441,9 +520,11 @@ function render() {
   $('notice').hidden = !data.notice; $('notice').textContent = data.notice || '';
   if (!data.terminals) say('Terminals are off: hi.ai listens on more than this computer, and there is no login yet.', true);
   syncTermMode();
+  renderCost();
 }
 
 async function load(force) {
+  loadCosts();
   try {
     const t = await (await fetch('/board.json')).text();
     // the project and its roles can change without the cards changing (the title bar, the Projects page)
