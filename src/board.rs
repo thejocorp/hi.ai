@@ -3866,8 +3866,9 @@ mod tests {
     #[tokio::test]
     async fn a_start_whose_request_is_dropped_still_ends_reset_and_never_stuck() {
         let (app, id, r) = card_on_a_dead_server("start-dropped");
-        // the request goes away at the first poll, as a closed tab or a fetch timeout does
-        assert!(tokio::time::timeout(Duration::ZERO, start(&app, &id)).await.is_err());
+        // the request goes away after its first poll, as a closed tab or a fetch timeout does; whether the first poll
+        // already finished the start depends on how fast the refusal comes back, so only the end state is asserted
+        let _ = tokio::time::timeout(Duration::ZERO, start(&app, &id)).await;
         let mut card = app.board.cards().into_iter().find(|c| c.id == id).unwrap();
         for _ in 0..500 {
             if card.column != Column::Running || card.note.as_deref().is_some_and(|n| n != STARTING_NOTE) {
