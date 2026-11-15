@@ -22,6 +22,8 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub folder: String,
+    #[serde(default)]
+    pub check_command: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -36,7 +38,7 @@ pub struct Store {
     pub worktree: Option<String>,
 }
 
-fn path() -> PathBuf {
+pub(crate) fn path() -> PathBuf {
     agent::state_dir().join("projects.json")
 }
 
@@ -75,8 +77,23 @@ fn slug(name: &str, taken: &[Project]) -> String {
     id
 }
 
-/// adds a project; a folder that does not exist yet is made, so "new project" can start from nothing
-pub fn add(s: &mut Store, name: &str, folder: &str) -> Result<Project, String> {
+const MAX_CHECK_CHARS: usize = 1000;
+
+/// trims a project check command; empty clears it
+/// shortcut: single-line command up to 1000 characters, raise or add multi-line scripts if needed
+pub fn validate_check(cmd: &str) -> Result<String, String> {
+    let cmd = cmd.trim();
+    if cmd.contains('\0') || cmd.contains('\n') || cmd.contains('\r') {
+        return Err("The check command must be on one line.".into());
+    }
+    if cmd.chars().count() > MAX_CHECK_CHARS {
+        return Err(format!("The check command may be at most {MAX_CHECK_CHARS} characters."));
+    }
+    Ok(cmd.to_string())
+}
+
+/// adds a project with an optional saved check command; a folder that does not exist yet is made, so "new project" can start from nothing
+pub fn add(s: &mut Store, name: &str, folder: &str, check_command: &str) -> Result<Project, String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 60 {
         return Err("Give the project a name of 1 to 60 characters.".into());
@@ -85,15 +102,38 @@ pub fn add(s: &mut Store, name: &str, folder: &str) -> Result<Project, String> {
     if !Path::new(folder).is_absolute() && !folder.starts_with("~/") {
         return Err("The folder must be a full path, such as ~/src/my-app.".into());
     }
+    let check_command = validate_check(check_command)?;
     let real = expand(folder);
     if s.projects.iter().any(|p| expand(&p.folder) == real) {
         return Err(format!("{folder} is already a project."));
     }
     fs::create_dir_all(&real).map_err(|e| format!("Cannot make the folder {folder}: {e}"))?;
-    let p = Project { id: slug(name, &s.projects), name: name.into(), folder: real.display().to_string() };
+    let p = Project { id: slug(name, &s.projects), name: name.into(), folder: real.display().to_string(), check_command };
     s.projects.push(p.clone());
     s.current = Some(p.id.clone());
     Ok(p)
+}
+
+/// sets or clears the check command for one project
+pub fn set_check(s: &mut Store, id: &str, check_command: &str) -> Result<(), String> {
+    let cmd = validate_check(check_command)?;
+    let Some(p) = s.projects.iter_mut().find(|p| p.id == id) else {
+        return Err("There is no such project.".into());
+    };
+    p.check_command = cmd;
+    Ok(())
+}
+
+/// finds the project a folder belongs to (deepest matching project root wins)
+pub fn for_folder_in(s: &Store, folder: &Path) -> Option<Project> {
+    s.projects
+        .iter()
+        .filter_map(|p| {
+            let root = expand(&p.folder);
+            (folder == root || folder.starts_with(&root)).then(|| (root.components().count(), p.clone()))
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .map(|(_, p)| p)
 }
 
 /// code folders on this computer that are not a project yet: clones (a .git folder) below ~/src, worktrees left out
@@ -118,7 +158,7 @@ fn view(s: &Store) -> serde_json::Value {
     let trees = cur.map(|p| worktrees(&expand(&p.folder))).unwrap_or_default();
     let here = cur.map(|p| {
         let w = s.worktree.as_deref().filter(|w| trees.iter().skip(1).any(|t| t["folder"] == *w));
-        json!({"id": p.id, "name": p.name, "folder": w.unwrap_or(&p.folder), "worktree": w})
+        json!({"id": p.id, "name": p.name, "folder": w.unwrap_or(&p.folder), "worktree": w, "check_command": p.check_command})
     });
     json!({"projects": s.projects, "current": s.current, "found": found(s), "worktrees": trees, "here": here})
 }
@@ -173,15 +213,23 @@ pub struct Req {
     name: String,
     #[serde(default)]
     folder: String,
+    #[serde(default)]
+    check_command: String,
 }
 
-/// one change at a time: add, switch or remove
+/// one change at a time: add, switch, set check command or remove
 fn change(what: &str, r: Req) -> Result<serde_json::Value, String> {
-    let p = path();
-    let mut s = load(&p);
+    change_in(&path(), what, r)
+}
+
+fn change_in(p: &Path, what: &str, r: Req) -> Result<serde_json::Value, String> {
+    let mut s = load(p);
     match what {
         "add" => {
-            add(&mut s, &r.name, &r.folder)?;
+            add(&mut s, &r.name, &r.folder, &r.check_command)?;
+        }
+        "check" => {
+            set_check(&mut s, &r.id, &r.check_command)?;
         }
         "current" => {
             if !r.id.is_empty() && !s.projects.iter().any(|x| x.id == r.id) {
@@ -206,7 +254,7 @@ fn change(what: &str, r: Req) -> Result<serde_json::Value, String> {
             }
         }
     }
-    save(&p, &s)?;
+    save(p, &s)?;
     Ok(view(&s))
 }
 
@@ -223,6 +271,10 @@ async fn route(app: Arc<App>, headers: HeaderMap, what: &'static str, r: Req) ->
 
 pub async fn add_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
     route(app, headers, "add", r).await
+}
+
+pub async fn check_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
+    route(app, headers, "check", r).await
 }
 
 pub async fn current_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
@@ -258,16 +310,69 @@ mod tests {
     fn a_new_project_gets_its_folder_a_free_id_and_becomes_current() {
         let root = std::env::temp_dir().join(format!("hiai-proj-{}", std::process::id()));
         let mut s = Store::default();
-        let a = add(&mut s, "Paint Shop", &root.join("paint-shop").display().to_string()).unwrap();
+        let a = add(&mut s, "Paint Shop", &root.join("paint-shop").display().to_string(), "").unwrap();
         assert_eq!((a.id.as_str(), s.current.as_deref()), ("paint-shop", Some("paint-shop")));
-        let b = add(&mut s, "Paint  Shop!", &root.join("new/health").display().to_string()).unwrap();
+        let b = add(&mut s, "Paint  Shop!", &root.join("new/health").display().to_string(), "").unwrap();
         assert_eq!(b.id, "paint-shop-2");
         assert!(root.join("new/health").is_dir(), "a new project's folder is made");
-        assert!(add(&mut s, "Again", &format!("{}/", root.join("paint-shop").display())).unwrap_err().contains("already a project"));
-        assert!(add(&mut s, "", "/tmp").is_err() && add(&mut s, "Rel", "src/x").is_err());
+        assert!(add(&mut s, "Again", &format!("{}/", root.join("paint-shop").display()), "").unwrap_err().contains("already a project"));
+        assert!(add(&mut s, "", "/tmp", "").is_err() && add(&mut s, "Rel", "src/x", "").is_err());
         let p = root.join("projects.json");
         save(&p, &s).unwrap();
         assert_eq!(load(&p).projects, s.projects);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn check_command_is_stored_per_project_and_survives_reload() {
+        let root = agent::tests::tmp("proj-check");
+        let store_path = root.join("projects.json");
+        let a_dir = root.join("alpha");
+        let b_dir = root.join("alpha/nested");
+
+        let v = change_in(&store_path, "add", Req { id: String::new(), name: "Alpha".into(), folder: a_dir.display().to_string(), check_command: "  cargo test  ".into() }).unwrap();
+        assert_eq!(v["here"]["check_command"].as_str(), Some("cargo test"));
+        change_in(&store_path, "add", Req { id: String::new(), name: "Nested".into(), folder: b_dir.display().to_string(), check_command: String::new() }).unwrap();
+        change_in(&store_path, "check", Req { id: "nested".into(), name: String::new(), folder: String::new(), check_command: "npm test".into() }).unwrap();
+
+        let reloaded = load(&store_path);
+        assert_eq!(reloaded.projects.len(), 2);
+        assert_eq!(reloaded.projects[0].check_command, "cargo test");
+        assert_eq!(reloaded.projects[1].check_command, "npm test");
+        assert_eq!(for_folder_in(&reloaded, &b_dir.join("sub")).unwrap().id, "nested");
+        assert_eq!(for_folder_in(&reloaded, &a_dir).unwrap().id, "alpha");
+
+        change_in(&store_path, "check", Req { id: "nested".into(), name: String::new(), folder: String::new(), check_command: "   ".into() }).unwrap();
+        assert_eq!(load(&store_path).projects[1].check_command, "");
+
+        assert!(validate_check("echo ok\necho more").is_err());
+        assert!(validate_check(&"x".repeat(MAX_CHECK_CHARS + 1)).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn check_route_requires_write_guard() {
+        let root = agent::tests::tmp("proj-check-guard");
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(std::time::Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
+            usage: Default::default(),
+            board: Arc::new(board::Board::load(root.join("board.json"), "127.0.0.1:1")),
+            phone: Default::default(),
+        });
+        let req = || Req { id: "no-such-project-for-test".into(), name: String::new(), folder: String::new(), check_command: "true".into() };
+
+        assert_eq!(check_route(State(app.clone()), HeaderMap::new(), Json(req())).await.status(), StatusCode::FORBIDDEN);
+        let mut foreign = HeaderMap::new();
+        foreign.insert(axum::http::header::ORIGIN, "http://evil.example".parse().unwrap());
+        assert_eq!(check_route(State(app.clone()), foreign, Json(req())).await.status(), StatusCode::FORBIDDEN);
+
+        let mut own = HeaderMap::new();
+        own.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
+        let ok_res = check_route(State(app), own, Json(req())).await;
+        assert_eq!(ok_res.status(), StatusCode::BAD_REQUEST, "valid origin should pass the guard and reach project validation");
+        let _ = fs::remove_dir_all(&root);
     }
 }

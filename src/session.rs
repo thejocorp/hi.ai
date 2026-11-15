@@ -527,7 +527,7 @@ fn line_flagged(line: &str, words: &[String]) -> bool {
 }
 
 /// drops lines that the repo's leak rules would flag, including PEM private key blocks
-fn sanitize_text(text: &str, words: &[String]) -> String {
+pub(crate) fn sanitize_text(text: &str, words: &[String]) -> String {
     let mut out = Vec::new();
     let mut in_key_block = false;
     for line in text.lines() {

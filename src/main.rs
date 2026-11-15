@@ -1007,6 +1007,7 @@ fn routes(app: Arc<App>) -> Router {
         .route("/projects", get(|| async { page(PROJECTS_PAGE, "/projects") }).post(projects::add_route))
         .route("/projects.json", get(projects::list))
         .route("/projects/current", post(projects::current_route))
+        .route("/projects/check", post(projects::check_route))
         .route("/projects/remove", post(projects::remove_route))
         .route("/setup", get(|| async { page(SETUP_PAGE, "/setup") }))
         .route("/setup.json", get(setup::state))
@@ -1052,6 +1053,9 @@ fn routes(app: Arc<App>) -> Router {
         .route("/board/{id}/hook", post(board::hook))
         .route("/term/{id}/ws", get(board::ws))
         .route("/board/{id}/send", post(board::send))
+        .route("/board/{id}/check", post(board::check_card))
+        .route("/board/{id}/check/stop", post(board::stop_check_card))
+        .route("/board/{id}/round", post(board::round_card))
         .route("/board/{id}/lesson", get(agentsmd::lesson).post(agentsmd::add))
         .route("/board/{id}/lesson/ask", post(agentsmd::ask))
         .route("/board/{id}/file", get(board::file_view))
@@ -1509,6 +1513,112 @@ mod tests {
         }
         assert!(page(REPORTS_PAGE, "/reports").0.contains("<a href=\"/research\" aria-current=\"true\""), "a tab marks its menu item as the section");
         assert_eq!(plain.matches(" href=\"").count(), 9, "the switcher's link and eight menu items");
+    }
+
+    fn check_main_rules(css: &str, name: &str) -> Result<(), String> {
+        let mut clean = String::with_capacity(css.len());
+        let mut rest = css;
+        while let Some(i) = rest.find("/*") {
+            clean.push_str(&rest[..i]);
+            rest = match rest[i + 2..].find("*/") {
+                Some(j) => &rest[i + 2 + j + 2..],
+                None => "",
+            };
+        }
+        clean.push_str(rest);
+
+        let bytes = clean.as_bytes();
+        let mut i = 0;
+        let mut start = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'{' => {
+                    let sel = clean[start..i].trim();
+                    if sel.starts_with('@') {
+                        start = i + 1;
+                        i += 1;
+                        continue;
+                    }
+                    let mut depth = 1usize;
+                    let body_start = i + 1;
+                    i += 1;
+                    while i < bytes.len() && depth > 0 {
+                        if bytes[i] == b'{' {
+                            depth += 1;
+                        } else if bytes[i] == b'}' {
+                            depth -= 1;
+                        }
+                        i += 1;
+                    }
+                    let body: String = clean[body_start..i.saturating_sub(1)].chars().filter(|c| !c.is_whitespace()).collect();
+                    let targets_main = sel.split(',').any(|s| {
+                        let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+                        s == "main" || s == "body>main"
+                    });
+                    if targets_main {
+                        if body.contains("display:grid") || body.contains("grid-template-columns") || body.contains("grid-template-rows") {
+                            return Err(format!("{name}: <main> is a layout grid ({sel} {{{body}}}); .firstrun would stretch in its first cell"));
+                        }
+                        if body.contains("display:flex") && !body.contains("flex-direction:column") {
+                            return Err(format!("{name}: <main> is a row flex container ({sel} {{{body}}})"));
+                        }
+                    }
+                    start = i;
+                }
+                b';' | b'}' => {
+                    start = i + 1;
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        Ok(())
+    }
+
+    /// S75: the first-run notice is prepended to <main> on every page except /setup, so no page may make <main> itself
+    /// the stretching layout grid (as index.html once did), and .firstrun must keep flex:none
+    #[test]
+    fn first_run_notice_never_sits_inside_a_layout_grid() {
+        assert!(check_main_rules("main { display: grid; grid-template-columns: 1fr 1fr; }", "bad").is_err());
+        assert!(check_main_rules("@media (max-width: 900px) { main { grid-template-rows: 56% 1fr; } }", "bad").is_err());
+        assert!(check_main_rules("main { display: flex; }", "bad").is_err());
+        assert!(check_main_rules("button.main { display: grid; }", "ok").is_ok());
+
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let ui_js = std::fs::read_to_string(web.join("ui.js")).unwrap();
+        assert!(ui_js.contains("className: 'firstrun'") && ui_js.contains("document.querySelector('main').prepend(p)"));
+        let ui_css = std::fs::read_to_string(web.join("ui.css")).unwrap();
+        assert!(ui_css.contains("main .firstrun{flex:none;"), "ui.css must keep .firstrun non-stretching");
+        check_main_rules(&ui_css, "ui.css").unwrap();
+
+        let mut html_count = 0usize;
+        for entry in std::fs::read_dir(&web).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("html") {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name == "menu.html" {
+                continue;
+            }
+            html_count += 1;
+            let src = std::fs::read_to_string(&path).unwrap();
+            assert!(src.contains("<main>") && src.contains("</main>"), "{name} lacks <main>");
+            let mut rest = src.as_str();
+            while let Some(s) = rest.find("<style") {
+                let after_open = &rest[s..];
+                let Some(gt) = after_open.find('>') else { break };
+                let inner = &after_open[gt + 1..];
+                let Some(end) = inner.find("</style>") else { break };
+                check_main_rules(&inner[..end], &name).unwrap();
+                rest = &inner[end + "</style>".len()..];
+            }
+        }
+        assert!(html_count >= 13, "expected all pages, saw {html_count}");
+
+        let index = std::fs::read_to_string(web.join("index.html")).unwrap();
+        assert!(index.contains("<main>\n  <div class=\"panes\">") && index.contains(".panes { flex: 1 1 0; display: grid;"));
+        assert!(index.contains("main > p.firstrun { margin: 14px 20px 4px; }"));
     }
 
     use super::*;

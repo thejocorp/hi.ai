@@ -2,7 +2,7 @@
 //! terminals live in memory only (the supervisor in term.rs).
 
 use crate::{
-    agent, session,
+    agent, projects, rules, session,
     term::{self, Term},
     work, App,
 };
@@ -21,17 +21,27 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
+    path::{Path as FsPath, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const MAX_FINDING_CHARS: usize = 2000;
 /// a work order with its context block; the idea itself stays at 4,000
 pub const MAX_TASK_CHARS: usize = 20_000;
+/// time limit for a project's check command before its whole process group is ended
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+const CHECK_OUTPUT_LINES: usize = 40;
+// shortcut: keeps the last 512 KB of check stdout/stderr in memory before taking the last 40 lines; raise if a test runner dumps more noise before its summary
+const CHECK_RING_CAP: usize = 512 * 1024;
+// shortcut: stored check output on a card is trimmed at 16,000 characters so board.json stays light
+const MAX_CHECK_STORE_CHARS: usize = 16_000;
+const MAX_ROUND_OUTPUT_CHARS: usize = 4_000;
+pub const ROUND_LIMIT: u32 = 3;
+const ROUND_SUFFIX: &str = "Fix the cause, then say when you are done.";
 // shortcut (agents without task_arg only): the task is typed once the agent has printed something and then been quiet this long (or after the limit); a real ready signal later
 const QUIET: Duration = Duration::from_millis(1500);
 const TYPE_LIMIT: Duration = Duration::from_secs(20);
@@ -99,6 +109,36 @@ pub struct Card {
     /// the Hermes profile this pane runs as (`hermes -p`), picked when the person has several
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// last completed project check on this card's worktree
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<CheckResult>,
+    /// how many times a failing check has been sent back to this card's agent
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rounds: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CheckResult {
+    pub ok: bool,
+    #[serde(default)]
+    pub stopped: bool,
+    #[serde(default)]
+    pub timed_out: bool,
+    #[serde(default)]
+    pub exit: Option<i32>,
+    pub ran_at: i64,
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub output: String,
+    /// card.rounds when this check finished, so the UI knows whether a check failed after the 3rd round
+    #[serde(default)]
+    pub after_round: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -174,12 +214,18 @@ fn clears(event: &str) -> bool {
 // the real keys of Claude Code's permission prompt, checked on a real prompt
 const PERMISSION_CHOICES: [(&str, &str); 2] = [("Yes", "1"), ("No", "\x1b")];
 
+struct CheckRun {
+    stop: tokio::sync::watch::Sender<bool>,
+    done: tokio::sync::watch::Receiver<bool>,
+}
+
 pub struct Board {
     pub path: PathBuf,
     /// host:port the server listens on; the only origin allowed to drive a terminal
     pub addr: String,
     cards: Mutex<Vec<Card>>,
     terms: Mutex<HashMap<String, Arc<Term>>>,
+    checks: Mutex<HashMap<String, CheckRun>>,
     /// card id to the secret in its HI_AI_HOOK address
     tokens: Mutex<HashMap<String, String>>,
     /// one merge at a time, so two cards never fight over the checkout
@@ -231,6 +277,7 @@ impl Board {
             addr: addr.into(),
             cards: Mutex::new(cards),
             terms: Mutex::new(HashMap::new()),
+            checks: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
             git_lock: Mutex::new(()),
             next_question: AtomicU64::new(1),
@@ -265,8 +312,21 @@ impl Board {
         self.cards.lock().unwrap().clone()
     }
 
-    /// stops every live terminal (TERM, then KILL) and gives the exit handlers a moment to save the work
+    /// stops every live terminal (TERM, then KILL) and running check, and gives exit handlers a moment to save the work
     pub async fn stop_all(&self) {
+        let checks: Vec<_> = self
+            .checks
+            .lock()
+            .unwrap()
+            .values()
+            .map(|r| {
+                let _ = r.stop.send(true);
+                r.done.clone()
+            })
+            .collect();
+        for mut done in checks {
+            let _ = tokio::time::timeout(Duration::from_secs(4), wait_flag(&mut done)).await;
+        }
         let live: Vec<Arc<Term>> = self.terms.lock().unwrap().values().filter(|t| t.exit_code().is_none()).cloned().collect();
         let stops: Vec<_> = live
             .iter()
@@ -286,6 +346,10 @@ impl Board {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+
+    pub fn check_running(&self, id: &str) -> bool {
+        self.checks.lock().unwrap().contains_key(id)
     }
 
     pub(crate) fn term(&self, id: &str) -> Option<Arc<Term>> {
@@ -324,6 +388,8 @@ impl Board {
                 transcript: None,
                 model: None,
                 profile: None,
+                check: None,
+                rounds: 0,
             };
             cards.push(c.clone());
             c
@@ -825,6 +891,7 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
         .filter_map(|a| flag(&a.command, "--endpoint").map(|base| (a, on_this_computer(&base))))
         .flat_map(|(a, local)| a.models.iter().map(move |m| json!({"key": format!("{}/{}", a.name, m.name), "id": m.id.as_deref().unwrap_or(&m.name), "local": local})))
         .collect();
+    let proj_store = projects::load(&projects::path());
     let cards: Vec<Value> = app
         .board
         .cards()
@@ -840,10 +907,19 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
             let named = spec.as_ref().ok().filter(|s| exe_of(&s.command) == "hermes").and_then(|s| flag(&s.command, "-p").or_else(|| flag(&s.command, "--profile")));
             let live = app.board.term(&c.id).is_some_and(|t| t.exit_code().is_none());
             let has_term = app.board.term(&c.id).is_some();
+            let check_running = app.board.check_running(&c.id);
+            let proj = card_project(&proj_store, c);
             let mut v = serde_json::to_value(c).unwrap_or(Value::Null);
             v["why_not"] = json!(spec.err());
             v["live"] = json!(live);
             v["has_term"] = json!(has_term);
+            v["check_running"] = json!(check_running);
+            v["round_limit"] = json!(ROUND_LIMIT);
+            if let Some(p) = proj {
+                v["project_id"] = json!(p.id);
+                v["project_name"] = json!(p.name);
+                v["check_command"] = json!(p.check_command);
+            }
             (v["runs"], v["local"]) = (runs, local);
             if c.profile.is_none() && named.is_some() {
                 v["profile"] = json!(named);
@@ -968,6 +1044,9 @@ pub async fn delete_card(State(app): State<Arc<App>>, Path(id): Path<String>, Qu
     if card.column == Column::Running {
         return fail(StatusCode::CONFLICT, "Stop the card first.").into_response();
     }
+    if app.board.check_running(&id) {
+        return fail(StatusCode::CONFLICT, "Stop the card's check first.").into_response();
+    }
     if let (Some(repo), Some(branch), Some(path)) = (&card.repo, &card.branch, &card.worktree) {
         let lose = !work::merged(repo, branch) || work::worktree_dirty(path);
         if lose && !q.contains_key("force") {
@@ -1007,6 +1086,9 @@ pub async fn merge_card(State(app): State<Arc<App>>, Path(id): Path<String>, hea
     let Some(c) = app.board.cards().into_iter().find(|c| c.id == id) else { return fail(StatusCode::NOT_FOUND, "No such card.").into_response() };
     if c.column != Column::Review {
         return fail(StatusCode::CONFLICT, "Only a card in Review can be merged.").into_response();
+    }
+    if app.board.check_running(&id) {
+        return fail(StatusCode::CONFLICT, "Stop the card's check first.").into_response();
     }
     let (Some(repo), Some(branch), Some(path)) = (c.repo, c.branch, c.worktree) else { return fail(StatusCode::BAD_REQUEST, "This card has no branch to merge.").into_response() };
     let b = app.board.clone();
@@ -1638,6 +1720,272 @@ pub async fn send(State(app): State<Arc<App>>, Path(id): Path<String>, headers: 
     }
 }
 
+fn card_project(store: &projects::Store, card: &Card) -> Option<projects::Project> {
+    [card.folder.as_deref(), card.repo.as_deref(), card.worktree.as_deref()].into_iter().flatten().map(projects::expand).find_map(|p| projects::for_folder_in(store, &p))
+}
+
+fn check_cwd(card: &Card) -> Option<PathBuf> {
+    if let Some(wt) = card.worktree.as_deref() {
+        let wt_path = FsPath::new(wt);
+        if wt_path.is_dir() {
+            let sub = PathBuf::from(work::cwd_in(wt, card.folder.as_deref()));
+            return Some(if sub.is_dir() { sub } else { wt_path.to_path_buf() });
+        }
+    }
+    card.folder.as_deref().map(projects::expand).filter(|p| p.is_dir())
+}
+
+fn truncate_tail(s: &str, max_chars: usize) -> String {
+    let n = s.chars().count();
+    if n <= max_chars {
+        return s.to_string();
+    }
+    let skip = n - max_chars;
+    let byte_idx = s.char_indices().nth(skip).map_or(s.len(), |(i, _)| i);
+    format!("...\n{}", &s[byte_idx..])
+}
+
+/// strips terminal escape codes, masks secrets via repo leak rules, keeps the last 40 lines
+fn format_check_output(raw: &[u8], words: &[String]) -> String {
+    let clean = session::sanitize_text(&plain(raw), words);
+    let lines: Vec<&str> = clean.lines().collect();
+    let tail = &lines[lines.len().saturating_sub(CHECK_OUTPUT_LINES)..];
+    truncate_tail(tail.join("\n").trim(), MAX_CHECK_STORE_CHARS)
+}
+
+#[cfg(unix)]
+fn check_command(cmd: &str) -> tokio::process::Command {
+    // shortcut: runs via sh -c on Unix (and cmd /C on Windows); add configurable shells when needed
+    let mut c = tokio::process::Command::new("sh");
+    c.args(["-c", cmd]);
+    c.process_group(0);
+    c
+}
+
+#[cfg(not(unix))]
+fn check_command(cmd: &str) -> tokio::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut c = tokio::process::Command::new("cmd");
+    c.args(["/C", cmd]);
+    // CREATE_NEW_PROCESS_GROUP
+    c.creation_flags(0x0000_0200);
+    c
+}
+
+async fn read_into_ring<R: tokio::io::AsyncRead + Unpin>(mut r: R, ring: Arc<Mutex<term::Ring>>) {
+    let mut buf = [0u8; 8192];
+    while let Ok(n) = tokio::io::AsyncReadExt::read(&mut r, &mut buf).await {
+        if n == 0 {
+            break;
+        }
+        ring.lock().unwrap().push(&buf[..n]);
+    }
+}
+
+async fn wait_flag(rx: &mut tokio::sync::watch::Receiver<bool>) {
+    loop {
+        let set = *rx.borrow_and_update();
+        if set {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn run_check_cmd(cmd: &str, dir: &FsPath, timeout: Duration, mut stop: tokio::sync::watch::Receiver<bool>, words: &[String]) -> CheckResult {
+    let started = Instant::now();
+    let ran_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let mut c = check_command(cmd);
+    c.current_dir(dir);
+    c.stdin(std::process::Stdio::null());
+    c.stdout(std::process::Stdio::piped());
+    c.stderr(std::process::Stdio::piped());
+    // desktop::login_env() is already in this server's environment; strip only inherited agent session markers
+    for (k, _) in std::env::vars_os() {
+        if k.to_str().is_some_and(term::inherited_session) {
+            c.env_remove(&k);
+        }
+    }
+    let mut child = match c.spawn() {
+        Ok(ch) => ch,
+        Err(e) => {
+            return CheckResult {
+                ok: false,
+                stopped: false,
+                timed_out: false,
+                exit: None,
+                ran_at,
+                duration_ms: started.elapsed().as_millis() as u64,
+                command: cmd.to_string(),
+                output: format!("Cannot start check command: {e}"),
+                after_round: 0,
+            };
+        }
+    };
+    let pid = child.id();
+    let ring = Arc::new(Mutex::new(term::Ring::new(CHECK_RING_CAP)));
+    let out_task = child.stdout.take().map(|out| tokio::spawn(read_into_ring(out, Arc::clone(&ring))));
+    let err_task = child.stderr.take().map(|err| tokio::spawn(read_into_ring(err, Arc::clone(&ring))));
+
+    let (mut ok, mut stopped, mut timed_out, mut exit) = (false, false, false, None);
+    let deadline = tokio::time::sleep(timeout);
+    tokio::pin!(deadline);
+
+    tokio::select! {
+        status = child.wait() => {
+            exit = status.as_ref().ok().and_then(|s| s.code());
+            ok = status.is_ok_and(|s| s.success());
+        }
+        _ = &mut deadline => {
+            timed_out = true;
+            if let Some(p) = pid {
+                term::kill_child_group(p, &mut child).await;
+            }
+        }
+        _ = wait_flag(&mut stop) => {
+            stopped = true;
+            if let Some(p) = pid {
+                term::kill_child_group(p, &mut child).await;
+            }
+        }
+    }
+    for t in [out_task, err_task].into_iter().flatten() {
+        let _ = tokio::time::timeout(Duration::from_millis(500), t).await;
+    }
+    let raw = ring.lock().unwrap().bytes();
+    CheckResult { ok, stopped, timed_out, exit, ran_at, duration_ms: started.elapsed().as_millis() as u64, command: cmd.to_string(), output: format_check_output(&raw, words), after_round: 0 }
+}
+
+impl Board {
+    /// starts the project's check command on `id`; refuses if one is already running on the same card
+    pub(crate) fn start_check_with(self: &Arc<Board>, id: &str, projects_path: &FsPath, timeout: Duration, words: Option<Vec<String>>) -> Result<(), Reply> {
+        let card = self.cards().into_iter().find(|c| c.id == id).ok_or_else(|| fail(StatusCode::NOT_FOUND, "No such card."))?;
+        if self.check_running(id) {
+            return Err(fail(StatusCode::CONFLICT, "A check is already running on this card."));
+        }
+        let store = projects::load(projects_path);
+        let proj = card_project(&store, &card);
+        let cmd = proj.map(|p| p.check_command).unwrap_or_default();
+        if cmd.trim().is_empty() {
+            return Err(fail(StatusCode::BAD_REQUEST, "No check command is saved for this project."));
+        }
+        let cwd = check_cwd(&card).ok_or_else(|| fail(StatusCode::CONFLICT, "This card has no folder on disk to check."))?;
+
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let (done_tx, done_rx) = tokio::sync::watch::channel(false);
+        {
+            let mut checks = self.checks.lock().unwrap();
+            if checks.contains_key(id) {
+                return Err(fail(StatusCode::CONFLICT, "A check is already running on this card."));
+            }
+            checks.insert(id.into(), CheckRun { stop: stop_tx, done: done_rx });
+        }
+        let board = Arc::clone(self);
+        let card_id = id.to_string();
+        tokio::spawn(async move {
+            let words = words.unwrap_or_else(rules::private_words);
+            let res = run_check_cmd(&cmd, &cwd, timeout, stop_rx, &words).await;
+            board.edit(|cards| {
+                if let Some(c) = cards.iter_mut().find(|c| c.id == card_id) {
+                    let mut saved = res;
+                    saved.after_round = c.rounds;
+                    c.check = Some(saved);
+                }
+            });
+            board.checks.lock().unwrap().remove(&card_id);
+            let _ = done_tx.send(true);
+        });
+        Ok(())
+    }
+
+    pub(crate) async fn stop_check(&self, id: &str) -> Result<(), Reply> {
+        let mut done = {
+            let checks = self.checks.lock().unwrap();
+            let Some(run) = checks.get(id) else {
+                return Err(fail(StatusCode::CONFLICT, "No check is running on this card."));
+            };
+            let _ = run.stop.send(true);
+            run.done.clone()
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(4), wait_flag(&mut done)).await;
+        Ok(())
+    }
+}
+
+/// runs the project's saved check command inside the card's worktree
+pub async fn check_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    match app.board.start_check_with(&id, &projects::path(), CHECK_TIMEOUT, None) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(r) => r.into_response(),
+    }
+}
+
+/// stops a running check on a card and its whole process group
+pub async fn stop_check_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    match app.board.stop_check(&id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(r) => r.into_response(),
+    }
+}
+
+pub(crate) fn round_message(check: &CheckResult, next_round: u32, words: &[String]) -> String {
+    let lines: Vec<&str> = check.output.lines().collect();
+    let tail = lines[lines.len().saturating_sub(CHECK_OUTPUT_LINES)..].join("\n");
+    let clean = session::sanitize_text(&tail, words);
+    let output = truncate_tail(clean.trim(), MAX_ROUND_OUTPUT_CHARS);
+    let round_note = if next_round <= ROUND_LIMIT { format!("Round {next_round} of {ROUND_LIMIT}") } else { format!("Round {next_round}; three rounds did not fix it") };
+    let head = if check.command.is_empty() { format!("The project's check failed ({round_note}).") } else { format!("The project's check ({}) failed ({round_note}).", check.command) };
+    if output.is_empty() {
+        format!("{head}\n\n{ROUND_SUFFIX}")
+    } else {
+        format!("{head}\n\n{output}\n\n{ROUND_SUFFIX}")
+    }
+}
+
+/// sends a failing check's output to the card's running agent as the next round
+pub async fn round_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard(&app, &headers) {
+        return r.into_response();
+    }
+    if app.board.check_running(&id) {
+        return fail(StatusCode::CONFLICT, "Wait for the running check to finish.").into_response();
+    }
+    let Some(t) = app.board.term(&id).filter(|t| t.exit_code().is_none()) else {
+        return fail(StatusCode::CONFLICT, "The card's agent is not running.").into_response();
+    };
+    let claimed = app.board.edit(|cards| {
+        let Some(c) = cards.iter_mut().find(|c| c.id == id) else {
+            return Err(fail(StatusCode::NOT_FOUND, "No such card."));
+        };
+        let Some(ck) = c.check.clone() else {
+            return Err(fail(StatusCode::CONFLICT, "Run the check first."));
+        };
+        if ck.ok {
+            return Err(fail(StatusCode::CONFLICT, "The last check passed."));
+        }
+        if ck.stopped {
+            return Err(fail(StatusCode::CONFLICT, "The last check was stopped. Run it again first."));
+        }
+        c.rounds = c.rounds.saturating_add(1);
+        Ok((ck, c.rounds))
+    });
+    let (ck, next_round) = match claimed {
+        Ok(v) => v,
+        Err(r) => return r.into_response(),
+    };
+    let msg = round_message(&ck, next_round, &rules::private_words());
+    paste(&t, &msg).await;
+    Json(json!({"rounds": next_round})).into_response()
+}
+
 #[derive(Clone)]
 struct SessionSource {
     exe: String,
@@ -2207,5 +2555,235 @@ mod tests {
         assert!(agy_md.contains("agy mine") && !agy_md.contains("agy other"), "{agy_md}");
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    async fn wait_check_done(board: &Board, id: &str) -> CheckResult {
+        for _ in 0..100 {
+            if !board.check_running(id) {
+                if let Some(c) = board.cards().into_iter().find(|c| c.id == id).and_then(|c| c.check) {
+                    return c;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("check on {id} did not finish in time");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn check_runs_passing_and_failing_commands_and_masks_leaks() {
+        let dir = agent::tests::tmp("check-pass-fail");
+        let repo = dir.join("proj");
+        let pfile = dir.join("projects.json");
+        let bfile = dir.join("board.json");
+
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &repo.display().to_string(), "true").unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+
+        let board = Arc::new(Board::load(bfile.clone(), "127.0.0.1:1"));
+        let card = board.add("Test task", "tool/small", Some(repo.display().to_string()), false);
+
+        board.start_check_with(&card.id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+        let res = wait_check_done(&board, &card.id).await;
+        assert!(res.ok && !res.stopped && !res.timed_out && res.exit == Some(0), "{res:?}");
+
+        // reload from disk: check result stays
+        let reloaded = Board::load(bfile, "127.0.0.1:1");
+        assert!(reloaded.cards()[0].check.as_ref().is_some_and(|c| c.ok));
+
+        // failing stand-in command
+        projects::set_check(&mut store, "proj", r#"sh -c "echo broken; exit 3""#).unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        board.start_check_with(&card.id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+        let res = wait_check_done(&board, &card.id).await;
+        assert!(!res.ok && !res.stopped && !res.timed_out && res.exit == Some(3), "{res:?}");
+        assert!(res.output.contains("broken"), "{}", res.output);
+
+        // leak masking (key shapes and private words) and last-40-line cap
+        let secret = ["ghp_", "0123456789abcdef0123456789abcdef0123"].concat();
+        let mut raw = String::new();
+        for i in 1..=60 {
+            raw.push_str(&format!("line {i}\n"));
+        }
+        raw.push_str(&format!("TOKEN={secret}\nHOST=bluefjord.internal\nlast broken line\n"));
+        let cleaned = format_check_output(raw.as_bytes(), &["bluefjord".into()]);
+        assert!(!cleaned.contains(&secret), "secret must be masked: {cleaned}");
+        assert!(!cleaned.contains("bluefjord"), "private word must be masked: {cleaned}");
+        assert!(!cleaned.contains("line 1\n"), "older lines must be dropped: {cleaned}");
+        assert!(cleaned.contains("last broken line"), "{cleaned}");
+
+        // when a card has a worktree, the check runs inside that worktree, not the main folder
+        let wt = dir.join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(wt.join("in-worktree.txt"), "ok\n").unwrap();
+        board.edit(|cards| cards[0].worktree = Some(wt.display().to_string()));
+        projects::set_check(&mut store, "proj", "test -f in-worktree.txt").unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        board.start_check_with(&card.id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+        let wt_res = wait_check_done(&board, &card.id).await;
+        assert!(wt_res.ok, "check should run in the card's worktree: {wt_res:?}");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn check_timeout_kills_sleep_and_its_children() {
+        let dir = agent::tests::tmp("check-timeout");
+        let repo = dir.join("proj");
+        let pfile = dir.join("projects.json");
+        let pidfile = repo.join("child.pid");
+
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &repo.display().to_string(), "sleep 30 & echo $! > child.pid; wait").unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let card = board.add("Timeout task", "tool/small", Some(repo.display().to_string()), false);
+
+        board.start_check_with(&card.id, &pfile, Duration::from_secs(2), Some(vec![])).unwrap();
+        for _ in 0..40 {
+            if pidfile.is_file() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let child_pid = fs::read_to_string(&pidfile).unwrap_or_default().trim().to_string();
+        assert!(!child_pid.is_empty(), "child sleep should have written its pid");
+
+        let res = wait_check_done(&board, &card.id).await;
+        assert!(!res.ok && res.timed_out && !res.stopped, "{res:?}");
+        let alive = std::process::Command::new("kill").args(["-0", &child_pid]).status().is_ok_and(|s| s.success());
+        assert!(!alive, "child sleep {child_pid} should have been killed with the process group");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn two_checks_on_one_card_at_once_are_refused_and_stop_ends_check() {
+        let dir = agent::tests::tmp("check-once");
+        let repo = dir.join("proj");
+        let pfile = dir.join("projects.json");
+
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &repo.display().to_string(), "sleep 30 & wait").unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let card = board.add("Concurrent check task", "tool/small", Some(repo.display().to_string()), false);
+
+        board.start_check_with(&card.id, &pfile, Duration::from_secs(30), Some(vec![])).unwrap();
+        let (code, body) = board.start_check_with(&card.id, &pfile, Duration::from_secs(30), Some(vec![])).unwrap_err();
+        assert_eq!(code, StatusCode::CONFLICT, "{body:?}");
+
+        board.stop_check(&card.id).await.unwrap();
+        let res = board.cards()[0].check.clone().unwrap();
+        assert!(!res.ok && res.stopped && !res.timed_out, "{res:?}");
+        assert!(!board.check_running(&card.id));
+
+        projects::set_check(&mut store, "proj", "true").unwrap();
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+        board.start_check_with(&card.id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+        let ok = wait_check_done(&board, &card.id).await;
+        assert!(ok.ok);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn round_message_holds_failing_lines_and_round_count_and_routes_require_write_guard() {
+        let dir = agent::tests::tmp("check-round");
+        let b = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        let card = b.add("Fix test", "shell/default", Some(dir.display().to_string()), false);
+
+        let aws_secret = ["AK", "IA", "IOSFODNN7EXAMPLE"].concat();
+        let ck = CheckResult {
+            ok: false,
+            stopped: false,
+            timed_out: false,
+            exit: Some(3),
+            ran_at: 100,
+            duration_ms: 50,
+            command: "cargo test".into(),
+            output: format!("{}\nKEY={aws_secret}\nHOST=bluefjord.internal\nbroken: failed test", "x".repeat(5000)),
+            after_round: 1,
+        };
+        let msg = round_message(&ck, 2, &["bluefjord".into()]);
+        assert!(msg.contains("check") && msg.contains("failed"), "{msg}");
+        assert!(msg.contains("Round 2 of 3"), "{msg}");
+        assert!(msg.contains("broken: failed test"), "{msg}");
+        assert!(!msg.contains(&aws_secret), "leaks must be masked: {msg}");
+        assert!(!msg.contains("bluefjord"), "private words must be masked: {msg}");
+        assert!(msg.ends_with("Fix the cause, then say when you are done."), "{msg}");
+        assert!(msg.chars().count() < MAX_ROUND_OUTPUT_CHARS + 300, "round output should be capped");
+
+        let over = round_message(&ck, 4, &[]);
+        assert!(over.contains("Round 4; three rounds did not fix it"), "{over}");
+
+        // attach a short-lived pty and send round 1 through round_card
+        b.edit(|cards| {
+            cards[0].check = Some(CheckResult { output: "broken: unit failure".into(), ..ck });
+        });
+        let t = Term::spawn(&["cat".into()], Some(&dir.display().to_string()), 4096, |_| {}).unwrap();
+        b.put_term(&card.id, t.clone());
+
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
+            usage: Default::default(),
+            board: Arc::new(b),
+            phone: Default::default(),
+        });
+
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        for headers in [HeaderMap::new(), foreign] {
+            assert_eq!(check_card(State(app.clone()), Path(card.id.clone()), headers.clone()).await.status(), StatusCode::FORBIDDEN);
+            assert_eq!(stop_check_card(State(app.clone()), Path(card.id.clone()), headers.clone()).await.status(), StatusCode::FORBIDDEN);
+            assert_eq!(round_card(State(app.clone()), Path(card.id.clone()), headers).await.status(), StatusCode::FORBIDDEN);
+        }
+
+        let mut own = HeaderMap::new();
+        own.insert(header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
+        let res = round_card(State(app.clone()), Path(card.id.clone()), own).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap();
+        assert_eq!(body["rounds"].as_u64(), Some(1));
+        assert_eq!(app.board.cards()[0].rounds, 1);
+
+        // rounds survive reload
+        let reloaded = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        assert_eq!(reloaded.cards()[0].rounds, 1);
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let seen = plain(&t.attach().0);
+        assert!(seen.contains("Round 1 of 3") && seen.contains("broken: unit failure") && seen.contains("Fix the cause, then say when you are done."), "{seen}");
+        t.stop().await;
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn board_and_projects_pages_have_check_and_round_ui() {
+        let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let projects = fs::read_to_string(web.join("projects.html")).unwrap();
+        for need in ["id=\"check_cmd\"", "Check command", "Save check", "/projects/check", "'check-' + p.id"] {
+            assert!(projects.contains(need), "projects.html lacks {need}");
+        }
+        let board = fs::read_to_string(web.join("board.html")).unwrap();
+        for need in ["Run check", "Stop check", "Send to the agent", "/check", "/check/stop", "/round", "/projects#check-", "Round ", "Three rounds did not fix it. A person should look."] {
+            assert!(board.contains(need), "board.html lacks {need}");
+        }
+        for page in [&projects, &board] {
+            for bad in ["confirm(", "alert(", "prompt("] {
+                assert!(!page.contains(bad), "page must not call {bad}");
+            }
+        }
     }
 }

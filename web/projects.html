@@ -29,10 +29,16 @@ ul.rows b{font:500 14px/20px var(--mono,monospace);overflow-wrap:anywhere}
 ul.rows .what{color:var(--dim);font-size:14px;overflow-wrap:anywhere}
 ul.rows .act{display:flex;gap:8px;align-items:center;justify-self:end}
 .here{font:12px/20px var(--mono,monospace);color:var(--live);padding:0 6px}
-.form{display:grid;grid-template-columns:1fr 1.4fr auto;gap:12px;align-items:end}
+.chk{grid-column:2 / -1;display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
+.chk label{font-size:13px;color:var(--dim);white-space:nowrap}
+.chk input{flex:1;min-width:180px;min-height:36px;padding:6px 10px;font:13px/18px var(--mono,monospace)}
+.chk .saved{font-size:13px;color:var(--ok)}
+.form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1.2fr) auto;gap:12px;align-items:end}
+.form>div{min-width:0}
 .form label{display:block;font-size:14px;color:var(--dim);margin-bottom:6px}
 #msg:empty{display:none}#msg{margin-top:10px}
-@media (max-width:640px){ul.rows li{grid-template-columns:8px 1fr}ul.rows .what,ul.rows .act{grid-column:2}ul.rows .act{justify-self:start}.form{grid-template-columns:1fr}}
+@media (max-width:820px){.form{grid-template-columns:1fr}}
+@media (max-width:640px){ul.rows li{grid-template-columns:8px 1fr}ul.rows .what,ul.rows .act,ul.rows .chk{grid-column:2}ul.rows .act{justify-self:start}.chk label{width:100%}.chk input{min-width:0;width:100%}}
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
@@ -54,6 +60,7 @@ ul.rows .act{display:flex;gap:8px;align-items:center;justify-self:end}
     <div class="form">
       <div><label for="name">Name</label><input id="name" maxlength="60" placeholder="My app" autocomplete="off"></div>
       <div><label for="folder">Folder</label><input id="folder" placeholder="~/src/my-app" autocomplete="off" spellcheck="false"></div>
+      <div><label for="check_cmd">Check command</label><input id="check_cmd" maxlength="1000" placeholder="Optional, e.g. cargo test" autocomplete="off" spellcheck="false"></div>
       <button class="go" id="make" type="button">Create project</button>
     </div>
     <p class="sub">A folder that does not exist yet is made for you.</p>
@@ -73,7 +80,7 @@ async function post(url, body) {
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'That failed.'); return j;
 }
 const btn = (text, fn, cls) => { const b = el('button', text, cls); b.type = 'button'; b.onclick = async () => { b.disabled = true; $('msg').textContent = ''; try { await fn(); } catch (e) { $('msg').textContent = e.message; } b.disabled = false; }; return b; };
-let cards = [];
+let cards = [], scrolledHash = false;
 function count(folder) {
   const mine = cards.filter(c => c.folder && (c.folder + '/').startsWith(folder + '/'));
   const run = mine.filter(c => c.column === 'running').length;
@@ -86,7 +93,25 @@ function show(d) {
     const act = el('span', null, 'act');
     if (p.id === d.current) act.append(el('span', 'open now', 'here')); else act.append(btn('Switch to it', async () => { show(await post('/projects/current', { id: p.id })); }));
     act.append(btn('Remove', async () => { if (await hiaiAsk('Remove ' + p.name + ' from the list? Its folder and its tasks stay.', {yes: 'Remove', no: 'Keep it', danger: true})) show(await post('/projects/remove', { id: p.id })); }));
-    li.append(act); return li;
+    const chk = el('div', null, 'chk');
+    const lbl = el('label', 'Check command'); lbl.setAttribute('for', 'check-' + p.id);
+    const inp = el('input'); inp.id = 'check-' + p.id; inp.maxLength = 1000; inp.autocomplete = 'off'; inp.spellcheck = false;
+    inp.value = p.check_command || ''; inp.placeholder = 'Optional, e.g. cargo test or npm test';
+    const saveBtn = el('button', 'Save check'); saveBtn.type = 'button'; saveBtn.disabled = true;
+    const syncDirty = () => { saveBtn.disabled = inp.value.trim() === (p.check_command || ''); };
+    inp.oninput = syncDirty;
+    inp.onkeydown = e => { if (e.key === 'Enter' && !saveBtn.disabled) saveBtn.click(); };
+    saveBtn.onclick = async () => {
+      saveBtn.disabled = true; $('msg').textContent = '';
+      try {
+        const res = await post('/projects/check', { id: p.id, check_command: inp.value });
+        show(res);
+        const again = $('check-' + p.id);
+        if (again && again.parentElement) again.parentElement.append(el('span', 'Saved', 'saved'));
+      } catch (e) { $('msg').textContent = e.message; syncDirty(); }
+    };
+    chk.append(lbl, inp, saveBtn);
+    li.append(act, chk); return li;
   }));
   if (!d.projects.length) $('list').append(el('li', 'No project yet. Create one below, or add a code folder from this computer.', 'sub'));
   else { const li = el('li', null, d.current ? '' : 'cur'); li.append(el('i', null, 'mark'), el('b', 'All projects'), el('span', 'every task on the board', 'what'));
@@ -94,6 +119,10 @@ function show(d) {
   $('foundbox').hidden = !d.found.length;
   $('found').replaceChildren(...d.found.map(f => { const li = el('li'); li.append(el('i', null, 'mark'), el('b', f.name), el('span', tilde(f.folder), 'what'));
     const act = el('span', null, 'act'); act.append(btn('Add as project', async () => { show(await post('/projects', { name: f.name, folder: f.folder })); })); li.append(act); return li; }));
+  if (!scrolledHash && location.hash) {
+    const target = $(location.hash.slice(1));
+    if (target) { scrolledHash = true; target.scrollIntoView({ block: 'center' }); target.focus(); }
+  }
 }
 async function load() {
   try { cards = (await (await fetch('/board.json')).json()).cards || []; } catch (e) { cards = []; }
@@ -106,7 +135,7 @@ $('folder').oninput = () => { typed = true; };
 $('name').oninput = () => { if (!typed) $('folder').value = $('name').value.trim() ? '~/src/' + $('name').value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : ''; };
 $('make').onclick = async () => {
   $('make').disabled = true; $('msg').textContent = '';
-  try { show(await post('/projects', { name: $('name').value, folder: $('folder').value })); $('name').value = ''; $('folder').value = ''; typed = false; }
+  try { show(await post('/projects', { name: $('name').value, folder: $('folder').value, check_command: $('check_cmd').value })); $('name').value = ''; $('folder').value = ''; $('check_cmd').value = ''; typed = false; }
   catch (e) { $('msg').textContent = e.message; }
   $('make').disabled = false;
 };

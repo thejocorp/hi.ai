@@ -137,12 +137,36 @@ fn killpg(sig: &str, pid: u32) -> bool {
     (sig != "KILL" && run(&["/T", "/PID", &pid])) || run(&["/F", "/T", "/PID", &pid])
 }
 
-/// TERM to a process group, KILL after 2 seconds; for a child that was started in its own group
+/// TERM to a process group, KILL after up to 2 seconds; returns as soon as no member remains
 pub async fn kill_group(pid: u32) {
     if killpg("TERM", pid) {
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if !killpg("0", pid) {
+                return;
+            }
+        }
         killpg("KILL", pid);
     }
+}
+
+/// stops a tokio child process group and reaps the child leader so signal polling does not see a zombie
+pub(crate) async fn kill_child_group(pid: u32, child: &mut tokio::process::Child) {
+    if killpg("TERM", pid) {
+        let mut gone = false;
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = child.try_wait();
+            if !killpg("0", pid) {
+                gone = true;
+                break;
+            }
+        }
+        if !gone {
+            killpg("KILL", pid);
+        }
+    }
+    let _ = child.wait().await;
 }
 
 impl Term {

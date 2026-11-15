@@ -207,7 +207,7 @@ main .guide.short{padding-top:12px;padding-bottom:12px}
 @media (max-width:720px){.guide .g-grid,.guide dl{grid-template-columns:1fr}.guide dd{margin-bottom:6px}}
 
 /* a new install with no model yet */
-main .firstrun{margin:0 0 18px;padding:10px 14px;border:1px solid var(--live);border-radius:10px;color:var(--text);font-size:15px}
+main .firstrun{flex:none;margin:0 0 18px;padding:10px 14px;border:1px solid var(--live);border-radius:10px;color:var(--text);font-size:15px}
 main .firstrun a{color:var(--text);font-weight:500;text-decoration-color:var(--live);text-underline-offset:3px}
 
 /* the shared yes or no question (web/ui.js hiaiAsk) */

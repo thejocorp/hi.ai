@@ -19,7 +19,9 @@ h1 { margin: 0; font-size: 24px; letter-spacing: .01em; }
 h1 b { color: var(--accent); }
 .tag { color: var(--dim); }
 #brain { margin-left: auto; font-size: 12px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; color: var(--dim); }
-main { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); min-height: 0; }
+main { display: flex; flex-direction: column; min-height: 0; }
+main > p.firstrun { margin: 14px 20px 4px; }
+.panes { flex: 1 1 0; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); min-height: 0; }
 .stage { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 14px 20px; gap: 10px; }
 #cost { margin: 0; font-size: 13px; color: var(--dim); }
 .stage > * { flex: none; }
@@ -64,7 +66,7 @@ button:disabled { opacity: .45; cursor: default; }
 .warn { color: var(--retry); }
 
 @media (max-width: 900px) {
-  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(280px, 56%) minmax(0, 1fr); }
+  .panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(280px, 56%) minmax(0, 1fr); }
   .log { border-left: 0; border-top: 1px solid var(--line); }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
@@ -79,6 +81,7 @@ a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
   <!--menu-->
 </header>
 <main>
+  <div class="panes">
   <section class="stage">
     <p class="sig"><code><span class="ri">graph</span><span class="rp">.</span><span class="ri">run</span><span class="rp">(</span><span class="rp">"</span><span class="rs">your prompt</span><span class="rp">"</span><span class="rp">)</span><span class="rp">.</span><span class="ri">watch</span><span class="rp">(</span><span class="rp">)</span><span class="rp">.</span><span class="rk">await</span><span class="rp">?</span><span class="rp">;</span></code></p>
 <p class="purpose">Watch one prompt go through several steps, such as a builder, a critic and a gate, and see what each step adds.</p>
@@ -97,6 +100,7 @@ a{color:var(--dim)}a:hover,a:focus-visible{color:var(--text)}
     <h2>Steps</h2>
     <div id="steps"></div>
   </section>
+  </div>
 </main>
 <script>
 const $ = s => document.querySelector(s);

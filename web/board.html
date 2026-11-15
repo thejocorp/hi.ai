@@ -34,11 +34,14 @@ button.main{border-color:var(--live)}
 .col.running h2{color:var(--text)}
 .col.running h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--live);margin:0 8px 0 0;flex:none}
 .col.running h2 span.n{margin-left:auto}
-.k{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px}
+.k{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px;min-width:0}
 .k.open{border-color:var(--accent)}
 .k p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .meta{color:var(--dim);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
-.why{color:var(--warn);font-size:13px;margin-top:6px}
+.why{color:var(--warn);font-size:13px;margin-top:6px;overflow-wrap:anywhere}
+.chk{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:13px;min-width:0}
+.chk .ok{color:var(--ok);margin-top:4px;overflow-wrap:anywhere}
+.chk code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
 .k ul{margin:8px 0 0;padding-left:18px;font-size:14px}
 .k .bar{margin-top:8px;gap:6px}
 .k button{font-size:13px;padding:4px 9px}
@@ -185,7 +188,60 @@ async function post(path, body) {
 }
 const say = (t, bad) => { $('msg').className = bad ? 'sub err' : 'sub'; $('msg').textContent = t; };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const act = (label, fn, cls) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = async () => { try { await fn(); await load(true); } catch (e) { say(e.message, true); } }; return b; };
+const act = (label, fn, cls) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = async () => { b.disabled = true; try { await fn(); await load(true); } catch (e) { say(e.message, true); } finally { b.disabled = false; } }; return b; };
+
+const openChecks = new Set();
+function fmtWhen(sec) {
+  const d = new Date(sec * 1000), now = new Date();
+  return d.toDateString() === now.toDateString()
+    ? d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
+    : d.toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+}
+function fmtDur(ms) {
+  if (ms < 1000) return ms + ' ms';
+  if (ms < 60000) return (ms / 1000).toFixed(1) + ' s';
+  const m = Math.floor(ms / 60000), s = Math.round((ms % 60000) / 1000);
+  return s ? m + 'm ' + s + 's' : m + 'm';
+}
+function checkView(c) {
+  const rounds = c.rounds || 0, limit = c.round_limit || 3, ck = c.check;
+  const hasPlace = !!(c.worktree || c.folder);
+  const showEmpty = !c.check_command && (c.project_id || hasPlace);
+  if (!c.check_running && !ck && !rounds && !showEmpty) return null;
+  const box = el('div', 'chk');
+  if (showEmpty) {
+    const p = el('div', 'meta');
+    if (c.project_id) {
+      p.append('No check command. ', Object.assign(el('a', '', 'Set check command'), {href: '/projects#check-' + encodeURIComponent(c.project_id)}));
+    } else {
+      p.append('Not in a project. ', Object.assign(el('a', '', 'Set check in Projects'), {href: '/projects'}));
+    }
+    box.append(p);
+  }
+  if (c.check_running) {
+    const p = el('div', 'meta');
+    p.append('Running check: ', el('code', '', c.check_command || ''));
+    box.append(p);
+  } else if (ck) {
+    const status = ck.ok ? 'Check passed' : ck.stopped ? 'Check stopped' : ck.timed_out ? 'Check timed out' : 'Check failed' + (ck.exit != null ? ' (code ' + ck.exit + ')' : '');
+    box.append(el('div', ck.ok ? 'ok' : 'why', status + ' \u00b7 ' + fmtWhen(ck.ran_at) + ' \u00b7 ' + fmtDur(ck.duration_ms)));
+    if (ck.output) {
+      const d = el('details', 'diff');
+      d.open = openChecks.has(c.id);
+      d.ontoggle = () => { if (d.open) openChecks.add(c.id); else openChecks.delete(c.id); };
+      const n = ck.output.split('\n').length;
+      d.append(el('summary', '', 'Check output (' + n + (n === 1 ? ' line' : ' lines') + ')'), el('pre', '', ck.output));
+      box.append(d);
+    } else {
+      box.append(el('div', 'meta', 'No output.'));
+    }
+  }
+  if (rounds > 0) box.append(el('div', 'meta', rounds <= limit ? 'Round ' + rounds + ' of ' + limit : 'Round ' + rounds));
+  if (ck && !ck.ok && !ck.stopped && (rounds > limit || (rounds >= limit && (ck.after_round || 0) >= limit))) {
+    box.append(el('div', 'why', 'Three rounds did not fix it. A person should look.'));
+  }
+  return box;
+}
 
 // what the agent changed; fetched once per branch tip and kept
 // side by side: Monaco's diff editor (MIT, web/vendor/monaco), loaded on first use so the board stays light
@@ -262,6 +318,9 @@ function card(c) {
   if (c.column === 'backlog') { const b = act('Start', go); b.disabled = !!c.why_not; bar.append(b, act('Context ready', () => post('/board/' + c.id + '/move', {column: 'context_ready'}))); }
   if (c.column === 'context_ready') { const b = act('Start', go); b.disabled = !!c.why_not; bar.append(b, act('Back to backlog', () => post('/board/' + c.id + '/move', {column: 'backlog'}))); }
   if (c.column === 'running') bar.append(act('Stop', () => post('/board/' + c.id + '/stop')));
+  if (c.check_running) bar.append(act('Stop check', () => post('/board/' + c.id + '/check/stop')));
+  else if (c.check_command && (c.worktree || c.folder)) bar.append(act('Run check', () => post('/board/' + c.id + '/check')));
+  if (c.live && !c.check_running && c.check && !c.check.ok && !c.check.stopped) bar.append(act('Send to the agent', () => post('/board/' + c.id + '/round')));
   if (c.has_term) { const b = el('button', '', open === c.id ? 'Terminal is open' : 'Open terminal'); b.type = 'button'; b.onclick = () => showTerm(c); bar.append(b); }
   // a second agent that runs another program reads the change; its findings join the list, Merge stays a click of yours
   if (c.column === 'review' || (c.session && c.live && c.folder)) { const b = act('Review in another agent', () => post('/board/' + c.id + '/review', {agent: ''})); b.title = 'Sends the change to an agent that runs another program. Its findings show below; nothing is merged.'; bar.append(b); }
@@ -275,6 +334,7 @@ function card(c) {
     }
   }));
   k.append(bar);
+  const cv = checkView(c); if (cv) k.append(cv);
   if (c.branch && (c.column === 'review' || c.column === 'done')) k.append(diffView(c));
   const f = el('form'); const i = el('input'); i.placeholder = 'Add a finding'; i.setAttribute('aria-label', 'Add a finding'); i.maxLength = 2000;
   const s = el('button', '', 'Add'); s.type = 'submit'; f.append(i, s);
@@ -319,7 +379,7 @@ async function load(force) {
     const t = await (await fetch('/board.json')).text();
     if (t === last && !force) return;
     // do not rebuild the cards under a person who is typing a finding
-    if (document.activeElement && document.activeElement.closest('.k')) return;
+    if (!force && document.activeElement && document.activeElement.matches('input,textarea') && document.activeElement.closest('.k')) return;
     last = t; data = JSON.parse(t);
     if (data.error) { say(data.error, true); return; }
     render();
