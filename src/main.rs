@@ -2152,10 +2152,62 @@ mod tests {
         assert_eq!(arms.as_slice(), super::SUBCOMMANDS, "SUBCOMMANDS and run() dispatch must stay identical");
     }
 
+    fn non_test_part(text: &str) -> &str {
+        let mut offset = 0usize;
+        let mut lines = text.split_inclusive('\n').peekable();
+        let mut cut = text.len();
+        while let Some(line) = lines.next() {
+            if line.trim() == "#[cfg(test)]"
+                && lines.peek().is_some_and(|next| {
+                    let n = next.trim_start();
+                    n.starts_with("mod ") || n.starts_with("pub mod ") || n.starts_with("pub(crate) mod ")
+                })
+            {
+                cut = offset;
+                break;
+            }
+            offset += line.len();
+        }
+        let head = &text[..cut];
+        match head.find("\n#[cfg(all(test,") {
+            Some(i) => &head[..i],
+            None => head,
+        }
+    }
+
+    #[test]
+    fn non_test_part_cuts_at_test_module_not_test_helper_attribute() {
+        let sample = "\
+fn prod() {}
+#[cfg(test)]
+fn helper() {}
+fn after_helper() {
+    let keep = 1;
+}
+#[cfg(test)]
+mod tests {
+    fn test_only() {
+        std::env::set_var(\"X\", \"1\");
+    }
+}
+";
+        let got = non_test_part(sample);
+        assert!(got.contains("fn helper()"), "must keep #[cfg(test)] helper: {got}");
+        assert!(got.contains("fn after_helper()"), "must keep code after helper: {got}");
+        assert!(!got.contains("mod tests") && !got.contains("set_var"), "must cut test module: {got}");
+
+        for vis in ["mod tests", "pub mod tests", "pub(crate) mod tests"] {
+            let s = format!("fn a() {{}}\n#[cfg(test)]\n{vis} {{}}\n");
+            assert_eq!(non_test_part(&s), "fn a() {}\n", "must cut at {vis}");
+        }
+        assert_eq!(non_test_part("fn a() {}\n#[cfg(all(test, unix))]\nmod tests {}\n"), "fn a() {}");
+    }
+
     #[test]
     fn no_env_writes_exist_outside_desktop_prelude() {
         let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let allowed_desktop_fns = ["add_local_bin", "no_proxy_local", "login_env"];
+        let env_writes = ["set_var(", "set_var (", "remove_var(", "remove_var ("];
         let mut checked = 0usize;
         for entry in std::fs::read_dir(&src_dir).unwrap() {
             let path = entry.unwrap().path();
@@ -2165,16 +2217,9 @@ mod tests {
             checked += 1;
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             let text = std::fs::read_to_string(&path).unwrap();
-            let non_test = match text.find("\n#[cfg(test)]") {
-                Some(i) => &text[..i],
-                None => text.as_str(),
-            };
-            let non_test = match non_test.find("\n#[cfg(all(test,") {
-                Some(i) => &non_test[..i],
-                None => non_test,
-            };
+            let non_test = non_test_part(&text);
             if name != "desktop.rs" {
-                for bad in ["set_var(", "remove_var("] {
+                for bad in env_writes {
                     assert!(!non_test.contains(bad), "{name} writes env outside desktop.rs: found {bad}");
                 }
                 continue;
@@ -2194,7 +2239,7 @@ mod tests {
                         cur_fn = rest.split('(').next().unwrap_or("").trim().to_string();
                     }
                 }
-                for bad in ["set_var(", "remove_var("] {
+                for bad in env_writes {
                     assert!(
                         !line.contains(bad) || allowed_desktop_fns.contains(&cur_fn.as_str()),
                         "desktop.rs line {} in `{cur_fn}` writes env via {bad} outside prelude functions {allowed_desktop_fns:?}",

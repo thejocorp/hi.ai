@@ -167,12 +167,23 @@ pub fn prepare_no_push_hooks_in(hooks_dir: &Path) -> Result<PathBuf, String> {
     Ok(abs)
 }
 
+#[cfg(unix)]
+fn cached_hooks_dir(cache: &std::sync::Mutex<Option<PathBuf>>, hooks_dir: &Path) -> Result<PathBuf, String> {
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = guard.as_ref() {
+        return Ok(p.clone());
+    }
+    let dir = prepare_no_push_hooks_in(hooks_dir)?;
+    *guard = Some(dir.clone());
+    Ok(dir)
+}
+
 /// Prepares hi.ai's card hooks folder once per process so card terminals can point `core.hooksPath` at it via
 /// `GIT_CONFIG_COUNT` without modifying the person's repository.
 #[cfg(unix)]
 pub fn no_push_hooks_dir() -> Result<PathBuf, String> {
-    static HOOKS_DIR: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
-    HOOKS_DIR.get_or_init(|| prepare_no_push_hooks_in(&default_hooks_dir())).clone()
+    static HOOKS_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    cached_hooks_dir(&HOOKS_DIR, &default_hooks_dir())
 }
 
 fn in_tree(path: &str, prefix: &str) -> String {
@@ -568,6 +579,28 @@ pub mod tests {
             loop_cmd.env(k, v);
         }
         assert!(loop_cmd.status().unwrap().success(), "loop guard must exit 0");
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_push_hooks_cache_retries_after_failure() {
+        let base = std::env::temp_dir().join(format!("hiai-hooks-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let blocker = base.join("place");
+        fs::write(&blocker, "not a dir").unwrap();
+        let hooks = blocker.join("hooks");
+        let cache = std::sync::Mutex::new(None);
+
+        assert!(cached_hooks_dir(&cache, &hooks).is_err());
+        assert!(cache.lock().unwrap().is_none(), "failure must not be cached");
+
+        fs::remove_file(&blocker).unwrap();
+        let abs = cached_hooks_dir(&cache, &hooks).unwrap();
+        assert_eq!(cache.lock().unwrap().as_ref(), Some(&abs));
+        assert_eq!(cached_hooks_dir(&cache, &hooks).unwrap(), abs);
 
         let _ = fs::remove_dir_all(base);
     }

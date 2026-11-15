@@ -1142,12 +1142,16 @@ pub async fn merge_card(State(app): State<Arc<App>>, Path(id): Path<String>, hea
     merge_card_with(&app, &id, &projects::path(), confirm).await
 }
 
+const POISONED_GIT_LOCK: &str = "The board's lock was damaged by an earlier failure. Restart hi.ai, then try again.";
+
 pub(crate) async fn merge_card_with(app: &Arc<App>, id: &str, projects_path: &FsPath, confirm: bool) -> Response {
     let b = app.board.clone();
     let card_id = id.to_string();
     let projects_path = projects_path.to_path_buf();
     let r = tokio::task::spawn_blocking(move || {
-        let _one = b.git_lock.lock().unwrap();
+        let Ok(_one) = b.git_lock.lock() else {
+            return MergeOutcome::Refused(StatusCode::INTERNAL_SERVER_ERROR, POISONED_GIT_LOCK.into());
+        };
         let Some(c) = b.cards().into_iter().find(|c| c.id == card_id) else {
             return MergeOutcome::Refused(StatusCode::NOT_FOUND, "No such card.".into());
         };
@@ -1605,8 +1609,15 @@ impl Board {
 
 /// puts the card in Running and opens its terminal; when that fails the card goes back with the reason
 fn start(app: &Arc<App>, id: &str) -> Result<(), Reply> {
+    #[cfg(unix)]
+    return start_with(app, id, work::no_push_hooks_dir);
+    #[cfg(not(unix))]
+    return start_with(app, id, || Ok(PathBuf::new()));
+}
+
+fn start_with(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
     let card = app.board.claim(id)?;
-    start_claimed(app, &card).inspect_err(|(_, e)| {
+    start_claimed_with(app, &card, hooks_dir).inspect_err(|(_, e)| {
         let why = e["error"].as_str().unwrap_or("The card could not start.").to_string();
         app.board.edit(|cards| {
             for c in cards.iter_mut().filter(|c| c.id == card.id) {
@@ -1616,7 +1627,7 @@ fn start(app: &Arc<App>, id: &str) -> Result<(), Reply> {
     })
 }
 
-fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
+fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
     let id = card.id.as_str();
     let cfg = agent::Config::load(&app.files.config).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let spec = cfg.resolve_interactive(&card.agent).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
@@ -1689,6 +1700,11 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
     let b = app.board.clone();
     let (cid, task, done) = (card.id.clone(), card.task.clone(), if card.session { Column::Done } else { Column::Review });
     let exit_wt = wt.clone();
+    let (env, guard_note) = card_env_with(hook, model_vars, wt.is_some(), hooks_dir);
+    let note = match (note, guard_note) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
+    };
     // the card is already Running (claimed), so a process that ends at once still lands in Review
     app.board.edit(|cards| {
         for c in cards.iter_mut().filter(|c| c.id == id) {
@@ -1701,7 +1717,6 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
         }
     });
     app.board.tokens.lock().unwrap().insert(id.into(), tok);
-    let env = card_env(hook, model_vars, wt.is_some());
     let t = Term::spawn_env(&command, cwd.as_deref(), &env, term::RING_CAP, move |code| {
         // the agent's work becomes a commit on its branch, so Review has something to diff
         let (head, note) = match &exit_wt {
@@ -1751,30 +1766,50 @@ fn start_claimed(app: &Arc<App>, card: &Card) -> Result<(), Reply> {
 }
 
 #[cfg(unix)]
-fn card_env_with(hook: String, model_vars: Vec<(&'static str, String)>, has_worktree: bool, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Vec<(&'static str, String)> {
-    // shortcut: if the person already has GIT_CONFIG_COUNT in their environment, setting GIT_CONFIG_COUNT=1 replaces it for the card terminal
-    let mut env = vec![("HI_AI_HOOK", hook)];
-    env.extend(model_vars);
-    if has_worktree {
-        match hooks_dir() {
-            Ok(dir) => env.extend([("GIT_CONFIG_COUNT", "1".into()), ("GIT_CONFIG_KEY_0", "core.hooksPath".into()), ("GIT_CONFIG_VALUE_0", dir.display().to_string())]),
-            Err(e) => eprintln!("hi.ai: could not prepare card no-push hooks ({e}); starting card without GIT_CONFIG_COUNT"),
-        }
+const NO_PUSH_GUARD_NOTE: &str = "This card runs without the push guard, so an agent in it can push.";
+#[cfg(unix)]
+const MAX_GUARD_ERR_CHARS: usize = 160;
+
+#[cfg(unix)]
+fn push_guard_note(err: &str, words: &[String]) -> String {
+    let clean = err.trim().trim_end_matches('.');
+    let safe = !clean.is_empty()
+        && !clean.contains(['\n', '\r'])
+        && clean.chars().count() <= MAX_GUARD_ERR_CHARS
+        && !rules::looks_like_key(clean)
+        && !words.iter().any(|w| clean.to_lowercase().contains(w.as_str()));
+    if safe {
+        format!("{NO_PUSH_GUARD_NOTE} Reason: {clean}.")
+    } else {
+        NO_PUSH_GUARD_NOTE.into()
     }
-    env
 }
 
 #[cfg(unix)]
-fn card_env(hook: String, model_vars: Vec<(&'static str, String)>, has_worktree: bool) -> Vec<(&'static str, String)> {
-    card_env_with(hook, model_vars, has_worktree, work::no_push_hooks_dir)
+fn card_env_with(hook: String, model_vars: Vec<(&'static str, String)>, has_worktree: bool, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> (Vec<(&'static str, String)>, Option<String>) {
+    // shortcut: if the person already has GIT_CONFIG_COUNT in their environment, setting GIT_CONFIG_COUNT=1 replaces it for the card terminal
+    let mut env = vec![("HI_AI_HOOK", hook)];
+    env.extend(model_vars);
+    let mut note = None;
+    if has_worktree {
+        match hooks_dir() {
+            Ok(dir) => env.extend([("GIT_CONFIG_COUNT", "1".into()), ("GIT_CONFIG_KEY_0", "core.hooksPath".into()), ("GIT_CONFIG_VALUE_0", dir.display().to_string())]),
+            Err(e) => {
+                let msg = push_guard_note(&e, &rules::private_words());
+                eprintln!("hi.ai: could not prepare card no-push hooks ({}); starting card without GIT_CONFIG_COUNT", if msg == NO_PUSH_GUARD_NOTE { "reason omitted" } else { e.as_str() });
+                note = Some(msg);
+            }
+        }
+    }
+    (env, note)
 }
 
 #[cfg(not(unix))]
-fn card_env(hook: String, model_vars: Vec<(&'static str, String)>, _has_worktree: bool) -> Vec<(&'static str, String)> {
+fn card_env_with(hook: String, model_vars: Vec<(&'static str, String)>, _has_worktree: bool, _hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> (Vec<(&'static str, String)>, Option<String>) {
     // shortcut: git pre-push hooks need a POSIX shell and executable bit, so card worktree push blocking is Unix only; add a Windows hook wrapper when hi.ai runs board agents there
     let mut env = vec![("HI_AI_HOOK", hook)];
     env.extend(model_vars);
-    env
+    (env, None)
 }
 
 /// told to an agent in a worktree, so its own rules (merge yourself, push) do not bypass the review on the board
@@ -1985,8 +2020,14 @@ async fn run_check_cmd(cmd: &str, dir: &FsPath, timeout: Duration, mut stop: tok
 impl Board {
     /// starts the project's check command on `id`; refuses if one is already running on the same card or a merge is running
     pub(crate) fn start_check_with(self: &Arc<Board>, id: &str, projects_path: &FsPath, timeout: Duration, words: Option<Vec<String>>) -> Result<(), Reply> {
-        let Ok(_git) = self.git_lock.try_lock() else {
-            return Err(fail(StatusCode::CONFLICT, "A merge is running on the board."));
+        let _git = match self.git_lock.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(fail(StatusCode::CONFLICT, "A merge is running on the board."));
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, POISONED_GIT_LOCK));
+            }
         };
         let card = self.cards().into_iter().find(|c| c.id == id).ok_or_else(|| fail(StatusCode::NOT_FOUND, "No such card."))?;
         if self.check_running(id) {
@@ -2314,8 +2355,17 @@ mod tests {
         let cfg_path = d.join("agents.json");
         let key = d.join("key");
         fs::write(&key, "sk-or-test\n").unwrap();
-        // a port nobody listens on: the server that does not answer
-        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        // a port kept bound that accepts and drops each connection without answering: the server that does not answer
+        let dead = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                for conn in l.incoming().flatten() {
+                    drop(conn);
+                }
+            });
+            port
+        };
         crate::setup::add_model_server(&cfg_path, "local", &format!("http://127.0.0.1:{dead}/v1"), "qwen-3.5-4b", "qwen-3.5-4b", None).unwrap();
         crate::setup::add_model_server(&cfg_path, "paid", "https://openrouter.ai/api/v1", "a/b", "b", Some(&key.display().to_string())).unwrap();
         // stand-ins for model servers: each answers by request line and by whether a chat request came (the wake)
@@ -2406,7 +2456,8 @@ mod tests {
         assert!(plain.contains("does not report its window") && plain.contains("unknown window"), "{plain}");
         let failed = err("failing/q");
         assert!(failed.contains("did not give its window within 3 s"), "{failed}");
-        assert!(err("local/qwen-3.5-4b").contains("does not answer at http://127.0.0.1:"), "{}", err("local/qwen-3.5-4b"));
+        let down = err("local/qwen-3.5-4b");
+        assert!(down.contains("does not answer at http://127.0.0.1:"), "{down}");
         assert!(model_env(&cfg, "local/qwen-3.5-4b", false, "r").is_ok(), "other agents do not need the window");
         assert_eq!((server_root(&cfg, "local").unwrap(), server_root(&cfg, "paid").unwrap()), (format!("http://127.0.0.1:{dead}"), "https://openrouter.ai/api".to_string()));
         assert!(server_root(&cfg, "shell").is_none());
@@ -3317,14 +3368,15 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
 
-        // (f) unwritable hooks folder (chmod 0555 and path under a file): prepare errors, card env omits git vars
+        // (f) unwritable hooks folder (chmod 0555 and path under a file): prepare errors, card env omits git vars and returns a note
         let ro = base.join("ro");
         fs::create_dir_all(&ro).unwrap();
         fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
         if work::prepare_no_push_hooks_in(&ro).is_err() {
-            let env = card_env_with("http://127.0.0.1:1/hook".into(), vec![], true, || work::prepare_no_push_hooks_in(&ro));
+            let (env, note) = card_env_with("http://127.0.0.1:1/hook".into(), vec![], true, || work::prepare_no_push_hooks_in(&ro));
             assert!(env.iter().any(|(k, _)| *k == "HI_AI_HOOK"));
             assert!(!env.iter().any(|(k, _)| k.starts_with("GIT_CONFIG_")));
+            assert!(note.as_deref().is_some_and(|n| n.starts_with(NO_PUSH_GUARD_NOTE)));
         }
         let _ = fs::set_permissions(&ro, fs::Permissions::from_mode(0o755));
 
@@ -3332,23 +3384,119 @@ mod tests {
         fs::write(&file, "x").unwrap();
         let under_file = file.join("hooks");
         assert!(work::prepare_no_push_hooks_in(&under_file).is_err());
-        let env = card_env_with("http://127.0.0.1:1/hook".into(), vec![], true, || work::prepare_no_push_hooks_in(&under_file));
+        let (env, note) = card_env_with("http://127.0.0.1:1/hook".into(), vec![], true, || work::prepare_no_push_hooks_in(&under_file));
         assert!(env.iter().any(|(k, _)| *k == "HI_AI_HOOK"));
         assert!(!env.iter().any(|(k, _)| k.starts_with("GIT_CONFIG_")), "expected no git env vars when hooks dir fails");
+        assert!(note.as_deref().is_some_and(|n| n.starts_with(NO_PUSH_GUARD_NOTE)));
 
-        // (g) writable hooks folder: sets the three vars for a card with a worktree, and none without
+        // (g) writable hooks folder: sets the three vars for a card with a worktree, and none without; no note
         let hooks = base.join("hooks");
-        let with_wt = card_env_with("http://127.0.0.1:1/hook".into(), vec![], true, || work::prepare_no_push_hooks_in(&hooks));
+        let (with_wt, note_wt) = card_env_with("http://127.0.0.1:1/hook".into(), vec![], true, || work::prepare_no_push_hooks_in(&hooks));
+        assert!(note_wt.is_none());
         let val = &with_wt.iter().find(|(k, _)| *k == "GIT_CONFIG_VALUE_0").unwrap().1;
         assert!(FsPath::new(val).is_absolute());
         assert_eq!(val, &hooks.display().to_string());
         assert!(with_wt.contains(&("GIT_CONFIG_COUNT", "1".to_string())));
         assert!(with_wt.contains(&("GIT_CONFIG_KEY_0", "core.hooksPath".to_string())));
 
-        let without_wt = card_env_with("http://127.0.0.1:1/hook".into(), vec![], false, || work::prepare_no_push_hooks_in(&hooks));
+        let (without_wt, note_no_wt) = card_env_with("http://127.0.0.1:1/hook".into(), vec![], false, || work::prepare_no_push_hooks_in(&hooks));
+        assert!(note_no_wt.is_none());
         assert!(without_wt.iter().any(|(k, _)| *k == "HI_AI_HOOK"));
         assert!(!without_wt.iter().any(|(k, _)| k.starts_with("GIT_CONFIG_")));
 
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn push_guard_note_hides_long_or_secret_errors() {
+        let short = push_guard_note("permission denied.", &[]);
+        assert_eq!(short, format!("{NO_PUSH_GUARD_NOTE} Reason: permission denied."));
+
+        let long = push_guard_note(&"x".repeat(MAX_GUARD_ERR_CHARS + 1), &[]);
+        assert_eq!(long, NO_PUSH_GUARD_NOTE);
+
+        let multi = push_guard_note("line one\nline two", &[]);
+        assert_eq!(multi, NO_PUSH_GUARD_NOTE);
+
+        let aws_secret = ["AK", "IA", "IOSFODNN7EXAMPLE"].concat();
+        let with_key = push_guard_note(&format!("bad {aws_secret}"), &[]);
+        assert_eq!(with_key, NO_PUSH_GUARD_NOTE);
+        assert!(!with_key.contains(&aws_secret));
+
+        let with_priv = push_guard_note("cannot write /home/bluefjord/hooks", &["bluefjord".into()]);
+        assert_eq!(with_priv, NO_PUSH_GUARD_NOTE);
+        assert!(!with_priv.contains("bluefjord"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn start_card_sets_push_guard_note_only_when_hooks_fail() {
+        let r = work::tests::repo("push-guard-note");
+        let rs = r.display().to_string();
+        let cfg_dir = r.join(".hi-ai");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg_path = cfg_dir.join("agents.json");
+        fs::write(&cfg_path, r#"{"agents":[{"name":"sleeper","command":["sleep","5"],"interactive":["sleep","5"],"models":[{"name":"m"}]}]}"#).unwrap();
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: cfg_dir.join("log.jsonl") },
+            usage: Default::default(),
+            board: Arc::new(Board::load(cfg_dir.join("board.json"), "127.0.0.1:1")),
+            phone: Default::default(),
+        });
+
+        let c1 = app.board.add("", "sleeper/m", Some(rs.clone()), false);
+        let blocker = cfg_dir.join("blocker");
+        fs::write(&blocker, "x").unwrap();
+        let bad_hooks = blocker.join("hooks");
+        start_with(&app, &c1.id, || work::prepare_no_push_hooks_in(&bad_hooks)).unwrap();
+        let card1 = app.board.cards().into_iter().find(|c| c.id == c1.id).unwrap();
+        assert_eq!(card1.column, Column::Running);
+        assert!(card1.note.as_deref().is_some_and(|n| n.starts_with(NO_PUSH_GUARD_NOTE)), "{:?}", card1.note);
+
+        let c2 = app.board.add("", "sleeper/m", Some(rs), false);
+        let good_hooks = cfg_dir.join("hooks");
+        start_with(&app, &c2.id, || work::prepare_no_push_hooks_in(&good_hooks)).unwrap();
+        let card2 = app.board.cards().into_iter().find(|c| c.id == c2.id).unwrap();
+        assert_eq!(card2.column, Column::Running);
+        assert_eq!(card2.note, None);
+
+        app.board.stop_all().await;
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn poisoned_git_lock_returns_error_for_check_and_merge() {
+        let (r, pfile, _, board, id, _, _) = review_card_repo("poisoned-git-lock", "true");
+        let app = test_app(board.clone());
+
+        let poison = board.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = poison.git_lock.lock().unwrap();
+            panic!("boom");
+        })
+        .join();
+        assert!(board.git_lock.is_poisoned());
+
+        let (code, Json(body)) = board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap_err();
+        assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
+        let msg = body["error"].as_str().unwrap_or("");
+        assert_eq!(msg, POISONED_GIT_LOCK);
+        assert!(!msg.contains("A merge is running"));
+        assert!(board.git_lock.is_poisoned(), "poison must not be cleared silently");
+
+        let res = merge_card_with(&app, &id, &pfile, true).await;
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let mbody = resp_json(res).await;
+        let mmsg = mbody["error"].as_str().unwrap_or("");
+        assert_eq!(mmsg, POISONED_GIT_LOCK);
+        assert!(!mmsg.contains("A merge is running"));
+        assert!(board.git_lock.is_poisoned(), "poison must not be cleared silently");
+
+        let _ = fs::remove_dir_all(r);
     }
 }

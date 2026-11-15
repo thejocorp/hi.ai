@@ -94,9 +94,12 @@ fn merge_no_proxy_vars(upper: Option<&str>, lower: Option<&str>) -> String {
 // shortcut: the system proxy of macOS and Windows is not read from these variables, so it is not covered; add it when someone on those systems reports it
 pub(crate) fn no_proxy_local() {
     let merged = merge_no_proxy_vars(std::env::var("NO_PROXY").ok().as_deref(), std::env::var("no_proxy").ok().as_deref());
-    // reqwest checks NO_PROXY first and curl checks no_proxy first, so keep both variables carrying every host
+    // reqwest checks NO_PROXY first and curl checks no_proxy first, so keep both variables carrying every host;
+    // on Windows env names are case-insensitive, so one write updates the single variable
     std::env::set_var("NO_PROXY", &merged);
-    std::env::set_var("no_proxy", &merged);
+    if cfg!(unix) {
+        std::env::set_var("no_proxy", &merged);
+    }
 }
 
 /// S64: a start from a launcher (or from Finder on macOS, PATH=/usr/bin:/bin) lacks what the login shell sets up, so
@@ -878,44 +881,50 @@ mod tests {
         assert!(login_vars(&star, "NO_PROXY=corp.local\0no_proxy=other.local\0").is_empty());
     }
 
-    #[test]
-    fn no_proxy_local_extends_both_vars_and_preserves_wildcard() {
-        if std::env::var_os("HIAI_NOPROXY_CASES_SUBTEST").is_none() {
-            let exe = std::env::current_exe().unwrap();
-            let name = format!("{}::no_proxy_local_extends_both_vars_and_preserves_wildcard", module_path!().split_once("::").map_or("", |x| x.1));
-            for case in ["both", "star_upper", "star_lower", "star_mixed"] {
-                let mut cmd = Command::new(&exe);
-                cmd.args(["--exact", &name, "--nocapture"]).env("HIAI_NOPROXY_CASES_SUBTEST", case).env_remove("NO_PROXY").env_remove("no_proxy");
-                match case {
-                    "both" => {
-                        cmd.env("NO_PROXY", "corp.example");
-                        cmd.env("no_proxy", "other.example,10.0.0.0/8");
-                    }
-                    "star_upper" => {
-                        cmd.env("NO_PROXY", "*");
-                    }
-                    "star_lower" => {
-                        cmd.env("no_proxy", "*");
-                    }
-                    "star_mixed" => {
-                        cmd.env("NO_PROXY", "*");
-                        cmd.env("no_proxy", "corp.example");
-                    }
-                    _ => unreachable!(),
-                }
-                let out = cmd.output().unwrap();
-                assert!(out.status.success(), "{case} failed:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            }
+    type NoProxyCase<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
+
+    fn run_no_proxy_cases(test_fn: &str, cases: &[NoProxyCase]) {
+        if let Ok(case) = std::env::var("HIAI_NOPROXY_CASES_SUBTEST") {
+            no_proxy_local();
+            let (_, _, want) = cases.iter().find(|(n, _, _)| *n == case).unwrap_or_else(|| panic!("unexpected case: {case}"));
+            assert_eq!(std::env::var("NO_PROXY").as_deref(), Ok(*want));
+            assert_eq!(std::env::var("no_proxy").as_deref(), Ok(*want));
             return;
         }
-        no_proxy_local();
-        let want = match std::env::var("HIAI_NOPROXY_CASES_SUBTEST").unwrap().as_str() {
-            "both" => "corp.example,other.example,10.0.0.0/8,127.0.0.1,localhost,::1",
-            "star_upper" | "star_lower" | "star_mixed" => "*",
-            other => panic!("unexpected case: {other}"),
-        };
-        assert_eq!(std::env::var("NO_PROXY").as_deref(), Ok(want));
-        assert_eq!(std::env::var("no_proxy").as_deref(), Ok(want));
+        let exe = std::env::current_exe().unwrap();
+        let name = format!("{}::{test_fn}", module_path!().split_once("::").map_or("", |x| x.1));
+        for (case, vars, _) in cases {
+            let mut cmd = Command::new(&exe);
+            cmd.args(["--exact", &name, "--nocapture"]).env("HIAI_NOPROXY_CASES_SUBTEST", case).env_remove("NO_PROXY").env_remove("no_proxy");
+            for (k, v) in *vars {
+                cmd.env(k, v);
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "{case} failed:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_proxy_local_extends_both_vars_and_preserves_wildcard() {
+        run_no_proxy_cases(
+            "no_proxy_local_extends_both_vars_and_preserves_wildcard",
+            &[
+                ("both", &[("NO_PROXY", "corp.example"), ("no_proxy", "other.example,10.0.0.0/8")], "corp.example,other.example,10.0.0.0/8,127.0.0.1,localhost,::1"),
+                ("star_upper", &[("NO_PROXY", "*")], "*"),
+                ("star_lower", &[("no_proxy", "*")], "*"),
+                ("star_mixed", &[("NO_PROXY", "*"), ("no_proxy", "corp.example")], "*"),
+            ],
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn no_proxy_local_extends_var_and_preserves_wildcard() {
+        run_no_proxy_cases(
+            "no_proxy_local_extends_var_and_preserves_wildcard",
+            &[("one", &[("NO_PROXY", "corp.example,10.0.0.0/8")], "corp.example,10.0.0.0/8,127.0.0.1,localhost,::1"), ("star", &[("NO_PROXY", "*")], "*")],
+        );
     }
 
     fn serve_200(listener: tokio::net::TcpListener) {
