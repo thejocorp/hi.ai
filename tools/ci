@@ -1,6 +1,6 @@
 #!/bin/sh
 # The checks a commit must pass, the same here and in CI: format, clippy with warnings as errors, every test, the leak
-# guard over every tracked file, every inline page script parses (with Node), and cargo deny (licences, advisories, sources; deny.toml) when it is installed.
+# guard over every tracked file, every inline page script parses (with Node), and cargo deny on both crates (root deny.toml and desktop/window/deny.toml) when it is installed.
 # .github/workflows/ci.yml runs this file on every push on Linux, Windows and macOS, with cargo deny once;
 # .forgejo/workflows/ci.yml does the same on a Forgejo host that has an Actions runner.
 set -eu
@@ -10,5 +10,10 @@ cargo clippy --all-targets -q -- -D warnings
 cargo test -q
 tools/leak-guard --all
 if command -v node >/dev/null 2>&1; then node tools/check-pages.js; else echo "ci: node is not installed here, page scripts were not parsed"; fi
-if cargo deny --version >/dev/null 2>&1; then cargo deny check; else echo "ci: cargo-deny is not installed here, licences and advisories were not checked"; fi
+if cargo deny --version >/dev/null 2>&1; then
+  cargo deny check
+  cargo deny --manifest-path desktop/window/Cargo.toml check
+else
+  echo "ci: cargo-deny is not installed here, licences and advisories were not checked"
+fi
 echo "ci: all checks passed"

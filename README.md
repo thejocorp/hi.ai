@@ -1,15 +1,21 @@
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/hero-light.svg">
-  <img src="docs/hero-dark.svg" width="880" alt="The line fn main() {println!(&quot;hello world&quot;);} is retyped until it prints hi ai. Then two agents work side by side in their own terminals: one builds a change, the other reviews it, the tests pass and the change is merged.">
-</picture>
-
 # hi.ai
 
-hi.ai takes you from prompt engineering to harness engineering. It is one window for the command line AI agents you already use. They run in terminals side by side, and hi.ai shows what surrounds each prompt: what the session loaded, what every turn cost, which agent works on which files, and what the agents have learned so far.
+hi.ai takes you from prompt engineering to harness engineering.
 
-It is one program, written in Rust, and it runs on your own computer. Your agents, their sign-ins and your subscriptions stay as they are.
+<img src="docs/hero.svg" width="880" alt="The line fn main() {println!(&quot;hello world&quot;);} is retyped until it prints hi ai. Then two agents work side by side in their own terminals: one builds a change, the other reviews it, the tests pass and the change is merged.">
 
-![licence MIT or Apache-2.0](https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-BEDEF3?labelColor=090401) ![Linux, macOS, Windows](https://img.shields.io/badge/runs%20on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-BEDEF3?labelColor=090401)
+Most people start with hello world. hi.ai is for the step after it: a prompt, an agent, and everything around them. It is one window for the command line AI agents you already use. They run in terminals side by side, and hi.ai shows what surrounds each prompt: what the session loaded, what every turn cost, which agent works on which files, and what the agents have learned so far.
+
+| At a glance | |
+| --- | --- |
+| Written in | Rust, as one program |
+| Runs on | Linux, macOS and Windows, on your own computer |
+| Your agents | Any command line agent you name, with its own sign-in and subscription. Buttons for seven of them, a catalogue of 31 |
+| Your data | Notes, settings and usage stay on your computer. The server listens on 127.0.0.1. The phone link is off until you switch it on; then it also listens on this computer's address in your private mesh network |
+| Licence | MIT or Apache-2.0, at your choice |
+| Build it with | git, Rust 1.89 or newer and a C compiler |
+
+## Who it is for
 
 hi.ai is for people who run agents every day and for people who start today. The features of your agents sit on buttons and are explained where you use them: plan mode, compact, context, side questions, worktrees, hooks and skills. Graph prompting, a shared brain of notes and a start load you can measure are part of the same window. With them you take your projects to a new level.
 
@@ -31,35 +37,27 @@ If AI is new to you, the setup wizard gets you to a first answer, and every page
 | Enhance | A button at the text fields rewrites what you typed for the job at hand. Undo gives your own words back. |
 | Setup | A wizard reads your computer, proposes a local model that fits it, and gets you to a first answer. Keys go to the system keyring. |
 
-hi.ai comes in two looks, black and dark blue. The moon in the status line switches them, and the pictures below show both.
-
 ## A look
 
 The whole app, with opencode and a shell side by side in the Cockpit. The bar under the terminals types the right command for the agent in the focused terminal.
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/screens/cockpit-light.png">
-  <img src="docs/screens/cockpit-dark.png" width="880" alt="The hi.ai Cockpit page. Two terminals sit side by side in the project orchard: opencode on its start screen on the left, a shell on the right after a check printed 3 passed. Below them is the bar of buttons: Compact, Side question, Ask, Interrupt, Lesson for AGENTS.md and Review in another agent.">
-</picture>
+<img src="docs/screens/cockpit-dark.png" width="880" alt="The hi.ai Cockpit page. Two terminals sit side by side in the project orchard: opencode on its start screen on the left, a shell on the right after a check printed 3 passed. Below them is the bar of buttons: Compact, Side question, Ask, Interrupt, Lesson for AGENTS.md and Review in another agent.">
 
 A second terminal opens next to opencode and runs the check.
 
 <img src="docs/screens/cockpit-clip.gif" width="880" alt="In the Cockpit, opencode runs in one terminal. Split adds a second terminal beside it, where the check prints 3 passed.">
 
-Notes in three sizes, here in the black look. Every note shows what its one line, its overview and its full text cost in tokens, so an agent reads only as much as the job needs.
+Notes in three sizes. Every note shows what its one line, its overview and its full text cost in tokens, so an agent reads only as much as the job needs.
 
 <img src="docs/screens/brain-dark.png" width="880" alt="The Brain page with six notes of an example project. Each row has the note's one line and three token counts: its one line, its overview and its full text. Four notes are marked written, two derived.">
 
-Rules as hooks, here in the dark blue look. The rules of one project, two of them switched on.
+Rules as hooks. The rules of one project, two of them switched on.
 
-<img src="docs/screens/rules-light.png" width="880" alt="The Skills and Hooks page: four rules of one project. Block reading .env files and Tests pass before the agent stops are on; the commit check and the formatter are off. Each rule says who enforces it.">
+<img src="docs/screens/rules-dark.png" width="880" alt="The Skills and Hooks page: four rules of one project. Block reading .env files and Tests pass before the agent stops are on; the commit check and the formatter are off. Each rule says who enforces it.">
 
 The first start asks one question.
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/screens/setup-light.png">
-  <img src="docs/screens/setup-dark.png" width="880" alt="The first screen of Setup: Express, Manual, or Skip for now.">
-</picture>
+<img src="docs/screens/setup-dark.png" width="880" alt="The first screen of Setup: Express, Manual, or Skip for now.">
 
 ## Install
 
@@ -84,10 +82,7 @@ The manual is [docs/USING.md](docs/USING.md).
 
 ## How it works
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/how-light.svg">
-  <img src="docs/how-dark.svg" width="880" alt="The hi-ai server and the window talk over 127.0.0.1 only, both on your computer. The server starts your agents as their own programs, one terminal each. It reads their session logs for the tokens of every turn, writes hooks after your yes, makes one git worktree per task, and keeps notes in git. The agents' own traffic is all that leaves the computer.">
-</picture>
+<img src="docs/how.svg" width="880" alt="The hi-ai server and the window talk over 127.0.0.1 only, both on your computer. The server starts your agents as their own programs, one terminal each. It reads their session logs for the tokens of every turn, writes hooks after your yes, makes one git worktree per task, and keeps notes in git. The agents' own traffic is all that leaves the computer.">
 
 Your agents run as their own programs in terminals, so their sign-in, their settings and their slash commands work as they do in your own terminal. hi.ai keeps its notes and state as plain files in your home folder.
 
@@ -192,7 +187,7 @@ hi.ai learned from how these projects are built. Their code stays their own.
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the checks a change must pass and the rules for the code. The pictures on this page are drawn by `tools/readme-art.py` and `tools/readme-how.py`, or taken from the running app. `tools/readme-agents.py` writes the list of agents from the catalogue.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the checks a change must pass and the rules for the code. The pictures on this page are drawn by `tools/readme-art.py`, which takes the three colours of a design, or taken from the running app. `tools/readme-agents.py` writes the list of agents from the catalogue.
 
 ## Licence
 

@@ -13,6 +13,7 @@
     "shortDescription": "Better results from the AI coding agents you already use",
     "longDescription": "hi.ai does not replace your agent. It runs your own command line agents in real terminals and adds what they lack: a view of what loads into each session and what it costs, one memory they all share, and guards that end every run with proof.",
     "license": "MIT OR Apache-2.0",
-    "externalBin": ["binaries/hi-ai"]
+    "externalBin": ["binaries/hi-ai"],
+    "linux": { "deb": { "postInstallScript": "linux/postinst", "preRemoveScript": "linux/prerm" } }
   }
 }

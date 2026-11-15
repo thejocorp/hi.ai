@@ -1,0 +1,40 @@
+# cargo deny --manifest-path desktop/window/Cargo.toml check (tools/ci runs it when cargo-deny is installed):
+# every dependency must allow shipping hi-ai-window as MIT OR Apache-2.0. Keys from cargo-deny's deny.template.toml;
+# a new licence fails until it is added here.
+[licenses]
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0",
+  "Unlicense",
+  # dom_query and dirs-sys in the Tauri/GTK tree; Jo accepted on 14 Nov 2026 ("yes on the window licenses")
+  "MPL-2.0",
+  # foldhash and zlib-rs in the Tauri/GTK tree; Jo accepted on 14 Nov 2026 ("yes on the window licenses")
+  "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+# crates.io only
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+# Unmaintained only. RUSTSEC-2024-0370: Jo accepted it for the window on 14 Nov 2026 ("yes on the window licenses").
+# The three zbus 5 entries are the same ones the root deny.toml already ignores; they go when zbus 6 is in use.
+[advisories]
+ignore = [
+  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4, through the GTK 3 bindings of Tauri on Linux; unmaintained only" },
+  { id = "RUSTSEC-2026-0370", reason = "zvariant 5, merged into zbus 6; unmaintained only" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names 4, merged into zbus 6; unmaintained only" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5, merged into zbus 6; unmaintained only" },
+]

@@ -1,5 +1,5 @@
-# Runs tools/ci (format, clippy, tests, leak-guard, page scripts) on Linux, Windows and macOS, and cargo deny once:
-# it checks the dependency graph of every target, so one run covers all three systems.
+# Runs tools/ci (format, clippy, tests, leak-guard, page scripts) on Linux, Windows and macOS, and cargo deny on both
+# crates once: it checks the dependency graph of every target, so one run covers all three systems.
 # macOS minutes on a private repository count tenfold, so on a private repo macOS runs only when the commit message
 # contains "[macos]" or the run was started by hand. The list of systems is worked out before the jobs start, because
 # a job's own condition cannot see which system it is for.
@@ -32,3 +32,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: desktop/window/Cargo.toml

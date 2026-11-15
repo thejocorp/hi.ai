@@ -1,0 +1,6 @@
+#!/bin/sh
+# second name for the hi-ai command, Jo 14 Nov "to have all uniform"
+set -e
+if [ ! -e /usr/bin/hi.ai ] && [ ! -L /usr/bin/hi.ai ]; then
+  ln -s hi-ai /usr/bin/hi.ai
+fi

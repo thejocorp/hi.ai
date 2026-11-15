@@ -1,0 +1,6 @@
+#!/bin/sh
+# remove the second command name when it is still our symlink to hi-ai
+set -e
+if [ "$(readlink /usr/bin/hi.ai 2>/dev/null || true)" = "hi-ai" ]; then
+  rm -f /usr/bin/hi.ai
+fi
