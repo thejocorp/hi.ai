@@ -789,7 +789,7 @@ fn exe_of(cmd: &[String]) -> String {
     cmd.first().map(|c| c.rsplit(['/', '\\']).next().unwrap_or(c).to_string()).unwrap_or_default()
 }
 
-pub async fn state(State(app): State<Arc<App>>) -> Response {
+pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<crate::phone::WatchOnly>>) -> Response {
     let cfg = match agent::Config::load(&app.files.config) {
         Ok(c) => c,
         Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
@@ -858,7 +858,7 @@ pub async fn state(State(app): State<Arc<App>>) -> Response {
     };
     Json(json!({"cards": cards, "agents": agents, "models": models, "config": app.files.config.display().to_string(),
         "profiles": if profiles.len() > 1 { profiles } else { vec![] }, "sticky_profile": sticky,
-        "terminals": term::is_loopback(&app.board.addr), "notice": app.board.notice}))
+        "terminals": term::is_loopback(&app.board.addr), "read_only": watch.is_some(), "notice": app.board.notice}))
     .into_response()
 }
 
@@ -1638,6 +1638,33 @@ pub async fn send(State(app): State<Arc<App>>, Path(id): Path<String>, headers: 
     }
 }
 
+#[derive(Clone)]
+struct SessionSource {
+    exe: String,
+    program: String,
+    profile: Option<String>,
+    local: bool,
+    log: PathBuf,
+    folder: String,
+    tty: Option<PathBuf>,
+    transcript: Option<String>,
+    created: i64,
+}
+
+fn session_source(app: &App, card: &Card) -> SessionSource {
+    let cfg = agent::Config::load(&app.files.config).ok();
+    let spec = cfg.as_ref().and_then(|c| c.resolve_interactive(&card.agent).ok());
+    let program = spec.as_ref().and_then(|s| s.command.first().cloned()).unwrap_or_default();
+    let exe = exe_of(std::slice::from_ref(&program));
+    // a Hermes pane keeps its session in its profile's home: the picked one, else the one its command names
+    let profile = card.profile.clone().or_else(|| spec.as_ref().and_then(|s| flag(&s.command, "-p").or_else(|| flag(&s.command, "--profile"))));
+    // a pane on a model server on this computer: the model its agent reports runs here
+    let local = card.model.as_deref().and_then(|m| cfg.as_ref()?.resolve(m).ok()).and_then(|s| flag(&s.command, "--endpoint")).is_some_and(|b| on_this_computer(&b));
+    let (log, folder) = (agy_log(app, &card.id), card.worktree.clone().or(card.folder.clone()).unwrap_or_default());
+    let tty = app.board.term(&card.id).and_then(|t| t.tty());
+    SessionSource { exe, program, profile, local, log, folder, tty, transcript: card.transcript.clone(), created: card.created }
+}
+
 /// what the card's agent session spent, turn by turn, when its agent reports a transcript
 pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
     if let Err(r) = guard_read(&app, &headers) {
@@ -1646,27 +1673,20 @@ pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, h
     let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
         return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
     };
-    let cfg = agent::Config::load(&app.files.config).ok();
-    let spec = cfg.as_ref().and_then(|c| c.resolve_interactive(&card.agent).ok());
-    let program = spec.as_ref().and_then(|s| s.command.first().cloned()).unwrap_or_default();
-    // a Hermes pane keeps its session in its profile's home: the picked one, else the one its command names
-    let profile = card.profile.clone().or_else(|| spec.as_ref().and_then(|s| flag(&s.command, "-p").or_else(|| flag(&s.command, "--profile"))));
-    // a pane on a model server on this computer: the model its agent reports runs here
-    let local = card.model.as_deref().and_then(|m| cfg.as_ref()?.resolve(m).ok()).and_then(|s| flag(&s.command, "--endpoint")).is_some_and(|b| on_this_computer(&b));
-    let (log, folder) = (agy_log(&app, &card.id), card.worktree.clone().or(card.folder.clone()).unwrap_or_default());
-    let tty = app.board.term(&card.id).and_then(|t| t.tty());
+    let src = session_source(&app, &card);
+    let local = src.local;
     // each agent keeps its session its own way: Claude Code reports a transcript, agy names it in its log, Hermes exports it
-    let got = tokio::task::spawn_blocking(move || match exe_of(std::slice::from_ref(&program)).as_str() {
-        "agy" => match session::agy_transcript(&log).filter(|p| p.is_file()) {
+    let got = tokio::task::spawn_blocking(move || match src.exe.as_str() {
+        "agy" => match session::agy_transcript(&src.log).filter(|p| p.is_file()) {
             Some(p) => Ok(session::read_agy(&p)),
             None => Err("agy names its conversation after your first message."),
         },
-        "hermes" => match tty.map_or(Ok(None), |t| session::hermes(&program, profile.as_deref(), &t, std::path::Path::new(&folder), card.created)) {
+        "hermes" => match src.tty.map_or(Ok(None), |t| session::hermes(&src.program, src.profile.as_deref(), &t, std::path::Path::new(&src.folder), src.created)) {
             Ok(Some(s)) => Ok(Ok(s)),
             Ok(None) => Err("Hermes names this terminal's session after its first answer (with its session.terminal_continue setting on, the default)."),
             Err(e) => Ok(Err(e)),
         },
-        _ => match card.transcript.as_deref().and_then(session::allowed) {
+        _ => match src.transcript.as_deref().and_then(session::allowed) {
             Some(p) if p.is_file() => Ok(session::read(&p)),
             Some(_) => Err("The session has not written its first turn yet."),
             None => Err("This agent has not reported a session file yet. Claude Code reports it with its first prompt."),
@@ -1684,6 +1704,46 @@ pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, h
     }
 }
 
+const NO_CONVERSATION: &str = "This agent's conversation record could not be read.";
+
+fn read_conversation_in(src: &SessionSource, claude_root: &std::path::Path, agy_root: &std::path::Path, words: &[String]) -> Option<String> {
+    match src.exe.as_str() {
+        "agy" => {
+            let p = session::agy_transcript_in(&src.log, agy_root).filter(|p| p.is_file())?;
+            session::export_agy(&p, words).ok().flatten()
+        }
+        "hermes" => {
+            let t = src.tty.as_deref()?;
+            let v = session::hermes_raw(&src.program, src.profile.as_deref(), t, std::path::Path::new(&src.folder), src.created, true).ok()??;
+            session::export_hermes(&v, words)
+        }
+        _ => {
+            let p = src.transcript.as_deref().and_then(|p| session::allowed_in(p, claude_root)).filter(|p| p.is_file())?;
+            session::export_claude(&p, words).ok().flatten()
+        }
+    }
+}
+
+/// the card's agent conversation in Markdown, for the terminal's Export button
+pub async fn conversation(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
+        return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
+    };
+    let src = session_source(&app, &card);
+    match tokio::task::spawn_blocking(move || {
+        let words = crate::rules::private_words();
+        read_conversation_in(&src, &session::projects_dir(), &session::agy_home(), &words)
+    })
+    .await
+    {
+        Ok(Some(markdown)) => Json(json!({"markdown": markdown})).into_response(),
+        _ => Json(json!({"none": NO_CONVERSATION})).into_response(),
+    }
+}
+
 pub async fn stop_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
     if let Err(r) = guard(&app, &headers) {
         return r.into_response();
@@ -1697,19 +1757,19 @@ pub async fn stop_card(State(app): State<Arc<App>>, Path(id): Path<String>, head
     }
 }
 
-pub async fn ws(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, watch: Option<axum::Extension<crate::phone::WatchOnly>>, up: WebSocketUpgrade) -> Response {
+pub async fn ws(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, phone: Option<axum::Extension<crate::phone::PhoneConn>>, up: WebSocketUpgrade) -> Response {
     if let Err(r) = guard(&app, &headers) {
         return r.into_response();
     }
-    let watch = watch.is_some();
+    let from_phone = phone.is_some();
     match app.board.term(&id) {
-        Some(t) => up.on_upgrade(move |s| pump(s, t, watch)),
+        Some(t) => up.on_upgrade(move |s| pump(s, app, t, from_phone)),
         None => fail(StatusCode::NOT_FOUND, "That card has no terminal.").into_response(),
     }
 }
 
-/// buffer first, then live output; keys and resizes come back as JSON text, unless the other end only watches
-async fn pump(mut s: WebSocket, t: Arc<Term>, watch: bool) {
+/// buffer first, then live output; keys and resizes come back as JSON text, unless the other end only reads
+async fn pump(mut s: WebSocket, app: Arc<App>, t: Arc<Term>, from_phone: bool) {
     let (old, mut rx) = t.attach();
     if s.send(Message::Binary(old.into())).await.is_err() {
         return;
@@ -1721,9 +1781,14 @@ async fn pump(mut s: WebSocket, t: Arc<Term>, watch: bool) {
     loop {
         tokio::select! {
             msg = s.recv() => match msg {
-                Some(Ok(Message::Text(_))) if watch => {}
                 Some(Ok(Message::Text(m))) => {
                     let v: Value = serde_json::from_str(m.as_str()).unwrap_or(Value::Null);
+                    if from_phone && !app.phone.can_type() {
+                        if v["input"].as_str().is_some() {
+                            let _ = s.send(Message::Text(json!({"error": "The phone only reads. Switch on \"On: the phone can type\" at the computer."}).to_string().into())).await;
+                        }
+                        continue;
+                    }
                     if let Some(i) = v["input"].as_str() {
                         t.input(i.as_bytes());
                     } else if let (Some(c), Some(r)) = (v["resize"][0].as_u64(), v["resize"][1].as_u64()) {
@@ -2076,5 +2141,71 @@ mod tests {
     #[test]
     fn columns_use_plain_names_in_the_file() {
         assert_eq!(serde_json::to_string(&Column::ContextReady).unwrap(), "\"context_ready\"");
+    }
+
+    #[tokio::test]
+    async fn conversation_route_guards_reads_and_ignores_other_sessions_in_same_folder() {
+        let dir = agent::tests::tmp("conv");
+        let b = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        let card = b.add("Go", "shell/default", Some(dir.display().to_string()), true);
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
+            usage: Default::default(),
+            board: Arc::new(b),
+            phone: Default::default(),
+        });
+        let mut foreign = HeaderMap::new();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        assert_eq!(conversation(State(app.clone()), Path(card.id.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(conversation(State(app.clone()), Path("no-such-id".into()), HeaderMap::new()).await.status(), StatusCode::NOT_FOUND);
+        let r = conversation(State(app.clone()), Path(card.id.clone()), HeaderMap::new()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap()).unwrap();
+        assert_eq!(body["none"].as_str(), Some(NO_CONVERSATION));
+
+        // another session in the same folder is ignored for Claude Code and agy
+        let claude_root = dir.join("claude/projects");
+        let proj = claude_root.join("-proj");
+        fs::create_dir_all(&proj).unwrap();
+        let mine = proj.join("mine.jsonl");
+        let other = proj.join("other.jsonl");
+        fs::write(&mine, json!({"type": "user", "message": {"content": "my turn"}}).to_string()).unwrap();
+        fs::write(&other, json!({"type": "user", "message": {"content": "other turn"}}).to_string()).unwrap();
+
+        let no_transcript = SessionSource {
+            exe: "claude".into(),
+            program: "claude".into(),
+            profile: None,
+            local: false,
+            log: dir.join("none.log"),
+            folder: dir.display().to_string(),
+            tty: None,
+            transcript: None,
+            created: 1000,
+        };
+        assert_eq!(read_conversation_in(&no_transcript, &claude_root, &dir.join("agy"), &[]), None);
+
+        let with_transcript = SessionSource { transcript: Some(mine.display().to_string()), ..no_transcript.clone() };
+        let md = read_conversation_in(&with_transcript, &claude_root, &dir.join("agy"), &[]).unwrap();
+        assert!(md.contains("my turn") && !md.contains("other turn"), "{md}");
+
+        let agy_root = dir.join("agy");
+        let id1 = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        let id2 = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+        for (id, text) in [(id1, "agy mine"), (id2, "agy other")] {
+            let p = agy_root.join("brain").join(id).join(".system_generated/logs");
+            fs::create_dir_all(&p).unwrap();
+            fs::write(p.join("transcript_full.jsonl"), json!({"type": "USER_INPUT", "step_index": 0, "content": text}).to_string()).unwrap();
+        }
+        let log = dir.join("card.log");
+        fs::write(&log, format!("cascade_id:{id1}")).unwrap();
+        let agy_src = SessionSource { exe: "agy".into(), program: "agy".into(), log, ..no_transcript };
+        let agy_md = read_conversation_in(&agy_src, &claude_root, &agy_root, &[]).unwrap();
+        assert!(agy_md.contains("agy mine") && !agy_md.contains("agy other"), "{agy_md}");
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

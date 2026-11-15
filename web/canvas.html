@@ -90,6 +90,18 @@ svg{display:block;width:100%;height:auto}
 .ts .cost{font:500 13px var(--mono);margin-top:4px}.ts .ask{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:13px}
 .hyc{display:flex;gap:18px;flex-wrap:wrap;font-variant-numeric:tabular-nums}.hyc b{font-size:22px;display:block}
 #rulesfor{overflow-wrap:anywhere}
+.agpick{display:flex;gap:10px 16px;flex-wrap:wrap;align-items:center}
+.agctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%}
+.agctl h2{margin:0}
+.places .pk{min-width:110px;font:500 13px var(--mono);color:var(--dim)}
+.paths{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-width:0;flex:1 1 220px}
+.pathchip{display:inline-flex;align-items:center;gap:6px;max-width:100%;flex-wrap:wrap}
+.pathchip code{font:13px/1.3 var(--mono);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 8px;overflow-wrap:anywhere}
+button.cp{font:12px var(--mono);padding:3px 9px}
+.miss{color:var(--dim);font-size:14px;overflow-wrap:anywhere}
+.own{font:500 12px var(--mono);color:var(--dim);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:2px 6px}
+#agpick{font:inherit;font-size:14px;color:var(--text);background:var(--bg);border:1px solid var(--accent);border-radius:10px;padding:7px 12px;max-width:100%}
+#ampath,#sknote{overflow-wrap:anywhere}
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
@@ -100,7 +112,21 @@ svg{display:block;width:100%;height:auto}
 </header>
 <main>
 <p class="sig"><code><span class="ri">session</span><span class="rp">.</span><span class="ri">start</span><span class="rp">(</span><span class="ri">parts</span><span class="rp">.</span><span class="ri">filter</span><span class="rp">(|</span><span class="ri">p</span><span class="rp">|</span> <span class="ri">p</span><span class="rp">.</span><span class="ri">needed</span><span class="rp">()))</span><span class="rp">?;</span></code></p>
-<p class="purpose">Everything your agent loads before you type, as a graph. Click a part to see what is inside, where it comes from and why it loads. Switch off what a job does not need: the next Claude Code terminal hi.ai opens starts without it.</p>
+<p class="purpose" id="purpose">Pick an agent to see its rules file, skills folder and hooks file, plus the start load, rules and skills in this project.</p>
+
+  <section class="card" id="agentcard" aria-live="polite">
+    <div class="agpick">
+      <div class="agctl">
+        <label for="agpick"><h2>Agent</h2></label>
+        <select id="agpick" aria-label="Pick an agent"></select>
+      </div>
+      <span class="sub" id="agstatus" role="status"></span>
+    </div>
+    <p class="sub err" id="agplaceserr" hidden></p>
+    <p class="sub" id="agnone" hidden>No coding agent is set up on this computer yet. <a href="/setup">Open Setup</a> to install or connect one.</p>
+    <ul class="rl places" id="agplaces"></ul>
+    <p class="more" id="agadjust">Adjust this list in <a href="/setup">Setup</a>; add or change paths in <code>agent-places.json</code>.</p>
+  </section>
 
   <section class="card" aria-live="polite">
     <h2>The next terminal starts with</h2>
@@ -112,6 +138,7 @@ svg{display:block;width:100%;height:auto}
       <label class="btn">Load a recipe<input id="load" type="file" accept=".canvas,application/json"></label>
       <span class="sub" id="msg" role="status"></span>
     </div>
+    <p class="more">Adjust with the switches in the graph below; applies when hi.ai starts a Claude Code terminal.</p>
   </section>
 
   <div class="cv">
@@ -129,6 +156,7 @@ svg{display:block;width:100%;height:auto}
     <h2>Where a rule lives</h2>
     <p class="sub">The same rule is strong or weak depending on where it is written.</p>
     <ul class="rl" id="layerlist"></ul>
+    <p class="more">Adjust hooks in Rules below, advisory rules in the project rules box below, and worktrees in <a href="/projects">Projects</a>.</p>
   </section>
 
   <section class="card" id="rules">
@@ -142,41 +170,47 @@ svg{display:block;width:100%;height:auto}
       <div class="bar"><button type="button" id="ruleyes">Yes, write it</button><button type="button" id="ruleno">Cancel</button></div>
     </div>
     <p class="sub" id="rulemsg" role="status"></p>
+    <p class="more" id="rulesadjust">Adjust with the switches above; each change shows its exact diff before writing.</p>
   </section>
 
   <section class="card" id="hygiene" aria-live="polite">
     <h2>Rules and skills check</h2>
-    <p class="sub">An agent reads its rules files in full every session and picks a skill by its description alone. Rules files stay under 150 lines; a description says when to use the skill ("Use when ..."); SKILL.md stays under 300 lines with fixed steps in scripts/.</p>
+    <p class="sub">An agent reads its rules files in full every session and picks a skill by its description alone. Rules files stay under 150 lines; a description says when to use the skill ("Use when ..."); long procedures belong in scripts beside the skill.</p>
     <div class="hyc" id="hycount"></div>
     <input class="find" id="hyfind" type="search" placeholder="Find a skill, plugin or problem" aria-label="Find in the check">
     <ul class="hy" id="hylist"></ul>
     <p class="more" id="hymore"></p>
+    <p class="more">Adjust by editing the rules file below or each skill folder on disk.</p>
   </section>
 
   <section class="card" id="agentsmd">
-    <h2>AGENTS.md of this project</h2>
-    <p class="sub">The rules file most coding agents read in full at every start; Claude Code reads CLAUDE.md instead. Keep it short: one line per rule the agent would break without it.</p>
+    <h2 id="amhead">Project rules</h2>
+    <p class="sub" id="amsub">Keep it short: one line per rule the agent would break without it.</p>
     <p class="more" id="ampath"></p>
-    <textarea id="amtext" spellcheck="false" aria-label="AGENTS.md"></textarea>
+    <textarea id="amtext" spellcheck="false" aria-label="Project rules"></textarea>
     <div class="ambar"><button id="amsave" type="button" disabled>Save</button><span class="more" id="amcount"></span></div>
     <p class="sub" id="ammsg" role="status"></p>
+    <p class="more" id="amadjust">Edit in this box and click Save to update the file on disk.</p>
   </section>
 
   <section class="card" id="skills" aria-live="polite">
     <h2>Skills of every agent</h2>
-    <p class="sub">Every skill your agents can load and which agent has it. A link gives an agent a skill without a copy, so each skill keeps one folder to change. Hermes loads a project's skills only after <code>hermes skills trust</code>.</p>
+    <p class="sub" id="sksub">Every skill your agents can load and which agent has it. A link gives an agent a skill without a copy, so each skill keeps one folder to change.</p>
+    <p class="more" id="sknote" hidden></p>
     <div class="sub" id="skcount"></div>
     <input class="find" id="skfind" type="search" placeholder="Find a skill" aria-label="Find a skill">
     <ul class="hy sk" id="sklist"></ul>
     <p class="more" id="skmore"></p>
     <p class="sub" id="skmsg" role="status"></p>
+    <p class="more">Adjust with Link or Remove link above, or edit the skill folder on disk.</p>
   </section>
 
   <section class="card" id="toolshed" aria-live="polite">
     <h2>Eigenwise Toolshed</h2>
     <p class="sub">An optional set of Claude Code plugins from Eigenwise (MIT licence). For each one: what it adds, what it costs in every session, and where it meets something hi.ai already has. hi.ai installs one only after you say yes, and holds none of its code.</p>
-    <div id="tsbody"><p class="more">Asking Claude Code …</p></div>
+    <div id="tsbody"><p class="more">Checking …</p></div>
     <p class="sub" id="tsmsg" role="status"></p>
+    <p class="more">Adjust with the install button above when Claude Code is picked, or inside Claude Code.</p>
   </section>
 </main>
 <script>
@@ -184,7 +218,10 @@ const $ = id => document.getElementById(id);
 const num = n => Number(n).toLocaleString('en-US');
 const NS = 'http://www.w3.org/2000/svg';
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-let data = null, off = new Set(), sel = null;
+let data = null, off = new Set(), sel = null, picked = null, agentsList = [];
+const PICK_KEY = 'hi.ai.canvas.agent';
+const agentParam = () => picked ? '?agent=' + encodeURIComponent(picked.bin) : '';
+const copyText = text => window.hiaiCopy ? hiaiCopy(text) : navigator.clipboard?.writeText(text);
 
 // what each kind of part is and why the agent loads it, in plain words
 const ABOUT = {
@@ -203,10 +240,12 @@ const about = i => i.name === 'Core tools' ? ABOUT['Core tools'] : i.kind === 'a
 const savedIn = i => i.switch && off.has(i.switch) ? i.tokens : i.list.filter(e => e.switch && off.has(e.switch)).reduce((n, e) => n + e.tokens, 0);
 
 function summary() {
+  if (!data) return [0, 0];
   const saved = data.items.reduce((n, i) => n + savedIn(i), 0);
   $('hero').replaceChildren(num(data.total - saved) + ' ', h('small', '', 'tokens before you type'));
+  const other = picked && picked.bin !== 'claude' ? picked.name + ' starts with its own settings.' : 'Other agents start as they are.';
   $('sub').textContent = off.size
-    ? num(saved) + ' less than the ' + num(data.total) + ' your last session loaded, with ' + off.size + ' switch' + (off.size === 1 ? '' : 'es') + ' off. This applies to Claude Code terminals hi.ai opens; other agents start as they are.'
+    ? num(saved) + ' less than the ' + num(data.total) + ' your last session loaded, with ' + off.size + ' switch' + (off.size === 1 ? '' : 'es') + ' off. This applies to Claude Code terminals hi.ai opens; ' + other
     : 'Nothing is switched off: ' + num(data.total) + ' tokens, as your last session measured.';
   return [data.total - saved, saved];
 }
@@ -344,7 +383,7 @@ function layer(k, text) {
   $('layerlist').replaceChildren(
     row('Hooks', 'enforced', LAYERS.hooks, 'The agent or git runs them every time, whatever the agent decides. Switch them below.'),
     row('Skills', 'on demand', LAYERS.skills, 'Loaded only when a task fits the description: a way to do something, not a rule.'),
-    row('Memory files', 'advisory', LAYERS.mem, 'CLAUDE.md, AGENTS.md and the like are read every session, but the agent may skip a line. A hard ban belongs in a hook; the check below names any in the wrong place.'),
+    row('Memory files', 'advisory', LAYERS.mem, 'Project rules files are read every session, but the agent may skip a line. A hard ban belongs in a hook; the check below names any in the wrong place.'),
     row('Worktrees', 'isolation', LAYERS.trees, 'Each agent works in its own copy of the project, so one cannot break another one\'s work. Add one under Projects.'));
 }
 layer('hooks', null);
@@ -393,7 +432,7 @@ function lineDiff(a, b) {
   return out;
 }
 const rpost = (u, b) => fetch(u, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(b)}).then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'That did not work.'); return d; });
-// S63: the project's AGENTS.md; saved only while the file is still what was opened
+// S63: the picked agent's project rules file; saved only while the file is still what was opened
 let amSeen = null, amMax = 150;
 function amCount() {
   const t = $('amtext').value, n = t ? t.replace(/\n$/, '').split('\n').length : 0;
@@ -402,28 +441,31 @@ function amCount() {
 }
 async function loadAgentsMd() {
   try {
-    const r = await fetch('/agents-md.json'), d = await r.json(); if (!r.ok) throw 0;
+    const r = await fetch('/agents-md.json' + agentParam()), d = await r.json(); if (!r.ok) throw 0;
     amSeen = d.text; amMax = d.max; $('amtext').value = d.text;
+    $('amhead').textContent = 'Project rules: ' + d.filename;
+    if (picked && d.agent_reads) $('amsub').textContent = picked.name + ' reads ' + d.filename + ' at start. Keep it short: one line per rule the agent would break without it.';
+    else if (picked) $('amsub').textContent = picked.name + ' has no known rules file, so this edits ' + d.filename + '. Add its path in agent-places.json.';
+    else $('amsub').textContent = 'Keep it short: one line per rule the agent would break without it.';
     $('ampath').textContent = d.path + (d.exists ? '' : ': not there yet. What you write and save becomes the file.');
     amCount();
-  } catch (x) { $('ammsg').textContent = 'AGENTS.md could not be read.'; }
+  } catch (x) { $('ammsg').textContent = 'The rules file could not be read.'; }
 }
 $('amtext').oninput = amCount;
 $('amsave').onclick = async () => {
   const text = $('amtext').value; $('amsave').disabled = true;
-  try { const d = await rpost('/agents-md', {text, seen: amSeen}); amSeen = text; $('ammsg').textContent = 'Saved to ' + d.path + '.'; }
+  try { const d = await rpost('/agents-md', {text, seen: amSeen, agent: picked ? picked.bin : null}); amSeen = text; $('ammsg').textContent = 'Saved to ' + d.path + '.'; }
   catch (x) { $('ammsg').textContent = x.message; }
   amCount();
 };
-loadAgentsMd();
 
 // S63: every skill the agents can load, where each one has it, and a link (never a copy) to give it to another
-const AG = {shared: 'shared folder', claude: 'Claude Code', hermes: 'Hermes'};
 let sk = null;
 async function loadSkills() {
-  try { const r = await fetch('/skills.json'); sk = await r.json(); if (!r.ok) throw 0; } catch (x) { $('skcount').textContent = 'The list could not be read.'; return; }
+  try { const r = await fetch('/skills.json' + agentParam()); sk = await r.json(); if (!r.ok) throw 0; } catch (x) { $('skcount').textContent = 'The list could not be read.'; return; }
   const copies = sk.skills.filter(s => s.copies).length;
   $('skcount').textContent = num(sk.skills.length) + (sk.skills.length === 1 ? ' skill' : ' skills') + (copies ? ' · ' + copies + ' share a name with another folder (copies)' : '');
+  if (sk.note) { $('sknote').textContent = sk.note; $('sknote').hidden = false; } else $('sknote').hidden = true;
   fillSkills();
 }
 function skBtn(text, url, s, p) {
@@ -465,7 +507,7 @@ function fillSkills() {
     const scope = Object.entries(s.at).some(([k, v]) => v === 'here' && k.endsWith('/project')) ? 'project' : 'you';
     for (const p of sk.places.filter(p => p.scope === scope)) {
       const how = s.at[p.key], cell = h('span', 'c');
-      cell.append(h('span', 'a', AG[p.agent] + (scope === 'project' ? ' (project)' : '')));
+      cell.append(h('span', 'a', (p.label || p.agent) + (scope === 'project' ? ' (project)' : '')));
       if (how) cell.append(h('span', '', how));
       // another folder of this name already sits there: a link could only fail
       const copy = !how && sk.skills.some(o => o !== s && o.name === s.name && o.at[p.key]);
@@ -483,10 +525,14 @@ function fillSkills() {
   $('skmore').textContent = list.length > 120 ? 'Showing 120 of ' + num(list.length) + '. Type to find the rest.' : list.length ? '' : 'No skill found.';
 }
 $('skfind').oninput = () => sk && fillSkills();
-loadSkills();
 
 // S63: the Toolshed's plugins, cost first; an install only after a yes
 async function loadToolshed() {
+  $('tsmsg').textContent = '';
+  if (picked && picked.bin !== 'claude') {
+    $('tsbody').replaceChildren(h('p', 'more', 'Eigenwise Toolshed plugins are made for Claude Code. Pick Claude Code above to browse or install them.'));
+    return;
+  }
   let d;
   try { const r = await fetch('/toolshed.json'); d = await r.json(); if (!r.ok) throw 0; } catch (x) { $('tsbody').replaceChildren(h('p', 'more', 'The Toolshed could not be read.')); return; }
   if (!d.claude) { $('tsbody').replaceChildren(h('p', 'more', 'Claude Code is not installed here, and the Toolshed is made for it.')); return; }
@@ -528,12 +574,19 @@ async function loadToolshed() {
   }
   $('tsbody').replaceChildren(ul, h('p', 'more', 'Hooks are not in the count, but a hook can put text into the session: codebase-mapper and live-rules put their maps and rules there that way. To leave an installed one out of the terminals hi.ai starts, switch it off under Parts at the top of this page.'));
 }
-loadToolshed();
 
 async function loadRules() {
-  const d = await fetch('/rules.json').then(r => r.json()).catch(() => ({rules: []}));
+  const d = await fetch('/rules.json' + agentParam()).then(r => r.json()).catch(() => ({rules: []}));
   layer('hooks', d.folder ? d.rules.filter(r => r.on).length + ' of ' + d.rules.length + ' on here' : 'no project picked');
-  $('rulesfor').textContent = d.folder ? 'Written into ' + d.folder + '. Each rule shows its file before anything is written. A hook is enforced: the agent or git runs it every time. A line in CLAUDE.md is only advice the agent may skip.' + (d.not_ignored ? ' Git would commit this file here; add .claude/settings.local.json to .gitignore if it should stay on this computer.' : '') : 'Pick a project in the menu; its rules are written into its folder.';
+  if (d.folder) {
+    const bits = ['Written into ' + d.folder + '. Each rule shows its file before anything is written.'];
+    if (d.hooks_note) bits.push(d.hooks_note);
+    bits.push('A hook runs every time; a line in ' + (d.rules_file || 'your rules file') + ' is only advice the agent may skip.');
+    if (d.not_ignored && d.file) bits.push('Git would commit this file here; add ' + d.file + ' to .gitignore if it should stay on this computer.');
+    $('rulesfor').textContent = bits.join(' ');
+  } else {
+    $('rulesfor').textContent = 'Pick a project in the menu; its rules are written into its folder.';
+  }
   $('rulelist').replaceChildren(...d.rules.map(r => {
     const li = document.createElement('li'), b = document.createElement('button');
     li.append(Object.assign(document.createElement('b'), {textContent: r.name}), Object.assign(document.createElement('span'), {className: 'str', textContent: r.strength + ', ' + r.agent}), Object.assign(document.createElement('span'), {className: 'state' + (r.on ? ' on' : ''), textContent: r.on ? 'on' : 'off'}), b, Object.assign(document.createElement('p'), {textContent: r.why}));
@@ -560,7 +613,96 @@ $('ruleyes').onclick = async () => {
   catch (e) { $('rulemsg').textContent = e.message; $('rulemsg').className = 'sub err'; }
   $('ruleyes').disabled = false;
 };
-loadRules();
+
+function pathChips(val, isOwn) {
+  const box = h('div', 'paths');
+  for (const p of String(val).split(' / ').map(s => s.trim()).filter(Boolean)) {
+    const chip = h('span', 'pathchip'), code = h('code', '', p), b = h('button', 'cp', 'Copy');
+    b.type = 'button';
+    b.setAttribute('aria-label', 'Copy ' + p);
+    b.onclick = () => { copyText(p); b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); };
+    chip.append(code, b);
+    if (isOwn) chip.append(h('span', 'own', 'your own setting'));
+    box.append(chip);
+  }
+  return box;
+}
+function missingPlace(text) {
+  const box = h('div', 'paths'), span = h('span', 'miss', text + ' Add it in ');
+  span.append(h('code', '', 'agent-places.json'), '.');
+  box.append(span);
+  return box;
+}
+function renderPlaces(ag) {
+  if (!ag) { $('agplaces').replaceChildren(); $('agplaces').hidden = true; return; }
+  $('agplaces').hidden = false;
+  const placeRow = (label, box) => { const li = h('li'); li.append(h('span', 'pk', label), box); return li; };
+  const rulesBox = ag.rules ? pathChips(ag.rules, ag.own_rules) : missingPlace('hi.ai does not know where ' + ag.name + ' looks for rules.');
+  const skillsBox = ag.skills ? pathChips(ag.skills, ag.own_skills) : missingPlace('hi.ai does not know where ' + ag.name + ' keeps its skills.');
+  let hooksBox;
+  if (ag.hooks) hooksBox = pathChips(ag.hooks, ag.own_hooks);
+  else if (ag.has_hooks === false) { hooksBox = h('div', 'paths'); hooksBox.append(h('span', 'miss', ag.name + ' has no hooks. Use the git hook below for leak checks.')); }
+  else hooksBox = missingPlace('hi.ai does not know where ' + ag.name + ' sets hooks.');
+  $('agplaces').replaceChildren(
+    placeRow('Rules file', rulesBox),
+    placeRow('Skills folder', skillsBox),
+    placeRow('Hooks file', hooksBox));
+}
+async function selectAgent(bin, savePick) {
+  picked = agentsList.find(a => a.bin === bin) || agentsList[0] || null;
+  if (picked) $('agpick').value = picked.bin;
+  if (savePick && picked) { try { localStorage.setItem(PICK_KEY, picked.bin); } catch {} }
+  RULES.pending = null; $('rulechange').hidden = true; $('rulemsg').textContent = ''; $('ammsg').textContent = '';
+  renderPlaces(picked);
+  if (data) summary();
+  await Promise.all([loadRules(), loadAgentsMd(), loadSkills(), loadToolshed()]);
+}
+async function loadAgents() {
+  try {
+    const [board, cat] = await Promise.all([fetch('/board.json').then(r => r.json()), fetch('/catalog.json').then(r => r.json())]);
+    if (cat.places_error) {
+      $('agplaceserr').textContent = cat.places_error;
+      $('agplaceserr').hidden = false;
+    } else {
+      $('agplaceserr').hidden = true;
+    }
+    const catMap = new Map((cat.agents || []).map(c => [c.bin, c]));
+    agentsList = (board.agents || [])
+      .filter(a => a.ok && !String(a.key || '').startsWith('shell/') && a.exe !== 'hi-ai')
+      .map(a => {
+        const c = catMap.get(a.key) || catMap.get(a.exe);
+        return {
+          bin: c ? c.bin : a.key,
+          name: c ? c.name : (a.name || a.key),
+          rules: c ? c.rules : null,
+          skills: c ? c.skills : null,
+          hooks: c ? c.hooks : null,
+          has_hooks: c ? c.has_hooks : null,
+          own_rules: c ? !!c.own_rules : false,
+          own_skills: c ? !!c.own_skills : false,
+          own_hooks: c ? !!c.own_hooks : false,
+        };
+      });
+  } catch (x) { agentsList = []; }
+  const selEl = $('agpick');
+  if (!agentsList.length) {
+    selEl.hidden = true;
+    $('agstatus').textContent = '0 agents found';
+    $('agnone').hidden = false;
+    await selectAgent(null, false);
+    return;
+  }
+  selEl.hidden = false;
+  $('agnone').hidden = true;
+  $('agstatus').textContent = agentsList.length === 1 ? '1 agent on this computer' : agentsList.length + ' agents on this computer';
+  selEl.replaceChildren(...agentsList.map(a => { const o = h('option', '', a.name); o.value = a.bin; return o; }));
+  let saved = null;
+  try { saved = localStorage.getItem(PICK_KEY); } catch {}
+  const initial = agentsList.some(a => a.bin === saved) ? saved : agentsList[0].bin;
+  selEl.onchange = () => selectAgent(selEl.value, true);
+  await selectAgent(initial, false);
+}
+loadAgents();
 </script>
 <script src="/ui.js" defer></script>
 </body>

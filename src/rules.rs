@@ -6,7 +6,7 @@
 
 use crate::{board, App};
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -14,6 +14,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -279,7 +280,7 @@ const GIT_MARK: &str = "# hi.ai rule leak-guard: written by hi.ai, switch it off
 
 /// something shaped like a key, the shapes tools/leak-guard checks: a private key block, AWS, GitHub, Slack,
 /// OpenAI or Anthropic (sk-), Google (AIza)
-fn looks_like_key(l: &str) -> bool {
+pub(crate) fn looks_like_key(l: &str) -> bool {
     let s = l.as_bytes();
     let run = |at: usize, ok: &dyn Fn(u8) -> bool| s[at..].iter().take_while(|c| ok(**c)).count();
     let after = |p: &'static str| l.match_indices(p).map(move |(i, _)| i + p.len());
@@ -295,7 +296,7 @@ fn looks_like_key(l: &str) -> bool {
 }
 
 /// the person's private words, lower case: one per line in $HIAI_PRIVATE or ~/.config/hi.ai/private-words
-fn private_words() -> Vec<String> {
+pub(crate) fn private_words() -> Vec<String> {
     let file = std::env::var_os("HIAI_PRIVATE")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::var_os("XDG_CONFIG_HOME").map_or_else(|| crate::budget::home_dir().join(".config"), PathBuf::from).join("hi.ai/private-words"));
@@ -628,12 +629,70 @@ fn fail(e: String) -> Response {
     (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response()
 }
 
+fn agent_hooks_note(agent: &str, resolved: &crate::catalog::ResolvedAgentPlaces) -> Option<String> {
+    match agent {
+        "claude" => None,
+        "hermes" => Some("Hermes sets its global hook in ~/.hermes/config.yaml; per-project .env blocking reads Block reading .env files below.".into()),
+        _ => {
+            let cat = crate::catalog::find(agent);
+            let name = cat.as_ref().map_or(agent, |c| c.name);
+            match (resolved.has_hooks, resolved.hooks.as_deref()) {
+                (Some(false), _) => Some(format!("{} has no hooks. Git hooks still work for every agent.", name)),
+                (_, Some(h)) => Some(format!("hi.ai sets agent hooks only for Claude Code and Hermes; set {} hooks in {}. Git hooks still work for every agent.", name, h)),
+                _ => Some(format!("hi.ai does not know where {} sets its hooks. Git hooks still work for every agent.", name)),
+            }
+        }
+    }
+}
+
+fn rule_shown(r: &Rule, agent: Option<&str>, hermes_bin: bool) -> bool {
+    match agent {
+        Some("claude") => r.event != "hermes",
+        Some("hermes") => r.event == "hermes" || r.id == "no-env" || r.event == "pre-commit",
+        Some(_) => r.event == "pre-commit",
+        None => hermes_bin || r.event != "hermes",
+    }
+}
+
+pub fn list_payload(agent: Option<&str>, folder: Option<&Path>, now: &Value, tracked: bool, git_on: bool, hermes_bin: bool, hermes_on: bool) -> Value {
+    let on = |r: &Rule| match r.event {
+        "pre-commit" => git_on,
+        "hermes" => hermes_on,
+        _ => has(now, r),
+    };
+    let rules: Vec<Value> =
+        RULES.iter().filter(|r| rule_shown(r, agent, hermes_bin)).map(|r| json!({"id": r.id, "name": r.name, "why": r.why, "strength": r.strength, "agent": r.agent, "on": on(r)})).collect();
+    let resolved = agent.map(crate::catalog::resolved_places);
+    let hooks_file = match agent {
+        Some("claude") | None => resolved.as_ref().and_then(|r| if r.own_hooks { r.hooks.clone() } else { None }).or_else(|| folder.map(file).map(|p| p.display().to_string())),
+        Some("hermes") => resolved.as_ref().and_then(|r| if r.own_hooks { r.hooks.clone() } else { None }).or_else(|| Some("~/.hermes/config.yaml".into())),
+        _ => resolved.as_ref().and_then(|r| r.hooks.clone()),
+    };
+    let rules_file = resolved.as_ref().and_then(|r| r.rules.clone());
+    let hooks_note = match (agent, resolved.as_ref()) {
+        (Some(a), Some(r)) => agent_hooks_note(a, r),
+        _ => None,
+    };
+    let not_ignored = tracked && matches!(agent, None | Some("claude" | "hermes"));
+    json!({
+        "folder": folder,
+        "file": hooks_file,
+        "rules_file": rules_file,
+        "not_ignored": not_ignored,
+        "hooks_note": hooks_note,
+        "rules": rules,
+    })
+}
+
 /// the rules of the project the menu points at, each on or off, and whether git would commit the file
-pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     if let Err(r) = board::guard_read(&app, &headers) {
         return r.into_response();
     }
-    let Ok(folder) = here() else { return Json(json!({"folder": null, "rules": []})).into_response() };
+    let agent = q.get("agent").map(String::as_str).filter(|s| !s.is_empty());
+    let Ok(folder) = here() else {
+        return Json(list_payload(agent, None, &json!({}), false, false, false, false)).into_response();
+    };
     let now: Value = fs::read_to_string(file(&folder)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
     let tracked = std::process::Command::new("git").arg("-C").arg(&folder).args(["check-ignore", "-q", ".claude/settings.local.json"]).status().map(|s| s.code() == Some(1)).unwrap_or(false);
     let git_on = hook_file(&folder).ok().and_then(|p| fs::read_to_string(p).ok()).is_some_and(|t| is_our_hook(&t));
@@ -641,14 +700,7 @@ pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     // shortcut: reads the default profile's file; a person on another Hermes profile sees "off" until S64 asks Hermes
     let hermes_file = std::env::var_os("HERMES_HOME").map_or_else(|| crate::budget::home_dir().join(".hermes"), PathBuf::from).join("config.yaml");
     let hermes_on = fs::read_to_string(hermes_file).is_ok_and(|t| t.contains(" rule no-env --hermes"));
-    let on = |r: &Rule| match r.event {
-        "pre-commit" => git_on,
-        "hermes" => hermes_on,
-        _ => has(&now, r),
-    };
-    let rules: Vec<Value> =
-        RULES.iter().filter(|r| hermes || r.event != "hermes").map(|r| json!({"id": r.id, "name": r.name, "why": r.why, "strength": r.strength, "agent": r.agent, "on": on(r)})).collect();
-    Json(json!({"folder": folder, "file": file(&folder), "not_ignored": tracked, "rules": rules})).into_response()
+    Json(list_payload(agent, Some(&folder), &now, tracked, git_on, hermes, hermes_on)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -885,5 +937,32 @@ mod tests {
         let after: Value = serde_json::from_str(c.after.as_deref().unwrap()).unwrap();
         assert!(!has(&after, rule) && after["model"] == "opus" && after["permissions"]["allow"][0] == "Bash(ls)", "{after}");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn rules_list_adapts_to_picked_agent_with_no_dead_switches() {
+        let proj = Path::new("/tmp/proj");
+        let empty = json!({});
+        // Claude Code gets its 3 hooks + git hook
+        let c = list_payload(Some("claude"), Some(proj), &empty, true, false, true, false);
+        let c_ids: Vec<&str> = c["rules"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(c_ids, ["no-env", "leak-guard", "tests-before-stop", "format-after-edit"]);
+        assert!(c["hooks_note"].is_null());
+        // Hermes gets its hook, per-project no-env gate, and git hook (no Claude Stop/PostToolUse switches)
+        let h = list_payload(Some("hermes"), Some(proj), &empty, true, false, true, true);
+        let h_ids: Vec<&str> = h["rules"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(h_ids, ["no-env", "leak-guard", "hermes"]);
+        assert_eq!(h["file"], "~/.hermes/config.yaml");
+        // An agent with no hooks (Aider) gets only the git hook and a one-line explanation
+        let a = list_payload(Some("aider"), Some(proj), &empty, true, true, true, false);
+        let a_ids: Vec<&str> = a["rules"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(a_ids, ["leak-guard"]);
+        assert_eq!(a["not_ignored"], false);
+        assert!(a["hooks_note"].as_str().unwrap().contains("Aider has no hooks"));
+        // An agent with its own hooks outside hi.ai (Codex) gets only the git hook + its own hooks file noted
+        let x = list_payload(Some("codex"), Some(proj), &empty, false, false, false, false);
+        let x_ids: Vec<&str> = x["rules"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(x_ids, ["leak-guard"]);
+        assert!(x["hooks_note"].as_str().unwrap().contains("~/.codex/hooks.json"));
     }
 }

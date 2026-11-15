@@ -5,6 +5,8 @@ on: [push, pull_request]
 jobs:
   ci:
     runs-on: docker
+    # a test that never ends must not hold the runner: one did for 33 minutes on 15 Nov
+    timeout-minutes: 20
     container:
       image: rust:1-bookworm
     steps:

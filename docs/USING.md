@@ -2,7 +2,7 @@
 
 Better results from the AI coding agents you already use.
 
-hi.ai does not replace your agent. It runs your own CLI agents (Claude Code, Codex, Gemini CLI, OpenCode, Hermes, Aider, or any command) in real terminals and adds what they lack: a view of what loads into each session and what it costs, one memory they all share, and guards that end every run with proof.
+hi.ai keeps your agents as they are. It runs your own CLI agents (Claude Code, Codex, Gemini CLI, OpenCode, Hermes, Aider, or any command) in terminals and adds what they lack: a view of what loads into each session and what it costs, one memory they all share, and guards that end every run with proof.
 
 **Status: early.** Working today: a prompt graph (builder, critic, gate) you can watch while it runs, a start load page (`/budget`) that shows what loads into a Claude Code session before you type, part by part, plus how your sessions ran in the last 30 days; a canvas (`/canvas`) to switch those parts off and on; and an idea box (`/idea`) that turns an idea into a prompt, a plan and the skills and repos it needs.
 
@@ -41,7 +41,7 @@ sh install.sh
 
 If the check does not print OK, delete both files and download them again. Never run anything from an archive that failed the check.
 
-`install.sh` copies `hi-ai` to `~/.local/bin` and then asks before it runs `hi-ai desktop install` (the app menu entry, see Desktop). It needs no root and downloads nothing. The folder also holds the README, the licences and `THIRD-PARTY-LICENSES.txt`.
+`install.sh` copies `hi-ai` to `~/.local/bin` and then asks before it runs `hi-ai desktop install` (the app menu entry, see Desktop). It runs as your own user and uses only the unpacked files in this folder. The folder also holds the README, the licences and `THIRD-PARTY-LICENSES.txt`.
 
 3. If `install.sh` says `~/.local/bin` is not on your PATH, run this line now and add it to the end of `~/.profile`, so new terminals have it too:
 
@@ -69,19 +69,19 @@ Then add `~/.local/bin` to your PATH as in step 3 above. `cargo test` runs the t
 hi-ai doctor
 ```
 
-It lists what this computer has and what is missing: git, a CLI agent, `agents.json`, the usage command, the state and vault folders, the port, and the optional tools, each missing one with the install command for your system. It installs nothing. It exits 0 when git and the state folder are fine and the port is free. On a new computer most lines say missing; that is fine for a first look.
+It lists what this computer has and what is missing: git, a CLI agent, `agents.json`, the usage command, the state and vault folders, the port, and the optional tools, each missing one with the install command for your system. It only reads. It exits 0 when git and the state folder are fine and the port is free. On a new computer most lines say missing; that is fine for a first look.
 
 Then start hi.ai in one of two ways:
 
 ```sh
 hi-ai           # starts the server in the background and opens the app window (also: hi-ai open)
-hi-ai serve --dry   # the server in this terminal on canned answers: no agent and no key needed; Ctrl-C stops it
+hi-ai serve --dry   # the server in this terminal on canned answers, ready before you add an agent or key; Ctrl-C stops it
 ```
 
 With `--dry`, open http://127.0.0.1:8650 in your browser. In the terminal it also asks `Idea:`; a line you type there runs the graph as a task. If the port is taken, pick another: `HI_AI_ADDR=127.0.0.1:8660 hi-ai serve --dry`.
 Plain `hi-ai` needs a desktop session; on a computer without a screen it runs the server here and prints the address instead. `hi-ai desktop install` also adds the name `hi.ai` next to `hi-ai` (a link on Linux and macOS, a small script on Windows), and `hi-ai desktop remove` takes it away again. Minimise the window to keep hi.ai in the tray; closing it asks first, then quits hi.ai. The tray menu and `pkill -x hi-ai` quit it too.
 
-Every page works without an agent, on canned or empty data. To give hi.ai real work, list your CLI agents in `~/.config/hi.ai/agents.json` (see Agents and models). With an agent CLI on your PATH, the `/setup` page offers a starter file and writes it after a yes.
+Every page works on canned or empty data before you add an agent. To run your own tasks, list your CLI agents in `~/.config/hi.ai/agents.json` (see Agents and models). With an agent CLI on your PATH, the `/setup` page offers a starter file and writes it after a yes.
 
 ## Features
 
@@ -105,19 +105,19 @@ Every page works without an agent, on canned or empty data. To give hi.ai real w
 1. **Idea intake.** Type or speak an idea; get a prompt, a plan, and only the skills and repos that matter.
 2. **Context budget.** See what loads into an agent session and what each part costs in tokens, and which rules contradict each other.
 3. **Brain.** One Markdown vault in git for all agents, served in three levels: one line, an overview, the full text. Agents propose changes; you approve them.
-   `hi-ai brain propose` is the only write path: hi.ai's own tools never write the vault without a yes. An agent running as your user could still write files directly, so the guard is that it is told to propose and hi.ai offers no other way in. Real isolation, a separate user or a sandbox, comes later.
+   `hi-ai brain propose` is the only write path: hi.ai's own tools write to the vault only after your yes. An agent running as your user could still write files directly, so the guard is that it is told to propose and hi.ai offers only that way in. Isolation in a separate user or a sandbox comes later.
    OpenViking can serve the same vault over its HTTP API, as a separate unmodified service (AGPL); see Brain server.
 4. **Graph canvas.** Prompts, skills, rules and repos as nodes with their token weight. Switch them on and off, wire agent flows, save a working graph as a recipe.
 5. **Agents and models.** Any CLI agent, any model. Usage aware: the cheapest one that can do the job.
-6. **Board and live terminals.** Every running agent has its real terminal, its own git worktree, and a card. Its questions arrive as cards you answer. Paste, drop or pick a picture or file in the task or the terminal; long pasted text in the task becomes a `.txt` file. hi.ai saves them in `~/.local/state/hi.ai/files/` and gives the agent the path (a Claude Code agent may read that folder without asking).
+6. **Board and live terminals.** Every running agent has a terminal, its own git worktree, and a card. Its questions arrive as cards you answer. Paste, drop or pick a picture or file in the task or the terminal; long pasted text in the task becomes a `.txt` file. hi.ai saves them in `~/.local/state/hi.ai/files/` and gives the agent the path (a Claude Code agent may read that folder without asking).
 
-   **Phone.** The Phone card at the bottom of the board switches the phone link on. hi.ai then also listens on this computer's address in a private mesh network (a mesh VPN in 100.64.0.0/10, never the open internet) and shows a QR code. Scan it once with the phone; the code works once, for 10 minutes. The phone then has the board, the agents' terminals with a reply box and keys (Enter, Esc, Up, Down, Tab), the agents' questions as buttons, and pictures from the camera roll. Nothing else is open to it, and a device that was not paired gets nothing. The link switches off after 30 quiet minutes, with Switch off, or when hi.ai stops; after a restart of hi.ai the phone pairs again. The computer and the phone must both be in that mesh network.
+   **Phone.** The Phone card at the bottom of the board switches the phone link on. hi.ai then also listens on this computer's address in a private mesh network (a mesh VPN in 100.64.0.0/10, never the open internet) and shows a QR code. Scan it once with the phone; the code works once, for 10 minutes. The phone then has the board, the agents' terminals with a reply box and keys (Enter, Esc, Up, Down, Tab), the agents' questions as buttons, and pictures from the camera roll. Only those views are open to it, and only a paired device gets access. The link switches off after 30 quiet minutes, with Switch off, or when hi.ai stops; after a restart of hi.ai the phone pairs again. The computer and the phone must both be in that mesh network.
 7. **Deep research.** A cited report from any model, with every source checked.
    The checker works now: paste a report on `/reports` or run `hi-ai report check <file> [--max-claims N]`. hi.ai fetches each cited source once (public addresses only, 2 MB cap), keeps a copy, finds the passage, and your agent marks each claim supported, partly, contradicted or not checked. It uses the `idea` agent; `HI_AI_JUDGE=agent/model` picks another. A small model misreads flags and defaults, so use a mid model for marks you rely on, and open the kept copy before you trust a mark.
-   The research engine runs ten stages (scope, questions, searches, fetch, passages, claims, check, counter search, report, audit) and saves each one as a JSON file under `$XDG_STATE_HOME/hi.ai/research/<id>/`. Start it on `/research` or with `hi-ai research start "<question>" [--max-sources N]` (default 12, at most 30); `resume <id>`, `stop <id>` and `show <id>` do the rest. A stopped or failed run starts again at the first missing stage and never fetches a stored page again. Every claim must cite stored passage ids (`[p1]`); a claim citing an unknown id is dropped and counted. The report is written by code from the claims and marks, so each fact sentence carries its `[p<n>]` links. The stages run on the agent of `idea` (or `HI_AI_JUDGE`).
-   Search, in this order: your own SearXNG (an outside service, with the `json` format enabled in its settings): its address saved on the Setup page in `~/.config/hi.ai/searxng.json`, or `HI_AI_SEARXNG=http://host:port`, which wins; else the agent named by `"search"` in agents.json, for example `"search": "searcher/small"`; else the run stops at the searches stage and says so. The search agent must be allowed to use its web search. With the claude CLI that is `--allowedTools WebSearch` in the agent's `command`, and it must come before the other options, because hi.ai adds the model flag and then the prompt as the last arguments and a tool list swallows the next plain word. A paid search key is not built yet; it is a later step.
+   The research engine runs ten stages (scope, questions, searches, fetch, passages, claims, check, counter search, report, audit) and saves each one as a JSON file under `$XDG_STATE_HOME/hi.ai/research/<id>/`. Start it on `/research` or with `hi-ai research start "<question>" [--max-sources N]` (default 12, at most 30); `resume <id>`, `stop <id>` and `show <id>` do the rest. A stopped or failed run starts again at the first missing stage and reuses stored pages. Every claim must cite stored passage ids (`[p1]`); a claim citing an unknown id is dropped and counted. The report is written by code from the claims and marks, so each fact sentence carries its `[p<n>]` links. The stages run on the agent of `idea` (or `HI_AI_JUDGE`).
+   Search, in this order: your own SearXNG (an outside service, with the `json` format enabled in its settings): its address saved on the Setup page in `~/.config/hi.ai/searxng.json`, or `HI_AI_SEARXNG=http://host:port`, which wins; else the agent named by `"search"` in agents.json, for example `"search": "searcher/small"`; else the run stops at the searches stage and says so. The search agent must be allowed to use its web search. With the claude CLI that is `--allowedTools WebSearch` in the agent's `command`, and it must come before the other options, because hi.ai adds the model flag and then the prompt as the last arguments and a tool list swallows the next plain word. Paid search keys come later.
 8. **Setup and health.** When a tool is missing, a card says what, why, what happens without it, and the install command for your system.
-9. **Code graph.** Ask where a function is used and get file, line and caller from a graph, not from reading files: `hi-ai code index <path>`, `hi-ai code where <name>`, or the `/code` page. Needs the MIT tool codebase-memory-mcp, binary only.
+9. **Code graph.** Ask where a function is used and get file, line and caller from a graph instead of reading files: `hi-ai code index <path>`, `hi-ai code where <name>`, or the `/code` page. Needs the MIT tool codebase-memory-mcp, binary only.
 
 Every run gets guards: proof before done, a usage meter, rules that stick, a clean exit, the right machine, preview before visual changes, and a leak guard.
 
@@ -125,15 +125,15 @@ Every run gets guards: proof before done, a usage meter, rules that stick, a cle
 
 ```sh
 cargo run -- serve           # the live model when a key is set, a dry run without one
-cargo run -- serve --dry     # the graph runs on canned answers, no paid model
+cargo run -- serve --dry     # the graph runs on canned answers alone
 cargo run -- serve my-graph.json   # your own graph
 cargo test
 tests/window_minimise.py     # the Qt window: minimise to the tray, show, maximise, on a hidden X screen with its own KWin
 ```
 
 Open http://127.0.0.1:8650. Set `HI_AI_ADDR` to listen somewhere else.
-hi.ai answers only to `127.0.0.1`, `localhost`, `[::1]` and the listen address, each with its port, so a web page cannot reach it through another name. To use another name, list it with its port in `HI_AI_HOSTS`, comma separated, for example `HI_AI_HOSTS=hi.lan:8650`.
-A demo node that names no agent asks the writer picked for the idea box (Setup, Connections): your own agent, or a model server added on Setup. Without one, or with `--dry`, it answers with canned text and the status line says `brain: dry run`; with one it says `brain: live model`. In hi.ai proper, every node runs a CLI agent instead.
+hi.ai answers only to `127.0.0.1`, `localhost`, `[::1]` and the listen address, each with its port, keeping web pages from reaching it through another name. To use another name, list it with its port in `HI_AI_HOSTS`, comma separated, for example `HI_AI_HOSTS=hi.lan:8650`.
+A demo node without an `agent` field asks the writer picked for the idea box (Setup, Connections): your own agent, or a model server added on Setup. Without one, or with `--dry`, it answers with canned text and the status line says `brain: dry run`; with one it says `brain: live model`. In hi.ai proper, every node runs a CLI agent instead.
 
 ## Agents and models
 
@@ -158,12 +158,12 @@ A demo node that names no agent asks the writer picked for the idea box (Setup, 
 }
 ```
 
-- `name` of a model is what pages show, `id` goes after `model_flag`. A model without `id` adds no flag.
+- `name` of a model is what pages show, `id` goes after `model_flag`. A model without `id` skips the model flag.
 - `idea` is the agent and model of the idea box: your own agent, or a model server added on Setup (any OpenAI compatible endpoint, local or paid). A model server gets hi.ai's own instructions for coding work orders as its system message; an agent gets the work order alone. `HI_AI_AGENT` (a command line) overrides it.
 - `judge` is the agent and model that marks report claims and runs the research stages. Empty means the idea agent. `HI_AI_JUDGE` overrides it.
 - An `llm` node with `"agent": "coder/small"` runs that agent instead of the idea box's writer. An unknown agent or model stops the run before it starts. These nodes also run with `--dry`; `--dry` stops only the writer of nodes without an agent. See `examples/two-agents.json`.
 - `usage` runs once before a graph that uses the agent. A line with STOP refuses the run, SLOW DOWN shows a warning.
-- Every call adds one line to `$XDG_STATE_HOME/hi.ai/agent-calls.jsonl` (default `~/.local/state/hi.ai/`): time, agent, model, node, the program's file name (no arguments, no prompt), prompt characters, exit status, seconds and tokens when the agent reports them. The prompt text and the environment are never logged.
+- Every call adds one line to `$XDG_STATE_HOME/hi.ai/agent-calls.jsonl` (default `~/.local/state/hi.ai/`): time, agent, model, node, the program's file name (without arguments or prompt), prompt characters, exit status, seconds and tokens when the agent reports them. The prompt text and the environment are never logged.
 - `/agents` shows calls, median seconds and tokens of the last 20 calls, cost per call and the last usage line.
 
 Without an agent, the idea box shows the best word matches with a plain three step plan.
@@ -174,7 +174,7 @@ The idea box also takes your voice when [Hex](https://github.com/anomalyco/hex),
 
 **Connections** on `/setup` sets which agent and model does each job (idea box, reports and research, web search) and adds a CLI agent found on this computer with its default model. Each change is saved in `agents.json` at once, only when the new file still loads; the step before stays as `agents.json.bak`.
 
-`/setup` (or `hi-ai doctor`, plain text, exit 0 when git and the state folder are fine and the port is free; `hi-ai doctor --json` for scripts) checks this computer: git, a CLI agent, `agents.json`, the usage command, the state and vault folders, and the optional tools (codebase-memory-mcp, Hex, Chromium, a SearXNG address). Each missing tool gets a card: what needs it, what hi.ai does without it, and the install command for your system (Debian or Ubuntu, Arch, Fedora, read from `/etc/os-release`). The Install button asks first, shows the exact command, then runs it in a hi.ai terminal. A command comes only from a table in `src/setup.rs`, each with its source URL in a comment. Where a tool's own docs offer only a script piped to a shell, the card shows the install page and no command. With no `agents.json` and a CLI agent on PATH, the page offers a starter file and writes it only after a yes, never over an existing file. `HI_AI_SETUP_SHOW=1` makes the terminal print the command instead of running it.
+`/setup` (or `hi-ai doctor`, plain text, exit 0 when git and the state folder are fine and the port is free; `hi-ai doctor --json` for scripts) checks this computer: git, a CLI agent, `agents.json`, the usage command, the state and vault folders, and the optional tools (codebase-memory-mcp, Hex, Chromium, a SearXNG address). Each missing tool gets a card: what needs it, what hi.ai does without it, and the install command for your system (Debian or Ubuntu, Arch, Fedora, read from `/etc/os-release`). The Install button asks first, shows the exact command, then runs it in a hi.ai terminal. A command comes only from a table in `src/setup.rs`, each with its source URL in a comment. Where a tool's own docs offer only a script piped to a shell, the card links to the install page instead of showing a command. When `agents.json` is missing and a CLI agent is on PATH, the page offers a starter file and writes it only after a yes, leaving existing files untouched. `HI_AI_SETUP_SHOW=1` makes the terminal print the command instead of running it.
 
 ## The graph file
 
@@ -200,7 +200,7 @@ hi-ai desktop remove                  # delete what install wrote
 ```
 
 - `hi-ai open` starts the server in the background (log in `~/.local/state/hi.ai/server.log`) with the tray on, then opens the app window: a Qt window (PyQt6 with WebEngine) in the app colours; on KDE its title bar and buttons take them too, from `hi-ai.colors`, while the desktop scheme stays as it is. Minimise hides it into the tray, close asks and then quits hi.ai. Without PyQt6 WebEngine it opens a Chromium app window with its own profile; closing that one leaves hi.ai in the tray. A second `open` only opens the window. Without Chromium or Chrome it uses `xdg-open`.
-- The tray icon (StatusNotifierItem) works with KDE Plasma, GNOME with the AppIndicator extension and waybar. Its menu has "Open hi.ai" and "Quit hi.ai"; Quit stops the server and its terminals. No tray host: one log line, the server keeps running. `hi-ai --tray` shows the tray for a server you start by hand.
+- The tray icon (StatusNotifierItem) works with KDE Plasma, GNOME with the AppIndicator extension and waybar. Its menu has "Open hi.ai" and "Quit hi.ai"; Quit stops the server and its terminals. Without a tray host, it writes one log line and keeps running. `hi-ai --tray` shows the tray for a server you start by hand.
 - Every file install writes carries `X-hi-ai=1`. Install never overwrites a file without it, and remove deletes only files with it.
 
 ## Brain server
@@ -212,14 +212,14 @@ On this computer, with a local embedding model and a hosted model writing the su
 1. `uv tool install openviking`, then `uv pip install --python ~/.local/share/uv/tools/openviking/bin/python "llama-cpp-python[server]"`.
 2. Put an English embedding model at `~/.cache/openviking/models/bge-small-en-v1.5-f16.gguf` (67 MB, from CompendiumLabs/bge-small-en-v1.5-gguf).
 3. `~/.openviking/ov.conf`: `server.host` 127.0.0.1, `server.root_api_key` `${OPENVIKING_ROOT_KEY}`, `embedding.dense` provider `openai` at `http://127.0.0.1:1934/v1` with dimension 384, `vlm` provider `openai` at your model server's address with a key placeholder such as `${NAME_API_KEY}`. Put a random root key in `~/.config/api-keys/openviking` (mode 600).
-4. `tools/viking-up` starts the embedding server and OpenViking on 127.0.0.1 and hands OpenViking its keys: the root key, and for every `${NAME_API_KEY}` in ov.conf the file `~/.config/api-keys/name`. Make an account with the root key (`POST /api/v1/admin/accounts`, see OpenViking's accounts guide) and keep its user key in its own file; a root key cannot read notes.
+4. `tools/viking-up` starts the embedding server and OpenViking on 127.0.0.1 and hands OpenViking its keys: the root key, and for every `${NAME_API_KEY}` in ov.conf the file `~/.config/api-keys/name`. Make an account with the root key (`POST /api/v1/admin/accounts`, see OpenViking's accounts guide) and keep its user key in its own file; only a user key can read notes.
 5. `~/.config/hi.ai/viking.json`:
 
 ```json
 {"url": "http://127.0.0.1:1933", "key_file": "~/.config/api-keys/openviking-hiai", "start": ["~/path/to/hi-ai/tools/viking-up"]}
 ```
 
-hi.ai runs `start` when it starts and OpenViking does not answer. `HI_AI_VIKING` and `HI_AI_VIKING_KEY` override the file. Then `hi-ai brain sync`; the Setup page shows whether OpenViking answers.
+hi.ai runs `start` at startup when OpenViking fails to answer. `HI_AI_VIKING` and `HI_AI_VIKING_KEY` override the file. Then `hi-ai brain sync`; the Setup page shows whether OpenViking answers.
 
 ## Models: local, API or subscription
 
@@ -244,13 +244,13 @@ Every page has a guide under its title: what the page is, why it matters, how it
 
 ## Projects
 
-A project is a name and its folder (`/projects`). The title bar of every page shows the open project; pick another there, or All projects. The board then shows the tasks whose folder lies inside the project's folder and fills that folder in for a new task. New project makes the folder when it does not exist yet; the page also offers the git repos in `~/src` that are not a project yet. Removing a project forgets the entry only: its folder and its tasks stay. Kept in `$XDG_STATE_HOME/hi.ai/projects.json`.
+A project is a name and its folder (`/projects`). The title bar of every page shows the open project; pick another there, or All projects. The board then shows the tasks whose folder lies inside the project's folder and fills that folder in for a new task. New project creates the folder when missing; the page also offers git repos in `~/src` outside your project list. Removing a project forgets the entry only: its folder and its tasks stay. Kept in `$XDG_STATE_HOME/hi.ai/projects.json`.
 
 ## Research setup
 
 Research setup (`/seat`) starts with one choice of three ways to do deep research. hi.ai remembers it in `~/.config/hi.ai/research-way.json`.
 
-- **In my own browser.** hi.ai opens your question on a research site you pick, in your default browser, where you are already signed in. Copy the answer there, paste it on the page, and hi.ai saves it as markdown in `$XDG_STATE_HOME/hi.ai/seat/` and hands it to the report checker. No extra browser is needed, and human checks and Google sign in work as usual. The sites are a name and an address each (Perplexity, Gemini, ChatGPT and Claude to start); edit the list on the page, saved in `~/.config/hi.ai/research-sites.json`. An address with `{q}` in it carries the question in the link. An address without it opens the start page and copies the question for you to paste. No built in site has `{q}`, because none could be confirmed at the site's own documentation.
+- **In my own browser.** hi.ai opens your question on a research site you pick, in your default browser, where you are already signed in. Copy the answer there, paste it on the page, and hi.ai saves it as markdown in `$XDG_STATE_HOME/hi.ai/seat/` and hands it to the report checker. Your own browser handles it, so human checks and Google sign in work as usual. The sites are a name and an address each (Perplexity, Gemini, ChatGPT and Claude to start); edit the list on the page, saved in `~/.config/hi.ai/research-sites.json`. An address with `{q}` in it carries the question in the link. An address without it opens the start page and copies the question for you to paste. All built in sites omit `{q}`, because their own documentation leaves it unconfirmed.
 - **With my own key.** hi.ai's own research engine on the Research page, with a model server you added under Models in Setup (an address, a model and a key).
 - **With a model on this computer.** The same engine, with a model server on this computer from Models in Setup.
 
@@ -261,16 +261,16 @@ The page shows what the two engine ways have now: the model servers Setup added,
 - hi.ai starts it with DevTools on 127.0.0.1 only, on a port Chromium picks itself; the profile folder is readable by you alone.
 - Fill types your prompt into the site's box. hi.ai never presses send: you do, because fully automatic use of a consumer AI site can break its terms.
 - hi.ai then waits until the answer stands still (or you press Take answer), saves it as markdown with numbered sources in `$XDG_STATE_HOME/hi.ai/seat/`, and hands it to the report checker. `seat ask` prints the answer file and the checker result id.
-- Sites: Perplexity, and Any page (no fill; it takes the page in front). The selectors for each prompt box, answer and stop button are built in and not yet tried on the live site. When a site changes, copy the list from `src/seat.rs` to `~/.config/hi.ai/seat-sites.json` and fix it. The page says which selector matched, and says plainly when none did.
-- Agents will use the seat too. That is planned, not built.
-- `xvfb-run -a cargo test seat_round_trip -- --ignored` runs a whole round trip against a fake chat site on 127.0.0.1 (needs Chromium and xvfb; no internet).
+- Sites: Perplexity, and Any page (skips fill and takes the page in front). The selectors for each prompt box, answer and stop button are built in and still untried on the live site. When a site changes, copy the list from `src/seat.rs` to `~/.config/hi.ai/seat-sites.json` and fix it. The page says which selector matched, and says plainly when they miss.
+- Agents will use the seat too. That part is planned for later.
+- `xvfb-run -a cargo test seat_round_trip -- --ignored` runs a whole round trip against a fake chat site on 127.0.0.1 (needs Chromium and xvfb; offline).
 
-The first real round trip of the automatic seat, with your own Perplexity account:
+The first round trip of the automatic seat, with your own Perplexity account:
 
 1. Open hi.ai, go to Research setup, open Advanced and press Open seat.
 2. Sign in to Perplexity once in the window that opens.
 3. Pick Perplexity, type a prompt, press Fill, then press send in the seat window.
-4. Press Take answer if the answer does not come by itself.
+4. Press Take answer if the answer fails to arrive on its own.
 5. Open the checked report from the link under Progress.
 
 ## Data and privacy
@@ -295,9 +295,9 @@ What is stored:
 What is never stored or logged: the prompt text of an agent call, its arguments, the environment, keys and passwords. A model server's key is read from where its `--key-in` points (the system keyring, or a file you named) when a call needs it, and written nowhere.
 
 What leaves this computer:
-- hi.ai listens on 127.0.0.1 and answers only to local host names (see Run the demo), so other machines and other web pages cannot reach it.
-- On its own it sends nothing. Three things send, each started by you: the demo model call when a key is set (the prompt goes to that service), the report check and research (they fetch the pages they cite or find, public addresses only), and an Install button on `/setup` (it runs the command it showed you, after your yes).
-- Your CLI agents run as you, in real terminals, and send what they always send. hi.ai does not limit them.
+- hi.ai listens on 127.0.0.1 and answers only to local host names (see Run the demo), keeping other machines and other web pages out.
+- Network traffic starts only with you. Three things send: the demo model call when a key is set (the prompt goes to that service), the report check and research (they fetch the pages they cite or find, public addresses only), and an Install button on `/setup` (it runs the command it showed you, after your yes).
+- Your CLI agents run as you, in terminals, and send what they always send, keeping their normal network access.
 
 ## Uninstall
 
@@ -309,7 +309,7 @@ hi-ai desktop remove
 rm ~/.local/bin/hi-ai
 ```
 
-Then delete the data you no longer want. The vault holds your notes; copy `~/.local/share/hi.ai/vault` first if you want to keep them.
+Then delete the data you are done with. The vault holds your notes; copy `~/.local/share/hi.ai/vault` first if you want to keep them.
 
 ```sh
 rm -rf ~/.local/state/hi.ai ~/.local/share/hi.ai ~/.config/hi.ai
@@ -320,7 +320,7 @@ In each repo you used on the board, the task worktrees and their branches stay u
 ```sh
 cd <repo>
 rm -r .hi-ai && git worktree prune
-git branch --list 'hi-ai/*'     # then git branch -D each one you no longer need
+git branch --list 'hi-ai/*'     # then git branch -D each one you are done with
 ```
 
 ## Leak guard

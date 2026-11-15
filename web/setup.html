@@ -88,20 +88,28 @@ details.needs th{text-align:left;font:500 12px/1.4 var(--mono);color:var(--dim);
 details.needs td{padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text)}
 details.needs td:first-child{white-space:nowrap;font-family:var(--mono);font-size:13px}
 details.needs tr.here td{background:color-mix(in srgb,var(--blue) 12%,transparent)}
+details.needs a{color:var(--accent)}
 .hw{margin:10px 0 0;color:var(--text)}
 .srvlist{list-style:none;margin:8px 0 0;padding:0}
 .srvlist li{display:grid;grid-template-columns:minmax(100px,140px) minmax(160px,240px) 1fr;gap:8px 16px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.srvlist li.found-row{grid-template-columns:minmax(220px,280px) 1fr;align-items:start}
 .srvlist li:first-child{border-top:0}
 .srvlist b{font:500 14px/1.3 var(--mono)}
+.srv-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0;overflow-wrap:anywhere}
+.srv-head code{font:500 13px/1.4 var(--mono);color:var(--text)}
+.srv-head .chip,.mdl .chip{margin-left:0}
 .srvlist .models{display:flex;flex-wrap:wrap;gap:6px}
+.mdl{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 8px;max-width:100%;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.mdl code{font:13px/1.3 var(--mono);color:var(--text);min-width:0;overflow-wrap:anywhere}
 .srvlist .models button,.presets button{min-height:32px;padding:4px 12px;font-size:13px}
+.mdl button{min-height:30px;padding:3px 10px;font-size:12px}
 form.srv{display:grid;grid-template-columns:1fr 2fr 2fr 1.5fr auto;gap:10px;align-items:end;margin-top:12px}
 form.srv.one{grid-template-columns:minmax(0,1fr) auto}
 form.srv.three{grid-template-columns:2fr 1.5fr 1.5fr;margin-bottom:12px}
 form.srv label{min-width:0;display:flex;flex-direction:column;gap:4px;font:12px/1.4 var(--mono);color:var(--dim)}
 form.srv input{font:14px/1.3 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0}
 form.srv input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-@media (max-width:900px){.paths{grid-template-columns:1fr}form.srv{grid-template-columns:1fr 1fr}.srvlist li{grid-template-columns:1fr}}
+@media (max-width:900px){.paths{grid-template-columns:1fr}form.srv{grid-template-columns:1fr 1fr}.srvlist li,.srvlist li.found-row{grid-template-columns:1fr}}
 .role{display:grid;grid-template-columns:1fr minmax(200px,300px);gap:6px 18px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
 .role:first-child{border-top:0}
 .role b{display:block;font:500 14px/20px var(--mono);color:var(--text)}
@@ -241,7 +249,7 @@ ul.git-rem li:first-child{border-top:0}
     <div class="steps" data-for="local" hidden><ol>
       <li>Install a model server: Ollama is the easiest start, llama.cpp gives the most control; LM Studio and vLLM work too.</li>
       <li>Download a model that fits your memory: the advice under <a href="#models">Models</a> shows the size for this computer.</li>
-      <li>Press Find model servers, add the model, and pick it under <a href="#conn">Connections</a>. For research, run SearXNG on this computer as the web search.</li>
+      <li>Open <a href="#models">Found on this computer</a>, add the model, and pick it under <a href="#conn">Connections</a>. For research, run SearXNG on this computer as the web search.</li>
     </ol>
     <div class="small" id="small">
       <h3>One click, nothing to install first</h3>
@@ -319,9 +327,12 @@ ul.git-rem li:first-child{border-top:0}
       </table>
       <p class="sub">At 4-bit a model needs about 0.6 GB per billion parameters, plus 1 to 4 GB for its context. The memory is the graphics card's, or the shared memory of a Mac. Without a graphics card the model runs from RAM, several times slower.</p>
     </details>
-    <h3 class="minor">Model servers on this computer</h3>
-    <div id="servers"><p class="sub">Looking for servers.</p></div>
-    <div class="btns"><button type="button" id="scan">Find model servers</button></div>
+    <details class="needs" id="found">
+      <summary>Found on this computer</summary>
+      <div id="servers"><p class="sub">Open this part to check 127.0.0.1 for running model servers.</p></div>
+      <div class="btns"><button type="button" id="scan">Look again</button></div>
+    </details>
+    <div id="added-servers"></div>
     <h3 class="minor">Add a model server or an API</h3>
     <div class="btns presets" id="presets"></div>
     <form id="addsrv" class="srv">
@@ -863,9 +874,10 @@ async function addModel(name, base, model, key, fileOk) {
     return true;
   } catch (x) { $('srvmsg').textContent = x.message; return false; }
 }
-async function models(scan) {
-  if (scan) $('servers').replaceChildren(el('p', 'Looking for servers.', 'sub'));
-  let d; try { const r = await fetch('/setup/local.json'); d = await r.json(); if (!r.ok) return; } catch (x) { return; }
+let lastServers = null, lastAgents = [], scanning = false;
+const normBase = u => (u || '').replace(/\/+$/, '');
+const shortId = m => m.split('/').pop().toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+function renderLocalInfo(d) {
   const hw = d.hardware || {}, gpus = hw.gpus || [];
   const vram = Math.max(0, ...gpus.map(g => g.vram_gb || 0));
   $('hw').textContent = 'This computer: ' + (hw.ram_gb ? hw.ram_gb + ' GB RAM' : 'RAM unknown') + (gpus.length ? ', ' + gpus.map(g => g.name + (g.vram_gb ? ' ' + g.vram_gb + ' GB' : ' (memory not readable)')).join(', ') : ', no graphics card found') + '.';
@@ -876,26 +888,11 @@ async function models(scan) {
     tr.append(el('td', f[0] + ' GB' + (i === FIT.length - 1 ? ' and more' : '')), el('td', f[1]), el('td', f[2] + (i === here ? ' The largest card found here fits this.' : '')));
     return tr;
   }));
-  const short = m => m.split('/').pop().toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '');
-  const added = new Set((d.agents || []).flatMap(a => a.models.map(m => a.base + ' ' + m)));
-  const list = el('ul', null, 'srvlist');
-  for (const s of d.servers) {
-    const li = el('li'), box = el('div', null, 'models');
-    li.append(el('b', s.name), el('span', s.base, 'sub'), box);
-    if (!s.models.length) box.append(el('span', 'No model loaded yet.', 'sub'));
-    for (const m of s.models.slice(0, 12)) {
-      const b = el('button', 'Use ' + m); b.type = 'button';
-      if (added.has(s.base + ' ' + short(m))) { b.textContent = m + ' added'; b.disabled = true; }
-      b.onclick = async () => { b.disabled = true; if (!await addModel(s.name, s.base, m, '')) b.disabled = false; };
-      box.append(b);
-    }
-    list.append(li);
-  }
-  $('servers').replaceChildren(d.servers.length ? list : el('p', 'No model server answers on this computer. Start one, then press Find model servers.', 'sub'));
-  if (!d.agents || !d.agents.length) return;
+  const agents = d.agents || [];
+  if (!agents.length) { $('added-servers').replaceChildren(); return; }
   // added servers, with where each key is; a key in a file can move into the system keyring (S64)
   const done = el('ul', null, 'srvlist');
-  for (const a of d.agents) {
+  for (const a of agents) {
     const li = el('li'), box = el('div', null, 'models');
     li.append(el('b', a.name), el('span', (a.base || '') + ' · ' + a.models.join(', '), 'sub'), box);
     if (a.key === 'keyring') box.append(el('span', 'Key in the system keyring.', 'sub'));
@@ -910,9 +907,77 @@ async function models(scan) {
     }
     done.append(li);
   }
-  $('servers').append(el('p', 'Added already:', 'sub'), done);
+  $('added-servers').replaceChildren(el('p', 'Added already:', 'sub'), done);
 }
+function renderFound(servers, agents) {
+  if (servers === null) return;
+  if (!servers.length) {
+    const empty = el('p', 'No model server answered on 127.0.0.1. Start one, or download a model under ', 'sub');
+    const toLocal = el('a', 'Local AI'); toLocal.href = '#small'; toLocal.onclick = () => pick('local');
+    empty.append(toLocal, '.');
+    $('servers').replaceChildren(empty);
+    return;
+  }
+  const list = el('ul', null, 'srvlist');
+  for (const s of servers) {
+    const li = el('li', null, 'found-row'), head = el('div', null, 'srv-head'), box = el('div', null, 'models');
+    const existing = (agents || []).find(a => normBase(a.base) === normBase(s.base));
+    head.append(el('code', s.base));
+    if (existing) head.append(el('span', 'Already added (' + existing.name + ')', 'chip ok'));
+    li.append(head, box);
+    if (!s.models.length) {
+      box.append(el('span', 'No models reported.', 'sub'));
+    } else {
+      for (const m of s.models) {
+        const item = el('span', null, 'mdl');
+        item.append(el('code', m));
+        const modelAdded = existing && ((existing.model_ids || []).includes(m) || (existing.models || []).includes(shortId(m)));
+        if (modelAdded) {
+          item.append(el('span', 'Added', 'chip ok'));
+        } else {
+          const b = el('button', 'Add'); b.type = 'button'; b.setAttribute('aria-label', 'Add ' + m);
+          b.onclick = async () => {
+            const agentName = existing ? existing.name : 'local-' + s.port;
+            $('srvname').value = agentName; $('srvbase').value = s.base; $('srvmodel').value = m; $('srvkey').value = '';
+            b.disabled = true;
+            if (!await addModel(agentName, s.base, m, '')) b.disabled = false;
+          };
+          item.append(b);
+        }
+        box.append(item);
+      }
+    }
+    list.append(li);
+  }
+  $('servers').replaceChildren(list);
+}
+async function models(scan) {
+  if (scan && scanning) return;
+  if (scan) { scanning = true; $('scan').disabled = true; $('servers').replaceChildren(el('p', 'Checking 127.0.0.1 ports.', 'sub')); }
+  try {
+    const r = await fetch(scan ? '/setup/local.json?scan=1' : '/setup/local.json');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not check this computer.');
+    lastAgents = d.agents || [];
+    renderLocalInfo(d);
+    if (scan) lastServers = d.servers || [];
+    renderFound(lastServers, lastAgents);
+  } catch (x) {
+    if (scan) $('servers').replaceChildren(el('p', x.message || 'Could not check this computer.', 'sub err'));
+  } finally {
+    if (scan) { scanning = false; $('scan').disabled = false; }
+  }
+}
+$('found').addEventListener('toggle', () => { if ($('found').open) models(true); });
 $('scan').onclick = () => models(true);
+function openFound() {
+  if (location.hash !== '#models' && location.hash !== '#found') return;
+  if (!$('found').open) $('found').open = true;
+}
+window.addEventListener('hashchange', openFound);
+document.querySelectorAll('a[href="#models"]').forEach(a => a.addEventListener('click', () => {
+  if (!$('found').open) $('found').open = true;
+}));
 $('addsrv').onsubmit = async e => {
   e.preventDefault();
   const b = e.submitter; if (b) b.disabled = true;
@@ -920,6 +985,7 @@ $('addsrv').onsubmit = async e => {
   if (b) b.disabled = false;
 };
 models(false);
+openFound();
 
 // the terminal: the server owns it, the drawer at the bottom shows it (web/drawer.js); when it ends Setup checks again
 function showTerm(name, id, verb = 'Install') {

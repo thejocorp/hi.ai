@@ -125,10 +125,10 @@
       terms: ['start-load', 'context', 'skill', 'rules', 'tool-server', 'token'],
     },
     '/canvas': {
-      what: 'Everything your agent loads before you type, part by part: what each part is, what is inside, and where it comes from.',
-      why: 'Every turn pays for the start load again. Parts a job never uses are tokens burned for nothing; switch them off and the next Claude Code terminal hi.ai opens starts without them.',
-      how: ['Click a part to open it: the panel says why it loads, links its repo and lists every skill or tool inside with its tokens.', 'Switch a plugin, a tool server or a single core tool off; it is saved at once and only changes terminals hi.ai opens.', 'Save the switches as a recipe to use them again or share them.'],
-      try: 'Open Core tools and switch off one you never use. Watch the total.',
+      what: 'An agent picker with the rules file, skills folder and hooks file your agent uses, plus project rules, skills and what starts a session.',
+      why: 'Each CLI agent reads different folders and files, and not every agent has hooks. Every turn also pays for start load, so knowing where rules, skills and switches live stops wasted tokens and misplaced rules.',
+      how: ['Pick an agent at the top to see the paths it reads and copy them, or see where to add a missing path.', 'Switch rules and hooks below: agents without hooks still get the git leak-guard hook. Edit the rules file your picked agent reads and link skills between folders.', 'On the start-load graph, click a part to switch plugins, tool servers or core tools off for Claude Code terminals hi.ai opens, and save switches as a recipe.'],
+      try: 'Pick an agent at the top and switch to another one to see its paths, rules file and hooks.',
       terms: ['start-load', 'recipe', 'skill', 'tool-server'],
     },
     '/setup': {

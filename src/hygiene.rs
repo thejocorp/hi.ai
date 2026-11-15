@@ -70,8 +70,7 @@ pub fn check_rules(path: &Path, owner: &str) -> Option<Check> {
     }
     // S62, the wrong layer: a hard ban in a rules file is advice the agent may skip; flagged only where hi.ai has the hook
     if let Some(n) = text.lines().position(env_ban) {
-        problems
-            .push(format!("Line {} bans .env files, but a rules file is only advice the agent may skip. The rule Block reading .env files under Skills & Hooks makes Claude Code enforce it.", n + 1));
+        problems.push(format!("Line {} bans .env files, but a rules file is only advice the agent may skip. The rule Block reading .env files under Skills & Hooks enforces it.", n + 1));
     }
     let name = path.file_name()?.to_string_lossy().into_owned();
     Some(Check { kind: "rules", name, owner: owner.into(), path: path.display().to_string(), lines, problems })

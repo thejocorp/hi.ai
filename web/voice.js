@@ -3,6 +3,7 @@
 // box to edit and is never sent by itself. One call per box: hiVoice(button, box, status line).
 (() => {
   let voice = { available: false }, recording = false, rec = null, stopAfter = false, current = null;
+  const STOP_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>';
   const info = fetch('/voice.json').then(r => r.json()).then(d => (voice = d)).catch(() => voice);
   const say = (ui, t, err) => { ui.msg.className = err ? 'sub err' : 'sub'; ui.msg.textContent = t; };
   const json = (u, b) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b || {}) });
@@ -23,6 +24,7 @@
   // a page over plain http (the phone through the mesh network) gets no microphone: the phone's own recorder makes
   // the clip, and the page turns it into the same 16 kHz mono WAV
   const noMic = !window.isSecureContext || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  const canUse = (d, readyOnly) => !!d.available && (!readyOnly || (noMic ? !!d.ready : (!!d.ready || d.engine === 'hex')));
   async function fromRecorder() {
     const f = await new Promise(res => {
       const i = document.createElement('input'); i.type = 'file'; i.accept = 'audio/*'; i.setAttribute('capture', '');
@@ -84,18 +86,24 @@
         addText(ui, d.text);
       }
     } catch (err) { recording = false; if (rec) await micOff().catch(() => {}); say(ui, err.message, true); }
-    b.textContent = recording ? 'Stop' : 'Speak'; b.classList.toggle('rec', recording); b.disabled = false;
+    if (ui.icon) {
+      b.innerHTML = recording ? STOP_ICON : ui.idleHtml;
+      b.setAttribute('aria-label', recording ? 'Stop recording' : ui.idleLabel);
+    } else {
+      b.textContent = recording ? 'Stop' : 'Speak';
+    }
+    b.classList.toggle('rec', recording); b.disabled = false;
     if (stopAfter && recording) { stopAfter = false; speak(ui); }
   }
-  window.hiVoice = (b, box, msg) => {
-    const ui = { b, box, msg };
-    info.then(d => { b.hidden = !d.available; });
+  window.hiVoice = (b, box, msg, opts = {}) => {
+    const ui = { b, box, msg, icon: !!opts.icon, idleHtml: b.innerHTML, idleLabel: b.getAttribute('aria-label') || 'Speak', readyOnly: !!opts.readyOnly };
+    info.then(d => { b.hidden = !canUse(d, ui.readyOnly); });
     b.title = noMic ? 'Opens your recorder. The text lands in the box; nothing is sent until you send it.' : 'Speak, or hold F8. The text lands in the box; nothing is sent until you send it.';
     b.onclick = () => speak(ui);
     box.addEventListener('focus', () => { if (!recording) current = ui; });
     current = current || ui;
   };
   // hold F8 to talk; a release while the microphone still opens stops right after it opened
-  document.addEventListener('keydown', e => { if (e.key === 'F8' && !e.repeat && current && voice.available && !recording) { e.preventDefault(); stopAfter = false; speak(current); } });
-  document.addEventListener('keyup', e => { if (e.key !== 'F8' || !current || !voice.available) return; e.preventDefault(); if (recording && !current.b.disabled) speak(current); else if (current.b.disabled) stopAfter = true; });
+  document.addEventListener('keydown', e => { if (e.key === 'F8' && !e.repeat && current && !current.b.hidden && !current.b.closest('[hidden]') && canUse(voice, current.readyOnly) && !recording) { e.preventDefault(); stopAfter = false; speak(current); } });
+  document.addEventListener('keyup', e => { if (e.key !== 'F8' || !current || current.b.hidden || current.b.closest('[hidden]') || !canUse(voice, current.readyOnly)) return; e.preventDefault(); if (recording && !current.b.disabled) speak(current); else if (current.b.disabled) stopAfter = true; });
 })();

@@ -4,13 +4,14 @@
 
 use crate::{board, App};
 use axum::{
-    extract::{Path as UrlPath, State},
+    extract::{Path as UrlPath, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -24,6 +25,21 @@ fn file(folder: &Path) -> PathBuf {
     folder.join("AGENTS.md")
 }
 
+/// picks the root rules filename for `agent` from the places settings or catalogue (never trusts user input as a path)
+pub fn rules_for_agent(agent: Option<&str>) -> (String, bool, Option<String>) {
+    let Some(bin) = agent.filter(|s| !s.is_empty()) else {
+        return ("AGENTS.md".into(), true, None);
+    };
+    let places = crate::catalog::resolved_places(bin);
+    let cat = crate::catalog::find(bin);
+    let agent_name = cat.as_ref().map(|c| c.name.to_string()).or_else(|| Some(bin.to_string()));
+    let Some(raw) = places.rules else {
+        return ("AGENTS.md".into(), false, agent_name);
+    };
+    let name = raw.split(" and ").flat_map(|p| p.split(" or ")).map(str::trim).find(|p| !p.is_empty() && !p.contains('/') && !p.contains('*') && !p.contains(' ')).unwrap_or("AGENTS.md").to_string();
+    (name, true, agent_name)
+}
+
 /// replaces the file in one step, so an agent reading it never sees half of it
 fn write(path: &Path, text: &str) -> Result<(), String> {
     let tmp = path.with_extension("md.hi-ai.tmp");
@@ -34,13 +50,20 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 }
 
 /// the whole file, only while it is still what the person opened
-pub fn save(folder: &Path, text: &str, seen: &str) -> Result<PathBuf, String> {
-    let path = file(folder);
+pub fn save_for(folder: &Path, agent: Option<&str>, text: &str, seen: &str) -> Result<PathBuf, String> {
+    let (name, _, _) = rules_for_agent(agent);
+    let path = folder.join(&name);
     if fs::read_to_string(&path).unwrap_or_default() != seen {
-        return Err("AGENTS.md changed since you opened it. Load it again; your text stays in the box until then.".into());
+        return Err(format!("{name} changed since you opened it. Load it again; your text stays in the box until then."));
     }
     write(&path, text)?;
     Ok(path)
+}
+
+/// the whole file, only while it is still what the person opened
+#[cfg(test)]
+pub fn save(folder: &Path, text: &str, seen: &str) -> Result<PathBuf, String> {
+    save_for(folder, None, text, seen)
 }
 
 /// one line at the end, as a list item
@@ -95,26 +118,38 @@ fn fail(code: StatusCode, msg: impl Into<String>) -> Response {
     (code, Json(json!({"error": msg.into()}))).into_response()
 }
 
-pub async fn get(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+pub async fn get(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     if let Err(e) = board::guard_read(&app, &headers) {
         return e.into_response();
     }
-    let path = file(&crate::projects::folder());
+    let (filename, agent_reads, agent_name) = rules_for_agent(q.get("agent").map(String::as_str));
+    let path = crate::projects::folder().join(&filename);
     let text = fs::read_to_string(&path).ok();
-    Json(json!({"path": path.display().to_string(), "exists": text.is_some(), "text": text.unwrap_or_default(), "max": crate::hygiene::RULES_MAX})).into_response()
+    Json(json!({
+        "path": path.display().to_string(),
+        "filename": filename,
+        "agent_reads": agent_reads,
+        "agent_name": agent_name,
+        "exists": text.is_some(),
+        "text": text.unwrap_or_default(),
+        "max": crate::hygiene::RULES_MAX,
+    }))
+    .into_response()
 }
 
 #[derive(serde::Deserialize)]
 pub struct SaveReq {
     text: String,
     seen: String,
+    #[serde(default)]
+    agent: Option<String>,
 }
 
 pub async fn put(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<SaveReq>) -> Response {
     if let Err(e) = board::guard(&app, &headers) {
         return e.into_response();
     }
-    match save(&crate::projects::folder(), &r.text, &r.seen) {
+    match save_for(&crate::projects::folder(), r.agent.as_deref(), &r.text, &r.seen) {
         Ok(p) => Json(json!({"path": p.display().to_string()})).into_response(),
         Err(e) => fail(StatusCode::CONFLICT, e),
     }
@@ -199,6 +234,12 @@ mod tests {
         save(&d, "# Rules\n", &now).unwrap();
         assert_eq!(fs::read_to_string(file(&d)).unwrap(), "# Rules\n");
         assert!(!d.join("AGENTS.md.hi-ai.tmp").exists());
+        assert_eq!(rules_for_agent(Some("claude")), ("CLAUDE.md".to_string(), true, Some("Claude Code".to_string())));
+        assert_eq!(rules_for_agent(Some("gemini")), ("GEMINI.md".to_string(), true, Some("Gemini CLI".to_string())));
+        assert_eq!(rules_for_agent(Some("hermes")), ("AGENTS.md".to_string(), true, Some("Hermes Agent".to_string())));
+        assert_eq!(rules_for_agent(Some("aider")), ("AGENTS.md".to_string(), false, Some("Aider".to_string())));
+        save_for(&d, Some("claude"), "# Claude\n", "").unwrap();
+        assert_eq!(fs::read_to_string(d.join("CLAUDE.md")).unwrap(), "# Claude\n");
         let _ = fs::remove_dir_all(&d);
     }
 }

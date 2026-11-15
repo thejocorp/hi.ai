@@ -491,15 +491,22 @@ pub async fn transcribe(wav: &[u8]) -> Result<String, String> {
     r.map(|x| x.0)
 }
 
-/// what the page needs to show Speak: the engine, and for the built-in one whether it is set up and can run here
+fn status_for(e: &str, c: &Cfg, hex_avail: bool, has_sherpa: bool, local_ready: bool) -> Value {
+    let cloud = e == "local" && c.choice.as_deref() == Some("cloud") && c.cloud.is_some();
+    let can = match e {
+        "hex" => hex_avail,
+        "off" => false,
+        _ => cloud || has_sherpa,
+    };
+    json!({"available": can, "engine": e, "ready": local_ready || cloud})
+}
+
+/// what the page needs to show Speak: the engine, and whether it is set up and can run here
 pub fn status() -> Value {
     let e = engine();
-    let can = match e {
-        "hex" => available(),
-        "off" => false,
-        _ => sherpa_suffix(std::env::consts::OS, std::env::consts::ARCH).is_some(),
-    };
-    json!({"available": can, "engine": e, "ready": current().is_some()})
+    let c = cfg();
+    let has_sherpa = sherpa_suffix(std::env::consts::OS, std::env::consts::ARCH).is_some();
+    status_for(e, &c, available(), has_sherpa, current().is_some())
 }
 
 /// Setup's Voice step: every option with its facts, the one that fits this computer, and the person's pick
@@ -933,5 +940,17 @@ mod tests {
         for d in [dir, dir2] {
             std::fs::remove_dir_all(&d).ok();
         }
+    }
+
+    #[test]
+    fn voice_status_tracks_cloud_local_hex_and_off() {
+        let mut empty = Cfg::default();
+        assert_eq!(status_for("off", &empty, false, true, false), json!({"available": false, "engine": "off", "ready": false}));
+        assert_eq!(status_for("local", &empty, false, true, false), json!({"available": true, "engine": "local", "ready": false}));
+        assert_eq!(status_for("local", &empty, false, true, true), json!({"available": true, "engine": "local", "ready": true}));
+        assert_eq!(status_for("hex", &empty, true, false, false), json!({"available": true, "engine": "hex", "ready": false}));
+        empty.choice = Some("cloud".into());
+        empty.cloud = Some(Cloud { base: "https://api.example/v1".into(), model: "whisper-1".into(), key_at: None });
+        assert_eq!(status_for("local", &empty, false, false, false), json!({"available": true, "engine": "local", "ready": true}));
     }
 }

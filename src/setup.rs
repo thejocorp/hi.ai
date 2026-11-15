@@ -4,7 +4,7 @@
 
 use crate::{agent, board, brain, term, App};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -12,6 +12,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     ffi::OsStr,
     fs,
     io::Read,
@@ -1153,8 +1154,13 @@ pub async fn connection_change(State(app): State<Arc<App>>, headers: HeaderMap, 
 
 // ---------- model servers: local models (Ollama, llama.cpp, LM Studio, vLLM) or a paid API, used through `hi-ai ask` ----------
 
-/// the usual addresses of local model servers; each answers GET /models like the OpenAI API
-const SERVERS: &[(&str, &str)] = &[("Ollama", "http://127.0.0.1:11434/v1"), ("llama.cpp", "http://127.0.0.1:8080/v1"), ("LM Studio", "http://127.0.0.1:1234/v1"), ("vLLM", "http://127.0.0.1:8000/v1")];
+/// the usual local ports where an OpenAI compatible model server listens on 127.0.0.1 only
+const LOCAL_PORTS: &[u16] = &[8080, 8081, 11434, 1234, 8000, 5000];
+const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+
+fn local_base(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/v1")
+}
 
 /// memory this process may use, in bytes: the computer's, or less under a cgroup limit (a container, a limited user)
 pub(crate) fn memory_bytes() -> Option<f64> {
@@ -1316,8 +1322,7 @@ fn clinfo_gpus(raw: &str) -> Vec<(String, String, f64)> {
 }
 
 /// the model ids a server offers; an error when it does not answer like an OpenAI compatible server
-pub(crate) async fn models_at(base: &str, key: Option<&str>) -> Result<Vec<String>, String> {
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(4)).build().map_err(|e| e.to_string())?;
+async fn models_at_with(http: &reqwest::Client, base: &str, key: Option<&str>) -> Result<Vec<String>, String> {
     let mut req = http.get(format!("{}/models", base.trim_end_matches('/')));
     if let Some(k) = key.filter(|k| !k.is_empty()) {
         req = req.bearer_auth(k);
@@ -1327,32 +1332,79 @@ pub(crate) async fn models_at(base: &str, key: Option<&str>) -> Result<Vec<Strin
         return Err(format!("{base} answered {}.", r.status()));
     }
     let v: Value = r.json().await.map_err(|_| format!("{base} did not answer like an OpenAI compatible server."))?;
-    Ok(v["data"].as_array().map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect()).unwrap_or_default())
+    let list = v["data"].as_array().ok_or_else(|| format!("{base} did not answer like an OpenAI compatible server."))?;
+    Ok(list.iter().filter_map(|m| m["id"].as_str().filter(|s| !s.is_empty()).map(String::from)).collect())
 }
 
-pub async fn local(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
+pub(crate) async fn models_at(base: &str, key: Option<&str>) -> Result<Vec<String>, String> {
+    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(4));
+    if ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|p| base.starts_with(p)) {
+        builder = builder.no_proxy();
     }
-    let mut servers = vec![];
-    for (n, b) in SERVERS {
-        if let Ok(m) = models_at(b, None).await {
-            servers.push(json!({"name": n, "base": b, "models": m}));
+    let http = builder.build().map_err(|e| e.to_string())?;
+    models_at_with(&http, base, key).await
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct FoundServer {
+    pub(crate) port: u16,
+    pub(crate) base: String,
+    pub(crate) models: Vec<String>,
+}
+
+/// probes 127.0.0.1 only on the given ports, all at once, with a short per-port time limit
+pub(crate) async fn probe_local_ports(ports: &[u16], timeout: Duration) -> Vec<FoundServer> {
+    // loopback-only probes must never route through an environment proxy or follow a redirect off 127.0.0.1
+    let Ok(http) = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(timeout).build() else {
+        return vec![];
+    };
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, &port) in ports.iter().enumerate() {
+        let http = http.clone();
+        set.spawn(async move {
+            let base = local_base(port);
+            let models = models_at_with(&http, &base, None).await.ok()?;
+            Some((idx, FoundServer { port, base, models }))
+        });
+    }
+    let mut found = vec![];
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(item)) = res {
+            found.push(item);
         }
     }
-    let cfg = agent::Config::load(&app.files.config).unwrap_or_default();
-    let used: Vec<Value> = cfg
-        .agents
+    found.sort_by_key(|(idx, _)| *idx);
+    found.into_iter().map(|(_, s)| s).collect()
+}
+
+fn used_servers(config: &FsPath) -> Vec<Value> {
+    let cfg = agent::Config::load(config).unwrap_or_default();
+    cfg.agents
         .iter()
         .filter(|a| a.command.get(1).is_some_and(|c| c == "ask"))
         .map(|a| {
             // S64: where its key is, never the key: the page offers to move a key file into the keyring
             let at = key_arg(&a.command).map(|(_, v)| v);
             let ring = at.as_deref().is_some_and(|v| v.starts_with("keyring:"));
-            json!({"name": a.name, "base": a.command.iter().skip_while(|c| *c != "--endpoint").nth(1), "models": a.models.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
-                "key": at.as_ref().map(|_| if ring { "keyring" } else { "file" }), "key_file": at.filter(|_| !ring).map(|v| tilde(FsPath::new(&v)))})
+            json!({
+                "name": a.name,
+                "base": a.command.iter().skip_while(|c| *c != "--endpoint").nth(1),
+                "models": a.models.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
+                "model_ids": a.models.iter().filter_map(|m| m.id.clone()).collect::<Vec<_>>(),
+                "key": at.as_ref().map(|_| if ring { "keyring" } else { "file" }),
+                "key_file": at.filter(|_| !ring).map(|v| tilde(FsPath::new(&v))),
+            })
         })
-        .collect();
+        .collect()
+}
+
+pub async fn local(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if let Err(e) = board::guard_read(&app, &headers) {
+        return e.into_response();
+    }
+    let scan = q.get("scan").is_some_and(|v| v == "1" || v == "true");
+    let servers = if scan { probe_local_ports(LOCAL_PORTS, PROBE_TIMEOUT).await } else { vec![] };
+    let used = used_servers(&app.files.config);
     Json(json!({"hardware": tokio::task::spawn_blocking(hardware).await.unwrap_or_default(), "servers": servers, "agents": used})).into_response()
 }
 
@@ -2633,5 +2685,83 @@ mod tests {
                 assert!(!src.contains(bad), "forbidden {bad}");
             }
         }
+    }
+
+    fn stand_in_http(status: &'static str, extra_head: &'static str, body: String, delay: Duration) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::Write;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let s2 = seen.clone();
+        std::thread::spawn(move || {
+            if let Ok((mut c, _)) = l.accept() {
+                let mut buf = [0u8; 4096];
+                let n = c.read(&mut buf).unwrap_or(0);
+                s2.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).to_string());
+                if !delay.is_zero() {
+                    std::thread::sleep(delay);
+                }
+                let _ = write!(c, "HTTP/1.1 {status}\r\n{extra_head}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        (port, seen)
+    }
+
+    #[tokio::test]
+    async fn probe_local_ports_handles_models_errors_dead_ports_timeout_and_loopback_rule() {
+        assert_eq!(LOCAL_PORTS, &[8080, 8081, 11434, 1234, 8000, 5000]);
+        assert!(PROBE_TIMEOUT <= Duration::from_secs(2));
+        for &p in LOCAL_PORTS {
+            assert_eq!(local_base(p), format!("http://127.0.0.1:{p}/v1"));
+        }
+
+        // one model + several models + error + non-OpenAI JSON + redirect + nothing listening
+        let (one_port, one_seen) = stand_in_http("200 OK", "", json!({"data": [{"id": "qwen2.5:7b"}]}).to_string(), Duration::ZERO);
+        let (many_port, _) = stand_in_http("200 OK", "", json!({"data": [{"id": "org/First:7B"}, {"id": "second-model"}, {"id": "Third_Exact"}]}).to_string(), Duration::ZERO);
+        let (err_port, _) = stand_in_http("500 Internal Server Error", "", r#"{"error":"boom"}"#.into(), Duration::ZERO);
+        let (non_openai_port, _) = stand_in_http("200 OK", "", r#"{"status":"ok"}"#.into(), Duration::ZERO);
+        let (redir_port, _) = stand_in_http("302 Found", "Location: https://example.invalid/v1/models\r\n", String::new(), Duration::ZERO);
+        let dead_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+
+        let found = probe_local_ports(&[one_port, err_port, many_port, non_openai_port, redir_port, dead_port], Duration::from_secs(1)).await;
+        assert_eq!(
+            found,
+            vec![
+                FoundServer { port: one_port, base: format!("http://127.0.0.1:{one_port}/v1"), models: vec!["qwen2.5:7b".into()] },
+                FoundServer { port: many_port, base: format!("http://127.0.0.1:{many_port}/v1"), models: vec!["org/First:7B".into(), "second-model".into(), "Third_Exact".into()] },
+            ]
+        );
+        let req = one_seen.lock().unwrap()[0].clone();
+        assert!(req.starts_with("GET /v1/models "), "{req}");
+        assert!(req.to_ascii_lowercase().contains(&format!("host: 127.0.0.1:{one_port}")), "{req}");
+
+        // time limit and all-at-once probing: two slow servers + one fast server finish near the single timeout
+        let (slow_a, _) = stand_in_http("200 OK", "", json!({"data": [{"id": "slow-a"}]}).to_string(), Duration::from_secs(2));
+        let (slow_b, _) = stand_in_http("200 OK", "", json!({"data": [{"id": "slow-b"}]}).to_string(), Duration::from_secs(2));
+        let (fast, _) = stand_in_http("200 OK", "", json!({"data": [{"id": "fast-model"}]}).to_string(), Duration::ZERO);
+        let t0 = Instant::now();
+        let timed = probe_local_ports(&[slow_a, slow_b, fast], Duration::from_millis(200)).await;
+        assert!(t0.elapsed() < Duration::from_millis(1200), "probing must run all at once with short timeout, took {:?}", t0.elapsed());
+        assert_eq!(timed, vec![FoundServer { port: fast, base: format!("http://127.0.0.1:{fast}/v1"), models: vec!["fast-model".into()] }]);
+    }
+
+    #[test]
+    fn used_servers_reports_exact_model_ids_and_setup_page_defers_local_scan() {
+        let d = tmp("used-servers");
+        let cfg = d.join("agents.json");
+        add_model_server(&cfg, "local-8080", "http://127.0.0.1:8080/v1", "org/Exact:7B", "org/Exact:7B", None).unwrap();
+        let used = used_servers(&cfg);
+        assert_eq!(used.len(), 1);
+        assert_eq!(used[0]["name"], "local-8080");
+        assert_eq!(used[0]["base"], "http://127.0.0.1:8080/v1");
+        assert_eq!(used[0]["model_ids"], json!(["org/Exact:7B"]));
+        assert!(used[0]["key"].is_null());
+
+        let html = include_str!("../web/setup.html");
+        for want in ["Found on this computer", "Look again", "Local AI", "#small", "/setup/local.json?scan=1", "/setup/model-server"] {
+            assert!(html.contains(want), "setup.html missing {want}");
+        }
+        assert!(html.contains("models(false);\nopenFound();"), "must not scan on every page load");
+        let _ = fs::remove_dir_all(&d);
     }
 }

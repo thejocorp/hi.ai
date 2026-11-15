@@ -1057,6 +1057,7 @@ fn routes(app: Arc<App>) -> Router {
         .route("/board/{id}/file", get(board::file_view))
         .route("/board/{id}/review", post(board::review))
         .route("/board/{id}/session.json", get(board::session_view))
+        .route("/board/{id}/conversation", get(board::conversation))
         .route("/session.json", get(session_latest))
         .route("/switches.json", get(|| async { Json(json!({"off": canvas::load_off()})) }))
         .route("/catalog.json", get(|| async { Json(catalog::report(&std::env::var_os("PATH").unwrap_or_default(), setup::family())) }))
@@ -1712,6 +1713,117 @@ mod tests {
         phone::stop(&app);
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(get("/board.json", &cookie).await.map_or(true, |r| r.status() == 503), "off: nothing answers");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_read_only_phone_sees_read_only_state_and_its_terminal_input_is_refused() {
+        fn read_error(ws: &mut tungstenite::WebSocket<std::net::TcpStream>) -> Value {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            for _ in 0..64 {
+                assert!(Instant::now() < deadline, "timed out waiting for error frame");
+                match ws.read().unwrap() {
+                    tungstenite::Message::Text(t) => return serde_json::from_str::<Value>(t.as_str()).unwrap(),
+                    tungstenite::Message::Binary(_) | tungstenite::Message::Ping(_) | tungstenite::Message::Pong(_) => continue,
+                    other => panic!("expected error text frame, got {other:?}"),
+                }
+            }
+            panic!("too many non-text frames before error");
+        }
+
+        let mut app = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") });
+        let board_path = std::env::temp_dir().join(format!("hiai-test-board-ro-{}.json", std::process::id()));
+        app.board = Arc::new(board::Board::load(board_path.clone(), "127.0.0.1:0"));
+        let card = app.board.add("check", "shell", None, false);
+        let cmd = ["sh", "-c", "while IFS= read -r line; do echo GOT:$line; done"].map(String::from).to_vec();
+        let term = crate::term::Term::spawn(&cmd, None, crate::term::RING_CAP, |_| {}).unwrap();
+        app.board.put_term(&card.id, term.clone());
+        let app = Arc::new(app);
+        let _ = app.phone.routes.set(routes(app.clone()));
+        phone::start(&app, "127.0.0.1").await.unwrap();
+
+        let run = tokio::time::timeout(Duration::from_secs(15), {
+            let app = app.clone();
+            let card_id = card.id.clone();
+            let term = term.clone();
+            tokio::spawn(async move {
+                let st: Value = serde_json::from_slice(&axum::body::to_bytes(phone::state(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap();
+                let addr = st["addr"].as_str().unwrap().to_string();
+                let base = format!("http://{addr}");
+                let link = st["link"].as_str().unwrap().to_string();
+                let c = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap();
+                let pair_resp = c.get(&link).send().await.unwrap();
+                assert_eq!(pair_resp.status(), 200);
+                let cookie = pair_resp.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+
+                let board_v: Value = c.get(format!("{base}/board.json")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
+                assert_eq!(board_v["read_only"], json!(true));
+                let post_ro = c.post(format!("{base}/board/{card_id}/send")).header("cookie", &cookie).header("origin", &base).json(&json!({"text": "nope"})).send().await.unwrap();
+                assert_eq!(post_ro.status(), 403);
+
+                let cid = card_id.clone();
+                let cookie2 = cookie.clone();
+                let base2 = base.clone();
+                let mut ws = tokio::task::spawn_blocking(move || {
+                    let stream = std::net::TcpStream::connect_timeout(&addr.parse().unwrap(), Duration::from_secs(3)).unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                    stream.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
+                    let req = tungstenite::ClientRequestBuilder::new(format!("ws://{addr}/term/{cid}/ws").parse().unwrap()).with_header("Cookie", cookie2).with_header("Origin", base2);
+                    let (mut ws, _) = tungstenite::client(req, stream).unwrap();
+                    assert!(matches!(ws.read().unwrap(), tungstenite::Message::Binary(_)));
+                    ws.send(tungstenite::Message::text(json!({"input": "blocked\r"}).to_string())).unwrap();
+                    let err_msg = read_error(&mut ws);
+                    assert!(err_msg["error"].as_str().is_some_and(|e| e.contains("only reads")), "{err_msg}");
+                    ws
+                })
+                .await
+                .unwrap();
+
+                let mut h = HeaderMap::new();
+                h.insert(header::ORIGIN, "http://127.0.0.1:0".parse().unwrap());
+                assert_eq!(phone::control(State(app.clone()), h.clone(), Json(serde_json::from_value(json!({"on": true})).unwrap())).await.status(), 200);
+                let board_on: Value = c.get(format!("{base}/board.json")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
+                assert_eq!(board_on["read_only"], json!(false));
+
+                ws = tokio::task::spawn_blocking(move || {
+                    ws.send(tungstenite::Message::text(json!({"input": "allowed\r"}).to_string())).unwrap();
+                    let mut got = String::new();
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    for _ in 0..64 {
+                        assert!(Instant::now() < deadline, "timed out waiting for terminal echo: {got:?}");
+                        if let tungstenite::Message::Binary(b) = ws.read().unwrap() {
+                            got.push_str(&String::from_utf8_lossy(&b));
+                            if got.contains("GOT:allowed") {
+                                break;
+                            }
+                        }
+                    }
+                    assert!(got.contains("GOT:allowed"), "{got:?}");
+                    assert!(!got.contains("blocked"), "{got:?}");
+                    ws
+                })
+                .await
+                .unwrap();
+
+                assert_eq!(phone::control(State(app.clone()), h, Json(serde_json::from_value(json!({"on": false})).unwrap())).await.status(), 200);
+                tokio::task::spawn_blocking(move || {
+                    ws.send(tungstenite::Message::text(json!({"input": "blocked2\r"}).to_string())).unwrap();
+                    let v = read_error(&mut ws);
+                    assert!(v["error"].as_str().is_some_and(|e| e.contains("only reads")), "{v}");
+                    let _ = ws.close(None);
+                })
+                .await
+                .unwrap();
+
+                assert!(!String::from_utf8_lossy(&term.attach().0).contains("GOT:blocked2"));
+            })
+        })
+        .await;
+
+        term.stop().await;
+        phone::stop(&app);
+        let _ = std::fs::remove_file(&board_path);
+        run.expect("test timed out").unwrap();
     }
 
     #[tokio::test]

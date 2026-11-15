@@ -43,9 +43,20 @@ struct Link {
     control: bool,
 }
 
-/// marks a request from a phone that only watches; the terminal socket then drops its keys and resizes
+/// marks a request from a phone that only watches; the terminal socket then refuses typed input and drops resizes
 #[derive(Clone, Copy)]
 pub struct WatchOnly;
+
+/// marks a request or socket that entered through the phone listener
+#[derive(Clone, Copy)]
+pub struct PhoneConn;
+
+impl Phone {
+    pub fn can_type(&self) -> bool {
+        let l = self.link.lock().unwrap();
+        l.addr.is_some() && l.control
+    }
+}
 
 fn fail(code: StatusCode, msg: impl Into<String>) -> Response {
     (code, Json(json!({"error": msg.into()}))).into_response()
@@ -239,6 +250,7 @@ async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Resp
     if watch && !matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD) {
         return fail(StatusCode::FORBIDDEN, "The phone only watches. To type or start from it, switch on \"Phone may type\" at the computer.");
     }
+    req.extensions_mut().insert(PhoneConn);
     if watch {
         req.extensions_mut().insert(WatchOnly);
     }
@@ -277,5 +289,21 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, "a=1; hiai_phone=xyz; hiai_phonex=no".parse().unwrap());
         assert_eq!(cookie(&h, COOKIE).as_deref(), Some("xyz"));
+    }
+
+    #[test]
+    fn phone_can_type_requires_active_link_and_control() {
+        let p = Phone::default();
+        assert!(!p.can_type());
+        {
+            p.link.lock().unwrap().control = true;
+        }
+        assert!(!p.can_type());
+        {
+            p.link.lock().unwrap().addr = Some("100.64.0.1:8650".into());
+        }
+        assert!(p.can_type());
+        p.link.lock().unwrap().control = false;
+        assert!(!p.can_type());
     }
 }

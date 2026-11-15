@@ -265,4 +265,78 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn canvas_page_reads_places_from_catalog_and_remembers_pick() {
+        let html = include_str!("../web/canvas.html");
+        let catalog_paths = [
+            "CLAUDE.md",
+            "AGENTS.md",
+            "GEMINI.md",
+            "QWEN.md",
+            "CRUSH.md",
+            ".claude/",
+            ".codex/",
+            ".gemini/",
+            ".qwen/",
+            ".vibe/",
+            ".kimi-code/",
+            ".kiro/",
+            ".cursor/",
+            ".hermes/",
+            ".opencode/",
+            ".atomic-agent/",
+            ".openhands/",
+            ".goosehints",
+            ".amp/",
+            ".pi/",
+            ".clinerules",
+            ".cline/",
+            ".kilo/",
+            ".continue/",
+            ".augment/",
+            ".factory/",
+            ".openclaw/",
+            "settings.local.json",
+            "hooks.json",
+            "hooks.toml",
+            "config.yaml",
+            "config.toml",
+            "crush.json",
+            "crushrc",
+        ];
+        for path in catalog_paths {
+            assert!(!html.contains(path), "web/canvas.html must not hardcode catalog path {path}");
+        }
+        for needle in [
+            "id=\"agpick\"",
+            "id=\"agnone\"",
+            "id=\"agplaceserr\"",
+            "href=\"/setup\"",
+            "fetch('/board.json')",
+            "fetch('/catalog.json')",
+            "localStorage.getItem(PICK_KEY)",
+            "localStorage.setItem(PICK_KEY,",
+            "hi.ai does not know where ",
+            "has no hooks.",
+            "agent-places.json",
+            "your own setting",
+            "'/rules.json' + agentParam()",
+            "'/agents-md.json' + agentParam()",
+            "'/skills.json' + agentParam()",
+            "Adjust ",
+        ] {
+            assert!(html.contains(needle), "web/canvas.html missing expected piece: {needle}");
+        }
+        for bad in ["confirm(", "alert(", "prompt(", "src/catalog.rs"] {
+            assert!(!html.contains(bad), "web/canvas.html must not call or mention {bad}");
+        }
+    }
+
+    #[test]
+    fn guide_canvas_mentions_agent_picker() {
+        let js = include_str!("../web/guide.js");
+        assert!(js.contains("'/canvas':"));
+        assert!(js.contains("Pick an agent at the top"));
+    }
 }

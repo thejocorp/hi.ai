@@ -107,17 +107,21 @@ pub fn read(path: &Path) -> Result<Session, String> {
 }
 
 /// agy's (Antigravity CLI's) own folder; a conversation's transcript is under brain/<id>
-fn agy_home() -> PathBuf {
+pub(crate) fn agy_home() -> PathBuf {
     crate::budget::home_dir().join(".gemini/antigravity-cli")
 }
 
 /// the transcript of the conversation an agy run talks in, named in its own log (hi.ai starts each agy terminal with
 /// --log-file): the last one, so a new conversation in the same run is followed
 pub fn agy_transcript(log: &Path) -> Option<PathBuf> {
+    agy_transcript_in(log, &agy_home())
+}
+
+pub fn agy_transcript_in(log: &Path, home: &Path) -> Option<PathBuf> {
     let text = fs::read_to_string(log).ok()?;
     let (_, after) = text.rsplit_once("cascade_id:")?;
     let id = after.get(..36)?;
-    id.chars().all(|c| c.is_ascii_hexdigit() || c == '-').then(|| agy_home().join("brain").join(id).join(".system_generated/logs/transcript_full.jsonl"))
+    id.chars().all(|c| c.is_ascii_hexdigit() || c == '-').then(|| home.join("brain").join(id).join(".system_generated/logs/transcript_full.jsonl"))
 }
 
 /// one step of agy's transcript in Claude Code's shape, so one reader serves both: an answer carries its usage
@@ -205,6 +209,11 @@ pub fn from_hermes(v: &Value) -> Session {
 /// tty number is used again by later terminals.
 /// A pane on a profile (`hermes -p`) keeps both in that profile's home; without one, Hermes uses its sticky default.
 pub fn hermes(program: &str, profile: Option<&str>, tty: &Path, folder: &Path, since: i64) -> Result<Option<Session>, String> {
+    Ok(hermes_raw(program, profile, tty, folder, since, false)?.map(|v| from_hermes(&v)))
+}
+
+/// exports the raw Hermes session JSON for this terminal; `fresh` skips the short cache used by 4 s polling
+pub fn hermes_raw(program: &str, profile: Option<&str>, tty: &Path, folder: &Path, since: i64, fresh: bool) -> Result<Option<Value>, String> {
     use std::{
         sync::{Mutex, OnceLock},
         time::{Duration, Instant},
@@ -215,21 +224,22 @@ pub fn hermes(program: &str, profile: Option<&str>, tty: &Path, folder: &Path, s
     let Some(id) = hermes_id(&home, tty, folder, since) else {
         return Ok(None);
     };
-    type Seen = HashMap<String, (Instant, Option<Session>)>;
+    type Seen = HashMap<String, (Instant, Option<Value>)>;
     static CACHE: OnceLock<Mutex<Seen>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     // one export takes about a second; the page asks every 4 s
-    if let Some((_, s)) = cache.lock().unwrap().get(&id).filter(|(at, _)| at.elapsed() < Duration::from_secs(10)) {
-        return Ok(s.clone());
+    if !fresh {
+        if let Some((_, v)) = cache.lock().unwrap().get(&id).filter(|(at, _)| at.elapsed() < Duration::from_secs(10)) {
+            return Ok(v.clone());
+        }
     }
     let mut c = std::process::Command::new(program);
     c.args(["-p", &profile, "sessions", "export", "--format", "jsonl", "--session-id", &id, "-"]);
     c.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let out = crate::setup::output_within(c, 20).ok_or("Hermes did not export its session within 20 s.")?;
-    let v = String::from_utf8_lossy(&out.stdout).lines().find_map(|l| serde_json::from_str::<Value>(l).ok());
-    let s = v.filter(|v| v["message_count"].as_u64().unwrap_or(0) > 0).map(|v| from_hermes(&v));
-    cache.lock().unwrap().insert(id, (Instant::now(), s.clone()));
-    Ok(s)
+    let v = String::from_utf8_lossy(&out.stdout).lines().find_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["message_count"].as_u64().unwrap_or(0) > 0);
+    cache.lock().unwrap().insert(id, (Instant::now(), v.clone()));
+    Ok(v)
 }
 
 /// Hermes's own folder: $HERMES_HOME, else ~/.hermes
@@ -410,9 +420,13 @@ pub fn projects_dir() -> PathBuf {
 /// only a .jsonl file under the agent's own projects folder may be read, whatever a hook claims
 /// The file may not exist yet when the first hook names it, so its folder is checked.
 pub fn allowed(p: &str) -> Option<PathBuf> {
+    allowed_in(p, &projects_dir())
+}
+
+pub fn allowed_in(p: &str, projects_root: &Path) -> Option<PathBuf> {
     let p = Path::new(p);
     let dir = fs::canonicalize(p.parent()?).ok()?;
-    let root = fs::canonicalize(projects_dir()).ok()?;
+    let root = fs::canonicalize(projects_root).ok()?;
     let name = p.file_name()?;
     (dir.starts_with(&root) && p.extension().is_some_and(|x| x == "jsonl")).then(|| dir.join(name))
 }
@@ -433,6 +447,432 @@ pub fn newest() -> Option<PathBuf> {
         }
     }
     best.map(|b| b.1)
+}
+
+const MAX_RESULT_LINES: usize = 6;
+const MAX_RESULT_CHARS: usize = 600;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Speaker {
+    You,
+    Agent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Entry {
+    Say { who: Speaker, text: String },
+    ToolCall { name: String, input: String },
+    ToolResult { name: String, text: String },
+}
+
+fn message_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Array(items) => {
+            let parts: Vec<&str> = items
+                .iter()
+                .filter_map(|it| match it["type"].as_str() {
+                    Some("text") | None => it["text"].as_str().or_else(|| it.as_str()),
+                    Some("image") => Some("[image]"),
+                    _ => None,
+                })
+                .collect();
+            parts.join("\n")
+        }
+        _ => String::new(),
+    }
+}
+
+fn result_text(v: &Value) -> String {
+    let t = message_text(v);
+    if !t.is_empty() || v.is_null() || v.is_string() || v.is_array() {
+        t
+    } else {
+        v.to_string()
+    }
+}
+
+fn is_internal_user_text(t: &str) -> bool {
+    let t = t.trim_start();
+    t.starts_with("<system-reminder") || t.starts_with("<local-command") || t.starts_with("<command-")
+}
+
+fn tool_input_raw(input: &Value) -> String {
+    let pick =
+        ["file_path", "path", "command", "pattern", "url", "query", "description", "skill", "prompt", "Path", "CommandLine", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchDirectory", "Query"];
+    let s = pick
+        .iter()
+        .find_map(|k| input[*k].as_str().filter(|v| !v.is_empty()).map(String::from))
+        .or_else(|| input.as_object().and_then(|o| o.values().find_map(|v| v.as_str().filter(|s| !s.is_empty()).map(String::from))))
+        .or_else(|| input.as_str().filter(|s| !s.is_empty()).map(String::from))
+        .unwrap_or_else(|| match input {
+            Value::Null => String::new(),
+            Value::Object(o) if o.is_empty() => String::new(),
+            other => other.to_string(),
+        });
+    let home = crate::budget::home_dir().display().to_string();
+    let s = if home.is_empty() { s } else { s.replace(&home, "~") };
+    short(&s, 100)
+}
+
+fn line_flagged(line: &str, words: &[String]) -> bool {
+    if crate::rules::looks_like_key(line) {
+        return true;
+    }
+    if words.is_empty() {
+        return false;
+    }
+    let low = line.to_lowercase();
+    words.iter().any(|w| low.contains(w.as_str()))
+}
+
+/// drops lines that the repo's leak rules would flag, including PEM private key blocks
+fn sanitize_text(text: &str, words: &[String]) -> String {
+    let mut out = Vec::new();
+    let mut in_key_block = false;
+    for line in text.lines() {
+        if line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----") {
+            in_key_block = true;
+            continue;
+        }
+        if in_key_block {
+            if line.contains("-----END ") && line.contains("PRIVATE KEY-----") {
+                in_key_block = false;
+            }
+            continue;
+        }
+        if line_flagged(line, words) {
+            continue;
+        }
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+/// cuts a long tool result to a few lines and notes how much was left out
+fn cut_result(text: &str) -> (String, Option<String>) {
+    let trimmed = text.trim_end_matches(['\n', '\r']);
+    if trimmed.is_empty() {
+        return (String::new(), None);
+    }
+    let lines: Vec<&str> = trimmed.lines().collect();
+    let total_lines = lines.len();
+    let total_chars = trimmed.chars().count();
+    let mut kept = String::new();
+    let mut shown_lines = 0usize;
+    for l in &lines {
+        if shown_lines >= MAX_RESULT_LINES {
+            break;
+        }
+        let add_sep = usize::from(!kept.is_empty());
+        let l_chars = l.chars().count();
+        let cur_chars = kept.chars().count();
+        if cur_chars + add_sep + l_chars > MAX_RESULT_CHARS {
+            let room = MAX_RESULT_CHARS.saturating_sub(cur_chars + add_sep);
+            if room > 0 {
+                if !kept.is_empty() {
+                    kept.push('\n');
+                }
+                kept.extend(l.chars().take(room));
+                shown_lines += 1;
+            }
+            break;
+        }
+        if !kept.is_empty() {
+            kept.push('\n');
+        }
+        kept.push_str(l);
+        shown_lines += 1;
+    }
+    let shown_chars = kept.chars().count();
+    if shown_chars >= total_chars && shown_lines >= total_lines {
+        return (trimmed.to_string(), None);
+    }
+    let left_lines = total_lines.saturating_sub(shown_lines);
+    let left_chars = total_chars.saturating_sub(shown_chars);
+    let note = if left_lines > 0 {
+        let unit = if left_lines == 1 { "line" } else { "lines" };
+        format!("({left_lines} more {unit}, {left_chars} characters left out)")
+    } else {
+        format!("({left_chars} characters left out)")
+    };
+    (kept, Some(note))
+}
+
+fn fence(text: &str) -> String {
+    let max_run = text.split(|c: char| c != '`').map(str::len).max().unwrap_or(0);
+    "`".repeat(max_run.max(2) + 1)
+}
+
+fn entries_from_claude(lines: impl Iterator<Item = Value>) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut calls: HashMap<String, String> = HashMap::new();
+    let mut seen_tools: HashSet<String> = HashSet::new();
+    let mut last_assistant_id: Option<String> = None;
+    let mut last_text: Option<String> = None;
+
+    for d in lines {
+        if d["isSidechain"] == true {
+            continue;
+        }
+        match d["type"].as_str().unwrap_or("") {
+            "user" => {
+                last_assistant_id = None;
+                last_text = None;
+                if d["isMeta"] == true {
+                    continue;
+                }
+                match &d["message"]["content"] {
+                    Value::String(t) => {
+                        if !t.trim().is_empty() && !is_internal_user_text(t) {
+                            out.push(Entry::Say { who: Speaker::You, text: t.clone() });
+                        }
+                    }
+                    Value::Array(items) => {
+                        let mut said = Vec::new();
+                        let flush_said = |said: &mut Vec<String>, out: &mut Vec<Entry>| {
+                            if !said.is_empty() {
+                                let joined = said.join("\n");
+                                if !joined.trim().is_empty() {
+                                    out.push(Entry::Say { who: Speaker::You, text: joined });
+                                }
+                                said.clear();
+                            }
+                        };
+                        for it in items {
+                            match it["type"].as_str().unwrap_or("") {
+                                "text" => {
+                                    let t = it["text"].as_str().unwrap_or_default();
+                                    if !t.trim().is_empty() && !is_internal_user_text(t) {
+                                        said.push(t.to_string());
+                                    }
+                                }
+                                "image" => said.push("[image]".into()),
+                                "tool_result" => {
+                                    flush_said(&mut said, &mut out);
+                                    let id = it["tool_use_id"].as_str().unwrap_or_default();
+                                    let name = calls.get(id).cloned().unwrap_or_else(|| "tool".into());
+                                    let text = result_text(&it["content"]);
+                                    out.push(Entry::ToolResult { name, text });
+                                }
+                                _ => {}
+                            }
+                        }
+                        flush_said(&mut said, &mut out);
+                    }
+                    _ => {}
+                }
+            }
+            "assistant" => {
+                let m = &d["message"];
+                let msg_id = m["id"].as_str().unwrap_or_default();
+                let same_msg = !msg_id.is_empty() && last_assistant_id.as_deref() == Some(msg_id);
+                match &m["content"] {
+                    Value::String(t) => {
+                        if !t.trim().is_empty() && !(same_msg && last_text.as_deref() == Some(t.as_str())) {
+                            out.push(Entry::Say { who: Speaker::Agent, text: t.clone() });
+                            last_text = Some(t.clone());
+                        }
+                    }
+                    Value::Array(items) => {
+                        for it in items {
+                            match it["type"].as_str().unwrap_or("") {
+                                "text" => {
+                                    let t = it["text"].as_str().unwrap_or_default();
+                                    if !t.trim().is_empty() && !(same_msg && last_text.as_deref() == Some(t)) {
+                                        out.push(Entry::Say { who: Speaker::Agent, text: t.to_string() });
+                                        last_text = Some(t.to_string());
+                                    }
+                                }
+                                "tool_use" => {
+                                    let tid = it["id"].as_str().unwrap_or_default();
+                                    if !tid.is_empty() && !seen_tools.insert(tid.to_string()) {
+                                        continue;
+                                    }
+                                    let name = it["name"].as_str().unwrap_or("tool").to_string();
+                                    if !tid.is_empty() {
+                                        calls.insert(tid.to_string(), name.clone());
+                                    }
+                                    out.push(Entry::ToolCall { name, input: tool_input_raw(&it["input"]) });
+                                    last_text = None;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                if !msg_id.is_empty() {
+                    last_assistant_id = Some(msg_id.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn entries_from_agy(lines: impl Iterator<Item = Value>) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut open: VecDeque<String> = VecDeque::new();
+    for d in lines {
+        match d["type"].as_str().unwrap_or("") {
+            "USER_INPUT" => {
+                open.clear();
+                let text = message_text(&d["content"]);
+                if !text.trim().is_empty() {
+                    out.push(Entry::Say { who: Speaker::You, text });
+                }
+            }
+            "PLANNER_RESPONSE" => {
+                open.clear();
+                let text = message_text(&d["content"]);
+                if !text.trim().is_empty() {
+                    out.push(Entry::Say { who: Speaker::Agent, text });
+                }
+                for c in d["tool_calls"].as_array().into_iter().flatten() {
+                    let name = c["name"].as_str().unwrap_or("tool").to_string();
+                    open.push_back(name.clone());
+                    out.push(Entry::ToolCall { name, input: tool_input_raw(&c["args"]) });
+                }
+            }
+            "GENERIC" => {
+                let name = open.pop_front().unwrap_or_else(|| "tool".into());
+                let text = result_text(&d["content"]);
+                out.push(Entry::ToolResult { name, text });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn entries_from_hermes(v: &Value) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut calls: HashMap<String, String> = HashMap::new();
+    for m in v["messages"].as_array().into_iter().flatten() {
+        match m["role"].as_str().unwrap_or("") {
+            "user" => {
+                let text = message_text(&m["content"]);
+                if !text.trim().is_empty() {
+                    out.push(Entry::Say { who: Speaker::You, text });
+                }
+            }
+            "assistant" => {
+                let text = message_text(&m["content"]);
+                if !text.trim().is_empty() {
+                    out.push(Entry::Say { who: Speaker::Agent, text });
+                }
+                for c in m["tool_calls"].as_array().into_iter().flatten() {
+                    let name = c["function"]["name"].as_str().or_else(|| c["name"].as_str()).unwrap_or("tool").to_string();
+                    let id = c["id"].as_str().unwrap_or_default();
+                    if !id.is_empty() {
+                        calls.insert(id.to_string(), name.clone());
+                    }
+                    let args = match &c["function"]["arguments"] {
+                        Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::String(s.clone())),
+                        other => other.clone(),
+                    };
+                    out.push(Entry::ToolCall { name, input: tool_input_raw(&args) });
+                }
+            }
+            "tool" => {
+                let id = m["tool_call_id"].as_str().unwrap_or_default();
+                let name = m["tool_name"].as_str().map(String::from).or_else(|| calls.get(id).cloned()).unwrap_or_else(|| "tool".into());
+                let text = result_text(&m["content"]);
+                out.push(Entry::ToolResult { name, text });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn render_conversation(entries: &[Entry], words: &[String]) -> Option<String> {
+    let mut out = String::new();
+    let mut cur_speaker: Option<Speaker> = None;
+    let mut any = false;
+
+    let ensure_speaker = |who: Speaker, cur: &mut Option<Speaker>, out: &mut String| {
+        if *cur != Some(who) {
+            if !out.is_empty() && !out.ends_with("\n\n") {
+                out.push('\n');
+            }
+            out.push_str(match who {
+                Speaker::You => "### You\n\n",
+                Speaker::Agent => "### Agent\n\n",
+            });
+            *cur = Some(who);
+        }
+    };
+
+    for entry in entries {
+        match entry {
+            Entry::Say { who, text } => {
+                let clean = sanitize_text(text, words);
+                let clean = clean.trim();
+                if clean.is_empty() {
+                    continue;
+                }
+                ensure_speaker(*who, &mut cur_speaker, &mut out);
+                if !out.ends_with("\n\n") {
+                    out.push('\n');
+                }
+                out.push_str(clean);
+                out.push_str("\n\n");
+                any = true;
+            }
+            Entry::ToolCall { name, input } => {
+                if line_flagged(name, words) {
+                    continue;
+                }
+                let clean_input = if input.is_empty() || line_flagged(input, words) { String::new() } else { input.clone() };
+                ensure_speaker(Speaker::Agent, &mut cur_speaker, &mut out);
+                if clean_input.is_empty() {
+                    out.push_str(&format!("- {name}\n"));
+                } else {
+                    out.push_str(&format!("- {name}: {clean_input}\n"));
+                }
+                any = true;
+            }
+            Entry::ToolResult { name, text } => {
+                cur_speaker = None;
+                let clean_name = if line_flagged(name, words) { "tool" } else { name.as_str() };
+                let clean = sanitize_text(text, words);
+                let (shown, note) = cut_result(&clean);
+                if !out.is_empty() && !out.ends_with("\n\n") {
+                    out.push('\n');
+                }
+                if shown.is_empty() {
+                    out.push_str(&format!("Tool result ({clean_name}): (empty)\n\n"));
+                } else {
+                    let f = fence(&shown);
+                    out.push_str(&format!("Tool result ({clean_name}):\n\n{f}text\n{shown}\n{f}\n"));
+                    if let Some(n) = note {
+                        out.push_str(&format!("{n}\n"));
+                    }
+                    out.push('\n');
+                }
+                any = true;
+            }
+        }
+    }
+    any.then(|| format!("## Conversation\n\n{}", out.trim_end()))
+}
+
+/// exports a Claude Code transcript as the Conversation Markdown section
+pub fn export_claude(path: &Path, words: &[String]) -> Result<Option<String>, String> {
+    Ok(render_conversation(&entries_from_claude(lines(path)?), words))
+}
+
+/// exports an agy transcript as the Conversation Markdown section
+pub fn export_agy(path: &Path, words: &[String]) -> Result<Option<String>, String> {
+    Ok(render_conversation(&entries_from_agy(lines(path)?), words))
+}
+
+/// exports a Hermes session JSON as the Conversation Markdown section
+pub fn export_hermes(v: &Value, words: &[String]) -> Option<String> {
+    render_conversation(&entries_from_hermes(v), words)
 }
 
 #[cfg(test)]
@@ -556,6 +996,137 @@ mod tests {
         assert_eq!(hermes_id(&dir, tty, &dir, 2000), None, "an older terminal on the same tty");
         assert_eq!(hermes_id(&dir, tty, Path::new("/elsewhere"), 1000), None, "another folder");
         assert_eq!(hermes_id(&dir, Path::new("/dev/pts/8"), &dir, 1000), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn conversation_exports_turns_in_order_cuts_results_and_skips_secrets() {
+        let dir = std::env::temp_dir().join(format!("hi-ai-export-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let words = vec!["bluefjord".to_string()];
+        // built at run time so this test holds no key shape for leak-guard
+        let fake_key = format!("sk-ant-{}", "a1B2".repeat(8));
+        let pem_begin = format!("-----BEGIN RSA {}-----", "PRIVATE KEY");
+        let pem_end = format!("-----END RSA {}-----", "PRIVATE KEY");
+        let long_lines: String = (1..=10).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+
+        // 1. Claude Code: order of turns, streaming merge, sidechain/meta skipped, tool call, cut result, secrets skipped
+        let claude_file = dir.join("claude.jsonl");
+        let claude_lines = [
+            json!({"type": "user", "isMeta": true, "message": {"content": "hidden meta prompt"}}).to_string(),
+            json!({"type": "user", "message": {"content": format!("fix the bug\nAPI_KEY={fake_key}")}}).to_string(),
+            json!({"type": "assistant", "isSidechain": true, "message": {"id": "side", "content": [{"type": "text", "text": "sidechain secret"}]}}).to_string(),
+            json!({"type": "assistant", "message": {"id": "m1", "content": [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "Let me check."}]}}).to_string(),
+            json!({"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "u1", "name": "Read", "input": {"file_path": "/x/a.rs"}}]}}).to_string(),
+            json!({"type": "assistant", "message": {"id": "m1", "content": []}}).to_string(),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "content": format!("{long_lines}\n{pem_begin}\nsecretbody\n{pem_end}\nBlueFjord secret")}]}})
+                .to_string(),
+            json!({"type": "assistant", "message": {"id": "m2", "content": [{"type": "text", "text": "Fixed it."}]}}).to_string(),
+        ];
+        fs::write(&claude_file, claude_lines.join("\n")).unwrap();
+        let md = export_claude(&claude_file, &words).unwrap().unwrap();
+        assert!(md.starts_with("## Conversation\n\n"));
+        assert!(!md.contains(&fake_key) && !md.contains("secretbody") && !md.contains("BlueFjord") && !md.contains("hidden meta") && !md.contains("sidechain"));
+        let p_you = md.find("### You").unwrap();
+        let p_agent1 = md.find("### Agent").unwrap();
+        let p_tool = md.find("- Read: /x/a.rs").unwrap();
+        let p_res = md.find("Tool result (Read):").unwrap();
+        let p_cut = md.find("(4 more lines,").unwrap();
+        let p_done = md.find("Fixed it.").unwrap();
+        assert!(p_you < p_agent1 && p_agent1 < p_tool && p_tool < p_res && p_res < p_cut && p_cut < p_done, "{md}");
+        assert!(md.contains("line 6") && !md.contains("line 7"), "long tool result is cut after 6 lines: {md}");
+        // empty Claude transcript -> None
+        let empty = dir.join("empty.jsonl");
+        fs::write(&empty, "").unwrap();
+        assert_eq!(export_claude(&empty, &words).unwrap(), None);
+        assert!(export_claude(&dir.join("missing.jsonl"), &words).is_err());
+
+        // 2. agy: USER_INPUT, PLANNER_RESPONSE (text + tool_calls), GENERIC (cut result)
+        let agy_file = dir.join("agy.jsonl");
+        let agy_lines = [
+            json!({"type": "USER_INPUT", "step_index": 0, "content": "run tests"}).to_string(),
+            json!({"type": "PLANNER_RESPONSE", "step_index": 1, "content": "Running now.", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "cargo test"}}]}).to_string(),
+            json!({"type": "GENERIC", "step_index": 2, "content": format!("{long_lines}\nTOKEN={fake_key}")}).to_string(),
+            json!({"type": "PLANNER_RESPONSE", "step_index": 3, "content": "All passed.", "tool_calls": []}).to_string(),
+        ];
+        fs::write(&agy_file, agy_lines.join("\n")).unwrap();
+        let agy_md = export_agy(&agy_file, &words).unwrap().unwrap();
+        assert!(!agy_md.contains(&fake_key));
+        let a_you = agy_md.find("run tests").unwrap();
+        let a_say = agy_md.find("Running now.").unwrap();
+        let a_call = agy_md.find("- run_command: cargo test").unwrap();
+        let a_res = agy_md.find("Tool result (run_command):").unwrap();
+        let a_cut = agy_md.find("(4 more lines,").unwrap();
+        let a_end = agy_md.find("All passed.").unwrap();
+        assert!(a_you < a_say && a_say < a_call && a_call < a_res && a_res < a_cut && a_cut < a_end, "{agy_md}");
+
+        // 3. Hermes: user, assistant tool_calls, long single-line tool result, assistant reply, secret skipped
+        let hermes_v = json!({
+            "id": "local-1",
+            "messages": [
+                {"role": "user", "content": "check status"},
+                {"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "function": {"name": "terminal", "arguments": "{\"command\": \"git status\"}"}}]},
+                {"role": "tool", "tool_call_id": "c1", "tool_name": "terminal", "content": format!("{}\n{}", "x".repeat(800), fake_key)},
+                {"role": "assistant", "content": "Clean."}
+            ]
+        });
+        let h_md = export_hermes(&hermes_v, &words).unwrap();
+        assert!(!h_md.contains(&fake_key));
+        let h_you = h_md.find("check status").unwrap();
+        let h_call = h_md.find("- terminal: git status").unwrap();
+        let h_res = h_md.find("Tool result (terminal):").unwrap();
+        let h_cut = h_md.find("(200 characters left out)").unwrap();
+        let h_end = h_md.find("Clean.").unwrap();
+        assert!(h_you < h_call && h_call < h_res && h_res < h_cut && h_cut < h_end, "{h_md}");
+        assert_eq!(export_hermes(&json!({"id": "local-empty", "messages": []}), &words), None);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn conversation_record_selection_ignores_other_sessions_in_same_folder() {
+        let dir = std::env::temp_dir().join(format!("hi-ai-export-pick-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Claude: two sessions in the same project folder; allowed_in checks only the named file and never picks the other
+        let proj = dir.join("claude/projects/-work");
+        fs::create_dir_all(&proj).unwrap();
+        let s1 = proj.join("s1.jsonl");
+        let s2 = proj.join("s2.jsonl");
+        fs::write(&s1, json!({"type": "user", "message": {"content": "from session 1"}}).to_string()).unwrap();
+        fs::write(&s2, json!({"type": "user", "message": {"content": "from session 2"}}).to_string()).unwrap();
+        let picked = allowed_in(s1.to_str().unwrap(), &dir.join("claude/projects")).unwrap();
+        assert_eq!(picked, fs::canonicalize(&s1).unwrap());
+        let md = export_claude(&picked, &[]).unwrap().unwrap();
+        assert!(md.contains("from session 1") && !md.contains("from session 2"));
+        assert_eq!(allowed_in(dir.join("outside.jsonl").to_str().unwrap(), &dir.join("claude/projects")), None);
+
+        // agy: two conversations under the same brain folder; the terminal log picks only its own cascade_id
+        let agy_root = dir.join("agy");
+        let id1 = "11111111-1111-1111-1111-111111111111";
+        let id2 = "22222222-2222-2222-2222-222222222222";
+        for (id, msg) in [(id1, "agy one"), (id2, "agy two")] {
+            let p = agy_root.join("brain").join(id).join(".system_generated/logs");
+            fs::create_dir_all(&p).unwrap();
+            fs::write(p.join("transcript_full.jsonl"), json!({"type": "USER_INPUT", "step_index": 0, "content": msg}).to_string()).unwrap();
+        }
+        let log1 = dir.join("card1.log");
+        fs::write(&log1, format!("cascade_id:{id1} ok")).unwrap();
+        let p1 = agy_transcript_in(&log1, &agy_root).unwrap();
+        let md1 = export_agy(&p1, &[]).unwrap().unwrap();
+        assert!(md1.contains("agy one") && !md1.contains("agy two"));
+        assert_eq!(agy_transcript_in(&dir.join("no-log.log"), &agy_root), None);
+
+        // Hermes: another session in the same folder on another tty (or older) is never used
+        let h_root = dir.join("hermes");
+        let work = dir.join("proj");
+        fs::create_dir_all(h_root.join("terminal-sessions")).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::write(h_root.join("terminal-sessions/tty-dev-pts-9"), json!({"session_id": "other-session", "cwd": work, "ts": 5000.0}).to_string()).unwrap();
+        assert_eq!(hermes_id(&h_root, Path::new("/dev/pts/10"), &work, 1000), None);
+        fs::write(h_root.join("terminal-sessions/tty-dev-pts-10"), json!({"session_id": "old-session", "cwd": work, "ts": 900.0}).to_string()).unwrap();
+        assert_eq!(hermes_id(&h_root, Path::new("/dev/pts/10"), &work, 1000), None);
+
         fs::remove_dir_all(&dir).unwrap();
     }
 }

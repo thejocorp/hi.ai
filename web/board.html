@@ -59,15 +59,25 @@ button.main{border-color:var(--live)}
 .sbshead{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font:13px ui-monospace,monospace}.sbshead b{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:500}
 #sbsbody{height:calc(100% - 46px)}#sbsbody>.why{padding:12px}
 .add{color:var(--ok)}.del{color:var(--warn)}
+[hidden]{display:none!important}
 #termbox[hidden]{display:none}
 #termhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 #termhead h2{margin:0}
+#termstate:empty,#replymsg:empty{display:none}
 .attach{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .drop{outline:2px dashed var(--accent);outline-offset:4px}
-#reply{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-#reply input{flex:1 1 220px;width:auto}
+#termbar{margin-top:10px}
+#termro{margin:0;color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#reply{display:flex;flex-direction:column;gap:8px}
 #keys{display:flex;gap:6px;flex-wrap:wrap}
 #keys button{font-family:var(--mono);font-size:13px;padding:6px 10px}
+.sendrow{display:flex;gap:8px;align-items:center}
+.sendrow input{flex:1 1 0;min-width:0}
+.sendrow .enh .enhbtn{top:50%;transform:translateY(-50%)}
+#replymic{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:42px;padding:6px 10px}
+#replymic.rec{border-color:var(--warn);color:var(--warn)}
+#replysend{flex:none;white-space:nowrap}
+#replymsg{margin-top:4px}
 #phonectl{display:flex;gap:12px;align-items:flex-start;margin:14px 0 0;cursor:pointer}
 #phonetype{appearance:none;flex:none;position:relative;width:44px;height:24px;margin:2px 0 0;border:1px solid var(--line);border-radius:12px;background:var(--bg);cursor:pointer}
 #phonetype::before{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--dim);transition:transform .15s ease}
@@ -78,15 +88,33 @@ button.main{border-color:var(--live)}
 #phonemode{color:var(--text)}
 #phonebox[hidden],#phonepair[hidden]{display:none}
 #phonepair{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}
-#phoneqr{background:#fff;border-radius:8px;padding:8px}
-#phonepair>div{flex:1 1 260px}
+#phoneqr{background:#fff;border-radius:8px;padding:8px;max-width:100%;height:auto}
+#phonepair>div{flex:1 1 260px;min-width:0}
 #phonepair details{max-width:420px;overflow-wrap:anywhere}
 #term{height:min(60vh,520px);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
 @media (max-width:1000px){.cols{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:640px){.cols,.row{grid-template-columns:1fr}}
+@media (max-width:640px){
+  .cols,.row{grid-template-columns:minmax(0,1fr)}
+  body.term-open{overflow:hidden}
+  #termbox{position:fixed;left:0;right:0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);z-index:40;margin:0;border:0;border-radius:0;padding:8px 10px 0;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+  #termhead{margin-bottom:0;gap:6px 8px;flex:none}
+  #termhead h2{flex:1 1 100%;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #termhead button:not(.tbtn){font-size:13px;padding:6px 10px;min-height:36px}
+  #termhead button.tbtn{width:36px;height:36px;padding:0}
+  #termstate{flex:1 1 100%;margin-top:0;font-size:12px}
+  #term{flex:1 1 0;min-height:0;height:auto;padding:6px;overflow:hidden}
+  #termbar{flex:none;margin:0 -10px;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));background:var(--panel);border-top:1px solid var(--line)}
+  #keys{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+  #keys button{min-height:42px;padding:0 2px;font-size:12px;white-space:nowrap;text-align:center}
+  .sendrow{gap:6px}
+  .sendrow input{min-height:42px;font-size:16px}
+  #replymic{min-width:44px;min-height:42px;padding:0 10px}
+  #replysend{min-height:42px;padding:0 14px}
+}
 .logo{display:block;width:371px;max-width:100%;height:auto}
 </style>
 <link rel="stylesheet" href="/ui.css">
+<script>(()=>{const v=window.visualViewport,s=document.documentElement.style;s.setProperty('--vv-h',Math.round(v?v.height:innerHeight)+'px');s.setProperty('--vv-top',Math.round(v?v.offsetTop:0)+'px');})();</script>
 </head>
 <body>
 <header class="top">
@@ -119,7 +147,18 @@ button.main{border-color:var(--live)}
   <section class="card" id="termbox" hidden>
     <div id="termhead"><h2 id="termtitle">Terminal</h2><button id="termclose" type="button">Close terminal</button><span id="termtools"></span><button id="termfile" type="button">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
     <div id="term"></div>
-    <form id="reply" autocomplete="off"><input id="replytext" data-enhance="agent-reply" aria-label="Reply to the agent" placeholder="Type to the agent, then Send" enterkeyhint="send"><button type="submit">Send</button><div id="keys" aria-label="Keys for the terminal"></div></form>
+    <div id="termbar">
+      <p id="termro" class="sub" hidden>Only reading: switch on typing at the computer.</p>
+      <form id="reply" autocomplete="off">
+        <div id="keys" aria-label="Keys for the terminal"></div>
+        <div class="sendrow">
+          <input id="replytext" data-enhance="agent-reply" aria-label="Reply to the agent" placeholder="Type to the agent, then Send" enterkeyhint="send">
+          <button type="button" id="replymic" aria-label="Voice input" hidden><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="1.5" width="4" height="8" rx="2"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5M5.5 14.5h5"/></svg></button>
+          <button type="submit" id="replysend">Send</button>
+        </div>
+        <div class="sub" id="replymsg" role="status"></div>
+      </form>
+    </div>
   </section>
 
   <section class="card" id="phonebox" hidden>
@@ -272,6 +311,7 @@ function render() {
   if ($('folders').options.length !== dirs.length) $('folders').replaceChildren(...dirs.map(d => { const o = el('option'); o.value = d; return o; }));
   $('notice').hidden = !data.notice; $('notice').textContent = data.notice || '';
   if (!data.terminals) say('Terminals are off: hi.ai listens on more than this computer, and there is no login yet.', true);
+  syncTermMode();
 }
 
 async function load(force) {
@@ -289,25 +329,55 @@ async function load(force) {
 // the terminal: the server keeps the agent and its output, the page only looks at it
 let term = null, fit = null, sock = null, seq = 0, termCard = null;
 const sayTerm = m => { $('termstate').textContent = m; };
+const isReadOnly = () => !!(data && data.read_only);
+function fitTerm() {
+  if (fit && term && !$('termbox').hidden) try { fit.fit(); } catch {}
+}
+function syncViewport() {
+  const vv = window.visualViewport;
+  document.documentElement.style.setProperty('--vv-h', Math.round(vv ? vv.height : window.innerHeight) + 'px');
+  document.documentElement.style.setProperty('--vv-top', Math.round(vv ? vv.offsetTop : 0) + 'px');
+  fitTerm();
+  requestAnimationFrame(fitTerm);
+}
+function syncTermMode() {
+  const ro = isReadOnly();
+  $('termro').hidden = !ro;
+  $('reply').hidden = ro;
+  $('termfile').hidden = ro;
+  if (ro && document.activeElement === $('replytext')) $('replytext').blur();
+  if (term) term.options.disableStdin = ro;
+  fitTerm();
+}
 $('termtools').append(...hiaiTermTools(() => term, () => termCard || {}, sayTerm));
 function showTerm(c) {
   hideTerm();
   open = c.id; termCard = c; const mine = ++seq;
-  $('termbox').hidden = false; $('termtitle').textContent = 'Terminal: ' + (c.task || c.agent + ' session').slice(0, 60);
+  const m = document.querySelector('main'); if (m) m.style.animation = 'none';
+  document.body.classList.add('term-open');
+  syncViewport();
+  $('termbox').hidden = false;
+  $('termtitle').textContent = 'Terminal: ' + (c.task || c.agent + ' session').slice(0, 60);
   term = new Terminal({fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme()});
-  fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); fit.fit(); hiaiTermKeys(term, sayTerm);
-  term.onData(d => { if (!term.quiet && sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); });
-  term.onResize(({cols, rows}) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({resize: [cols, rows]})); });
-  connect(c.id, mine); load(true); $('termbox').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); hiaiTermKeys(term, sayTerm); syncTermMode(); syncViewport();
+  term.onData(d => { if (!term.quiet && !isReadOnly() && sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); });
+  term.onResize(({cols, rows}) => { if (!isReadOnly() && sock && sock.readyState === 1) sock.send(JSON.stringify({resize: [cols, rows]})); });
+  connect(c.id, mine); load(true);
+  if (innerWidth > 640) $('termbox').scrollIntoView({behavior: 'smooth', block: 'nearest'});
 }
 function connect(id, mine) {
   if (mine !== seq) return;
   const s = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/term/' + id + '/ws');
   sock = s; s.binaryType = 'arraybuffer'; let ended = false; const feed = hiaiTermFeed(term);
-  s.onopen = () => { $('termstate').textContent = ''; term.reset(); s.send(JSON.stringify({resize: [term.cols, term.rows]})); };
+  s.onopen = () => { $('termstate').textContent = ''; term.reset(); if (!isReadOnly()) s.send(JSON.stringify({resize: [term.cols, term.rows]})); };
   s.onmessage = e => {
     if (mine !== seq) return;
-    if (typeof e.data === 'string') { ended = true; $('termstate').textContent = 'The agent has ended.'; load(true); return; }
+    if (typeof e.data === 'string') {
+      let m = null;
+      try { m = JSON.parse(e.data); } catch {}
+      if (m && m.error) { $('termstate').textContent = m.error; load(true); return; }
+      ended = true; $('termstate').textContent = 'The agent has ended.'; load(true); return;
+    }
     feed(new Uint8Array(e.data));
   };
   // a dropped link comes back and replays the whole buffer, the agent keeps running
@@ -315,10 +385,18 @@ function connect(id, mine) {
 }
 function hideTerm() {
   seq++; if (sock) { sock.close(); sock = null; } if (term) { term.dispose(); term = null; }
-  open = null; $('termbox').hidden = true; $('termstate').textContent = '';
+  open = null; $('termbox').hidden = true; $('termstate').textContent = ''; document.body.classList.remove('term-open');
 }
 $('termclose').onclick = () => { hideTerm(); load(true); };
-new ResizeObserver(() => { if (fit && term) try { fit.fit(); } catch {} }).observe($('term'));
+const robs = new ResizeObserver(fitTerm);
+robs.observe($('term'));
+robs.observe($('termbar'));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', syncViewport);
+  window.visualViewport.addEventListener('scroll', syncViewport);
+}
+window.addEventListener('resize', syncViewport);
+syncViewport();
 
 // pictures, files and long pastes are saved by the server; the agent gets the path (it may read that folder)
 const LONG_PASTE = 1500, MAX_FILE = 25 << 20;
@@ -360,14 +438,19 @@ $('termfile').onclick = () => $('termpick').click();
 $('termpick').onchange = async () => { await attach([...$('termpick').files], toTerm, termSay); $('termpick').value = ''; term && term.focus(); };
 
 // typing from a phone: a reply box and the keys a terminal needs; Enter goes a moment later so the agent reads the text as typed, not as one paste
-const send = d => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); };
+const send = d => {
+  if (isReadOnly()) { $('termstate').textContent = 'Only reading: switch on typing at the computer.'; return; }
+  if (sock && sock.readyState === 1) sock.send(JSON.stringify({input: d}));
+};
 $('reply').onsubmit = async e => {
-  e.preventDefault(); const t = $('replytext').value; $('replytext').value = '';
+  e.preventDefault();
+  if (isReadOnly()) { $('termstate').textContent = 'Only reading: switch on typing at the computer.'; return; }
+  const t = $('replytext').value; $('replytext').value = '';
   if (t.length > LONG_PASTE) await attach([Object.assign(new File([t], 'pasted.txt', {type: 'text/plain'}), {pasted: t.length})], send, termSay);
   else if (t) send(t);
   setTimeout(() => send('\r'), 150);
 };
-for (const [name, keys] of [['Enter', '\r'], ['Esc', '\x1b'], ['Up', '\x1b[A'], ['Down', '\x1b[B'], ['Tab', '\t']]) {
+for (const [name, keys] of [['Esc', '\x1b'], ['Tab', '\t'], ['Ctrl+C', '\x03'], ['Up', '\x1b[A'], ['Down', '\x1b[B'], ['Enter', '\r']]) {
   const b = el('button', '', name); b.type = 'button'; b.onclick = () => { send(keys); }; $('keys').append(b);
 }
 
@@ -414,7 +497,7 @@ try {
 fetch('/projects.json').then(r => r.ok ? r.json() : null).then(d => { project = d && d.here || null; })
   .catch(() => {}).finally(() => { load(true); setInterval(() => { if (!document.hidden) load(); }, 2000); });
 </script>
-<script>hiVoice(document.getElementById('speak'), document.getElementById('task'), document.getElementById('msg'));</script>
+<script>hiVoice(document.getElementById('speak'), document.getElementById('task'), document.getElementById('msg'));hiVoice(document.getElementById('replymic'), document.getElementById('replytext'), document.getElementById('replymsg'), {readyOnly: true, icon: true});</script>
 <script src="/ui.js" defer></script>
 </body>
 </html>

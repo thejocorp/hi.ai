@@ -10,13 +10,14 @@ use crate::{
     App,
 };
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -56,7 +57,23 @@ pub fn places_default() -> Vec<Place> {
     let project = crate::projects::here();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut v = places(&home, &crate::budget::claude_home(), &hermes, project.as_deref());
-    // an agent that is not here gets no place: no link into a Hermes that is not installed
+    let (custom_places, _) = crate::catalog::load_places(&crate::catalog::places_path());
+    for c in crate::catalog::all() {
+        let rel_opt = custom_places.get(c.bin).and_then(|p| p.skills.as_deref()).or(c.skills);
+        let Some(rel) = rel_opt else { continue };
+        if matches!(c.bin, "claude" | "hermes") || rel == ".agents/skills" {
+            continue;
+        }
+        if let Some(sub) = rel.strip_prefix("~/") {
+            v.push(Place { agent: c.bin, scope: "you", dir: home.join(sub) });
+        } else {
+            v.push(Place { agent: c.bin, scope: "you", dir: home.join(rel) });
+            if let Some(p) = project.as_deref().filter(|p| *p != home) {
+                v.push(Place { agent: c.bin, scope: "project", dir: p.join(rel) });
+            }
+        }
+    }
+    // an agent that is not here gets no place: no link into an agent that is not installed
     v.retain(|p| p.agent == "shared" || p.dir.exists() || crate::setup::on_path(p.agent, &path).is_some());
     v
 }
@@ -149,18 +166,61 @@ fn answer(r: Result<PathBuf, String>) -> Response {
     }
 }
 
-pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+fn label_of(agent: &str) -> &'static str {
+    if agent == "shared" {
+        "Shared folder"
+    } else {
+        crate::catalog::find(agent).map_or("Agent", |c| c.name)
+    }
+}
+
+pub fn note_for(agent: Option<&str>, has_hermes: bool) -> Option<String> {
+    if let Some(bin) = agent.filter(|s| !s.is_empty()) {
+        let (custom_places, _) = crate::catalog::load_places(&crate::catalog::places_path());
+        let custom_skills = custom_places.get(bin).and_then(|p| p.skills.as_deref());
+        if let Some(c) = crate::catalog::find(bin) {
+            if c.bin == "hermes" {
+                return Some("Hermes loads a project's skills only after `hermes skills trust`.".into());
+            }
+            let eff_skills = custom_skills.or(c.skills);
+            if eff_skills.is_none() {
+                return Some(format!("hi.ai does not know where {} keeps its skills. Add it in agent-places.json.", c.name));
+            }
+            if eff_skills == Some(".agents/skills") {
+                return Some(format!("{} reads skills from the shared folder.", c.name));
+            }
+            return None;
+        } else if let Some(skills) = custom_skills {
+            if skills == ".agents/skills" {
+                return Some(format!("{bin} reads skills from the shared folder."));
+            }
+            return None;
+        } else {
+            return Some(format!("hi.ai does not know where {bin} keeps its skills. Add it in agent-places.json."));
+        }
+    }
+    if has_hermes {
+        Some("Hermes loads a project's skills only after `hermes skills trust`.".into())
+    } else {
+        None
+    }
+}
+
+pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     if let Err(e) = board::guard_read(&app, &headers) {
         return e.into_response();
     }
-    let (places, skills) = tokio::task::spawn_blocking(|| {
+    let agent = q.get("agent").cloned();
+    let (places, skills, note) = tokio::task::spawn_blocking(move || {
         let pl = places_default();
-        let shown: Vec<Value> = pl.iter().map(|p| json!({"key": p.key(), "agent": p.agent, "scope": p.scope, "dir": p.dir.display().to_string()})).collect();
-        (shown, scan(&pl))
+        let has_hermes = pl.iter().any(|p| p.agent == "hermes");
+        let shown: Vec<Value> = pl.iter().map(|p| json!({"key": p.key(), "agent": p.agent, "label": label_of(p.agent), "scope": p.scope, "dir": p.dir.display().to_string()})).collect();
+        let note = note_for(agent.as_deref(), has_hermes);
+        (shown, scan(&pl), note)
     })
     .await
     .unwrap_or_default();
-    Json(json!({"places": places, "skills": skills})).into_response()
+    Json(json!({"places": places, "skills": skills, "note": note})).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -293,6 +353,11 @@ mod tests {
         assert!(p.contains("- manim-video: Animations.") && p.ends_with("1. Mod Factorio\n2. Write a poem"));
         assert_eq!(picks(&json!({"picks": ["`game-recon`", "none", "extra"]}), 2), [Some("game-recon".to_string()), None]);
         assert_eq!(picks(&json!({"other": 1}), 1), [None]);
+        assert!(note_for(Some("aider"), false).unwrap().contains("hi.ai does not know where Aider keeps its skills"));
+        assert!(note_for(Some("aider"), false).unwrap().contains("agent-places.json"));
+        assert!(note_for(Some("hermes"), false).unwrap().contains("hermes skills trust"));
+        assert!(note_for(Some("agy"), false).unwrap().contains("shared folder"));
+        assert!(note_for(Some("claude"), false).is_none());
         let _ = fs::remove_dir_all(&d);
     }
 }

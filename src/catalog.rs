@@ -3,9 +3,12 @@
 //! checked on 14 Nov 2026; a field the sources did not confirm is None, never a guess. claude, agy and hermes were
 //! checked against their own --help; the flags of the others come from their official docs, gathered by a research agent.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 pub const CHECKED: &str = "14 Nov 2026";
 
@@ -41,6 +44,12 @@ pub struct Cli {
     pub plan: Option<&'static str>,
     /// the project instruction file it reads
     pub rules: Option<&'static str>,
+    /// the folder its skills live in
+    pub skills: Option<&'static str>,
+    /// the file or folder its hooks are set in
+    pub hooks: Option<&'static str>,
+    /// whether the tool has lifecycle hooks (Some(false) when docs confirm it has none)
+    pub has_hooks: Option<bool>,
     /// commands worth knowing inside a session
     pub tips: &'static [&'static str],
     /// state of the project when it matters (archived, dormant)
@@ -48,7 +57,28 @@ pub struct Cli {
 }
 
 const fn cli(bin: &'static str, name: &'static str, group: Group, maker: &'static str, licence: &'static str, repo: &'static str, best: &'static str) -> Cli {
-    Cli { bin, name, group, maker, licence, repo, best, linux: None, macos: None, windows: None, oneshot: None, seed: None, resume: None, plan: None, rules: None, tips: &[], note: "" }
+    Cli {
+        bin,
+        name,
+        group,
+        maker,
+        licence,
+        repo,
+        best,
+        linux: None,
+        macos: None,
+        windows: None,
+        oneshot: None,
+        seed: None,
+        resume: None,
+        plan: None,
+        rules: None,
+        skills: None,
+        hooks: None,
+        has_hooks: None,
+        tips: &[],
+        note: "",
+    }
 }
 
 pub fn all() -> Vec<Cli> {
@@ -61,7 +91,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("claude -p \"<prompt>\""),
             resume: Some("claude --continue"),
             plan: Some("claude --permission-mode plan"),
+            // https://code.claude.com/docs/en/skills and https://code.claude.com/docs/en/hooks
             rules: Some("CLAUDE.md"),
+            skills: Some(".claude/skills"),
+            hooks: Some(".claude/settings.local.json"),
+            has_hooks: Some(true),
             tips: &["/plan", "/effort xhigh", "/compact <what to keep>", "/context", "claude --resume"],
             ..cli(
                 "claude",
@@ -80,7 +114,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("codex exec \"<prompt>\""),
             resume: Some("codex resume --last"),
             plan: Some("codex --sandbox read-only"),
+            // https://developers.openai.com/codex/skills and https://developers.openai.com/codex/hooks
             rules: Some("AGENTS.md"),
+            skills: Some(".agents/skills"),
+            hooks: Some("~/.codex/hooks.json"),
+            has_hooks: Some(true),
             tips: &["/plan", "codex resume"],
             ..cli("codex", "Codex CLI", Maker, "OpenAI", "Apache-2.0", "https://github.com/openai/codex", "Lean on tokens; hands long jobs to cloud sandboxes.")
         },
@@ -91,7 +129,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("gemini -p \"<prompt>\""),
             resume: Some("gemini --resume latest"),
             plan: Some("gemini --approval-mode=plan"),
+            // https://geminicli.com/docs/cli/skills and https://geminicli.com/docs/hooks
             rules: Some("GEMINI.md"),
+            skills: Some(".gemini/skills"),
+            hooks: Some(".gemini/settings.json"),
+            has_hooks: Some(true),
             ..cli("gemini", "Gemini CLI", Maker, "Google", "Apache-2.0", "https://github.com/google-gemini/gemini-cli", "Open source agent for Gemini models with a large context window.")
         },
         Cli {
@@ -99,7 +141,11 @@ pub fn all() -> Vec<Cli> {
             seed: Some("agy -i"),
             resume: Some("agy --continue"),
             plan: Some("agy --mode plan"),
+            // https://antigravity.google/docs
             rules: Some("AGENTS.md or GEMINI.md"),
+            skills: Some(".agents/skills"),
+            hooks: Some(".agents/hooks.json"),
+            has_hooks: Some(true),
             tips: &["agy -i \"<prompt>\"", "agy --effort xhigh", "agy models", "/model"],
             ..cli("agy", "Antigravity CLI", Maker, "Google", "Proprietary", "https://antigravity.google", "One binary, many models (Gemini, Claude, open models), plan mode and headless runs.")
         },
@@ -110,7 +156,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("qwen -p \"<prompt>\""),
             resume: Some("qwen --continue"),
             plan: Some("qwen --approval-mode plan"),
+            // https://qwenlm.github.io/qwen-code-docs and https://github.com/QwenLM/qwen-code
             rules: Some("QWEN.md"),
+            skills: Some(".qwen/skills"),
+            hooks: Some(".qwen/settings.json"),
+            has_hooks: Some(true),
             ..cli("qwen", "Qwen Code", Maker, "Alibaba (Qwen)", "Apache-2.0", "https://github.com/QwenLM/qwen-code", "Open source agent tuned for Qwen Coder models.")
         },
         Cli {
@@ -120,7 +170,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("vibe -p \"<prompt>\""),
             resume: Some("vibe --continue"),
             plan: Some("vibe --plan"),
+            // https://github.com/mistralai/mistral-vibe
             rules: Some("AGENTS.md"),
+            skills: Some(".vibe/skills"),
+            hooks: Some(".vibe/hooks.toml"),
+            has_hooks: Some(true),
             ..cli("vibe", "Mistral Vibe", Maker, "Mistral AI", "Apache-2.0", "https://github.com/mistralai/mistral-vibe", "Small, fast agent for Mistral's Devstral models.")
         },
         Cli {
@@ -130,7 +184,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("kimi -p \"<prompt>\""),
             resume: Some("kimi --continue"),
             plan: Some("kimi --plan"),
+            // https://github.com/MoonshotAI/kimi-code and https://moonshotai.github.io/kimi-cli
             rules: Some("AGENTS.md"),
+            skills: Some("~/.kimi-code/skills"),
+            hooks: Some("~/.kimi-code/config.toml"),
+            has_hooks: Some(true),
             note: "Successor of the archived Kimi CLI (MoonshotAI/kimi-cli).",
             ..cli("kimi", "Kimi Code CLI", Maker, "Moonshot AI", "MIT", "https://github.com/MoonshotAI/kimi-code", "Agent for Kimi models.")
         },
@@ -141,7 +199,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("kiro-cli chat --no-interactive \"<prompt>\""),
             resume: Some("kiro-cli chat --resume"),
             plan: Some("/plan in the session"),
+            // https://kiro.dev/docs/cli
             rules: Some(".kiro/steering/*.md and AGENTS.md"),
+            skills: Some(".kiro/skills"),
+            hooks: Some(".kiro/hooks/*.json"),
+            has_hooks: Some(true),
             note: "Successor of the Amazon Q Developer CLI.",
             ..cli("kiro-cli", "Kiro CLI", Maker, "AWS", "Proprietary", "https://kiro.dev", "Spec-driven work and AWS integration.")
         },
@@ -152,7 +214,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("copilot -p \"<prompt>\""),
             resume: Some("copilot --continue"),
             plan: Some("copilot --plan"),
+            // https://docs.github.com/en/copilot
             rules: Some(".github/copilot-instructions.md and AGENTS.md"),
+            skills: Some(".github/skills"),
+            hooks: Some(".github/hooks/*.json"),
+            has_hooks: Some(true),
             ..cli(
                 "copilot",
                 "GitHub Copilot CLI",
@@ -170,7 +236,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("cursor-agent -p \"<prompt>\""),
             resume: Some("cursor-agent --continue"),
             plan: Some("cursor-agent --plan"),
+            // https://cursor.com/docs/cli and https://cursor.com/docs/agent
             rules: Some(".cursor/rules and AGENTS.md"),
+            skills: Some(".cursor/skills"),
+            hooks: Some(".cursor/hooks.json"),
+            has_hooks: Some(true),
             note: "Also installs the shorter command agent.",
             ..cli("cursor-agent", "Cursor CLI", Maker, "Anysphere (Cursor)", "Proprietary", "https://cursor.com/cli", "Cursor's agent outside the editor, with its models and rules.")
         },
@@ -182,7 +252,11 @@ pub fn all() -> Vec<Cli> {
             seed: Some("hermes chat -q"),
             resume: Some("hermes --continue"),
             plan: Some("/plan in the session"),
+            // https://hermes-agent.nousresearch.com and https://github.com/NousResearch/hermes-agent
             rules: Some("AGENTS.md"),
+            skills: Some("~/.hermes/skills"),
+            hooks: Some("~/.hermes/config.yaml"),
+            has_hooks: Some(true),
             tips: &["hermes -r <name>", "/compress", "/verbose new", "/skills"],
             ..cli(
                 "hermes",
@@ -204,7 +278,9 @@ pub fn all() -> Vec<Cli> {
             resume: Some("opencode --continue"),
             // 2.0.32 has --agent only on `run`; in a session Shift+Tab switches the agent
             plan: Some("opencode run --agent plan \"<prompt>\""),
+            // https://opencode.ai/docs
             rules: Some("AGENTS.md"),
+            skills: Some(".opencode/skills"),
             ..cli(
                 "opencode",
                 "OpenCode",
@@ -222,6 +298,10 @@ pub fn all() -> Vec<Cli> {
             macos: Some("curl -fsSL https://atomicagent.io/install | sh"),
             windows: Some("irm https://atomicagent.io/install.ps1 | iex"),
             oneshot: Some("echo \"<prompt>\" | atomic-agent run"),
+            // https://github.com/AtomicBot-ai/atomic-agent (src/runtime/project-instructions.ts, hooks.json)
+            rules: Some("AGENTS.md"),
+            hooks: Some("~/.atomic-agent/hooks.json"),
+            has_hooks: Some(true),
             ..cli(
                 "atomic-agent",
                 "Atomic Agent",
@@ -238,7 +318,11 @@ pub fn all() -> Vec<Cli> {
             windows: Some("uv tool install openhands --python 3.12"),
             oneshot: Some("openhands --headless -t \"<prompt>\""),
             resume: Some("openhands --resume --last"),
+            // https://docs.openhands.dev
             rules: Some("AGENTS.md"),
+            skills: Some(".agents/skills"),
+            hooks: Some(".openhands/hooks.json"),
+            has_hooks: Some(true),
             ..cli(
                 "openhands",
                 "OpenHands CLI",
@@ -254,7 +338,11 @@ pub fn all() -> Vec<Cli> {
             macos: Some("curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash"),
             oneshot: Some("goose run -t \"<prompt>\""),
             resume: Some("goose session --resume"),
+            // https://github.com/aaif-goose/goose/blob/main/documentation/docs/guides/context-engineering/using-skills.md and hooks.md
             rules: Some(".goosehints and AGENTS.md"),
+            skills: Some(".agents/skills"),
+            hooks: Some(".agents/plugins"),
+            has_hooks: Some(true),
             ..cli(
                 "goose",
                 "Goose",
@@ -270,7 +358,11 @@ pub fn all() -> Vec<Cli> {
             macos: Some("brew install charmbracelet/tap/crush"),
             windows: Some("winget install charmbracelet.crush"),
             oneshot: Some("crush run \"<prompt>\""),
+            // https://github.com/charmbracelet/crush/blob/main/README.md and docs/hooks/README.md
             rules: Some("CRUSH.md or AGENTS.md"),
+            skills: Some("~/.config/crush/skills"),
+            hooks: Some("~/.config/crush/crushrc"),
+            has_hooks: Some(true),
             ..cli("crush", "Crush", Open, "Charm", "FSL-1.1-MIT", "https://github.com/charmbracelet/crush", "Fast single Go binary with LSP and MCP built in and a polished terminal UI.")
         },
         Cli {
@@ -279,7 +371,11 @@ pub fn all() -> Vec<Cli> {
             windows: Some("npm install -g @ampcode/cli"),
             oneshot: Some("amp -x \"<prompt>\""),
             resume: Some("amp threads continue"),
+            // https://ampcode.com/manual
             rules: Some("AGENTS.md"),
+            skills: Some(".agents/skills"),
+            hooks: Some(".amp/plugins"),
+            has_hooks: Some(true),
             ..cli("amp", "Amp", Open, "Sourcegraph", "Proprietary", "https://ampcode.com", "Shared team threads and deep codebase search.")
         },
         Cli {
@@ -288,7 +384,11 @@ pub fn all() -> Vec<Cli> {
             windows: Some("powershell -c \"irm https://pi.dev/install.ps1 | iex\""),
             oneshot: Some("pi -p \"<prompt>\""),
             resume: Some("pi --continue"),
+            // https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md and docs/extensions.md
             rules: Some("AGENTS.md"),
+            skills: Some(".agents/skills"),
+            hooks: Some(".pi/extensions"),
+            has_hooks: Some(true),
             ..cli("pi", "Pi", Open, "Earendil", "MIT", "https://github.com/earendil-works/pi", "Minimal agent that is easy to read and change.")
         },
         Cli {
@@ -297,7 +397,11 @@ pub fn all() -> Vec<Cli> {
             windows: Some("npm i -g cline"),
             oneshot: Some("cline --json \"<prompt>\""),
             plan: Some("cline --plan"),
+            // https://docs.cline.bot
             rules: Some(".clinerules and AGENTS.md"),
+            skills: Some(".cline/skills"),
+            hooks: Some(".clinerules/hooks"),
+            has_hooks: Some(true),
             ..cli("cline", "Cline CLI", Open, "Cline", "Apache-2.0", "https://github.com/cline/cline", "The Cline agent as a CLI and SDK, outside the editor.")
         },
         Cli {
@@ -307,7 +411,9 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("kilo run \"<prompt>\""),
             resume: Some("kilo --continue"),
             plan: Some("kilo --agent plan"),
+            // https://kilo.ai/docs and https://github.com/Kilo-Org/kilocode
             rules: Some("AGENTS.md"),
+            skills: Some("~/.kilo/skills"),
             ..cli("kilo", "Kilo CLI", Open, "Kilo Code", "MIT", "https://github.com/Kilo-Org/kilocode", "Agent with many providers and modes (architect, code, debug).")
         },
         Cli {
@@ -317,7 +423,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("cn -p \"<prompt>\""),
             resume: Some("cn --resume"),
             plan: Some("cn --readonly"),
+            // https://docs.continue.dev and https://github.com/continuedev/continue
             rules: Some("AGENTS.md and .continue/rules"),
+            skills: Some(".continue/skills"),
+            hooks: Some(".continue/settings.json"),
+            has_hooks: Some(true),
             ..cli("cn", "Continue CLI", Open, "Continue", "Apache-2.0", "https://github.com/continuedev/continue", "Open source agent whose checks also run in CI.")
         },
         Cli {
@@ -327,7 +437,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("auggie --print \"<prompt>\""),
             resume: Some("auggie --continue"),
             plan: Some("/plan in the session"),
+            // https://docs.augmentcode.com
             rules: Some("AGENTS.md"),
+            skills: Some(".augment/skills"),
+            hooks: Some(".augment/settings.json"),
+            has_hooks: Some(true),
             ..cli("auggie", "Auggie", Open, "Augment Code", "Proprietary", "https://github.com/augmentcode/auggie", "Augment's context engine for large codebases in the terminal.")
         },
         Cli {
@@ -337,7 +451,11 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("droid exec \"<prompt>\""),
             resume: Some("droid --resume"),
             plan: Some("droid exec --use-spec \"<prompt>\""),
+            // https://docs.factory.ai
             rules: Some("AGENTS.md"),
+            skills: Some(".factory/skills"),
+            hooks: Some(".factory/hooks.json"),
+            has_hooks: Some(true),
             note: "droid exec is read-only unless --auto low, medium or high is given.",
             ..cli("droid", "Factory Droid", Open, "Factory", "Proprietary", "https://factory.ai", "Agents for whole tasks, from ticket to pull request.")
         },
@@ -348,6 +466,8 @@ pub fn all() -> Vec<Cli> {
             oneshot: Some("aider --message \"<prompt>\""),
             resume: Some("aider --restore-chat-history"),
             plan: Some("aider --chat-mode ask"),
+            // https://aider.chat/docs (uses --read CONVENTIONS.md / --lint-cmd / --test-cmd; no skills or lifecycle hooks)
+            has_hooks: Some(false),
             note: "Last commit 22 May 2026.",
             ..cli("aider", "Aider", Open, "Aider", "Apache-2.0", "https://github.com/Aider-AI/aider", "Git-first pair programmer with a repo map; works well with local models.")
         },
@@ -356,6 +476,8 @@ pub fn all() -> Vec<Cli> {
             macos: Some("pip install mini-swe-agent"),
             windows: Some("pip install mini-swe-agent"),
             oneshot: Some("mini -t \"<prompt>\" -y --exit-immediately"),
+            // https://mini-swe-agent.com (YAML prompt configs via -c; no skills or CLI hooks)
+            has_hooks: Some(false),
             ..cli(
                 "mini",
                 "mini-swe-agent",
@@ -370,6 +492,8 @@ pub fn all() -> Vec<Cli> {
             linux: Some("curl -sL https://plandex.ai/install.sh | bash"),
             macos: Some("curl -sL https://plandex.ai/install.sh | bash"),
             oneshot: Some("plandex tell \"<prompt>\""),
+            // https://github.com/plandex-ai/plandex (plan-and-apply CLI; no skills or hooks)
+            has_hooks: Some(false),
             note: "No commit since 3 Oct 2025.",
             ..cli("plandex", "Plandex", Open, "Plandex", "MIT", "https://github.com/plandex-ai/plandex", "Large multi-step plans with changes kept in a sandbox until you apply them.")
         },
@@ -379,7 +503,11 @@ pub fn all() -> Vec<Cli> {
             windows: Some("iwr -useb https://openclaw.ai/install.ps1 | iex"),
             oneshot: Some("openclaw agent --message \"<prompt>\""),
             resume: Some("openclaw resume"),
+            // https://docs.openclaw.ai/tools/skills and https://docs.openclaw.ai/automation/hooks
             rules: Some("AGENTS.md"),
+            skills: Some(".agents/skills"),
+            hooks: Some("~/.openclaw/openclaw.json"),
+            has_hooks: Some(true),
             note: "A personal assistant across chat apps and devices, not only a coding agent.",
             ..cli("openclaw", "OpenClaw", Open, "OpenClaw", "MIT", "https://github.com/openclaw/openclaw", "Personal agent that acts across apps and platforms.")
         },
@@ -387,6 +515,8 @@ pub fn all() -> Vec<Cli> {
             linux: Some("curl -fsSL https://raw.githubusercontent.com/danielmiessler/fabric/main/scripts/installer/install.sh | bash"),
             macos: Some("curl -fsSL https://raw.githubusercontent.com/danielmiessler/fabric/main/scripts/installer/install.sh | bash"),
             oneshot: Some("cat notes.txt | fabric -p <pattern>"),
+            // https://github.com/danielmiessler/Fabric (Unix pipe CLI with patterns; no skills or hooks)
+            has_hooks: Some(false),
             ..cli("fabric", "Fabric", Shell, "Daniel Miessler", "MIT", "https://github.com/danielmiessler/Fabric", "Reusable prompt patterns chained with Unix pipes.")
         },
         Cli {
@@ -394,6 +524,8 @@ pub fn all() -> Vec<Cli> {
             macos: Some("brew install llm"),
             windows: Some("pip install llm"),
             oneshot: Some("llm \"<prompt>\""),
+            // https://llm.datasette.io (Python CLI with templates and pluggy plugins; no lifecycle hooks config)
+            has_hooks: Some(false),
             ..cli("llm", "LLM", Shell, "Simon Willison", "Apache-2.0", "https://github.com/simonw/llm", "Any model from the shell; every prompt and answer logged to SQLite.")
         },
         Cli {
@@ -401,12 +533,16 @@ pub fn all() -> Vec<Cli> {
             macos: Some("pip install shell-gpt"),
             windows: Some("pip install shell-gpt"),
             oneshot: Some("sgpt \"<prompt>\""),
+            // https://github.com/TheR1D/shell_gpt (uses roles/functions; no Agent Skills or hooks)
+            has_hooks: Some(false),
             ..cli("sgpt", "ShellGPT", Shell, "TheR1D", "MIT", "https://github.com/TheR1D/shell_gpt", "Shell commands and quick answers from a prompt.")
         },
         Cli {
             linux: Some("cargo install aichat"),
             macos: Some("brew install aichat"),
             windows: Some("cargo install aichat"),
+            // https://github.com/sigoden/aichat (uses roles/agents/functions; no lifecycle hooks config)
+            has_hooks: Some(false),
             ..cli("aichat", "AIChat", Shell, "sigoden", "MIT or Apache-2.0", "https://github.com/sigoden/aichat", "Chat, shell assistant and simple RAG in one Rust binary.")
         },
     ]
@@ -550,9 +686,77 @@ pub fn needs_line(bin: &str) -> Option<&'static str> {
     })
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlacesOverride {
+    #[serde(default)]
+    pub rules: Option<String>,
+    #[serde(default)]
+    pub skills: Option<String>,
+    #[serde(default)]
+    pub hooks: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ResolvedAgentPlaces {
+    pub rules: Option<String>,
+    pub skills: Option<String>,
+    pub hooks: Option<String>,
+    pub has_hooks: Option<bool>,
+    pub own_rules: bool,
+    pub own_skills: bool,
+    pub own_hooks: bool,
+}
+
+pub fn places_path() -> PathBuf {
+    crate::agent::config_dir().join("agent-places.json")
+}
+
+pub fn check_places(m: HashMap<String, PlacesOverride>) -> Result<HashMap<String, PlacesOverride>, String> {
+    for (agent, p) in &m {
+        if agent.trim().is_empty() {
+            return Err("agent name cannot be empty".into());
+        }
+        for (field, val) in [("rules", &p.rules), ("skills", &p.skills), ("hooks", &p.hooks)] {
+            if let Some(v) = val {
+                if v.trim().is_empty() || v.starts_with(' ') || v.ends_with(' ') {
+                    return Err(format!("{agent}.{field} cannot be empty or have leading/trailing whitespace"));
+                }
+            }
+        }
+    }
+    Ok(m)
+}
+
+pub fn load_places(path: &Path) -> (HashMap<String, PlacesOverride>, Option<String>) {
+    match fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (HashMap::new(), None),
+        Err(e) => (HashMap::new(), Some(format!("{} could not be read ({e}), so the built in places are used.", path.display()))),
+        Ok(t) => match serde_json::from_str::<HashMap<String, PlacesOverride>>(&t).map_err(|e| e.to_string()).and_then(check_places) {
+            Ok(m) => (m, None),
+            Err(e) => (HashMap::new(), Some(format!("{} is not valid ({e}), so the built in places are used.", path.display()))),
+        },
+    }
+}
+
+pub fn resolved_places(bin: &str) -> ResolvedAgentPlaces {
+    let (places, _) = load_places(&places_path());
+    let custom = places.get(bin);
+    let cat = find(bin);
+    let own_rules = custom.and_then(|c| c.rules.as_ref()).is_some();
+    let own_skills = custom.and_then(|c| c.skills.as_ref()).is_some();
+    let own_hooks = custom.and_then(|c| c.hooks.as_ref()).is_some();
+    let rules = custom.and_then(|c| c.rules.clone()).or_else(|| cat.as_ref().and_then(|c| c.rules.map(String::from)));
+    let skills = custom.and_then(|c| c.skills.clone()).or_else(|| cat.as_ref().and_then(|c| c.skills.map(String::from)));
+    let hooks = custom.and_then(|c| c.hooks.clone()).or_else(|| cat.as_ref().and_then(|c| c.hooks.map(String::from)));
+    let has_hooks = if own_hooks { Some(true) } else { cat.as_ref().and_then(|c| c.has_hooks) };
+    ResolvedAgentPlaces { rules, skills, hooks, has_hooks, own_rules, own_skills, own_hooks }
+}
+
 /// every agent with whether it is on this computer and where
 pub fn report(path: &OsStr, f: crate::setup::Family) -> Value {
-    let items: Vec<Value> = all()
+    let (places, places_err) = load_places(&places_path());
+    let mut items: Vec<Value> = all()
         .into_iter()
         .map(|c| {
             let at = crate::setup::on_path(c.bin, path);
@@ -563,10 +767,59 @@ pub fn report(path: &OsStr, f: crate::setup::Family) -> Value {
             v["install"] = json!(install);
             v["keys"] = json!(keys(c.bin));
             v["needs"] = json!(needs(c.bin));
+            let mut own_rules = false;
+            let mut own_skills = false;
+            let mut own_hooks = false;
+            if let Some(p) = places.get(c.bin) {
+                if let Some(ref r) = p.rules {
+                    v["rules"] = json!(r);
+                    own_rules = true;
+                }
+                if let Some(ref s) = p.skills {
+                    v["skills"] = json!(s);
+                    own_skills = true;
+                }
+                if let Some(ref h) = p.hooks {
+                    v["hooks"] = json!(h);
+                    v["has_hooks"] = json!(true);
+                    own_hooks = true;
+                }
+            }
+            v["own_rules"] = json!(own_rules);
+            v["own_skills"] = json!(own_skills);
+            v["own_hooks"] = json!(own_hooks);
             v
         })
         .collect();
-    json!({"checked": CHECKED, "system": f.name(), "agents": items, "retired": RETIRED.iter().map(|(a, b)| json!({"name": a, "note": b})).collect::<Vec<_>>()})
+    let known_bins: Vec<&str> = all().iter().map(|c| c.bin).collect();
+    for (k, p) in &places {
+        if !known_bins.contains(&k.as_str()) {
+            items.push(json!({
+                "bin": k,
+                "name": k,
+                "rules": p.rules,
+                "skills": p.skills,
+                "hooks": p.hooks,
+                "has_hooks": p.hooks.is_some(),
+                "own_rules": p.rules.is_some(),
+                "own_skills": p.skills.is_some(),
+                "own_hooks": p.hooks.is_some(),
+                "installed": false,
+                "path": null,
+                "install": null,
+                "keys": null,
+                "needs": null,
+            }));
+        }
+    }
+    json!({
+        "checked": CHECKED,
+        "system": f.name(),
+        "agents": items,
+        "places_error": places_err,
+        "places_file": "agent-places.json",
+        "retired": RETIRED.iter().map(|(a, b)| json!({"name": a, "note": b})).collect::<Vec<_>>()
+    })
 }
 
 #[cfg(test)]
@@ -629,5 +882,130 @@ mod tests {
         }
         assert!(keys("hermes").unwrap().interrupt_ask.is_some());
         assert!(keys("aider").is_none());
+    }
+
+    #[test]
+    fn places_fields_load_for_every_agent_and_stay_consistent() {
+        let all = all();
+        assert_eq!(all.len(), 31);
+        for c in &all {
+            for p in [c.rules, c.skills, c.hooks].into_iter().flatten() {
+                assert!(!p.is_empty() && !p.starts_with(' ') && !p.ends_with(' '), "{}: blank path {p:?}", c.bin);
+            }
+            if c.hooks.is_some() {
+                assert_ne!(c.has_hooks, Some(false), "{}: hooks path given yet has_hooks is false", c.bin);
+            }
+            if c.has_hooks == Some(false) {
+                assert!(c.hooks.is_none(), "{}: has_hooks is false yet hooks path is set", c.bin);
+            }
+        }
+        let r = report(OsStr::new(""), crate::setup::Family::Ubuntu);
+        let arr = r["agents"].as_array().unwrap();
+        assert_eq!(arr.len(), 31);
+        for item in arr {
+            assert!(item.get("rules").is_some() && item.get("skills").is_some() && item.get("hooks").is_some() && item.get("has_hooks").is_some());
+        }
+        let hermes = arr.iter().find(|a| a["bin"] == "hermes").unwrap();
+        assert_eq!(hermes["skills"], "~/.hermes/skills");
+        assert_eq!(hermes["hooks"], "~/.hermes/config.yaml");
+        let opencode = arr.iter().find(|a| a["bin"] == "opencode").unwrap();
+        assert_eq!(opencode["skills"], ".opencode/skills");
+        assert!(opencode["hooks"].is_null() && opencode["has_hooks"].is_null());
+        let kilo = arr.iter().find(|a| a["bin"] == "kilo").unwrap();
+        assert_eq!(kilo["skills"], "~/.kilo/skills");
+        assert!(kilo["hooks"].is_null() && kilo["has_hooks"].is_null());
+        let droid = arr.iter().find(|a| a["bin"] == "droid").unwrap();
+        assert_eq!(droid["skills"], ".factory/skills");
+        assert_eq!(droid["hooks"], ".factory/hooks.json");
+        let aider = arr.iter().find(|a| a["bin"] == "aider").unwrap();
+        assert!(aider["skills"].is_null() && aider["hooks"].is_null());
+        assert_eq!(aider["has_hooks"], false);
+        let codex = arr.iter().find(|a| a["bin"] == "codex").unwrap();
+        assert_eq!(codex["skills"], ".agents/skills");
+        assert_eq!(codex["hooks"], "~/.codex/hooks.json");
+        let goose = arr.iter().find(|a| a["bin"] == "goose").unwrap();
+        assert_eq!(goose["hooks"], ".agents/plugins");
+        let crush = arr.iter().find(|a| a["bin"] == "crush").unwrap();
+        assert_eq!(crush["hooks"], "~/.config/crush/crushrc");
+        let pi = arr.iter().find(|a| a["bin"] == "pi").unwrap();
+        assert_eq!(pi["skills"], ".agents/skills");
+    }
+
+    #[test]
+    fn agent_places_loads_overrides_and_wins_over_catalog() {
+        let dir = std::env::temp_dir().join(format!("hi-ai-test-places-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join("agent-places.json");
+        fs::write(
+            &file,
+            r#"{
+                "aider": {
+                    "rules": "CONVENTIONS.md",
+                    "skills": ".aider/skills",
+                    "hooks": ".aider/hooks.json"
+                },
+                "claude": {
+                    "rules": "MY_RULES.md"
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let (places, err) = load_places(&file);
+        assert!(err.is_none());
+        assert_eq!(places.len(), 2);
+        let aider = places.get("aider").unwrap();
+        assert_eq!(aider.rules.as_deref(), Some("CONVENTIONS.md"));
+        assert_eq!(aider.skills.as_deref(), Some(".aider/skills"));
+        assert_eq!(aider.hooks.as_deref(), Some(".aider/hooks.json"));
+        let claude = places.get("claude").unwrap();
+        assert_eq!(claude.rules.as_deref(), Some("MY_RULES.md"));
+        assert!(claude.skills.is_none());
+        assert!(claude.hooks.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agent_places_refuses_bad_input_with_plain_message() {
+        let dir = std::env::temp_dir().join(format!("hi-ai-test-places-err-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join("agent-places.json");
+
+        // Missing file returns empty without error
+        let (p, err) = load_places(&dir.join("nonexistent.json"));
+        assert!(p.is_empty() && err.is_none());
+
+        // Invalid JSON syntax
+        fs::write(&file, "{invalid json").unwrap();
+        let (p, err) = load_places(&file);
+        assert!(p.is_empty());
+        assert!(err.unwrap().contains("is not valid"));
+
+        // Non-object top level
+        fs::write(&file, r#"["claude"]"#).unwrap();
+        let (p, err) = load_places(&file);
+        assert!(p.is_empty());
+        assert!(err.unwrap().contains("is not valid"));
+
+        // Unknown fields rejected
+        fs::write(&file, r#"{"claude": {"unknown_field": "val"}}"#).unwrap();
+        let (p, err) = load_places(&file);
+        assert!(p.is_empty());
+        assert!(err.unwrap().contains("is not valid"));
+
+        // Blank path rejected
+        fs::write(&file, r#"{"claude": {"rules": "  "}}"#).unwrap();
+        let (p, err) = load_places(&file);
+        assert!(p.is_empty());
+        assert!(err.unwrap().contains("cannot be empty"));
+
+        // Blank agent name rejected
+        fs::write(&file, r#"{" ": {"rules": "CLAUDE.md"}}"#).unwrap();
+        let (p, err) = load_places(&file);
+        assert!(p.is_empty());
+        assert!(err.unwrap().contains("agent name cannot be empty"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

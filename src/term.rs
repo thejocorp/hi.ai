@@ -330,11 +330,39 @@ mod tests {
         let text = |f: &str| std::fs::read_to_string(web.join(f)).unwrap_or_default();
         let menu = text("menu.html");
         assert!(menu.contains("window.hiaiTermTools =") && menu.contains("window.hiaiTermText =") && menu.contains("window.hiaiCopy ="));
+        assert!(menu.contains("/conversation") && menu.contains("hiaiTermMarkdown(text, m, conv)"), "export asks the server for the conversation");
         assert!(menu.contains("e.code === 'KeyC'") && menu.contains("return false") && !menu.contains("KeyC' && !e.shiftKey"), "only Ctrl+Shift+C is taken");
         for f in ["idea.html", "board.html", "drawer.js"] {
             let t = text(f);
             assert!(t.contains("hiaiTermTools(") && t.contains("hiaiTermKeys("), "{f} lacks the icons or the keys");
         }
+        assert!(text("drawer.js").contains("{ id, agent: 'shell', folder }"));
+    }
+
+    /// S76: on a phone, the board terminal fills the visual viewport above a thumb bar with keys, mic gating, and read-only enforcement
+    #[test]
+    fn the_board_page_has_the_phone_terminal_bar_keys_mic_and_read_only_rules() {
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let text = |f: &str| std::fs::read_to_string(web.join(f)).unwrap_or_default();
+        let board = text("board.html");
+        for need in ["id=\"termbar\"", "id=\"termro\"", "id=\"reply\"", "id=\"replytext\"", "id=\"replysend\"", "id=\"replymic\"", "id=\"keys\""] {
+            assert!(board.contains(need), "board.html lacks {need}");
+        }
+        for key in ["['Esc', '\\x1b']", "['Tab', '\\t']", "['Ctrl+C', '\\x03']", "['Up', '\\x1b[A']", "['Down', '\\x1b[B']", "['Enter', '\\r']"] {
+            assert!(board.contains(key), "board.html lacks key {key}");
+        }
+        assert!(board.contains("visualViewport") && board.contains("fit.fit()"), "board.html does not refit on visualViewport changes");
+        assert!(board.contains("data.read_only") && board.contains("disableStdin"), "board.html does not follow read_only");
+        assert!(
+            board.contains("hiVoice(document.getElementById('replymic'), document.getElementById('replytext'), document.getElementById('replymsg'), {readyOnly: true, icon: true})"),
+            "board.html does not wire #replymic through hiVoice"
+        );
+        let voice = text("voice.js");
+        assert!(voice.contains("canUse") && voice.contains("ui.readyOnly") && voice.contains("d.ready"), "voice.js does not gate the mic button on voice setup");
+        let ui_css = text("ui.css");
+        assert!(ui_css.contains("body.term-open>main{animation:none}"), "ui.css does not stop main's transform animation when a terminal is open");
+        let head = board.split("</head>").next().unwrap_or("");
+        assert!(head.contains("--vv-h") && head.contains("--vv-top"), "board.html does not set --vv-h and --vv-top before first paint");
     }
 
     #[test]

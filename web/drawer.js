@@ -9,7 +9,7 @@
   const btn = document.querySelector('header.top .termbtn'), title = el.querySelector('b'), state = el.querySelector('.state'), box = el.querySelector('.dterm');
   let term = null, fit = null, sock = null, id = null, seq = 0, ended = false, onEnd = null, folder = '';
   const say = m => { state.textContent = m; };
-  el.querySelector('.dtools').append(...hiaiTermTools(() => term, () => ({ agent: 'shell', folder }), say));
+  el.querySelector('.dtools').append(...hiaiTermTools(() => term, () => ({ id, agent: 'shell', folder }), say));
   const load = (tag, attrs) => new Promise((ok, no) => document.head.append(Object.assign(document.createElement(tag), attrs, { onload: ok, onerror: no })));
   async function xterm() {
     if (!document.querySelector('link[href="/vendor/xterm.css"]')) load('link', { rel: 'stylesheet', href: '/vendor/xterm.css' });
