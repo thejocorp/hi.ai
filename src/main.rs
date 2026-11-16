@@ -1096,6 +1096,7 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/gold/public", post(gold::public_route))
         .route("/agents-md.json", get(agentsmd::get))
         .route("/agents-md", post(agentsmd::put))
+        .route("/agents-md/line", post(agentsmd::put_line))
         .route("/skills/link", post(skills::link_route))
         .route("/skills/unlink", post(skills::unlink_route))
         .route("/skills/trigger", post(skills::trigger))

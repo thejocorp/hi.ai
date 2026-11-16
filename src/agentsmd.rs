@@ -66,8 +66,8 @@ pub fn save(folder: &Path, text: &str, seen: &str) -> Result<PathBuf, String> {
     save_for(folder, None, text, seen)
 }
 
-/// one line at the end, as a list item
-pub fn add_line(folder: &Path, line: &str) -> Result<PathBuf, String> {
+/// the checks of one line of rules text: the same for a new line and for an edited one
+fn clean_line(line: &str) -> Result<String, String> {
     let line = line.trim().trim_start_matches(['-', '*']).trim();
     if line.is_empty() || line.eq_ignore_ascii_case("none") {
         return Err("There is no line to add.".into());
@@ -75,6 +75,12 @@ pub fn add_line(folder: &Path, line: &str) -> Result<PathBuf, String> {
     if line.contains(['\n', '\r']) || line.chars().count() > 400 {
         return Err("Add one line of at most 400 characters.".into());
     }
+    Ok(line.to_string())
+}
+
+/// one line at the end, as a list item
+pub fn add_line(folder: &Path, line: &str) -> Result<PathBuf, String> {
+    let line = clean_line(line)?;
     let path = file(folder);
     let mut text = fs::read_to_string(&path).unwrap_or_default();
     if !text.is_empty() && !text.ends_with('\n') {
@@ -83,6 +89,44 @@ pub fn add_line(folder: &Path, line: &str) -> Result<PathBuf, String> {
     text.push_str(&format!("- {line}\n"));
     write(&path, &text)?;
     Ok(path)
+}
+
+/// one rule line changed in place (the line at index `at`): only while the file is still what the person opened
+pub fn edit_line(folder: &Path, agent: Option<&str>, at: usize, line: &str, seen: &str) -> Result<(PathBuf, String), String> {
+    let (name, _, _) = rules_for_agent(agent);
+    let path = folder.join(&name);
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    if text != seen {
+        return Err(format!("{name} changed since you opened it. Load it again; your text stays in the box until then."));
+    }
+    let line = clean_line(line)?;
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
+    match lines.get(at) {
+        Some(old) if old.trim_start().starts_with(['-', '*']) => {}
+        _ => return Err("Only a rule line, one that starts with a dash, can be changed here.".into()),
+    }
+    lines[at] = format!("- {line}\n");
+    let new = lines.concat();
+    write(&path, &new)?;
+    Ok((path, new))
+}
+
+#[derive(serde::Deserialize)]
+pub struct LineEditReq {
+    at: usize,
+    text: String,
+    seen: String,
+    agent: Option<String>,
+}
+
+pub async fn put_line(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<LineEditReq>) -> Response {
+    if let Err(e) = board::guard(&app, &headers) {
+        return e.into_response();
+    }
+    match edit_line(&crate::projects::folder(), r.agent.as_deref(), r.at, &r.text, &r.seen) {
+        Ok((p, text)) => Json(json!({"path": p.display().to_string(), "text": text})).into_response(),
+        Err(e) => fail(StatusCode::CONFLICT, e),
+    }
 }
 
 /// the text parts of a transcript message: a string, or the "text" items of a list (tool results are not text)
@@ -240,6 +284,24 @@ mod tests {
         assert_eq!(rules_for_agent(Some("aider")), ("AGENTS.md".to_string(), false, Some("Aider".to_string())));
         save_for(&d, Some("claude"), "# Claude\n", "").unwrap();
         assert_eq!(fs::read_to_string(d.join("CLAUDE.md")).unwrap(), "# Claude\n");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_edited_rule_line_gets_the_checks_of_a_new_line_and_only_that_line_changes() {
+        // Jo, 16 Nov: rules could not be edited, only switched; a line is now edited in place
+        let d = crate::agent::tests::tmp("agentsmd-edit");
+        fs::write(file(&d), "# Rules\n- Keep it short.\n- Run cargo test.\n").unwrap();
+        let seen = fs::read_to_string(file(&d)).unwrap();
+        assert!(edit_line(&d, None, 1, "a\nb", &seen).is_err(), "two lines are refused");
+        assert!(edit_line(&d, None, 1, "  ", &seen).is_err(), "an empty line is refused");
+        assert!(edit_line(&d, None, 1, &"x".repeat(401), &seen).is_err(), "more than 400 characters is refused");
+        assert!(edit_line(&d, None, 0, "Changed.", &seen).is_err(), "a heading is not a rule line");
+        assert!(edit_line(&d, None, 9, "Changed.", &seen).is_err(), "a line that is not there is refused");
+        assert!(edit_line(&d, None, 1, "Changed.", "an older text").unwrap_err().contains("changed since"));
+        let (_, now) = edit_line(&d, None, 1, "- Keep it very short.", &seen).unwrap();
+        assert_eq!(now, "# Rules\n- Keep it very short.\n- Run cargo test.\n");
+        assert_eq!(fs::read_to_string(file(&d)).unwrap(), now);
         let _ = fs::remove_dir_all(&d);
     }
 }

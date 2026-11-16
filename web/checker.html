@@ -24,6 +24,7 @@ button,select,input{font:inherit;color:var(--ink);background:var(--ground);borde
 button[aria-pressed=true]{background:var(--ink);color:var(--ground)}
 input{cursor:text;min-width:0;width:100%;max-width:340px}
 .note{font:13px/1.45 var(--mono);margin-top:12px}
+.link{border:0;padding:0;background:none;text-decoration:underline;border-radius:0}
 .opt{display:block;margin:6px 0}
 @media (max-width:640px){.f{grid-template-columns:1fr}.proof,.ask{grid-column:1}.lv{padding-top:0}}
 a{color:var(--ink)}
@@ -58,6 +59,13 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 const AREAS = [['start', 'What each agent loads at start'], ['files', 'Rules files and skills'], ['overlap', 'Skills that read alike'], ['places', 'Agent places'], ['growth', 'How a session grew'], ['tools', 'Tools, model servers and keys']];
 let answers = {}, judgeOn = false;
 const save = (id, a) => fetch('/checker/answers', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({id, answer: a || null})}).catch(() => {});
+// an answer locks the two buttons into one line; Change brings them back until a new answer is clicked
+let editing = new Set();
+function askHtml(f) {
+  const a = answers[f.id], judge = judgeOn ? '<button type="button" data-judge="1">Ask the judge</button>' : '';
+  if (a && !editing.has(f.id)) return '<div class="ask">Your answer: <b>' + (a === 'yes' ? 'a real problem' : 'no, fine') + '</b>. <button type="button" class="link" data-change="1">Change</button>' + judge + '</div>';
+  return '<div class="ask">A real problem? <button type="button" data-a="yes" aria-pressed="' + (a === 'yes') + '">Yes</button><button type="button" data-a="no" aria-pressed="' + (a === 'no') + '">No, fine</button>' + judge + '</div>';
+}
 function draw(list) {
   const n = l => list.filter(f => f.level === l).length;
   $('sum').innerHTML = [['fail', 'errors'], ['warn', 'to look at'], ['ok', 'ok'], ['note', 'notes']].map(([l, t]) => '<div><b>' + n(l) + '</b>' + t + '</div>').join('');
@@ -65,7 +73,7 @@ function draw(list) {
     const rows = list.filter(f => f.area === a);
     return rows.length ? '<section class="card"><h2>' + esc(name) + '</h2>' + rows.map(f =>
       '<div class="f" data-id="' + esc(f.id) + '"><span class="lv ' + f.level + '">' + f.level + '</span><span class="t">' + esc(f.title) + '</span><div class="proof">Proof: ' + esc(f.proof) + '</div>' +
-      (f.level === 'warn' || f.level === 'fail' ? '<div class="ask">A real problem? <button type="button" data-a="yes" aria-pressed="' + (answers[f.id] === 'yes') + '">Yes</button><button type="button" data-a="no" aria-pressed="' + (answers[f.id] === 'no') + '">No, fine</button>' + (judgeOn ? '<button type="button" data-judge="1">Ask the judge</button>' : '') + '</div><div class="proof" data-j></div>' : '') + '</div>').join('') + '</section>' : '';
+      (f.level === 'warn' || f.level === 'fail' ? askHtml(f) + '<div class="proof" data-j></div>' : '') + '</div>').join('') + '</section>' : '';
   }).join('');
 }
 $('areas').onclick = async e => {
@@ -79,10 +87,11 @@ $('areas').onclick = async e => {
     } catch { out.textContent = 'The judge did not answer.'; }
     jb.disabled = false; return;
   }
-  const b = e.target.closest('button[data-a]'); if (!b) return;
-  const id = b.closest('.f').dataset.id, v = b.dataset.a;
-  answers[id] = answers[id] === v ? undefined : v; save(id, answers[id]);
-  b.closest('.ask').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(answers[id] === x.dataset.a)));
+  const ch = e.target.closest('button[data-change]'), b = e.target.closest('button[data-a]');
+  if (!ch && !b) return;
+  const row = e.target.closest('.f'), id = row.dataset.id, f = last.find(x => x.id === id);
+  if (ch) editing.add(id); else { answers[id] = b.dataset.a; editing.delete(id); save(id, answers[id]); }
+  row.querySelector('.ask').outerHTML = askHtml(f);
 };
 let last = [];
 function run() {

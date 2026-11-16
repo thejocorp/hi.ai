@@ -75,6 +75,7 @@ svg{display:block;width:100%;height:auto}
 .more{font:13px/1.4 var(--mono);color:var(--ink);margin-top:8px}
 .hy{list-style:none;margin:10px 0 0;padding:0}
 .hy li{padding:9px 0}
+#amlines li{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}#amlines .lt{flex:1 1 200px;font-size:14px;overflow-wrap:anywhere}#amlines textarea{width:100%;font:inherit;color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:8px;padding:6px 8px}
 .hy .n{font:500 13px var(--mono)}.hy .o{font:12px var(--mono);color:var(--ink);margin-left:8px}
 .hy .p{font-size:13px;line-height:1.45;margin-top:3px}.hy .f{font:11px var(--mono);color:var(--ink);overflow-wrap:anywhere;margin-top:2px}
 .sk .at{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px;font:12px/24px var(--mono)}
@@ -93,6 +94,9 @@ svg{display:block;width:100%;height:auto}
 .ambar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .ts .cost{font:500 13px var(--mono);margin-top:4px}.ts .ask{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:13px}
 .hyc{display:flex;gap:18px;flex-wrap:wrap;font-variant-numeric:tabular-nums}.hyc b{font-size:22px;display:block}
+.starts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.start{font:13px var(--mono);padding:5px 10px;border:1px solid var(--ink);border-radius:8px;background:var(--ground);color:var(--ink);cursor:pointer}
+.hit{font:500 14px var(--mono);background:none;border:0;padding:0;color:var(--ink);text-decoration:underline;cursor:pointer}.hl{font-size:14px;margin-top:3px}
+#hyall{margin-top:12px}
 #rulesfor{overflow-wrap:anywhere}
 .agpick{display:flex;gap:10px 16px;flex-wrap:wrap;align-items:center}
 .agctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%}
@@ -181,8 +185,13 @@ button.cp{font:12px var(--mono);padding:3px 9px}
     <h2>Rules and skills check</h2>
     <p class="sub">An agent reads its rules files in full every session and picks a skill by its description alone. Rules files stay under 150 lines; a description says when to use the skill ("Use when ..."); long procedures belong in scripts beside the skill.</p>
     <div class="hyc" id="hycount"></div>
-    <input class="find" id="hyfind" type="search" placeholder="Find a skill, plugin or problem" aria-label="Find in the check">
-    <ul class="hy" id="hylist"></ul>
+    <p class="sub">Type what you need, or pick a starting point. Each skill says what it is for and when you need it.</p>
+    <div class="starts" id="hystarts"></div>
+    <input class="find" id="hyfind" type="search" placeholder="Find a skill, plugin or problem" aria-label="Find a skill, plugin or problem">
+    <ul class="hy" id="hyhits"></ul>
+    <p class="more" id="hyhitmore"></p>
+    <button type="button" id="hyall" aria-expanded="false" hidden></button>
+    <ul class="hy" id="hylist" hidden></ul>
     <p class="more" id="hymore"></p>
     <p class="more">Adjust by editing the rules file below or each skill folder on disk.</p>
   </section>
@@ -194,7 +203,8 @@ button.cp{font:12px var(--mono);padding:3px 9px}
     <textarea id="amtext" spellcheck="false" aria-label="Project rules"></textarea>
     <div class="ambar"><button id="amsave" type="button" disabled>Save</button><span class="more" id="amcount"></span></div>
     <p class="sub" id="ammsg" role="status"></p>
-    <p class="more" id="amadjust">Edit in this box and click Save to update the file on disk.</p>
+    <ul class="hy" id="amlines" aria-label="Rule lines"></ul>
+    <p class="more" id="amadjust">Edit one rule with its Edit button, or the whole file in this box and click Save.</p>
   </section>
 
   <section class="card" id="gold" aria-live="polite">
@@ -413,6 +423,29 @@ $('load').onchange = async e => {
 $('reset').onclick = () => { off = new Set(); draw(); detail(); save(); };
 addEventListener('resize', () => data && draw());
 
+// the find box: starting points fill it; skills come from the S100 gold index, one line each: what it is for, when you need it
+const STARTS = [['Tests', 'test'], ['Docs', 'docs'], ['Code review', 'review'], ['Git', 'git'], ['Design', 'design'], ['Research', 'research'], ['Security', 'security'], ['Rules too long', 'lines'], ['Skill never loads', 'description']];
+const hyLine = c => { const t = (c.for && (c.for.when || c.for.description)) || 'No description in the skill.'; return t.length > 220 ? t.slice(0, 217) + '...' : t; };
+let hyReq = 0;
+async function findSkills(q) {
+  const my = ++hyReq, out = $('hyhits'), msg = $('hyhitmore');
+  out.replaceChildren();
+  if (!q) { msg.textContent = ''; return; }
+  msg.textContent = 'Looking for skills that match.';
+  const d = await fetch('/gold.json?all=true&limit=8&q=' + encodeURIComponent(q)).then(r => r.json()).catch(() => ({}));
+  if (my !== hyReq) return;
+  if (d.indexing) { msg.textContent = 'Reading the skills of this computer. Type again in a moment.'; return; }
+  const picks = d.picks || [];
+  out.replaceChildren(...picks.map(c => {
+    const li = h('li'), btn = h('button', 'hit', c.name), det = h('div', 'f', c.source + ' · ' + c.dir + ' · start load ' + c.cost.start_tokens + ' tokens · safety ' + c.trust.safety.state);
+    btn.type = 'button'; btn.setAttribute('aria-expanded', 'false'); det.hidden = true;
+    btn.onclick = () => { det.hidden = !det.hidden; btn.setAttribute('aria-expanded', String(!det.hidden)); };
+    li.append(btn, h('div', 'hl', hyLine(c)), det); return li;
+  }));
+  msg.textContent = picks.length ? (d.matching > picks.length ? 'Showing ' + picks.length + ' of ' + d.matching + '. Type more words to narrow.' : picks.length + (picks.length === 1 ? ' skill matches.' : ' skills match. Click a name to see where it lives.'))
+    : 'No skill on this computer has "' + q + '" in its name or text. The check below lists problems that match.';
+}
+
 // the check of rules and skills: only what needs work, rules first, then by owner
 // S62: the four layers, each row filled in as its data arrives
 const LAYERS = {hooks: null, skills: null, mem: null, trees: null};
@@ -436,6 +469,7 @@ fetch('/hygiene.json').then(r => r.json()).then(all => {
   $('hycount').replaceChildren(stat(skills.length, 'skills checked'), stat(skills.filter(c => c.problems.length).length, 'skills need work'),
     stat(all.filter(c => c.kind === 'rules').length, 'rules files'), stat(all.filter(c => c.kind === 'rules' && c.problems.length).length, 'rules files too long'));
   bad.sort((a, b) => (a.kind === 'rules' ? 0 : 1) - (b.kind === 'rules' ? 0 : 1) || a.owner.localeCompare(b.owner) || a.name.localeCompare(b.name));
+  let hyOpen = false, hyT;
   const fill = () => {
     const q = $('hyfind').value.trim().toLowerCase(), list = bad.filter(c => !q || (c.name + ' ' + c.owner + ' ' + c.problems.join(' ')).toLowerCase().includes(q));
     $('hylist').replaceChildren(...list.slice(0, 120).map(c => {
@@ -443,8 +477,21 @@ fetch('/hygiene.json').then(r => r.json()).then(all => {
       li.append(top, ...c.problems.map(p => h('div', 'p', p)), h('div', 'f', c.path)); return li;
     }));
     $('hymore').textContent = list.length > 120 ? 'Showing 120 of ' + list.length + '. Type to find the rest.' : list.length ? '' : 'Nothing here needs work.';
+    // folded: the summary above and the find box; the long list opens with Show all, or when something is typed
+    $('hylist').hidden = !(hyOpen || q);
+    $('hyall').hidden = !!q || !bad.length;
+    $('hyall').textContent = hyOpen ? 'Show less' : 'Show all (' + bad.length + ')';
+    $('hyall').setAttribute('aria-expanded', String(hyOpen));
+    findSkills(q);
   };
-  $('hyfind').oninput = fill; fill();
+  $('hyfind').oninput = () => { clearTimeout(hyT); hyT = setTimeout(fill, 250); };
+  $('hyall').onclick = () => { hyOpen = !hyOpen; fill(); };
+  $('hystarts').replaceChildren(...STARTS.map(([label, q]) => {
+    const b = h('button', 'start', label); b.type = 'button';
+    b.onclick = () => { $('hyfind').value = q; fill(); $('hyfind').focus(); };
+    return b;
+  }));
+  fill();
 }).catch(() => { $('hycount').textContent = 'The check could not run.'; });
 
 Promise.all([fetch('/canvas-parts.json').then(r => r.json()), fetch('/switches.json').then(r => r.json()).catch(() => ({off: []}))])
@@ -482,6 +529,7 @@ function amCount() {
   const t = $('amtext').value, n = t ? t.replace(/\n$/, '').split('\n').length : 0;
   $('amcount').textContent = n + (n === 1 ? ' line' : ' lines') + (n > amMax ? ', more than ' + amMax + '. The agent reads all of it at every start.' : '');
   $('amsave').disabled = t === amSeen;
+  drawLines();
 }
 async function loadAgentsMd() {
   try {
@@ -496,6 +544,32 @@ async function loadAgentsMd() {
   } catch (x) { $('ammsg').textContent = 'The rules file could not be read.'; }
 }
 $('amtext').oninput = amCount;
+// 16 Nov (Jo: rules could only be switched): each rule line of the file has its own Edit. A line is written with the same checks as a new one.
+function drawLines() {
+  const busy = $('amtext').value !== amSeen;
+  $('amlines').replaceChildren(...$('amtext').value.split('\n').map((t, i) => {
+    if (!/^\s*[-*]/.test(t)) return null;
+    const li = h('li'), b = h('button', '', 'Edit');
+    b.type = 'button'; b.dataset.at = i; b.disabled = busy; b.setAttribute('aria-label', 'Edit rule: ' + t.replace(/^\s*[-*]\s*/, ''));
+    li.append(h('span', 'lt', t.replace(/^\s*[-*]\s*/, '')), b); return li;
+  }).filter(Boolean));
+}
+$('amlines').onclick = e => {
+  const b = e.target.closest('button[data-at]'); if (!b) return;
+  const li = b.closest('li'), at = +b.dataset.at, cur = amSeen.split('\n')[at].replace(/^\s*[-*]\s*/, '');
+  const ta = h('textarea'), ok = h('button', '', 'Save'), no = h('button', '', 'Cancel'), msg = h('p', 'sub err');
+  ta.value = cur; ta.rows = 2; ta.setAttribute('aria-label', 'Rule text'); ok.type = no.type = 'button';
+  ta.onkeydown = ev => { if (ev.key === 'Escape') { ev.preventDefault(); drawLines(); } };
+  no.onclick = () => drawLines();
+  ok.onclick = async () => {
+    ok.disabled = true;
+    try {
+      const d = await rpost('/agents-md/line', {at, text: ta.value, seen: amSeen, agent: picked ? picked.bin : null});
+      amSeen = d.text; $('amtext').value = d.text; $('ammsg').textContent = 'Saved to ' + d.path + '.'; amCount();
+    } catch (x) { msg.textContent = x.message; ok.disabled = false; }
+  };
+  li.replaceChildren(ta, ok, no, msg); ta.focus();
+};
 $('amsave').onclick = async () => {
   const text = $('amtext').value; $('amsave').disabled = true;
   try { const d = await rpost('/agents-md', {text, seen: amSeen, agent: picked ? picked.bin : null}); amSeen = text; $('ammsg').textContent = 'Saved to ' + d.path + '.'; }

@@ -670,4 +670,14 @@ mod tests {
         assert!(!judge_allowed(&json!({"mode": "agent", "agent": "pi"}), "pi") && judge_allowed(&json!({"mode": "agent", "agent": "pi"}), "claude") && judge_allowed(&json!({"mode": "local"}), "pi"));
         assert_eq!(judge_read(std::path::Path::new("/nonexistent/judge.json"))["mode"], "off");
     }
+
+    #[test]
+    fn a_checker_answer_can_be_changed_and_the_new_one_is_saved() {
+        // Jo, 16 Nov: after a yes or no the finding was locked; Change brings both buttons back
+        let page = include_str!("../web/checker.html");
+        for need in ["data-change", "Your answer:", "editing.add(id)", "save(id, answers[id])"] {
+            assert!(page.contains(need), "web/checker.html must contain {need}");
+        }
+        assert!(!page.contains("answers[id] === v ? undefined"), "a second click must not clear the answer");
+    }
 }

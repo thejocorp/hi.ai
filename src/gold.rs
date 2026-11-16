@@ -944,6 +944,8 @@ pub struct GoldQuery {
     project: Option<String>,
     q: Option<String>,
     limit: Option<usize>,
+    /// the find box: every skill on this computer that the words match, not only the ones that fit this project
+    all: Option<bool>,
 }
 
 /// the last finished index with the project and sources it was built for, and whether a build is running
@@ -989,8 +991,13 @@ pub async fn gold_route(State(app): State<Arc<App>>, headers: HeaderMap, axum::e
         };
         let tags = profile(&project);
         let words: Vec<String> = q.q.unwrap_or_default().to_lowercase().split_whitespace().map(String::from).collect();
+        let ranked: Vec<Pick> = if q.all.unwrap_or(false) {
+            ix.rows.iter().enumerate().filter(|(_, r)| safety(&r.s) != "danger").map(|(index, r)| Pick { index, fit: 0, quality: quality(r, now()), score: 0, why: vec![] }).collect()
+        } else {
+            gold(&ix, &tags, now())
+        };
         let picks: Vec<Pick> =
-            gold(&ix, &tags, now()).into_iter().filter(|p| words.iter().all(|w| format!("{} {}", ix.rows[p.index].s.name, ix.rows[p.index].s.desc).to_lowercase().contains(w))).collect();
+            ranked.into_iter().filter(|p| words.iter().all(|w| format!("{} {}", ix.rows[p.index].s.name, ix.rows[p.index].s.desc).to_lowercase().contains(w))).collect();
         let places = project_places(&project);
         let shown: Vec<Value> = picks
             .iter()
