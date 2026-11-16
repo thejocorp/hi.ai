@@ -205,6 +205,7 @@ $('keep').onclick = async () => {
 };
 // ---- a deep research with the person's own key: the job runs at the provider; this page only asks how it goes ----
 let deep = { providers: [], jobs: [] }, dtimer = 0, doneSeen = null;
+const UNREACHABLE = 'hi.ai is not reachable.';
 const dsay = (t, bad) => { $('dmsg').className = bad ? 'sub err' : 'sub'; $('dmsg').textContent = t; };
 const prov = () => deep.providers.find(p => p.id === $('prov').value) || deep.providers[0];
 function drawProv() {
@@ -229,6 +230,7 @@ function drawDeep() {
 async function loadDeep(keys) {
   try {
     const d = await (await fetch('/research/deep.json' + (keys ? '?keys=1' : ''))).json();
+    if ($('dmsg').textContent === UNREACHABLE) dsay('');
     if (keys) {
       const was = $('prov').value;
       deep.providers = d.providers || [];
@@ -244,7 +246,12 @@ async function loadDeep(keys) {
     doneSeen = done;
     clearTimeout(dtimer);
     if (deep.jobs.some(j => j.state === 'running')) dtimer = setTimeout(() => loadDeep(false), 4000);
-  } catch { dsay('hi.ai is not reachable.', true); }
+  } catch {
+    dsay(UNREACHABLE, true);
+    // one failed look must not end the live view of a running job
+    clearTimeout(dtimer);
+    if (deep.jobs.some(j => j.state === 'running')) dtimer = setTimeout(() => loadDeep(keys), 4000);
+  }
 }
 $('prov').onchange = drawProv;
 async function startDeep(fileOk) {

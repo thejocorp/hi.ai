@@ -101,7 +101,7 @@ async function load() {
     if (body === last) return true; // nothing changed: leave the page as the person has it
     last = body;
     rows = JSON.parse(body).requests || [];
-  } catch { $('msg').className = 'sub'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?'; return false; }
+  } catch { last = ''; $('msg').className = 'sub'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?'; return false; }
   fill($('fproject'), rows.map(projectOf)); fill($('fagent'), rows.map(r => r.agent)); fill($('fstate'), rows.map(r => r.state));
   show();
   return true;

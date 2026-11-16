@@ -63,11 +63,33 @@ The first start asks one question.
 
 <img src="docs/screens/setup-dark.png" width="880" alt="The first screen of Setup: Express, Manual, or Skip for now.">
 
-## Quick start
+## Install
 
-There is no release yet, so nothing to download yet; for now you build hi.ai yourself, as below. The [packages workflow](.github/workflows/packages.yml) builds the app for Linux (AppImage and deb), Windows (installer) and macOS (dmg) on every push, and the first release will put them on the [releases page](../../releases). I develop and use hi.ai on Linux. [GitHub's workflows](.github/workflows/ci.yml) build and test it on Linux, Windows and macOS on every push. Start hi.ai and the setup wizard takes it from there.
+Paste one line and press Enter. It downloads the newest release from the [releases page](https://github.com/thejocorp/hi.ai-releases/releases) and installs it. Start hi.ai and the setup wizard takes it from there.
 
-To build it yourself you need git, Rust 1.89 or newer and a C compiler:
+**Linux and macOS.** Open a terminal (on a Mac: the Terminal app, in Applications, Utilities) and paste:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/thejocorp/hi.ai-releases/main/install.sh | sh
+```
+
+On Debian, Ubuntu, Kali and their relatives it installs the deb package and asks for your password once. Other Linux desktops get the AppImage in `~/.local/bin` and a menu entry. A Linux without a desktop gets the server alone, which you open in a browser. On a Mac it needs Apple silicon (M1 or newer) and puts hi.ai in Applications.
+
+**Windows.** Open PowerShell from the Start menu and paste:
+
+```powershell
+irm https://raw.githubusercontent.com/thejocorp/hi.ai-releases/main/install.ps1 | iex
+```
+
+It installs hi.ai for your user, so it needs no admin rights, and adds it to the Start menu.
+
+**Updates.** When a new release is out, hi.ai asks you. Update now downloads it, checks its signature, installs it and opens hi.ai again; Later asks again at the next start. The server alone, without the app window, does not update itself: run the install line again.
+
+I develop and use hi.ai on Linux; the Windows and macOS builds are new, so tell me in an [issue](https://github.com/thejocorp/hi.ai-releases/issues) what breaks. Every release is installed with the lines above on Linux, Windows and macOS before it becomes the newest. The files are not signed by Apple or Microsoft, so a file you download in a browser gets a warning (on Windows: More info, then Run anyway). The install lines download without a browser and get none.
+
+## Build it yourself
+
+You need git, Rust 1.89 or newer and a C compiler:
 
 ```sh
 git clone https://github.com/thejocorp/hi.ai
@@ -162,7 +184,7 @@ hi.ai starts any CLI agent you name in a terminal. How much it does beyond that 
 - hi.ai is not a sandbox. [SECURITY.md](SECURITY.md) says what it protects against and what not, what it reads and writes, and how to report a problem.
 - An agent in a hi.ai terminal has the same rights as in your own terminal. The rules act on the agent's own tools, and a program the agent starts runs with your rights, as in any terminal.
 - Everything stays on your computer: your notes, your settings and your usage.
-- It is young and has no release yet. I develop it on Linux. Every push is built and tested on Linux, Windows and macOS by GitHub's workflows.
+- It is young. I develop it on Linux. Every push is built and tested on Linux, Windows and macOS by GitHub's workflows.
 
 ## Contributing
 

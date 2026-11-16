@@ -464,7 +464,8 @@ async function openTerm(key, task, folder) {
   const profile = $('paneprofile') && a.exe === 'hermes' ? $('paneprofile').value : '';
   const body = {agent: key, folder: folder || (project ? project.folder : ''), session: true, task: task || '', model, profile};
   if (info.send) body.mode = info.send;
-  const r = await post('/board/new', body);
+  const r = await post('/board/new', body).catch(() => null);
+  if (!r) { $('termmsg').className = 'sub err'; $('termmsg').textContent = 'hi.ai is not reachable.'; return null; }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { $('termmsg').className = 'sub err'; $('termmsg').textContent = d.error || 'It did not open.'; return null; }
   $('termmsg').textContent = '';
@@ -751,7 +752,7 @@ $('split').onclick = () => {
   const p = addPane(), next = live().find(c => !panes.some(x => x.id === c.id));
   paneShow(p, next ? next.id : null); focusPane(p);
 };
-$('stop').onclick = async () => { $('stop').disabled = true; await post('/board/' + active + '/stop'); $('stop').disabled = false; refresh(); };
+$('stop').onclick = async () => { $('stop').disabled = true; await post('/board/' + active + '/stop').catch(() => {}); $('stop').disabled = false; refresh(); };
 
 // ---- tokens: the agent's own transcript, turn by turn ----
 let src = store.get('hi.ai.ws.src') === 'new' ? 'new' : 'term', lastTok = '';
@@ -1014,7 +1015,8 @@ function drawLedger() {
 }
 const plain = s => s.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\r/g, '');
 async function runCheck(r) {
-  const res = await post('/ledger/verify', {folder: lfolder(), id: r.id});
+  const res = await post('/ledger/verify', {folder: lfolder(), id: r.id}).catch(() => null);
+  if (!res) { lmsg('hi.ai is not reachable.', true); return; }
   const d = await res.json().catch(() => ({}));
   if (!res.ok) { lmsg(d.error || 'The check did not start.', true); return; }
   r.status = 'running'; drawLedger(); lmsg('Running: ' + r.verify);
@@ -1022,9 +1024,12 @@ async function runCheck(r) {
   const dec = new TextDecoder(); let text = '';
   const s = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/term/' + d.term + '/ws');
   s.binaryType = 'arraybuffer';
+  // a socket that drops before the exit line would leave the row on running with Run greyed out
+  let gotExit = false;
+  s.onclose = () => { if (!gotExit) { lmsg('The check stopped before it finished: ' + r.goal, true); loadLedger(); } };
   s.onmessage = async e => {
     if (typeof e.data !== 'string') { text = (text + plain(dec.decode(new Uint8Array(e.data), {stream: true}))).slice(-20000); out.textContent = text; out.scrollTop = out.scrollHeight; return; }
-    const code = JSON.parse(e.data).exit; s.close(); out.hidden = !text.trim();
+    const code = JSON.parse(e.data).exit; gotExit = true; s.close(); out.hidden = !text.trim();
     lastOut[r.id] = text.trimEnd().split('\n').slice(-25).join('\n');
     await loadLedger();
     lmsg(code === 0 ? 'Check passed: ' + r.goal : 'Check failed with code ' + code + ': ' + r.goal, code !== 0);

@@ -1,7 +1,7 @@
 //! The hi.ai app window: a Tauri window around the pages the hi-ai server serves on 127.0.0.1. The pages need nothing from
 //! Tauri (no commands, no capabilities); the window only frames them, keeps one copy, asks before it quits and can start the
-//! server itself. This is what desktop/window.py does, for Linux. Windows and macOS follow after the first release. It wears
-//! the design the person picked (web/designs.json, the pick in look.json) and follows a new pick within half a second: the
+//! server itself and offers each new release (`updates`). This is what desktop/window.py does, for Linux, Windows and macOS. It
+//! wears the design the person picked (web/designs.json, the pick in look.json) and follows a new pick within half a second: the
 //! window ground, the start page, on Linux the GTK parts (the open list of a dropdown, the close question, a GTK title bar)
 //! and on KDE with X11 the title bar.
 //!
@@ -25,6 +25,7 @@ use tauri::{
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
 /// the Cockpit, the page `hi-ai open` and the tray open too
@@ -59,6 +60,8 @@ struct State {
     server: Mutex<Option<Child>>,
     shown_at: Mutex<Instant>,
     quitting: AtomicBool,
+    /// an update installs: the server is gone on purpose, so the window stays
+    updating: AtomicBool,
 }
 
 fn main() {
@@ -74,7 +77,7 @@ fn main() {
     });
     gpu_workaround();
     let design = Mutex::new(picked(&config_dir().join("look.json")));
-    let state = State { url, design, server: Mutex::new(None), shown_at: Mutex::new(Instant::now()), quitting: AtomicBool::new(false) };
+    let state = State { url, design, server: Mutex::new(None), shown_at: Mutex::new(Instant::now()), quitting: AtomicBool::new(false), updating: AtomicBool::new(false) };
     tauri::Builder::default()
         // first, so a second start hands over and exits before it opens anything; the open window shows itself
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -87,6 +90,10 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(state)
         .setup(|app| {
+            // only a release build carries the updater's key and address (packages.yml adds them on a version tag); any other build never updates
+            if app.config().plugins.0.contains_key("updater") {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             open(app.handle())?;
             Ok(())
         })
@@ -237,7 +244,96 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     std::thread::spawn(move || watch(&h, up));
     let h = app.clone();
     std::thread::spawn(move || follow(&h));
+    if app.config().plugins.0.contains_key("updater") {
+        let h = app.clone();
+        std::thread::spawn(move || updates(&h));
+    }
     Ok(())
+}
+
+/// Looks for a newer release a little after the start and then every six hours (latest.json on the GitHub releases page; the
+/// address and the public key come in with packages.yml on a version tag). A new one is offered in a question and installs only after a yes;
+/// "Later" keeps that version quiet until the next start. The updater installs only what the release key signed.
+fn updates(app: &AppHandle) {
+    let mut wait = Duration::from_secs(20);
+    let mut declined = String::new();
+    loop {
+        std::thread::sleep(wait);
+        wait = Duration::from_secs(6 * 3600);
+        match tauri::async_runtime::block_on(async { app.updater()?.check().await }) {
+            Ok(Some(update)) if update.version != declined => {
+                if !offer(app, &update) {
+                    declined = update.version;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("hi-ai-window: the update check failed: {e}"),
+        }
+    }
+}
+
+/// The question, then on a yes: download (the updater checks the signature), install, open again.
+fn offer(app: &AppHandle, update: &tauri_plugin_updater::Update) -> bool {
+    let notes = update.body.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(|n| format!("\n\n{n}")).unwrap_or_default();
+    let text = format!(
+        "hi.ai {} is ready. You have {}.{notes}\n\nUpdate now downloads it, closes hi.ai, installs it and opens it again. Tasks that run on the board stop; their work so far stays in their worktrees.",
+        update.version, update.current_version
+    );
+    let yes = app.dialog().message(text).title("Update hi.ai?").buttons(MessageDialogButtons::OkCancelCustom("Update now".into(), "Later".into())).blocking_show();
+    if yes {
+        install(app, update);
+    }
+    yes
+}
+
+fn install(app: &AppHandle, update: &tauri_plugin_updater::Update) {
+    let st = app.state::<State>();
+    st.updating.store(true, SeqCst);
+    let w = app.get_webview_window("main");
+    let title = |t: &str| {
+        if let Some(w) = &w {
+            let _ = w.set_title(t);
+        }
+    };
+    let mut got = 0u64;
+    let bytes = tauri::async_runtime::block_on(update.download(
+        |n, total| {
+            got += n as u64;
+            if let Some(total) = total.filter(|t| *t > 0) {
+                title(&format!("hi.ai: downloading the update, {} %", got * 100 / total));
+            }
+        },
+        || title("hi.ai: installing the update"),
+    ));
+    let done = bytes.and_then(|b| {
+        // Windows: the installer replaces hi-ai.exe, which it cannot while the server runs, and then ends this program itself
+        if cfg!(windows) {
+            leave(app);
+        }
+        update.install(b)
+    });
+    match done {
+        Ok(()) => {
+            leave(app);
+            app.restart();
+        }
+        Err(e) => {
+            title("hi.ai");
+            let _ = app.dialog().message(format!("The update did not install: {e}\n\nhi.ai stays as it was.")).title("hi.ai").blocking_show();
+            if st.quitting.load(SeqCst) {
+                // the server already stopped for the installer: opening again starts it
+                app.restart();
+            }
+            st.updating.store(false, SeqCst);
+        }
+    }
+}
+
+/// what Quit does before the program ends: the place saved, the server stopped
+fn leave(app: &AppHandle) {
+    app.state::<State>().quitting.store(true, SeqCst);
+    save_place(app);
+    stop_server(app);
 }
 
 /// Puts design `id` on the window: its ground behind the page, the GTK parts, the KDE title bar, the app icon. Main thread.
@@ -335,9 +431,13 @@ fn ask_quit(app: &AppHandle) {
 }
 
 fn quit(app: &AppHandle) {
+    leave(app);
+    app.exit(0);
+}
+
+/// asks the server to quit; the one this window started is ended for sure
+fn stop_server(app: &AppHandle) {
     let st = app.state::<State>();
-    st.quitting.store(true, SeqCst);
-    save_place(app);
     let _ = call(&st.url, "/quit", true);
     if let Some(mut child) = st.server.lock().ok().and_then(|mut s| s.take()) {
         let end = Instant::now() + Duration::from_secs(3);
@@ -347,7 +447,6 @@ fn quit(app: &AppHandle) {
         let _ = child.kill();
         let _ = child.wait();
     }
-    app.exit(0);
 }
 
 /// Saves the window's place on the main thread, ahead of what this thread asks of it next (hide, exit). From any other thread
@@ -372,7 +471,12 @@ fn watch(app: &AppHandle, up: bool) {
         };
         let (host, port) = host_port(&st.url);
         let prog = server_program();
-        let child = Command::new(&prog).arg("--tray").env("HI_AI_ADDR", format!("{host}:{port}")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        let mut server = Command::new(&prog);
+        server.arg("--tray").env("HI_AI_ADDR", format!("{host}:{port}")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // CREATE_NO_WINDOW: the server is a console program; without it a console opens beside the window, and closing it ends hi.ai
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut server, 0x0800_0000);
+        let child = server.spawn();
         match child {
             Ok(c) => *st.server.lock().unwrap() = Some(c),
             Err(_) => return say(format!("hi.ai could not start its server. Run  {} --tray  in a terminal to see why.", prog.display())),
@@ -392,7 +496,7 @@ fn watch(app: &AppHandle, up: bool) {
     loop {
         std::thread::sleep(Duration::from_secs(3));
         misses = if answers(&st.url) { 0 } else { misses + 1 };
-        if misses >= 2 {
+        if misses >= 2 && !st.updating.load(SeqCst) {
             st.quitting.store(true, SeqCst);
             app.exit(0);
         }

@@ -138,7 +138,7 @@ impl Config {
             if !interactive {
                 return Err("The shell only runs in a terminal.".into());
             }
-            let sh = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+            let sh = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| if cfg!(windows) { "powershell.exe" } else { "/bin/sh" }.into());
             return Ok(Spec { agent: "shell".into(), model: "default".into(), command: vec![sh], cwd: None, task_arg: false, hooks: None });
         }
         // any agent from hi.ai's directory that is installed opens in a terminal, as the person would start it by hand

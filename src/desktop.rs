@@ -243,9 +243,10 @@ pub(crate) fn detached(cmd: Command) -> Command {
         c.args(&args);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut c, 0);
-        // CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS: no console, and Ctrl-C to hi.ai does not reach it
+        // CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW: a hidden console its own console children share, so git and the
+        // agents open no window of their own (DETACHED_PROCESS would leave none, and each child would get a new one)
         #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0000_0200 | 0x0000_0008);
+        std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0000_0200 | 0x0800_0000);
         c
     };
     c.stdin(Stdio::null());

@@ -8,7 +8,7 @@
   const info = fetch('/voice.json').then(r => r.json()).then(d => (voice = d)).catch(() => voice);
   const say = (ui, t, err) => { ui.msg.className = err ? 'sub err' : 'sub'; ui.msg.textContent = t; };
   const json = (u, b) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b || {}) });
-  function addText(ui, t) { ui.box.value = (ui.box.value.trim() ? ui.box.value.trim() + ' ' : '') + t; ui.box.dispatchEvent(new Event('input', { bubbles: true })); say(ui, 'Heard ' + t.split(/\s+/).length + ' words. Edit them if needed.'); }
+  function addText(ui, t) { t = (t || '').trim(); if (!t) { say(ui, 'Nothing heard. Try again closer to the microphone.'); return; } ui.box.value = (ui.box.value.trim() ? ui.box.value.trim() + ' ' : '') + t; ui.box.dispatchEvent(new Event('input', { bubbles: true })); const n = t.split(/\s+/).length; say(ui, 'Heard ' + n + (n === 1 ? ' word' : ' words') + '. Edit them if needed.'); }
   // shortcut: ScriptProcessorNode is deprecated but needs no worklet file; move to an AudioWorklet when browsers drop it
   async function micOn() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
@@ -91,7 +91,9 @@
     b.setAttribute('aria-label', recording ? 'Stop recording' : ui.idleLabel);
     b.title = recording ? 'Stop recording' : ui.idleTitle;
     b.classList.toggle('rec', recording); b.disabled = false;
-    if (stopAfter && recording) { stopAfter = false; speak(ui); }
+    const stopNow = stopAfter && recording;
+    stopAfter = false;
+    if (stopNow) speak(ui);
   }
   window.hiVoice = (b, box, msg, opts = {}) => {
     // every Speak button is the microphone icon, with the name in its label and tooltip

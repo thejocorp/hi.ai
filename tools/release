@@ -1,0 +1,17 @@
+#!/bin/sh
+# Sets the version of the next release in the three files that carry it and commits that (docs/RELEASING.md).
+#   tools/release 0.1.1
+set -eu
+v=${1:-}
+echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "usage: tools/release 0.1.1"; exit 1; }
+cd "$(dirname "$0")/.."
+git diff --quiet HEAD || { echo "tools/release: commit or set aside your changes first"; exit 1; }
+# the first version line of each Cargo.toml is the package's own
+LC_ALL=C perl -0pi -e "s/^version = \"[^\"]*\"/version = \"$v\"/m" Cargo.toml desktop/window/Cargo.toml
+LC_ALL=C perl -pi -e "s/^  \"version\": \"[^\"]*\",\$/  \"version\": \"$v\",/" desktop/window/tauri.conf.json
+cargo update --workspace --offline --quiet
+cargo update --workspace --offline --quiet --manifest-path desktop/window/Cargo.toml
+[ "$(git diff --name-only | wc -l)" -eq 5 ] || { echo "tools/release: expected five changed files:"; git diff --stat; exit 1; }
+git commit -qam "chore(release): $v"
+echo "committed $v. Push it, then tag it with what changed (the app shows this text in its update question):"
+echo "  git tag -a v$v -m 'what changed' && git push origin v$v"
