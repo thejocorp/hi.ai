@@ -21,33 +21,7 @@ The pictures live in `docs/screenshots/`:
 
 ## Install
 
-hi.ai is one program, `hi-ai`, with its web pages built in. There is no release yet, so the package below does not exist yet: build from source (further down) until the first release. GitHub's workflows build and test hi.ai on Linux, Windows and macOS on every push, and `packages.yml` builds the app for each (AppImage and deb, installer, dmg). The steps below are for Linux; I develop it there.
-
-### From the package
-
-The package is for x86_64 Linux, old or new: `hi-ai` in it is one static program that needs no system libraries.
-
-1. Download `hi-ai-0.1.0-linux-x86_64.tar.gz` and `SHA256SUMS` from the releases page into one folder, for example `~/Downloads`.
-2. Check the sum, unpack, read the install script, run it:
-
-```sh
-cd ~/Downloads
-sha256sum -c SHA256SUMS     # must print: hi-ai-0.1.0-linux-x86_64.tar.gz: OK
-tar -xzf hi-ai-0.1.0-linux-x86_64.tar.gz
-cd hi-ai-0.1.0-linux-x86_64
-less install.sh             # read it first; q quits
-sh install.sh
-```
-
-If the check does not print OK, delete both files and download them again. Never run anything from an archive that failed the check.
-
-`install.sh` copies `hi-ai` to `~/.local/bin` and then asks before it runs `hi-ai desktop install` (the app menu entry, see Desktop). It runs as your own user and uses only the unpacked files in this folder. The folder also holds the README, the licences and `THIRD-PARTY-LICENSES.txt`.
-
-3. If `install.sh` says `~/.local/bin` is not on your PATH, run this line now and add it to the end of `~/.profile`, so new terminals have it too:
-
-```sh
-export PATH="$HOME/.local/bin:$PATH"
-```
+hi.ai is one program, `hi-ai`, with its web pages built in. The install lines in the [README](../README.md#install) install the newest release: the app window with the server inside on Linux, Windows and macOS, the server alone on a Linux without a desktop. The steps below build it yourself, on Linux; I develop it there.
 
 ### From source
 
@@ -61,7 +35,7 @@ mkdir -p ~/.local/bin
 cp target/release/hi-ai ~/.local/bin/
 ```
 
-Then add `~/.local/bin` to your PATH as in step 3 above. `cargo test` runs the tests. `tools/package` makes the release archive (see CONTRIBUTING.md).
+If `~/.local/bin` is not on your PATH, add `export PATH="$HOME/.local/bin:$PATH"` to the end of `~/.profile`. `cargo test` runs the tests. `tools/package` makes a static archive of the server (see CONTRIBUTING.md).
 
 ## First run
 

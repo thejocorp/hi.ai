@@ -1,11 +1,11 @@
 #!/bin/sh
 # Installs hi.ai from the newest release on GitHub. Paste this into a terminal:
-#   curl -fsSL https://raw.githubusercontent.com/thejocorp/hi.ai-releases/main/install.sh | sh
+#   curl -fsSL https://github.com/thejocorp/hi.ai/releases/latest/download/install.sh | sh
 # Debian, Ubuntu and their relatives get the deb package (sudo asks for your password once), other Linux desktops the
 # AppImage in ~/.local/bin, a Linux without a desktop the server alone, a Mac the app in Applications.
 # HIAI_VERSION=v0.1.0 installs that release instead of the newest. Run the line again to reinstall.
 set -eu
-releases=https://github.com/thejocorp/hi.ai-releases/releases
+releases=https://github.com/thejocorp/hi.ai/releases
 if [ -n "${HIAI_VERSION:-}" ]; then from=$releases/download/$HIAI_VERSION; else from=$releases/latest/download; fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -60,7 +60,7 @@ case "$(uname -s)-$(uname -m)" in
       get hi.ai-linux-x86_64.AppImage
       mkdir -p "$bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/128x128/apps"
       install -m 755 "$tmp/hi.ai-linux-x86_64.AppImage" "$bin/hi.ai.AppImage"
-      curl -fsSL -o "$HOME/.local/share/icons/hicolor/128x128/apps/hi.ai.png" https://raw.githubusercontent.com/thejocorp/hi.ai-releases/main/hi.ai.png || true
+      curl -fsSL -o "$HOME/.local/share/icons/hicolor/128x128/apps/hi.ai.png" "$from/hi.ai.png" || true
       run="$bin/hi.ai.AppImage"
       # an AppImage mounts itself with FUSE 2; without it, it unpacks itself on each start instead
       if ! ldconfig -p 2> /dev/null | grep -q 'libfuse\.so\.2'; then run="env APPIMAGE_EXTRACT_AND_RUN=1 $run"; fi

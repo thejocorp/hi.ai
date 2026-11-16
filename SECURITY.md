@@ -43,4 +43,4 @@ Network, and when:
 
 ## Report a security problem
 
-Use GitHub's private vulnerability reporting: on the [hi.ai-releases](https://github.com/thejocorp/hi.ai-releases) page open **Security**, then **Report a vulnerability**. Please do not open a public issue for it. Say what you did, what you expected and what happened, and the version (`hi-ai --version`). Only the newest release gets fixes.
+Use GitHub's private vulnerability reporting: on the [hi.ai](https://github.com/thejocorp/hi.ai) page open **Security**, then **Report a vulnerability**. Please do not open a public issue for it. Say what you did, what you expected and what happened, and the version (`hi-ai --version`). Only the newest release gets fixes.

@@ -1,21 +1,19 @@
 # Builds what a person downloads: the app window with the hi-ai server inside it (AppImage and deb, NSIS installer, dmg),
 # the plain server of each system, and a static Linux server for computers without a desktop.
 # Ubuntu 22.04 on purpose: the oldest glibc the runners have, so the result runs on older systems.
-# It runs for a version tag and on a manual start only: a private repository pays for each minute, a Mac minute ten
-# times a Linux one. A version tag (v0.1.1) makes a release in the public repository PUBLIC: signed update files,
-# latest.json for the app's updater, a test install with the install lines on Linux, Windows and macOS, and only when
-# all of that passed the release becomes the one people get. It needs the secrets TAURI_SIGNING_PRIVATE_KEY,
-# TAURI_SIGNING_PRIVATE_KEY_PASSWORD and RELEASES_TOKEN and the variable UPDATER_PUBKEY (docs/RELEASING.md).
+# It runs on every push to main, so a broken bundle shows before a release, for a version tag and on a manual start.
+# A version tag (v0.1.1) makes a release here: signed update files, latest.json for the app's updater, a test install
+# with the install lines on Linux, Windows and macOS, and only when all of that passed the release becomes the one people
+# get. It needs the secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable
+# UPDATER_PUBKEY (docs/RELEASING.md).
 name: packages
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
-env:
-  # people install from here; the code repository itself may be private
-  PUBLIC: ${{ github.repository }}-releases
 jobs:
   bundles:
     strategy:
@@ -50,14 +48,12 @@ jobs:
         working-directory: desktop/window
         env:
           PUBKEY: ${{ vars.UPDATER_PUBKEY }}
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           [ -n "$PUBKEY" ] || { echo "::error::the repository variable UPDATER_PUBKEY is missing (docs/RELEASING.md)"; exit 1; }
-          [ -n "$RELEASES_TOKEN" ] || { echo "::error::the secret RELEASES_TOKEN is missing (docs/RELEASING.md)"; exit 1; }
           v=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' tauri.conf.json)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::the tag is $GITHUB_REF_NAME, tauri.conf.json says $v (tools/release sets both)"; exit 1; }
           printf '{"bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","endpoints":["https://github.com/%s/releases/latest/download/latest.json"]}}}' \
-            "$(printf %s "$PUBKEY" | tr -d '\r\n ')" "$PUBLIC" > release.json
+            "$(printf %s "$PUBKEY" | tr -d '\r\n ')" "$GITHUB_REPOSITORY" > release.json
           echo "RELEASE=--config release.json" >> "$GITHUB_ENV"
       - name: Bundles
         shell: bash
@@ -107,12 +103,17 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [bundles, static]
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      GH_REPO: ${{ github.repository }}
       PUBKEY: ${{ vars.UPDATER_PUBKEY }}
       TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
       - uses: actions/download-artifact@v4
         with:
           path: in
@@ -130,6 +131,9 @@ jobs:
           take '*.app.tar.gz' hi.ai-macos-aarch64.app.tar.gz
           take '*.app.tar.gz.sig' hi.ai-macos-aarch64.app.tar.gz.sig
           take hi-ai hi-ai-linux-x86_64
+          # the install lines download the scripts of the newest release, so the scripts always fit its files
+          cp src/install.sh src/install.ps1 out/
+          cp src/desktop/window/icons/128x128.png out/hi.ai.png
       # the check the updater makes before it installs anything, against the key the apps carry
       - name: Signatures
         working-directory: out
@@ -149,7 +153,7 @@ jobs:
         working-directory: out
         run: |
           notes=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" --jq .message 2>/dev/null || true)
-          url=https://github.com/$PUBLIC/releases/download/$TAG
+          url=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG
           jq -n --arg v "${TAG#v}" --arg notes "$notes" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg url "$url" \
             --rawfile appimage hi.ai-linux-x86_64.AppImage.sig --rawfile deb hi.ai-linux-amd64.deb.sig \
             --rawfile exe hi.ai-windows-x86_64-setup.exe.sig --rawfile app hi.ai-macos-aarch64.app.tar.gz.sig \
@@ -159,9 +163,8 @@ jobs:
                "windows-x86_64": {signature: ($exe | rtrimstr("\n")), url: "\($url)/hi.ai-windows-x86_64-setup.exe"},
                "darwin-aarch64": {signature: ($app | rtrimstr("\n")), url: "\($url)/hi.ai-macos-aarch64.app.tar.gz"}}}' > latest.json
           printf '%s\n' "${notes:-hi.ai ${TAG#v}}" > ../notes.md
-          GH_TOKEN=$RELEASES_TOKEN gh release create "$TAG" -R "$PUBLIC" --target main --prerelease --title "hi.ai ${TAG#v}" --notes-file ../notes.md ./*
-  # the install lines from the README, run against this release as a person would run them, with this commit's
-  # scripts: the public repository gets them only when this passed
+          gh release create "$TAG" --verify-tag --prerelease --title "hi.ai ${TAG#v}" --notes-file ../notes.md ./*
+  # the install lines from the README, run against this release as a person would run them, with this commit's scripts
   install:
     needs: release
     strategy:
@@ -204,23 +207,9 @@ jobs:
   promote:
     needs: install
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
     env:
-      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      # the public page: the install scripts, the icon the AppImage route fetches, SECURITY.md (the setup page links it)
-      # and the Install part of the README
-      - name: Install lines
-        run: |
-          gh auth setup-git
-          git clone -q --depth 1 "https://github.com/$PUBLIC.git" public
-          cp install.sh install.ps1 SECURITY.md public/
-          cp desktop/window/icons/128x128.png public/hi.ai.png
-          { printf '# hi.ai\n\n'; awk '/^## /{p = ($0 == "## Install")} p' README.md; } > public/README.md
-          cd public
-          git add -A
-          git diff --cached --quiet || git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "hi.ai $GITHUB_REF_NAME"
-          git push -q origin HEAD:main
-      - run: gh release edit "$GITHUB_REF_NAME" -R "$PUBLIC" --prerelease=false --latest
+      - run: gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --prerelease=false --latest

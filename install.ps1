@@ -1,5 +1,5 @@
 # Installs hi.ai from the newest release on GitHub. Paste this into PowerShell:
-#   irm https://raw.githubusercontent.com/thejocorp/hi.ai-releases/main/install.ps1 | iex
+#   irm https://github.com/thejocorp/hi.ai/releases/latest/download/install.ps1 | iex
 # The installer puts hi.ai in your own user folder (no admin needed), adds it to the Start menu and opens it.
 # $env:HIAI_VERSION = 'v0.1.0' installs that release instead of the newest. Run the line again to reinstall.
 # One script block, so the settings below stay out of the PowerShell window it runs in.
@@ -7,7 +7,7 @@
   $ErrorActionPreference = 'Stop'
   # Windows PowerShell 5 downloads many times slower while it draws a progress bar
   $ProgressPreference = 'SilentlyContinue'
-  $releases = 'https://github.com/thejocorp/hi.ai-releases/releases'
+  $releases = 'https://github.com/thejocorp/hi.ai/releases'
   $from = if ($env:HIAI_VERSION) { "$releases/download/$env:HIAI_VERSION" } else { "$releases/latest/download" }
   $setup = Join-Path $env:TEMP 'hi.ai-setup.exe'
   Write-Host 'downloading hi.ai'

@@ -14,6 +14,7 @@
     "longDescription": "hi.ai does not replace your agent. It runs your own CLI agents in terminals and adds what they lack: a view of what loads into each session and what it costs, one memory they all share, and guards that end every run with proof.",
     "license": "MIT OR Apache-2.0",
     "externalBin": ["binaries/hi-ai"],
+    "macOS": { "signingIdentity": "-" },
     "linux": { "deb": { "postInstallScript": "linux/postinst", "preRemoveScript": "linux/prerm" } }
   }
 }
