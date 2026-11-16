@@ -164,35 +164,6 @@ hi.ai starts any CLI agent you name in a terminal. How much it does beyond that 
 - Everything stays on your computer: your notes, your settings and your usage.
 - It is young and has no release yet. I develop it on Linux. Every push is built and tested on Linux, Windows and macOS by GitHub's workflows.
 
-## Built on
-
-hi.ai is mostly other people's work, brought into one place. These projects are inside it or run beside it.
-
-| Project | What hi.ai uses it for | Licence |
-| --- | --- | --- |
-| [xterm.js](https://github.com/xtermjs/xterm.js) | the terminals in the pages | MIT |
-| [Monaco Editor](https://github.com/microsoft/monaco-editor) | the side by side diff on the board | MIT |
-| [Tauri](https://github.com/tauri-apps/tauri) | the desktop window | MIT or Apache-2.0 |
-| [axum](https://github.com/tokio-rs/axum), [tokio](https://github.com/tokio-rs/tokio) | the server | MIT |
-| [portable-pty](https://github.com/wezterm/wezterm), from WezTerm | a terminal for every agent | MIT |
-| [tungstenite](https://github.com/snapview/tungstenite-rs) | the live link between a page and its terminal | MIT or Apache-2.0 |
-| [reqwest](https://github.com/seanmonstar/reqwest), [serde](https://github.com/serde-rs/serde), [ring](https://github.com/briansmith/ring) | downloads, JSON, checksums | MIT or Apache-2.0; ring: Apache-2.0 and ISC |
-| [keyring](https://github.com/open-source-cooperative/keyring-rs) | your keys in the system keyring | MIT or Apache-2.0 |
-| [ksni](https://github.com/iovxw/ksni) | the tray icon | Unlicense |
-| [qrcode](https://github.com/kennytm/qrcode-rust) | the code that pairs a phone | MIT or Apache-2.0 |
-| [JSON Canvas](https://github.com/obsidianmd/jsoncanvas) | the file format of a saved start load, so Obsidian opens it too | MIT |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) | runs a model on your computer | MIT |
-| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | speech to text on your processor | Apache-2.0 |
-| [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | the code graph | MIT |
-| [Hex](https://github.com/anomalyco/hex) | dictation, when you have it installed | MIT |
-| [OpenViking](https://github.com/volcengine/OpenViking) | note search, when you run it | AGPL-3.0 |
-
-The last six are separate programs. hi.ai downloads or starts them when you ask, and their code stays their own.
-
-The models it offers for download keep their makers' licences: [Qwen](https://huggingface.co/Qwen) from Alibaba, [Gemma](https://huggingface.co/google) from Google, [Devstral](https://huggingface.co/mistralai) from Mistral AI and [BGE](https://huggingface.co/BAAI) from BAAI, in the files made by [Unsloth](https://huggingface.co/unsloth), [CompendiumLabs](https://huggingface.co/CompendiumLabs) and [LM-Kit](https://huggingface.co/lm-kit). For speech: [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) from NVIDIA and [Whisper](https://github.com/openai/whisper) from OpenAI. The list of local models started from the one [Atomic Agent](https://github.com/AtomicBot-ai/atomic-agent) keeps.
-
-[docs/LICENCES.md](docs/LICENCES.md) has the full account, with the licences of all Rust packages.
-
 ## Contributing
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the checks a change must pass and the rules for the code. The pictures on this page are drawn by `tools/readme-art.py`, which reads the colours of a design from web/designs.json, or taken from the running app. `tools/readme-agents.py` writes the list of agents from the catalogue.
@@ -200,3 +171,5 @@ The models it offers for download keep their makers' licences: [Qwen](https://hu
 ## Licence
 
 MIT or Apache-2.0, at your choice. [docs/LICENCES.md](docs/LICENCES.md) lists every part hi.ai builds on.
+
+The projects hi.ai builds on, with their licences: [NOTICE.md](NOTICE.md).
