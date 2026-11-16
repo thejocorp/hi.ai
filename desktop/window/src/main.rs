@@ -273,8 +273,8 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
 
 /// Looks for a newer release a little after the start and then every hour (latest.json on the GitHub releases page; the
 /// address and the public key come in with packages.yml on a version tag). A new one is offered in a question and in the
-/// page's status line, and installs only after a yes; "Later" keeps the question quiet for that version until the next
-/// start, the status line keeps offering it. The updater installs only what the release key signed.
+/// page's status line, and installs only after a yes. Each version is asked about once per start, also when its install
+/// failed; the status line keeps offering it. The updater installs only what the release key signed.
 fn updates(app: &AppHandle) {
     let mut wait = Duration::from_secs(20);
     let mut declined = String::new();
@@ -284,7 +284,8 @@ fn updates(app: &AppHandle) {
         match newest(app, None) {
             Ok(Some(update)) => {
                 offer_in_page(app, &update.version);
-                if update.version != declined && !offer(app, &update) {
+                if update.version != declined {
+                    offer(app, &update);
                     declined = update.version;
                 }
             }
@@ -332,12 +333,12 @@ fn ask_update(app: &AppHandle) {
     let _ = app.dialog().message(text).title("hi.ai").blocking_show();
 }
 
-/// The question, then on a yes: download (the updater checks the signature), install, open again. False after "Later";
+/// The question, then on a yes: download (the updater checks the signature), install, open again;
 /// while another question is open this one is not asked.
-fn offer(app: &AppHandle, update: &tauri_plugin_updater::Update) -> bool {
+fn offer(app: &AppHandle, update: &tauri_plugin_updater::Update) {
     let st = app.state::<State>();
     if st.asking.swap(true, SeqCst) {
-        return true;
+        return;
     }
     let notes = update.body.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(|n| format!("\n\n{n}")).unwrap_or_default();
     let text = format!(
@@ -349,7 +350,6 @@ fn offer(app: &AppHandle, update: &tauri_plugin_updater::Update) -> bool {
         install(app, update);
     }
     st.asking.store(false, SeqCst);
-    yes
 }
 
 /// `hi-ai-window --update [ADDRESS]`: installs the newest release with no window and no question, while hi.ai is closed, and
@@ -537,6 +537,12 @@ fn stop_server(app: &AppHandle) {
         }
         let _ = child.kill();
         let _ = child.wait();
+    }
+    // one started elsewhere (tray, `hi-ai open`) ends within 6 s: a window reopened after an update would find it still
+    // answering and close when it goes, and the Windows installer needs hi-ai.exe free
+    let end = Instant::now() + Duration::from_secs(8);
+    while answers(&st.url) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
