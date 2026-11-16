@@ -5419,6 +5419,18 @@ mod tests {
         }
     }
 
+    /// waits up to 30 s for a preview to answer (a loaded macOS runner starts python slowly), and shows its state when it does not
+    #[cfg(unix)]
+    async fn wait_preview_up(b: &Board, id: &str, what: &str) {
+        for _ in 0..600 {
+            if preview_state(b, id) == "up" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("did not happen in time: {what}: {:?}", b.preview_view(id));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_preview_link_lives_with_its_card_and_dies_when_the_card_ends() {
@@ -5427,7 +5439,7 @@ mod tests {
         }
         let (r, pfile, b, id) = preview_card_repo("preview-life", "python3 -m http.server $PORT --bind 127.0.0.1");
         b.start_preview_with(&id, &pfile, Duration::from_secs(60), Some(vec![])).unwrap();
-        wait_for("the server answers", || preview_state(&b, &id) == "up").await;
+        wait_preview_up(&b, &id, "the server answers").await;
         let url = b.preview_view(&id).unwrap()["url"].as_str().unwrap().to_string();
         let addr = url.trim_start_matches("http://").trim_end_matches('/').to_string();
         assert!(std::net::TcpStream::connect(&addr).is_ok(), "the link answers while the card lives");
@@ -5441,7 +5453,7 @@ mod tests {
         // a removed card takes its preview and the note with it
         b.edit(|cs| cs[0].column = Column::Review);
         b.start_preview_with(&id, &pfile, Duration::from_secs(60), Some(vec![])).unwrap();
-        wait_for("the second preview answers", || preview_state(&b, &id) == "up").await;
+        wait_preview_up(&b, &id, "the second preview answers").await;
         b.edit(|cs| cs.clear());
         b.reap_previews();
         wait_for("the removed card's preview ends", || b.previews.lock().unwrap().get(&id).is_some_and(|r| r.state.ended.lock().unwrap().is_some())).await;
