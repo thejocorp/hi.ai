@@ -52,6 +52,12 @@ fn file() -> Option<Value> {
 
 /// starts the local server named in viking.json when it does not answer; hi.ai does not wait for it
 pub async fn start_if_down() {
+    if crate::vikingsetup::managed() && from_env().is_some() {
+        if let Err(e) = crate::vikingsetup::start().await {
+            eprintln!("hi.ai: OpenViking did not start: {e}");
+        }
+        return;
+    }
     let (Some(v), Some(cmd)) = (from_env(), file().and_then(|f| f["start"].as_array().cloned())) else { return };
     let cmd: Vec<String> = cmd.iter().filter_map(|c| c.as_str().map(|c| crate::projects::expand(c).display().to_string())).collect();
     if cmd.is_empty() || v.healthy().await {
@@ -97,7 +103,17 @@ impl Viking {
         Some(Viking { url: url.trim().trim_end_matches('/').to_string(), key: key.trim().to_string(), http })
     }
 
+    /// a call that may need hi.ai's own model servers: the embedding job, and the summary writer when it is hi.ai's
+    /// local model. Work OpenViking queues after the call is kept alive by the idle watcher (vikingsetup::busy_jobs).
     async fn call(&self, method: Method, path: &str, query: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
+        for job in tokio::task::spawn_blocking(crate::vikingsetup::jobs_used).await.unwrap_or_default() {
+            let _ = crate::local::ensure(job).await;
+        }
+        self.request(method, path, query, body).await
+    }
+
+    /// a call that starts no model server
+    pub(crate) async fn request(&self, method: Method, path: &str, query: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
         let url = reqwest::Url::parse_with_params(&format!("{}{path}", self.url), query).map_err(|_| "HI_AI_VIKING is not a valid address.".to_string())?;
         let mut req = self.http.request(method, url).bearer_auth(&self.key);
         if let Some(b) = body {
@@ -289,6 +305,11 @@ pub async fn sync(v: &Viking, root: &Path) -> Result<String, String> {
 pub async fn cli(args: &[String]) -> i32 {
     let cmd = args.first().map_or("", String::as_str);
     let v = match from_env() {
+        // the OpenViking hi.ai installed runs while hi.ai runs; without it the vault folder answers
+        Some(v) if cmd != "sync" && crate::vikingsetup::managed() && !v.healthy().await => {
+            eprintln!("(OpenViking runs while hi.ai runs and does not answer now: read from the vault folder)");
+            return brain::cli(args);
+        }
         Some(v) if ["ls", "find", "overview", "read", "sync"].contains(&cmd) => v,
         _ if cmd == "sync" && configured().is_some() && !crate::brainchoice::allows_viking(crate::brainchoice::pick().as_deref()) => {
             eprintln!("Search by meaning is switched off: the Brain card in Setup has notes only picked. Pick search by meaning there to turn it on.");

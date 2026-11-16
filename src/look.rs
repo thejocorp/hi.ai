@@ -439,7 +439,7 @@ mod tests {
                 assert!(filled.contains(&line_html(id, &stem).unwrap()), "{id}.{stem} missing rendered line");
             }
         }
-        assert_eq!(page_count, 14);
+        assert_eq!(page_count, 16);
     }
 
     #[test]
@@ -795,6 +795,56 @@ mod tests {
     fn designs_and_css_meet_contrast_and_match() {
         let faults = design_faults(include_str!("../web/designs.json"), include_str!("../web/designs.css"));
         assert!(faults.is_empty(), "design faults:\n{}", faults.join("\n"));
+    }
+
+    /// Jo's final values from the plan (S89, 15 Nov 05:38; Python is the old dark blue by his later word): ground, ink, signal.
+    /// Typed in here on purpose, so a change in designs.json or designs.css alone fails this test.
+    const PLAN: [(&str, [&str; 3]); 6] = [
+        ("css", ["#17191B", "#E4E3DE", "#8B3DFF"]),
+        ("html", ["#090401", "#BEDEF3", "#CF2F2F"]),
+        ("javascript", ["#430107", "#FFEFEF", "#FECD00"]),
+        ("python", ["#03203D", "#639CC5", "#EB2F33"]),
+        ("rust", ["#0D56CA", "#F4EEF5", "#FD8270"]),
+        ("shell", ["#17411B", "#ECF665", "#0FA241"]),
+    ];
+
+    #[test]
+    fn shipped_css_and_json_hold_the_plans_hex_values_exactly() {
+        let css = include_str!("../web/designs.css");
+        let json: Value = serde_json::from_str(include_str!("../web/designs.json")).unwrap();
+        for (id, [g, i, s]) in PLAN {
+            let line = css.lines().find(|l| l.split_once('{').is_some_and(|(sel, _)| sel.ends_with(&format!("data-design={id}]")))).unwrap_or_else(|| panic!("{id}: no designs.css line"));
+            let want = format!("--ground:{g};--ink:{i};--signal:{s};");
+            assert!(line.contains(&want), "{id}: designs.css has {line}, the plan says {want}");
+            let pal = json["languages"].as_array().unwrap().iter().find(|l| l["id"] == id).map(|l| l["palette"].as_str().unwrap()).unwrap();
+            for (role, hex) in [("ground", g), ("ink", i), ("signal", s)] {
+                assert_eq!(json["palettes"][pal][role]["hex"], hex, "{id} {role} in designs.json");
+            }
+        }
+        assert_eq!(json["languages"].as_array().unwrap().len(), PLAN.len());
+    }
+
+    /// WCAG AA for text: signal and mark are only 2.7 to 4 to 1 on the ground in five designs, so no text takes them
+    /// (borders, fills, underlines and icons may). An icon's own animation is the one exception.
+    #[test]
+    fn no_text_is_painted_in_the_signal_colour() {
+        let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let mut hits = Vec::new();
+        for e in fs::read_dir(&web).unwrap().flatten() {
+            let p = e.path();
+            if !matches!(p.extension().and_then(|x| x.to_str()), Some("css" | "html" | "js")) {
+                continue;
+            }
+            for (n, line) in fs::read_to_string(&p).unwrap().lines().enumerate() {
+                for key in ["color:var(--signal)", "color:var(--mark)"] {
+                    let text_colour = line.match_indices(key).any(|(i, _)| !line[..i].ends_with(|c: char| c == '-' || c.is_alphanumeric()));
+                    if text_colour && !line.contains("@keyframes enhpulse") {
+                        hits.push(format!("{}:{}", p.file_name().unwrap().to_string_lossy(), n + 1));
+                    }
+                }
+            }
+        }
+        assert!(hits.is_empty(), "text in the signal colour (use ink and an underline or border in signal): {hits:?}");
     }
 
     #[test]

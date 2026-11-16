@@ -120,19 +120,19 @@ pub fn add_days(date: &str, n: i64) -> Option<String> {
 }
 
 /// One plain line for an agent before a note, when it needs one: a guess, a claim from outside, a note past its check
-/// date. A note nobody has checked yet gets none, and a note with no fields gets none: that is a mark on the Brain page
-/// (`page_warning`), not something to tell every agent. A verified date in the future counts as unreadable.
+/// date, and "not checked yet" for a note with no fields or no check date (an agent must not state it as a fact).
+/// A verified date in the future counts as unreadable.
 pub fn warning(f: &Fields, today: &str) -> Option<String> {
-    line(f, today, false)
+    line(f, today)
 }
 
-/// the same line for the Brain page, which also says "not checked yet"
+/// the same line for the Brain page
 pub fn page_warning(f: &Fields, today: &str) -> Option<String> {
-    line(f, today, true)
+    line(f, today)
 }
 
-fn line(f: &Fields, today: &str, page: bool) -> Option<String> {
-    let kind = kind_of(f)?;
+fn line(f: &Fields, today: &str) -> Option<String> {
+    let Some(kind) = kind_of(f) else { return Some("Warning: not checked yet.".into()) };
     if kind == "guess" {
         return Some("Warning: a guess, not a source.".into());
     }
@@ -143,8 +143,7 @@ fn line(f: &Fields, today: &str, page: bool) -> Option<String> {
     match (verified, due) {
         (Some(v), Some(d)) if day_number(d).zip(t).is_some_and(|(d, t)| d < t) => parts.push(format!("old: checked {v}, due again {d}")),
         (Some(_), Some(_)) => {}
-        _ if page => parts.push("not checked yet".into()),
-        _ => {}
+        _ => parts.push("not checked yet".into()),
     }
     if kind == "external" {
         parts.push("can change".into());
@@ -152,7 +151,7 @@ fn line(f: &Fields, today: &str, page: bool) -> Option<String> {
     (!parts.is_empty()).then(|| format!("Warning: {}.", parts.join("; ")))
 }
 
-/// a note with no kind at all: the Brain page marks it, an agent is told nothing
+/// a note with no kind at all
 pub fn unchecked(f: &Fields) -> bool {
     kind_of(f).is_none()
 }
@@ -238,24 +237,22 @@ mod tests {
     }
 
     #[test]
-    fn a_note_with_no_fields_gets_no_line_and_the_page_marks_it() {
-        assert_eq!(warning(&Fields::new(), "2026-11-15"), None);
-        assert_eq!(warning(&f(&[("kind", "nonsense")]), "2026-11-15"), None);
+    fn a_note_with_no_fields_warns_as_not_checked_for_agents_and_the_page() {
+        for c in [Fields::new(), f(&[("kind", "nonsense")])] {
+            assert_eq!(warning(&c, "2026-11-15").unwrap(), "Warning: not checked yet.");
+            assert_eq!(page_warning(&c, "2026-11-15"), warning(&c, "2026-11-15"));
+        }
         assert!(unchecked(&Fields::new()) && !unchecked(&f(&[("kind", "fact")])));
     }
 
     #[test]
-    fn a_kind_nobody_has_checked_or_a_date_in_the_future_is_marked_on_the_page_only() {
+    fn a_kind_nobody_has_checked_or_a_date_in_the_future_warns_as_not_checked_yet() {
         let cases = [f(&[("kind", "observation")]), f(&[("kind", "fact"), ("check_after", "soon")]), f(&[("kind", "fact"), ("verified", "2099-01-01"), ("check_after", "2099-01-15")])];
         for c in &cases {
-            assert_eq!(warning(c, "2026-11-15"), None, "{c:?}");
-            assert_eq!(page_warning(c, "2026-11-15").unwrap(), "Warning: not checked yet.", "{c:?}");
+            assert_eq!(warning(c, "2026-11-15").unwrap(), "Warning: not checked yet.", "{c:?}");
         }
-        // external still says it can change, in both
         let ext = f(&[("kind", "external")]);
-        assert_eq!(warning(&ext, "2026-11-15").unwrap(), "Warning: can change.");
-        assert_eq!(page_warning(&ext, "2026-11-15").unwrap(), "Warning: not checked yet; can change.");
-        // an old note and a guess read the same on both
+        assert_eq!(warning(&ext, "2026-11-15").unwrap(), "Warning: not checked yet; can change.");
         let old = f(&[("kind", "fact"), ("verified", "2026-01-01"), ("check_after", "2026-01-15")]);
         assert_eq!(warning(&old, "2026-11-15"), page_warning(&old, "2026-11-15"));
     }

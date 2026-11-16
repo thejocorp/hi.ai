@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>hi.ai your turn</title>
+<link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+.card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
+.purpose{margin:6px 0 0;font-size:14px;color:var(--ink)}
+ul.rows{list-style:none;margin:0;padding:0}
+.row-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0}
+.row-item+.row-item{border-top:1px solid var(--ink)}
+.row-body{min-width:0}
+.row-top{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;min-width:0}
+.kind{font:600 11px/1.2 var(--mono);text-transform:uppercase;letter-spacing:.04em;padding:2px 7px;border-radius:999px;border:1px solid var(--ink);color:var(--ink);flex:none}
+.kind.hot{border-color:var(--mark);border-width:2px}
+.row-title{font-weight:600;overflow-wrap:anywhere;min-width:0}
+.row-why{font-size:13px;color:var(--ink);margin-top:4px;overflow-wrap:anywhere}
+a.btnlink{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:6px 14px;border:1px solid var(--ink);border-radius:10px;background:var(--ground);color:var(--ink);text-decoration:none;font:inherit;font-size:14px;white-space:nowrap}
+a.btnlink:hover{background:var(--ink);color:var(--ground)}
+.empty{color:var(--ink);margin:0;font-size:14px}
+.err{color:var(--ink);margin:0;font-size:14px;padding-left:8px;border-left:2px solid var(--mark)}
+.logo{display:block;width:371px;max-width:100%;height:auto}
+@media (max-width:640px){
+  .row-item{grid-template-columns:minmax(0,1fr)}
+  a.btnlink{justify-self:start}
+}
+</style>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <!--menu-->
+</header>
+<main>
+<p class="sig"><code><!--line--></code></p>
+  <p class="purpose">What waits for you in this project. Each button opens the place where it is done.</p>
+  <section class="card">
+    <h2>Your turn</h2>
+    <p id="msg" class="empty" role="status">Loading.</p>
+    <ul id="list" class="rows" hidden></ul>
+  </section>
+</main>
+<script src="/ui.js" defer></script>
+<script>
+const $ = id => document.getElementById(id);
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+function render(items) {
+  const list = $('list');
+  const msg = $('msg');
+  list.textContent = '';
+  if (!items.length) {
+    list.hidden = true;
+    msg.hidden = false;
+    msg.className = 'empty';
+    msg.textContent = 'Nothing waits for you.';
+    return;
+  }
+  msg.hidden = true;
+  list.hidden = false;
+  for (const it of items) {
+    const li = el('li', 'row-item');
+    const body = el('div', 'row-body');
+    const top = el('div', 'row-top');
+    const hot = it.kind === 'question' || it.kind === 'check' || it.kind === 'setup';
+    top.append(el('span', hot ? 'kind hot' : 'kind', it.kind));
+    const title = el('span', 'row-title', it.title);
+    title.title = it.title;
+    top.append(title);
+    body.append(top);
+    if (it.why) body.append(el('div', 'row-why', it.why));
+    const link = el('a', 'btnlink', it.label || 'Open');
+    link.href = it.href || '/';
+    li.append(body, link);
+    list.append(li);
+  }
+}
+
+let loading = false;
+async function load() {
+  if (loading) return;
+  loading = true;
+  try {
+    const r = await fetch('/turn.json');
+    if (!r.ok) throw new Error(String(r.status));
+    const data = await r.json();
+    const items = Array.isArray(data.items) ? data.items : [];
+    render(items);
+    if (window.hiaiTurnBadge) window.hiaiTurnBadge(items.length);
+  } catch {
+    $('list').hidden = true;
+    const msg = $('msg');
+    msg.hidden = false;
+    msg.className = 'err';
+    msg.textContent = 'The list could not be read.';
+  } finally {
+    loading = false;
+  }
+}
+
+load();
+setInterval(() => {
+  if (!document.hidden) load();
+}, 10000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) load();
+});
+</script>
+</body>
+</html>

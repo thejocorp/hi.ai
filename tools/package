@@ -2,21 +2,24 @@
 # tools/package: builds the release binary and makes dist/hi-ai-<version>-linux-<arch>.tar.gz and dist/SHA256SUMS.
 # The archive holds hi-ai, install.sh, README.md, the licence files, docs/LICENCES.md and THIRD-PARTY-LICENSES.txt
 # (the licence texts of every crate in the binary). The leak guard checks every file before the archive is made.
-# Needs cargo, jq, tar and sha256sum. CARGO_BUILD_JOBS=2 keeps the build light.
+# hi-ai is built for <arch>-unknown-linux-musl, a static program, so the archive runs on any Linux of that arch, whatever its glibc.
+# Needs cargo with that target (rustup target add x86_64-unknown-linux-musl), musl-gcc (package musl-tools), jq, tar and sha256sum. CARGO_BUILD_JOBS=2 keeps the build light.
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
 ver=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 name=hi-ai-$ver-linux-$(uname -m)
 target=${CARGO_TARGET_DIR:-$root/target}
+triple=$(uname -m)-unknown-linux-musl
 command -v jq >/dev/null || { echo "package: needs jq"; exit 1; }
 
+# -Crelocation-model=static makes a plain static program: the default static-pie build segfaults at start with Arch's musl-gcc (16 Nov).
 # no build machine path in the binary: panic messages carry source paths, so map the cargo home and this folder to neutral names
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
-CARGO_ENCODED_RUSTFLAGS=$(printf -- '--remap-path-prefix=%s=/cargo\037--remap-path-prefix=%s=/hi-ai' "$cargo_home" "$root")
+CARGO_ENCODED_RUSTFLAGS=$(printf -- '--remap-path-prefix=%s=/cargo\037--remap-path-prefix=%s=/hi-ai\037-Crelocation-model=static' "$cargo_home" "$root")
 export CARGO_ENCODED_RUSTFLAGS
-cargo build --release --locked
-bin=$target/release/hi-ai
+cargo build --release --locked --target "$triple"
+bin=$target/$triple/release/hi-ai
 if grep -q -a -F "$HOME/" "$bin"; then echo "package: the binary still holds $HOME, stopped"; exit 1; fi
 
 stage=$(mktemp -d)
@@ -26,15 +29,14 @@ mkdir "$d"
 cp "$bin" tools/install.sh README.md LICENSE-MIT LICENSE-APACHE docs/LICENCES.md "$d/"
 chmod 755 "$d/hi-ai" "$d/install.sh"
 
-# every crate built for this system, with its licence files; a text that repeats is printed once
+# every crate built into the binary, with its licence files; a text that repeats is printed once
 seen=$stage/seen
 : > "$seen"
-host=$(rustc -vV | sed -n 's/^host: //p')
 {
   echo "Licences of the parts inside the hi-ai binary, from each crate's own files."
   echo "hi.ai itself: MIT OR Apache-2.0, see LICENSE-MIT and LICENSE-APACHE."
   for f in web/vendor/LICENSE-*; do echo; echo "== $(basename "$f") (web/vendor, served by hi.ai)"; cat "$f"; done
-  cargo metadata --format-version 1 --locked --filter-platform "$host" |
+  cargo metadata --format-version 1 --locked --filter-platform "$triple" |
     jq -r '(.resolve.nodes | map(.id)) as $ids | .packages[] | select(.source != null) | select(.id as $i | $ids | index($i))
            | [.name, .version, (.license // "see its licence file"), (.manifest_path | sub("/Cargo.toml$"; ""))] | @tsv' |
     sort |

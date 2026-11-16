@@ -25,6 +25,8 @@ textarea{width:100%;min-height:92px;resize:vertical;color:var(--ink);background:
 .ws{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr);gap:16px;align-items:start}
 .ws>div{min-width:0}
 @media (max-width:1180px){.ws{grid-template-columns:minmax(0,1fr)}}
+/* two or more terminals take the whole width, so two stand side by side at 1440 and three fit; the prompt goes below */
+.ws:has(.pane + .pane){grid-template-columns:minmax(0,1fr)}
 
 /* terminal tabs */
 .tabs{display:flex;gap:4px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--ink);margin:-4px -18px 0;padding:0 14px;min-height:40px}
@@ -50,7 +52,7 @@ textarea{width:100%;min-height:92px;resize:vertical;color:var(--ink);background:
 .ctx::after{content:"";position:absolute;left:var(--ctx-mark,40%);top:-3px;bottom:-3px;width:1px;background:var(--ink)}
 .mark{font-size:12px;color:var(--ink);display:flex;align-items:center;gap:4px}.mark input{width:3.6em;font:12px var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:6px;padding:2px 4px}
 .ctx[hidden],.pct[hidden]{display:none}.pct{flex:none;min-width:3em;text-align:right}
-.puse{flex:0 1 auto;min-width:9em;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.puse.warn{color:var(--mark)}
+.puse{flex:0 1 auto;min-width:9em;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.puse.warn{color:var(--ink);text-decoration:underline;text-decoration-color:var(--signal);text-decoration-thickness:2px;text-underline-offset:3px}
 .phead input{width:84px;min-width:0;font:12px var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:6px;padding:2px 6px}
 .phead button{font:12px var(--mono);padding:0 8px;min-height:22px}
 .pterm{height:min(56vh,520px);padding:6px;overflow:hidden}.pterm>.sub{margin:40px 12px;text-align:center}
@@ -230,8 +232,6 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;padding:10px 12px
 <script src="/voice.js"></script>
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>
-<script src="/vendor/addon-search.js"></script>
-<script src="/vendor/addon-webgl.js"></script>
 <script>
 // first run: no agents.json yet, so Setup asks its one question first, unless the person chose to look around
 fetch('/first.json').then(r => r.json()).then(j => { let look = false; try { look = sessionStorage.getItem('hi.ai.look') === '1'; } catch { /* private window */ } if (j.first && !look) location.replace('/setup'); }).catch(() => {});
@@ -435,14 +435,12 @@ const focusTerm = () => { const p = cur(); if (p && p.term) p.term.focus(); };
 const savePanes = () => store.set('hi.ai.ws.panes', panes.map(p => p.id));
 function addPane() {
   const el = h('div', 'pane'), head = h('div', 'phead'), info = h('span', 'pinfo'), ctx = h('span', 'ctx'), pct = h('span', 'pct'), use = h('span', 'puse'), box = h('div', 'pterm');
-  const find = h('input'); find.type = 'search'; find.placeholder = 'Find'; find.setAttribute('aria-label', 'Find in this terminal');
   const write = h('button', '', 'Write or speak'); write.type = 'button'; write.title = 'Write or speak your prompt in Your idea and send it to this terminal.';
   const close = h('button', '', 'Close'); close.type = 'button'; close.title = 'Close this pane. The agent keeps running; its tab stays.';
-  ctx.append(h('i')); ctx.title = 'Context in use. The line is your mark, set next to Split.';
-  head.append(info, ctx, pct, use, find, ...hiaiTermTools(() => p.term, () => cards.find(c => c.id === p.id) || {}, t => { $('termmsg').className = 'sub'; $('termmsg').textContent = t; }), write, close); el.append(head, box);
-  const p = {id: null, term: null, fit: null, search: null, sock: null, seq: 0, el, info, ctx, pct, use, write, box};
+  ctx.append(h('i')); ctx.title = 'Context in use at the last finished answer, not counting what you type next. The line is your mark, set next to Split.';
+  head.append(info, ctx, pct, use, ...hiaiTermTools(() => p.term, () => cards.find(c => c.id === p.id) || {}, t => { $('termmsg').className = 'sub'; $('termmsg').textContent = t; }), write, close); el.append(head, box);
+  const p = {id: null, term: null, fit: null, sock: null, seq: 0, el, info, ctx, pct, use, write, box};
   el.addEventListener('pointerdown', () => { if (cur() !== p) focusPane(p); });
-  find.onkeydown = e => { if (e.key === 'Enter' && p.search && find.value) { e.preventDefault(); p.search[e.shiftKey ? 'findPrevious' : 'findNext'](find.value); } };
   write.onclick = e => { e.stopPropagation(); if (p.id) focusPane(p); $('idea').focus(); $('idea').scrollIntoView({behavior: 'smooth', block: 'nearest'}); };
   close.onclick = e => { e.stopPropagation(); removePane(p); };
   panes.push(p); $('panes').append(el);
@@ -627,11 +625,11 @@ async function paneContext(p) {
   p.pct.textContent = Math.round(share * 100) + ' %';
   const ofWin = num(used) + ' tokens of ' + num(win) + (exe === 'agy' ? ' (agy own count adds its skills and subagents)' : '');
   p.ctx.title = ofWin + '. The line is your mark, set next to Split.';
-  p.pct.title = ofWin;
+  p.pct.title = ofWin + ' at the last finished answer, not counting what you type next.';
 }
 // closed: the card whose pane the person closed; its agent keeps running
 function paneShow(p, id, closed) {
-  p.seq++; if (p.sock) { p.sock.close(); p.sock = null; } if (p.term) { p.term.dispose(); p.term = null; p.fit = p.search = null; }
+  p.seq++; if (p.sock) { p.sock.close(); p.sock = null; } if (p.term) { p.term.dispose(); p.term = null; p.fit = null; }
   const c = cards.find(c => c.id === id);
   p.id = c ? id : null; p.seen = null; drawPaneHead(p); savePanes();
   // "no terminal open yet" only while none runs; a closed pane stays and says how to get its terminal back
@@ -641,15 +639,13 @@ function paneShow(p, id, closed) {
   p.box.replaceChildren();
   const t = new Terminal({fontSize: 13, lineHeight: 1.15, fontFamily: '"Noto Sans Mono","DejaVu Sans Mono",ui-monospace,monospace', cursorBlink: true, scrollback: 8000, allowProposedApi: true, theme: hiaiTermTheme()});
   p.fit = new FitAddon.FitAddon(); t.loadAddon(p.fit);
-  p.search = new SearchAddon.SearchAddon(); t.loadAddon(p.search);
   t.open(p.box); fileLinks(p, t);
-  // the GPU renderer when the browser has WebGL2; the plain renderer otherwise, or after the GPU drops the context
-  try { const gl = new WebglAddon.WebglAddon(); gl.onContextLoss(() => gl.dispose()); t.loadAddon(gl); } catch {}
-  p.fit.fit(); p.term = t; hiaiTermKeys(t, m => { $('termmsg').textContent = m; });
+  p.term = t; hiaiTermKeys(t, m => { $('termmsg').textContent = m; });
   t.onData(d => { if (!t.quiet && p.sock && p.sock.readyState === 1) p.sock.send(JSON.stringify({input: d})); });
   t.onResize(({cols, rows}) => { if (p.sock && p.sock.readyState === 1) p.sock.send(JSON.stringify({resize: [cols, rows]})); });
   t.textarea && t.textarea.addEventListener('focus', () => { if (cur() !== p) focusPane(p); });
-  paneConnect(p, id, p.seq); paneContext(p);
+  const mine = p.seq; hiaiTermSized(p.box, () => { if (mine !== p.seq) return; p.fit.fit(); paneConnect(p, id, mine); });
+  paneContext(p);
 }
 function paneConnect(p, id, mine) {
   if (mine !== p.seq) return;

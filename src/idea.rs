@@ -684,7 +684,7 @@ mod tests {
     }
 
     #[test]
-    fn a_backfilled_note_reaches_a_prompt_with_no_warning_line() {
+    fn a_backfilled_note_reaches_a_prompt_marked_not_checked() {
         let dir = crate::agent::tests::tmp("ctx-quiet");
         fs::write(dir.join("b.md"), "---\nline: Model is open\nkind: observation\nstatus: active\nscope: all\n---\nText.\n").unwrap();
         fs::write(dir.join("e.md"), "---\nline: Model price\nkind: external\nverified: 2026-11-15\ncheck_after: 2099-01-01\n---\nText.\n").unwrap();
@@ -692,9 +692,9 @@ mod tests {
         let nodes = nodes_from(&idx, "b.md  x  [t]\ne.md  x  [t]\n");
         assert_eq!(nodes.len(), 2);
         let prompt = agent_prompt("x", &[], &[], &nodes);
-        assert!(!nodes[0].why.iter().any(|l| l.contains("Warning")), "{:?}", nodes[0].why);
+        assert!(nodes[0].why.iter().any(|l| l.contains("Warning: not checked yet.")), "{:?}", nodes[0].why);
         assert!(nodes[1].why.iter().any(|l| l.contains("Warning: can change.")), "a claim from outside still says so");
-        assert_eq!(prompt.matches("not checked yet").count(), 0, "{prompt}");
+        assert_eq!(prompt.matches("not checked yet").count(), 1, "{prompt}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -713,7 +713,8 @@ mod tests {
         let nodes = nodes_from(&idx, rows);
         assert_eq!(nodes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["old.md", "fresh.md", "plain.md"], "guesses, the superseded note and a path the vault lacks stay out");
         assert_eq!(nodes[0].why[1], "  Warning: old: checked 2026-01-01, due again 2026-01-15.");
-        assert!(nodes[1].why.iter().chain(nodes[2].why.iter()).all(|l| !l.contains("Warning")), "a fresh note and a note with no fields get no line");
+        assert!(nodes[1].why.iter().all(|l| !l.contains("Warning")), "a fresh note gets no line");
+        assert!(nodes[2].why.iter().any(|l| l.contains("Warning: not checked yet.")), "a note with no fields is marked not checked");
         assert!(!nodes[0].desc.contains("Warning"), "the line is in the block, not again in the description");
         let prompt = agent_prompt("x", &[], &[], &nodes);
         assert_eq!(prompt.matches("Warning: old: checked 2026-01-01").count(), 1, "{prompt}");

@@ -81,12 +81,12 @@ pub fn options(ram_gb: Option<f64>, writer: bool, viking: Option<bool>, embed: (
             {"id": "meaning", "name": "Notes and search by meaning", "offered": true,
              "about": "OpenViking runs beside hi.ai, adds a one line summary of each note, and finds notes by meaning, also when they use other words.",
              "needs": [
-                 format!("OpenViking on this computer, open source under AGPL-3.0, run unmodified. {}", match viking { None => "Not set up yet: the README, section Brain server, has the steps.", Some(true) => "It answers now.", Some(false) => "It is set up but does not answer." }),
-                 format!("An embedding model: {embed_name}, {embed_mb} MB. This card downloads nothing; the size is shown here before any download."),
-                 format!("A writer for the summaries: the model you set up for the idea box. {}", if writer { "One is set up." } else { "None is set up yet." }),
+                 format!("OpenViking on this computer, open source under AGPL-3.0, run unmodified. {}", match viking { None => "Not set up yet: install it below with one click, after the embedding model.", Some(true) => "It answers now.", Some(false) => "It is set up but does not answer." }),
+                 format!("An embedding model: {embed_name}, {embed_mb} MB."),
+                 format!("A writer for the short line of each note: the local model when it fits, one of your model servers, or none, picked once OpenViking is installed; without one, search still works but results come without short lines. {}", if writer { "A model server is set up." } else { "None is set up yet." }),
              ],
              "leaves": "With models on this computer, nothing leaves it. A cloud model for the summaries or the embeddings would receive the text of your notes.",
-             "ready": viking == Some(true) && writer},
+             "ready": viking == Some(true)},
             {"id": "other", "name": "Other memory tools", "offered": false,
              "about": "Not offered yet. Each one below is not local by default, needs more servers than hi.ai asks for, or has no way to handle old notes.",
              "needs": [], "leaves": "",
@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(list[0]["leaves"], "Nothing leaves this computer.");
         let needs = list[1]["needs"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect::<Vec<_>>().join(" ");
         assert!(needs.contains("118 MB") && needs.contains("It answers now.") && needs.contains("None is set up yet."), "{needs}");
-        assert_eq!(list[1]["ready"], false, "no writer yet");
+        assert_eq!(list[1]["ready"], true, "OpenViking answers; the writer is optional");
         assert!(list[2]["offered"] == false && list[2]["tools"].as_array().unwrap().len() == 5);
         assert_eq!(o["choice"], "notes");
     }
