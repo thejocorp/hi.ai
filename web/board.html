@@ -129,7 +129,6 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
   .sendrow input{min-height:42px;font-size:16px}
   #replymic{min-width:44px;min-height:42px;padding:0 10px}
   #replysend{min-height:42px;padding:0 14px}
-  #termhint{margin:0 0 4px;font-size:12px;flex:none}
 }
 .logo{display:block;width:371px;max-width:100%;height:auto}
 /* the diff in three solid colours: Monaco draws its + and - see-through and boxes every changed line and word; here a
@@ -196,7 +195,7 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
         </div>
         <div><label for="folder">Folder (optional)</label><input id="folder" placeholder="/path/to/project" autocomplete="off" list="folders"><datalist id="folders"></datalist></div>
       </div>
-      <div class="bar"><button class="main" type="submit">Add task</button><button type="button" id="speak" hidden>Speak</button><span class="sub" id="msg" role="status"></span></div>
+      <div class="bar"><button class="main" type="submit">Add task</button><button type="button" id="speak" hidden aria-label="Speak"></button><span class="sub" id="msg" role="status"></span></div>
     </form>
   </section>
 
@@ -222,7 +221,6 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
         <div class="sub" id="replymsg" role="status"></div>
       </form>
     </div>
-    <p class="sub" id="termhint">Still in the terminal itself: the agent's own menus and pickers, free text answers to its questions, and long back and forth. Write or speak in Your idea for the rest.</p>
   </section>
 
   <section class="card" id="phonebox" hidden>
@@ -507,8 +505,8 @@ function flowView(c) {
 function card(c) {
   const k = el('div', 'k' + (open === c.id ? ' open' : ''));
   k.id = 'card-' + c.id;
-  k.append(el('p', '', c.task || 'Terminal session (' + c.agent + ')'));
-  k.append(el('div', 'meta', c.agent + (c.folder ? ' in ' + c.folder : '')));
+  k.append(el('p', '', c.task || 'Terminal session (' + (c.shows || c.agent) + ')'));
+  const who = el('div', 'meta', (c.shows || c.agent) + (c.folder ? ' in ' + c.folder : '')); if (c.about) who.title = c.about; k.append(who);
   if (c.mode) k.append(el('span', 'modechip', c.mode + ' mode'));
   if (!c.session) k.append(flowView(c));
   if (!c.session && (c.column === 'backlog' || c.column === 'context_ready')) {
@@ -575,7 +573,7 @@ function card(c) {
   if (c.live && !c.check_running && c.check && !c.check.ok && !c.check.stopped && (c.rounds || 0) < (c.round_limit || 3)) bar.append(act('Send to the agent', () => post('/board/' + c.id + '/round')));
   if (c.has_term) { const b = el('button', '', open === c.id ? 'Terminal is open' : 'Open terminal'); b.type = 'button'; b.onclick = () => showTerm(c); bar.append(b); }
   // a second agent that runs another program reads the change; its findings join the list, Merge stays a click of yours
-  if (c.column === 'review' || (c.session && c.live && c.folder)) { const b = act('Review in another agent', () => post('/board/' + c.id + '/review', {agent: ''})); b.title = 'Sends the change to an agent that runs another program. Its findings show below; nothing is merged.'; bar.append(b); }
+  if (c.column === 'review' || (c.session && c.live && c.folder)) { const b = act('Review session', () => post('/board/' + c.id + '/review', {agent: ''})); b.title = 'Sends the change to an agent that runs another program. Its findings show below; nothing is merged.'; bar.append(b); }
   if (c.column === 'review' && c.branch) bar.append(act('Merge', async () => {
     try { await post('/board/' + c.id + '/merge'); } catch (e) {
       if (!e.needs_confirm) throw e;
@@ -616,7 +614,7 @@ function syncAgentRole() {
 $('agent').onchange = syncAgentRole;
 
 const MODES = [
-  ['', 'as usual', 'starts the agent as usual'],
+  ['', 'Standard', 'starts the agent in its standard mode'],
   ['plan', 'plan', 'reads and plans, changes nothing'],
   ['build', 'build', 'may edit files; asks before other risky actions'],
   ['review', 'review', 'read only, for checking someone\'s work'],
@@ -695,7 +693,7 @@ function render() {
     d.append(h); mine.forEach(c => d.append(card(c))); cols.append(d);
   }
   const sel = $('agent'), keep = sel.value;
-  const want = data.agents.map(a => [a.key, a.key + (a.ok ? '' : ' (no terminal command)')]);
+  const want = data.agents.map(a => [a.key, (a.shows || a.key) + (a.ok ? '' : ' (no terminal command)')]);
   const builder = project && project.roles && project.roles.builder || '';
   if (sel.options.length !== want.length || want.some(([v, t], i) => sel.options[i].value !== v || sel.options[i].textContent !== t)) {
     sel.replaceChildren();
@@ -765,7 +763,7 @@ function renderTasks() {
   rows.forEach(t => {
     const row = el('div', 'trow');
     const head = el('div', 'thead');
-    const full = t.task || 'Terminal session (' + t.agent + ')';
+    const full = t.task || 'Terminal session (' + (t.shows || t.agent) + ')';
     const shortText = full.length > SHORT_TASK ? full.slice(0, SHORT_TASK).trimEnd() + '...' : full;
     const titleEl = el('p', 'ttask', shortText);
     titleEl.title = full;
@@ -997,7 +995,7 @@ function showTerm(c) {
   document.body.classList.add('term-open');
   syncViewport();
   $('termbox').hidden = false;
-  $('termtitle').textContent = 'Terminal: ' + (c.task || c.agent + ' session').slice(0, 60);
+  $('termtitle').textContent = 'Terminal: ' + (c.task || (c.shows || c.agent) + ' session').slice(0, 60);
   $('termidea').href = '/idea?term=' + encodeURIComponent(c.id);
   term = new Terminal({fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme()});
   fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); hiaiTermKeys(term, sayTerm); term.hiaiClose = closeTerm; syncTermMode(); syncViewport();

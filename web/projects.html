@@ -186,7 +186,7 @@ function show(d) {
       const s = el('select'); s.id = id;
       const none = el('option', 'none (pick each time)'); none.value = ''; s.append(none);
       for (const a of agents) {
-        const o = el('option', a.key + (isBuilder && !a.ok ? ' (no terminal command)' : ''));
+        const o = el('option', (a.shows || a.key) + (isBuilder && !a.ok ? ' (no terminal command)' : ''));
         o.value = a.key;
         if (isBuilder && !a.ok) o.disabled = true;
         s.append(o);

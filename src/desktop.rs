@@ -522,6 +522,7 @@ pub async fn follow_design(id: String) {
     let _ = tokio::task::spawn_blocking(move || {
         if repaint_icons(&data, &id) {
             refresh_icons(&data);
+            tell_window(b"icon");
         }
     })
     .await;
@@ -563,13 +564,20 @@ fn is_ours(p: &Path) -> bool {
 /// stops, the window closes at once instead of noticing seconds later that the server is gone.
 /// shortcut: only the Qt window has this socket; the Tauri window notices a stopped server by itself within about 6 seconds, upgrade with a message to it
 pub fn close_window() {
+    tell_window(b"quit");
+}
+
+/// Sends `msg` to the Qt window's socket; with no Qt window open nothing happens.
+fn tell_window(msg: &[u8]) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if let Ok(uid) = std::fs::metadata("/proc/self").map(|m| m.uid()) {
-            tell(&std::env::temp_dir().join(format!("hi-ai-window-{uid}")), b"quit");
+            tell(&std::env::temp_dir().join(format!("hi-ai-window-{uid}")), msg);
         }
     }
+    #[cfg(not(unix))]
+    let _ = msg;
 }
 
 #[cfg(unix)]
@@ -768,6 +776,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("hiai-desktop-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -949,7 +958,9 @@ mod tests {
     fn the_qt_window_names_itself_so_the_taskbar_shows_our_icon_and_hides_into_the_tray() {
         // KDE takes the taskbar icon from the launcher whose StartupWMClass or desktop file name the window carries
         assert!(window_entry_text().contains("StartupWMClass=hi-ai\n"));
-        for must in ["setApplicationName(\"hi-ai\")", "setDesktopFileName(\"hi-ai-window\")", "QApplication([\"hi-ai\"])", "def closeEvent", "self.isMinimized()", "self.hide()", MARK] {
+        for must in
+            ["setApplicationName(\"hi-ai\")", "setDesktopFileName(\"hi-ai-window\")", "QApplication([\"hi-ai\"])", "def closeEvent", "self.isMinimized()", "self.hide()", "startswith(b\"icon\")", MARK]
+        {
             assert!(WINDOW_PY.contains(must), "window.py lost {must}");
         }
     }

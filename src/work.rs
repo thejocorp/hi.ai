@@ -553,12 +553,10 @@ pub mod tests {
 
     #[cfg(unix)]
     fn write_marker_hook(path: &Path, marker: &Path) {
-        use std::os::unix::fs::PermissionsExt;
         if let Some(p) = path.parent() {
             fs::create_dir_all(p).unwrap();
         }
-        fs::write(path, format!("#!/bin/sh\necho ran >> \"{}\"\n", marker.display())).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::write_script(path, &format!("#!/bin/sh\necho ran >> \"{}\"\n", marker.display()));
     }
 
     #[cfg(unix)]
@@ -632,7 +630,6 @@ pub mod tests {
     #[cfg(unix)]
     #[test]
     fn passthrough_runs_repo_pre_commit_and_custom_hooks_path() {
-        use std::os::unix::fs::PermissionsExt;
         let (base, r, _) = repo_with_remote("pass-hooks");
         let env = hook_env(&base.join("hooks"));
         let marker = base.join("marker.txt");
@@ -649,8 +646,7 @@ pub mod tests {
         let husky_marker = base.join("husky.txt");
         let msg_marker = base.join("msg.txt");
         write_marker_hook(&r.join(".githooks/pre-commit"), &husky_marker);
-        fs::write(r.join(".githooks/commit-msg"), format!("#!/bin/sh\ncat \"$1\" > \"{}\"\n", msg_marker.display())).unwrap();
-        fs::set_permissions(r.join(".githooks/commit-msg"), fs::Permissions::from_mode(0o755)).unwrap();
+        crate::write_script(&r.join(".githooks/commit-msg"), &format!("#!/bin/sh\ncat \"$1\" > \"{}\"\n", msg_marker.display()));
         git(&r, &["add", ".githooks"]).unwrap();
         git(&r, &["commit", "-q", "-m", "add husky hooks"]).unwrap();
         git(&r, &["config", "core.hooksPath", ".githooks"]).unwrap();

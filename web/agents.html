@@ -39,6 +39,7 @@ input{color:var(--ink);background:var(--ground);border:1px solid var(--ink);padd
 .mmain{flex:1 1 220px;min-width:0;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;overflow-wrap:anywhere}
 .mmain b{font:500 14px/1.4 var(--mono);color:var(--ink)}
 .mmain .meta{font:12px/1.4 var(--mono);color:var(--ink)}
+.mmain .sub{flex-basis:100%;font-size:13px;line-height:1.4}
 .macts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .mform{display:grid;grid-template-columns:minmax(110px,1fr) minmax(160px,2fr) auto auto;gap:8px;align-items:end;width:100%;margin-top:8px}
 .mform label,.cform label{display:flex;flex-direction:column;gap:4px;font:12px/1.3 var(--mono);color:var(--ink);min-width:0}
@@ -170,13 +171,19 @@ async function askModels(bin, dl, btn, status) {
   btn.disabled = false;
 }
 
-function modelForm(agentName, oldModel, curName, curId, onCancel, askInfo) {
+function modelForm(agentName, oldModel, curName, curId, onCancel, askInfo, efforts, curEffort) {
   const f = el('form', 'mform');
   const n = inp(curName, 'short name', 'Model short name', 40);
   const id = inp(curId, "blank = agent's own default", 'Real model id', 200);
+  // only agents whose --effort flag hi.ai has checked get the pick; hi.ai passes it when it starts them
+  const eff = el('select'); eff.setAttribute('aria-label', 'Effort for ' + agentName);
+  eff.append(Object.assign(el('option', '', "its own default"), { value: '' }), ...(efforts || []).map(x => Object.assign(el('option', '', x), { value: x })));
+  eff.value = curEffort || '';
   if (askInfo) id.setAttribute('list', askInfo.listId);
   const save = el('button', 'go', oldModel ? 'Save' : 'Add model'); save.type = 'submit';
-  f.append(field('Short name', n), field('Real model id', id), save);
+  f.append(field('Short name', n), field('Real model id', id));
+  if (efforts && efforts.length) f.append(field('Effort', eff));
+  f.append(save);
   if (onCancel) {
     const cancel = el('button', '', 'Cancel'); cancel.type = 'button'; cancel.onclick = onCancel;
     f.append(cancel);
@@ -192,7 +199,7 @@ function modelForm(agentName, oldModel, curName, curId, onCancel, askInfo) {
   f.onsubmit = async ev => {
     ev.preventDefault();
     save.disabled = true;
-    const ok = await sendChange({ op: 'set_model', agent: agentName, model: oldModel || '', name: n.value, id: id.value }, oldModel ? 'Model saved.' : 'Model added.');
+    const ok = await sendChange({ op: 'set_model', agent: agentName, model: oldModel || '', name: n.value, id: id.value, effort: eff.value }, oldModel ? 'Model saved.' : 'Model added.');
     save.disabled = false;
     if (ok && !oldModel) { n.value = ''; id.value = ''; }
   };
@@ -246,8 +253,10 @@ function renderEntry(e) {
   for (const m of e.models || []) {
     const li = el('li');
     const main = el('div', 'mmain');
-    main.append(el('b', '', m.runs || OWN_DEFAULT));
+    main.append(el('b', '', m.shows || m.runs || OWN_DEFAULT));
+    if (m.runs && m.runs !== m.shows) main.append(el('span', 'meta', 'id ' + m.runs));
     if (m.name && m.name !== m.runs) main.append(el('span', 'meta', 'short name: ' + m.name));
+    if (m.about) main.append(el('span', 'sub', m.about));
     if (m.not_passed && m.id) main.append(el('span', 'chip warn', 'id "' + m.id + '" is not passed: no model flag'));
     if (m.jobs && m.jobs.length) main.append(el('span', 'chip ok', 'for ' + m.jobs.join(', ')));
 
@@ -264,7 +273,7 @@ function renderEntry(e) {
     let editor = null;
     editBtn.onclick = () => {
       if (editor) { editor.remove(); editor = null; return; }
-      editor = modelForm(e.name, m.name, m.name, m.id || '', () => { editor.remove(); editor = null; }, askInfo);
+      editor = modelForm(e.name, m.name, m.name, m.id || '', () => { editor.remove(); editor = null; }, askInfo, e.efforts, m.effort);
       li.append(editor);
     };
     delBtn.onclick = async () => {
@@ -274,7 +283,7 @@ function renderEntry(e) {
     };
     ul.append(li);
   }
-  box.append(ul, modelForm(e.name, '', '', '', null, askInfo));
+  box.append(ul, modelForm(e.name, '', '', '', null, askInfo, e.efforts, ''));
   if (!askInfo) {
     const none = el('p', 'sub mnone');
     if (e.real && e.program) {

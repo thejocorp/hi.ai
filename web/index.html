@@ -85,8 +85,10 @@ a{color:var(--ink)}
 <p class="purpose">Watch one prompt go through several steps, such as a builder, a critic and a gate, and see what each step adds.</p>
     <form>
       <textarea id="task-in" data-enhance="graph-task" aria-label="Task" placeholder="What should the graph work on?"></textarea>
+      <button id="speak" type="button" class="mic" hidden aria-label="Speak"></button>
       <button id="run">Run</button>
     </form>
+    <p id="micmsg" class="sub" role="status"></p>
     <p id="cost"></p>
     <svg id="graph" role="img" aria-label="The prompt graph"></svg>
     <p id="status" aria-live="polite"></p>
@@ -269,6 +271,8 @@ $('#task-in').onkeydown = e => {
   }
 })();
 </script>
+<script src="/voice.js"></script>
+<script>hiVoice(document.getElementById('speak'), document.getElementById('task-in'), document.getElementById('micmsg'));</script>
 <script src="/ui.js" defer></script>
 </body>
 </html>

@@ -60,6 +60,7 @@ pub fn entries(cfg: &Config, path: &OsStr) -> Vec<Value> {
         "idea" => cfg.idea.clone(),
         _ => cfg.judge.clone(),
     };
+    let (cat, home, hermes) = (crate::names::catalog(), crate::budget::home_dir(), crate::session::hermes_root());
     cfg.agents
         .iter()
         .map(|a| {
@@ -69,7 +70,12 @@ pub fn entries(cfg: &Config, path: &OsStr) -> Vec<Value> {
                 .iter()
                 .map(|m| {
                     let runs = m.id.as_deref().filter(|_| !a.model_flag.is_empty());
-                    json!({"name": m.name, "id": m.id, "runs": runs, "not_passed": m.id.is_some() && runs.is_none(), "jobs": jobs(&role, &a.name, Some(&m.name))})
+                    // the model as a person reads it, from the command hi.ai really starts (names.rs)
+                    let key = format!("{}/{}", a.name, m.name);
+                    let cmd = cfg.resolve_interactive(&key).or_else(|_| cfg.resolve(&key)).map(|s| s.command).unwrap_or_default();
+                    let v = crate::names::view(&cmd, &cat, &home, &hermes);
+                    json!({"name": m.name, "id": m.id, "runs": runs, "not_passed": m.id.is_some() && runs.is_none(), "jobs": jobs(&role, &a.name, Some(&m.name)),
+                        "effort": m.effort, "shows": crate::names::short(&v), "about": crate::names::long(&v)})
                 })
                 .collect();
             json!({
@@ -79,6 +85,7 @@ pub fn entries(cfg: &Config, path: &OsStr) -> Vec<Value> {
                 "command": a.command, "interactive": a.interactive,
                 "flag": a.model_flag, "terminal": a.interactive.as_ref().is_some_and(|c| !c.is_empty()),
                 "models": models, "jobs": jobs(&role, &a.name, None),
+                "efforts": crate::names::effort_levels(&program(a.interactive.as_deref().filter(|c| !c.is_empty()).unwrap_or(&a.command))),
             })
         })
         .collect()
@@ -150,6 +157,9 @@ pub struct Req {
     terminal: String,
     #[serde(default)]
     flag: String,
+    /// set_model: the effort the agent starts with; empty: its own default
+    #[serde(default)]
+    effort: String,
 }
 
 fn clean_name(s: &str, what: &str) -> Result<String, String> {
@@ -268,6 +278,17 @@ fn apply(o: &mut Map<String, Value>, r: &Req) -> Result<(), String> {
             let (name, id, old) = (clean_name(&r.name, "model")?, clean_id(&r.id)?, r.model.trim());
             {
                 let a = agent_at(agents_mut(o)?, &r.agent)?;
+                let effort = Some(r.effort.trim().to_string()).filter(|e| !e.is_empty());
+                if let Some(e) = &effort {
+                    let cmd: Vec<String> =
+                        a["interactive"].as_array().filter(|c| !c.is_empty()).or(a["command"].as_array()).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                    let exe = program(&cmd);
+                    match crate::names::effort_levels(&exe) {
+                        Some(l) if l.contains(&e.as_str()) => {}
+                        Some(l) => return Err(format!("{exe} takes the effort {}, not {e}.", l.join(", "))),
+                        None => return Err(format!("hi.ai has not checked an effort flag for {exe}, so it cannot set one.")),
+                    }
+                }
                 if id.is_some() && a["model_flag"].as_str().unwrap_or_default().is_empty() {
                     return Err(format!("{} has no model flag, so hi.ai cannot give it a model id. Set its model flag first.", r.agent));
                 }
@@ -294,6 +315,14 @@ fn apply(o: &mut Map<String, Value>, r: &Req) -> Result<(), String> {
                     None => {
                         if let Some(x) = m.as_object_mut() {
                             x.remove("id");
+                        }
+                    }
+                }
+                match effort.as_deref() {
+                    Some(e) => m["effort"] = json!(e),
+                    None => {
+                        if let Some(x) = m.as_object_mut() {
+                            x.remove("effort");
                         }
                     }
                 }
@@ -585,6 +614,36 @@ mod tests {
                 assert!(cfg.resolve(&format!("{}/default", cli.bin)).is_ok(), "{}", cli.bin);
             }
         }
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn an_effort_reaches_only_an_agent_that_takes_it_and_shows_with_the_makers_model_name() {
+        let d = crate::agent::tests::tmp("agentedit-effort");
+        let p = d.join("agents.json");
+        fs::write(
+            &p,
+            json!({"agents": [
+            {"name": "coder", "command": ["claude", "-p"], "interactive": ["claude"], "model_flag": "--model", "models": [{"name": "small", "id": "haiku"}]},
+            {"name": "helper", "command": ["hermes", "chat"], "models": [{"name": "default"}]}]})
+            .to_string(),
+        )
+        .unwrap();
+        let set = |agent: &str, model: &str, id: &str, effort: &str| {
+            let (agent, model, id, effort) = (agent.to_string(), model.to_string(), id.to_string(), effort.to_string());
+            req("set_model", move |r| (r.agent, r.model, r.name, r.id, r.effort) = (agent, model.clone(), model, id, effort))
+        };
+        change(&p, &set("coder", "small", "haiku", "high")).unwrap();
+        assert_eq!(Config::load(&p).unwrap().resolve_interactive("coder/small").unwrap().command, ["claude", "--model", "haiku", "--effort", "high"]);
+        assert!(change(&p, &set("coder", "small", "haiku", "huge")).unwrap_err().contains("takes the effort low, medium, high, xhigh, max, not huge"));
+        assert!(change(&p, &set("helper", "default", "", "high")).unwrap_err().contains("has not checked an effort flag for hermes"));
+        let e = entries(&Config::load(&p).unwrap(), OsStr::new(""));
+        assert_eq!((e[0]["models"][0]["shows"].as_str(), e[0]["models"][0]["effort"].as_str(), e[0]["efforts"][0].as_str()), (Some("Haiku 5.5, effort high"), Some("high"), Some("low")));
+        assert!(e[0]["models"][0]["about"].as_str().unwrap().contains("by Anthropic"));
+        assert_eq!(e[1]["efforts"], Value::Null);
+        // no effort: the flag goes again and the agent runs at its own default
+        change(&p, &set("coder", "small", "haiku", "")).unwrap();
+        assert_eq!(Config::load(&p).unwrap().resolve_interactive("coder/small").unwrap().command, ["claude", "--model", "haiku"]);
         let _ = fs::remove_dir_all(d);
     }
 

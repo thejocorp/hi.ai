@@ -4,6 +4,7 @@
 (() => {
   let voice = { available: false }, recording = false, rec = null, stopAfter = false, current = null;
   const STOP_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>';
+  const MIC_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="1.5" width="4" height="8" rx="2"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5M5.5 14.5h5"/></svg>';
   const info = fetch('/voice.json').then(r => r.json()).then(d => (voice = d)).catch(() => voice);
   const say = (ui, t, err) => { ui.msg.className = err ? 'sub err' : 'sub'; ui.msg.textContent = t; };
   const json = (u, b) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b || {}) });
@@ -86,19 +87,19 @@
         addText(ui, d.text);
       }
     } catch (err) { recording = false; if (rec) await micOff().catch(() => {}); say(ui, err.message, true); }
-    if (ui.icon) {
-      b.innerHTML = recording ? STOP_ICON : ui.idleHtml;
-      b.setAttribute('aria-label', recording ? 'Stop recording' : ui.idleLabel);
-    } else {
-      b.textContent = recording ? 'Stop' : 'Speak';
-    }
+    b.innerHTML = recording ? STOP_ICON : ui.idleHtml;
+    b.setAttribute('aria-label', recording ? 'Stop recording' : ui.idleLabel);
+    b.title = recording ? 'Stop recording' : ui.idleTitle;
     b.classList.toggle('rec', recording); b.disabled = false;
     if (stopAfter && recording) { stopAfter = false; speak(ui); }
   }
   window.hiVoice = (b, box, msg, opts = {}) => {
-    const ui = { b, box, msg, icon: !!opts.icon, idleHtml: b.innerHTML, idleLabel: b.getAttribute('aria-label') || 'Speak', readyOnly: !!opts.readyOnly };
+    // every Speak button is the microphone icon, with the name in its label and tooltip
+    if (!b.querySelector('svg')) b.innerHTML = MIC_ICON;
+    b.classList.add('mic'); b.setAttribute('aria-label', 'Speak');
+    const ui = { b, box, msg, idleHtml: b.innerHTML, idleLabel: 'Speak', readyOnly: !!opts.readyOnly };
     info.then(d => { b.hidden = !canUse(d, ui.readyOnly); });
-    b.title = noMic ? 'Opens your recorder. The text lands in the box; nothing is sent until you send it.' : 'Speak, or hold F8. The text lands in the box; nothing is sent until you send it.';
+    b.title = ui.idleTitle = noMic ? 'Opens your recorder. The text lands in the box; nothing is sent until you send it.' : 'Speak, or hold F8. The text lands in the box; nothing is sent until you send it.';
     b.onclick = () => speak(ui);
     box.addEventListener('focus', () => { if (!recording) current = ui; });
     current = current || ui;

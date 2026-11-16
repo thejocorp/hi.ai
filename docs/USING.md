@@ -87,7 +87,7 @@ Every page works on canned or empty data before you add an agent. To run your ow
 
 | Feature | Page | Command |
 | --- | --- | --- |
-| Your turn: everything waiting for you across the project | `/turn` | page only |
+| Open tasks: everything waiting for you across the project | `/turn` | page only |
 | Prompt graph: builder, critic and gate, watched while it runs | `/` | `hi-ai serve [graph.json] [--dry]`, then a task at `Idea:` |
 | Idea box: an idea becomes a prompt, a plan and the skills and repos it needs | `/idea` | page only |
 | Start load: what loads into an agent session, your sessions of the last 30 days, rules that disagree | `/budget` | page only |
@@ -104,9 +104,7 @@ Every page works on canned or empty data before you add an agent. To run your ow
 
 ### Working modes and the idea box
 
-In the Cockpit (`/idea`) next to the open buttons, and on the Board (`/board`) beside Agent and model, you can pick how an agent starts: `as usual` (default), `plan` (reads and plans, changes nothing), `build` (may edit files; asks before other risky actions) or `review` (read only, for checking someone's work). Each Cockpit terminal pane has a **Write or speak** button that focuses Your idea and targets that terminal with Send; each Board terminal has a **Write or speak** link to the Cockpit for that terminal. Everything sent goes through the terminal send route and is kept in `/requests`.
-
-Still in the terminal itself: the agent's own menus and pickers, free text answers to its questions, and long back and forth. Write or speak in Your idea for the rest.
+In the Cockpit (`/idea`) next to the open buttons, and on the Board (`/board`) beside Agent and model, you can pick how an agent starts: `Standard` (default), `plan` (reads and plans, changes nothing), `build` (may edit files; asks before other risky actions) or `review` (read only, for checking someone's work). Each Cockpit terminal pane has a **Write or speak** button that focuses Your idea and targets that terminal with Send; each Board terminal has a **Write or speak** link to the Cockpit for that terminal. Everything sent goes through the terminal send route and is kept in `/requests`.
 
 Start flags checked on 15 Nov 2026 against each tool's `--help` (and Pi's docs):
 
@@ -116,9 +114,9 @@ Start flags checked on 15 Nov 2026 against each tool's `--help` (and Pi's docs):
 | Codex CLI (`codex` 0.163.0) | `--sandbox read-only` | `--sandbox workspace-write --ask-for-approval on-request` | `--sandbox read-only` |
 | Gemini CLI (`gemini` 0.64.0) | `--approval-mode plan` | `--approval-mode auto_edit` | `--approval-mode plan` |
 | Antigravity CLI (`agy` 1.5.9) | `--mode plan` | `--mode accept-edits` | `--mode plan` |
-| Pi (`pi` 1.3.0) | `--tools read,grep,find,ls` | no flag (starts as usual) | `--tools read,grep,find,ls` |
+| Pi (`pi` 1.3.0) | `--tools read,grep,find,ls` | no flag (starts the standard way) | `--tools read,grep,find,ls` |
 
-Hermes Agent (`hermes` 0.21.6) has no start mode (inside the session `/plan` writes a plan). OpenCode (`opencode` 2.0.32) has no start mode (`--agent` exists only on `opencode run`, not on the interactive command; inside the session `Shift+Tab` switches its agent). Any other agent opens as usual and says that hi.ai has not checked a start mode for it.
+Hermes Agent (`hermes` 0.21.6) has no start mode (inside the session `/plan` writes a plan). OpenCode (`opencode` 2.0.32) has no start mode (`--agent` exists only on `opencode run`, not on the interactive command; inside the session `Shift+Tab` switches its agent). Any other agent opens in its standard way and says that hi.ai has not checked a start mode for it.
 
 ## What it will do
 
@@ -150,7 +148,7 @@ Hermes Agent (`hermes` 0.21.6) has no start mode (inside the session `/plan` wri
    **Preview pictures.** While a card's preview link is up, Take pictures saves a desktop (1440 wide) and a phone (390 wide) screenshot with your Chromium browser under `~/.local/state/hi.ai/files/pictures/` and shows them on the card.
 
    **Phone.** The Phone card at the bottom of the board switches the phone link on. hi.ai then also listens on this computer's address in a private mesh network (a mesh VPN in 100.64.0.0/10, never the open internet) and shows a QR code. Scan it once with the phone; the code works once, for 10 minutes. The phone then has the board, the agents' terminals with a reply box and keys (Enter, Esc, Up, Down, Tab), the agents' questions as buttons, and pictures from the camera roll. Only those views are open to it, and only a paired device gets access. The link switches off after 30 quiet minutes, with Switch off, or when hi.ai stops; after a restart of hi.ai the phone pairs again. The computer and the phone must both be in that mesh network.
-7. **Research.** hi.ai does not run deep research itself. Make it in Perplexity, DeepSeek or any other tool, then keep it on `/research`. The report checker below checks the sources of a report.
+7. **Research.** `/research` has two ways in. Add a research you made in any research tool. Or run a deep research with your own API key: pick OpenAI (gpt-6-astra with web search), Perplexity (Agent API, effort high) or Google Gemini (the Deep Research agent), type the question, and start it. The key goes to the system keyring. The job runs in the provider's background mode; hi.ai asks every 15 seconds how it goes, the page shows each step, and a reload or a restart of hi.ai picks the job up again without sending it twice. The finished report is kept as a research of the project you picked, with the question at its end. The page names what each provider charges, from its own pricing page. The report checker below checks the sources of a report.
    The checker works now: paste a report on `/reports` or run `hi-ai report check <file> [--max-claims N]`. hi.ai fetches each cited source once (public addresses only, 2 MB cap), keeps a copy, finds the passage, and your agent marks each claim supported, partly, contradicted or not checked. It uses the `idea` agent; `HI_AI_JUDGE=agent/model` picks another. A small model misreads flags and defaults, so use a mid model for marks you rely on, and open the kept copy before you trust a mark.
    The Research space keeps each research as Markdown with front matter (title, source, date, project) under research/<project>/ in the vault, and indexes it into the brain when OpenViking runs. Add one by pasting text or dropping a .md or .txt file (PDF and Word files are not read yet), or with `hi-ai research add <file> --project <name|all>`; `hi-ai research list [--project <name>]` shows them by project. Change the project or remove one on the page: a removed research goes to the trash folder `$XDG_STATE_HOME/hi.ai/research-trash/`, never a hard delete. Every agent a project uses gets one index skill, `research-<project>`, linked (not copied) into the agent's project skills folder: title, one line and path of each research of that project and of "all projects". The index is rewritten at every change. Agents read the text with `hi-ai brain find <words>` or `hi-ai brain read <path>`. Hermes loads project skills only after `hermes skills trust`.
 8. **Setup and health.** When a tool is missing, a card says what, why, what happens without it, and the install command for your system.
@@ -205,7 +203,7 @@ A demo node without an `agent` field asks the writer picked for the idea box (Se
 
 Without an agent, the idea box shows the best word matches with a plain three step plan.
 
-The idea box also takes your voice when [Hex](https://github.com/anomalyco/hex), a local dictation app, is installed and running: press Speak, say the idea, press Stop, and the words land in the box. `HI_AI_VOICE` points at another command with the same CLI.
+The idea box also takes your voice when [Hex](https://github.com/anomalyco/hex), a local dictation app, is installed and running: press the microphone icon, say the idea, press it again, and the words land in the box. `HI_AI_VOICE` points at another command with the same CLI.
 
 ## Setup and health
 
@@ -320,7 +318,7 @@ What is never stored or logged: the prompt text in the call log (`agent-calls.js
 
 What leaves this computer:
 - hi.ai listens on 127.0.0.1 and answers only to local host names (see Run the demo), keeping other machines and other web pages out.
-- Network traffic starts only with you, except the daily check of the public model list (see Models; it can be turned off). Three things send: the demo model call when a key is set (the prompt goes to that service), the report check and research (they fetch the pages they cite or find, public addresses only), and an Install button on `/setup` (it runs the command it showed you, after your yes).
+- Network traffic starts only with you, except the daily check of the public model list (see Models; it can be turned off). Three things send: the demo model call when a key is set (the prompt goes to that service), the report check (it fetches the pages a report cites, public addresses only), a deep research you start (your question goes to the provider you picked), and an Install button on `/setup` (it runs the command it showed you, after your yes).
 - Your CLI agents run as you, in terminals, and send what they always send, keeping their normal network access.
 
 ## Uninstall

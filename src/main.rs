@@ -33,6 +33,7 @@ mod catalog;
 mod checker;
 mod code;
 mod conflicts;
+mod deep;
 mod desktop;
 mod gold;
 mod hygiene;
@@ -41,6 +42,7 @@ mod keys;
 mod ledger;
 mod local;
 mod look;
+mod names;
 mod notemeta;
 mod phone;
 mod projects;
@@ -953,6 +955,9 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/research/add", post(research::add_route))
         .route("/research/move", post(research::move_route))
         .route("/research/remove", post(research::remove_route))
+        .route("/research/deep.json", get(deep::state_route))
+        .route("/research/deep/start", post(deep::start_route))
+        .route("/research/deep/clear", post(deep::clear_route))
         .route("/code", get(|| async { page(CODE_PAGE, "/code") }))
         .route("/code/status.json", get(code_status))
         .route("/code/index", post(code_index))
@@ -1468,6 +1473,8 @@ async fn run(mut args: Vec<String>) {
     tokio::spawn(board::watch_waits(app.board.clone()));
     app.board.set_config(app.files.config.clone());
     tokio::spawn(board::follow_usage_loop(app.clone()));
+    // deep researches the providers already run go on after a restart
+    tokio::task::spawn_blocking(deep::resume);
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let load = budget::scan_default().latest.map(|s| s.start);
     print!("{}", banner(&addr, app.brain.name(&app.files), load, color));
@@ -1504,7 +1511,7 @@ async fn conflicts_cached() -> Value {
 }
 
 /// writes an executable test script through `sh`, so this process never holds a write handle a parallel test's fork could inherit (exec would fail with "Text file busy")
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn write_script(path: &std::path::Path, text: &str) {
     use std::io::Write;
     let mut c = std::process::Command::new("sh").args(["-c", "cat > \"$0\" && chmod 755 \"$0\""]).arg(path).stdin(std::process::Stdio::piped()).spawn().unwrap();
@@ -2241,9 +2248,19 @@ mod tests {
     }
 
     #[test]
-    fn the_research_page_keeps_researches_made_elsewhere_and_has_no_runner() {
+    fn the_research_page_shows_two_plain_ways_add_one_or_run_one_with_your_key_and_no_old_runner() {
         let html = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/research.html")).unwrap();
-        for want in ["Add a research", "/research/add", "/research/move", "/research/remove", "PDF and Word files are not read yet"] {
+        for want in [
+            "Add a research you made",
+            "Run a deep research with your own key",
+            "/research/deep/start",
+            "/research/deep.json",
+            "hiaiAsk(j.ask",
+            "/research/add",
+            "/research/move",
+            "/research/remove",
+            "PDF and Word files are not read yet",
+        ] {
             assert!(html.contains(want), "web/research.html must have {want}");
         }
         for bad in ["confirm(", "alert(", "prompt(", "innerHTML", "/research/start", "state.json"] {

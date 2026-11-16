@@ -40,7 +40,7 @@
       "research": [["rp", "<"], ["rk", "article"], ["rp", "><"], ["rk", "h2"], ["rp", ">"], ["rs", "your research"], ["rp", "</"], ["rk", "h2"], ["rp", "></"], ["rk", "article"], ["rp", ">"]],
       "requests": [["rp", "<"], ["rk", "ai-request"], ["", " "], ["rt", "state"], ["rp", "=\""], ["ri", "done"], ["rp", "\">"], ["rs", "ask"], ["rp", "</"], ["rk", "ai-request"], ["rp", ">"]],
       "setup": [["rp", "<"], ["rk", "ins"], ["", " "], ["rt", "title"], ["rp", "=\""], ["rs", "your tools"], ["rp", "\">"], ["ri", "missing"], ["rp", "</"], ["rk", "ins"], ["rp", ">"]],
-      "turn": [["rp", "<"], ["rk", "mark"], ["rp", ">"], ["ri", "your turn"], ["rp", "</"], ["rk", "mark"], ["rp", ">"]]
+      "turn": [["rp", "<"], ["rk", "mark"], ["rp", ">"], ["ri", "open tasks"], ["rp", "</"], ["rk", "mark"], ["rp", ">"]]
     }
   },
   "javascript": {

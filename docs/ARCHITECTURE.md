@@ -20,6 +20,8 @@ One Rust binary, `hi-ai`. `src/main.rs` reads the command line. A subcommand (`d
 | `src/proposal.rs` | a change to the vault waits as a proposal; a yes writes and commits one path |
 | `src/report.rs` | the report checker: fetches each cited source (public addresses only), finds the passage, asks the agent for a mark |
 | `src/research.rs` | the Research space: researches kept in the vault by project, and the index skill each agent of a project reads |
+| `src/deep.rs` | a deep research at a provider with the person's own key: start, ask until done, keep the report through `research.rs` |
+| `src/names.rs` | the real model behind a role name: the maker's name, the catalogue's line, quantisation and size of a local file, effort |
 | `src/code.rs` | the code graph, through the one shot CLI of codebase-memory-mcp |
 | `src/setup.rs` | the table of outside tools, `hi-ai doctor` and the install cards of `/setup` |
 | `src/voice.rs` | dictation through Hex |

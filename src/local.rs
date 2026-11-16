@@ -836,6 +836,14 @@ fn job_cmd_at(dir: &Path, job: &str) -> Result<CmdSpec, String> {
     cmd_spec_for(dir, job, Path::new(server), Path::new(model), id, embed)
 }
 
+/// the model file hi.ai's own server at this address runs, when hi.ai set it up
+pub(crate) fn served_file(base: &str) -> Option<PathBuf> {
+    let job = job_for_endpoint(base)?;
+    let s = saved();
+    let entry = if job == "chat" && s["server"].is_string() { &s } else { &s["jobs"][job] };
+    entry["model"].as_str().filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
 pub(crate) fn has_job(job: &str) -> bool {
     saved()["jobs"][job].is_object()
 }

@@ -175,10 +175,7 @@ footer.status button.design circle{fill:var(--signal);stroke:none}
 ::view-transition-new(root){animation:hi-wipe .42s cubic-bezier(.2,.7,.2,1)}
 @keyframes hi-wipe{from{clip-path:inset(100% 0 0 0)}to{clip-path:inset(0)}}
 
-body>main{animation:hi-in .2s ease-out both}
-body.term-open>main{animation:none}
-@keyframes hi-in{from{transform:translateY(4px)}}
-@media (prefers-reduced-motion:reduce){body>main{animation:none}}
+/* no entrance slide: every move between areas and every reload replayed it, and Jo felt the app glitch (16 Nov) */
 
 /* the guide: a switch in the title bar and one card under each page's title (web/guide.js) */
 header.top h1{margin-right:auto}
@@ -210,6 +207,8 @@ main .guide.short{padding-top:12px;padding-bottom:12px}
 .guide li{margin:2px 0;padding-left:4px}
 .guide li::marker{font:500 13px var(--mono);color:var(--ink)}
 .guide .g-try{margin-top:14px;padding:10px 14px;background:var(--ground);border:1px solid var(--ink);border-radius:8px;color:var(--ink)}
+.guide .g-try+.g-try{margin-top:8px}
+.guide .g-how li b{font-weight:600}
 .guide .g-try b{margin-right:10px;font:500 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
 .guide .g-terms{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:14px}
 .guide .g-tl{margin-right:4px;font:12px/1 var(--mono);color:var(--ink)}
@@ -239,6 +238,8 @@ button.tbtn,.phead button.tbtn,.drawer .dhead button.tbtn{display:inline-grid;pl
 /* the enhance button at a text field (ui.js): a small icon in the field's top right corner, in the app's own colours */
 .enh{--enh-top:6px;position:relative;display:block;min-width:0;flex:1 1 auto}
 html .enh>:is(textarea,input){width:100%;padding-right:38px;box-sizing:border-box}
+.mic{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:40px;padding:7px 10px}
+button.mic.rec{border-color:var(--mark)}
 .enhbtn{position:absolute;top:var(--enh-top);right:6px;display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:8px;background:var(--ground);color:var(--ink);cursor:pointer}
 .enhbtn:hover:not([aria-disabled=true]){background:var(--ink);color:var(--ground);border-color:var(--ink)}
 .enhbtn.undo{border-color:var(--ink)}

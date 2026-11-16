@@ -7,7 +7,8 @@ Built for every place that shows a picture through an img tag, a phone among the
   - the animation changes opacity, x, width, fill and stroke, and moves dots along a path; it never moves a clip
     path or a text length, which some phone browsers do not redraw.
 The only colours in the file are the three given. No script, no font file, no outside address.
-usage: python3 -I tools/readme-art.py cycle > docs/hero.svg       the six designs in turn, html first (the README picture)
+usage: python3 -I tools/readme-art.py cycle hero > docs/hero.svg   the six designs in turn, html first, the typing in each (the README picture)
+       python3 -I tools/readme-art.py cycle how > docs/how.svg     the same six designs on the same clock (the README picture)
        python3 -I tools/readme-art.py hero|how [DESIGN] > docs/hero.svg
        DESIGN is a language id from web/designs.json (default: the default design of that file, html).
        The three colours are read from that file, so a change there and one run redraws both pictures.
@@ -26,6 +27,11 @@ CELL = 0.6  # the step of one letter in font sizes; letter k is drawn at x0 + k 
 
 def num(v):
     return ("%.2f" % v).rstrip("0").rstrip(".")
+
+
+def frac(v):
+    """a key time: a loop can be long, so two decimals would round letters of the typing onto one frame"""
+    return ("%.5f" % v).rstrip("0").rstrip(".")
 
 
 def esc(s):
@@ -47,7 +53,7 @@ class Picture:
             frames = [(0, frames[0][1])] + frames
         if smooth and frames[-1][0] < self.loop:
             frames = frames + [(self.loop, frames[-1][1])]  # a gliding animation must end at key time 1
-        keys = ";".join(num(min(t, self.loop) / self.loop) for t, _ in frames)
+        keys = ";".join(frac(min(t, self.loop) / self.loop) for t, _ in frames)
         vals = ";".join(str(v) for _, v in frames)
         mode = "" if smooth else ' calcMode="discrete"'
         return f'<animate attributeName="{attr}" dur="{num(self.loop)}s" repeatCount="indefinite"{mode} keyTimes="{keys}" values="{vals}"/>'
@@ -171,7 +177,7 @@ def how(p):
 
     def dot(path, start, seconds, fill):
         """a dot that runs along the path once per loop and is not there otherwise"""
-        a, b = num(start / p.loop), num((start + seconds) / p.loop)
+        a, b = frac(start / p.loop), frac((start + seconds) / p.loop)
         move = f'<animateMotion dur="{num(p.loop)}s" repeatCount="indefinite" calcMode="linear" keyTimes="0;{a};{b};1" keyPoints="0;0;1;1" path="{path}"/>'
         return f'<circle r="3.6" fill="{fill}" opacity="0">{p.animate("opacity", [(0, 0), (start, 1), (start + seconds, 0)])}{move}</circle>'
 
@@ -213,17 +219,20 @@ def colours(design=None):
     return palette["ground"]["hex"], palette["ink"]["hex"], palette["signal"]["hex"]
 
 
-def cycle(seconds=4.0):
-    """the six designs of web/designs.json, html first, one after the other: each one is the finished picture of hero(),
-    shown for `seconds` and then swapped for the next. Every design's colours come from the file; a frame holds one design."""
+def cycle(kind="hero", seconds=4.0):
+    """the six designs of web/designs.json, html first, one after the other, each shown for `seconds`. Every design is the
+    whole animated picture (kind: hero or how) on one clock: the loop is the length of the six slots, so every picture
+    of the README shows the same design at any moment, and the typing plays from the start of each loop."""
     data = json.loads(DESIGNS.read_text())
     order = [data["default"]] + [x["id"] for x in data["languages"] if x["id"] != data["default"]]
     n, total = len(order), len(order) * seconds
+    H = 400 if kind == "hero" else 432
     groups, allowed = [], set()
     for k, design in enumerate(order):
         g, t, a = colours(design)
         allowed |= {g, t, a}
-        inner = hero(Picture(g, t, a, 14.5, 400, still=True))
+        pic = Picture(g, t, a, total, H)
+        inner = (hero(pic) if kind == "hero" else how(pic))
         inner = inner[inner.index(">", inner.index("<svg")) + 1: inner.rindex("</svg>")]
         inner = re.sub(r'<title id="t">.*?</title><desc id="d">.*?</desc>', "", inner)
         if k == 0:
@@ -233,20 +242,21 @@ def cycle(seconds=4.0):
         else:
             keys, vals = [0, k / n, (k + 1) / n], [0, 1, 0]
         anim = (f'<animate attributeName="opacity" dur="{num(total)}s" repeatCount="indefinite" calcMode="discrete" '
-                f'keyTimes="{";".join(num(x) for x in keys)}" values="{";".join(str(v) for v in vals)}"/>')
+                f'keyTimes="{";".join(frac(x) for x in keys)}" values="{";".join(str(v) for v in vals)}"/>')
         groups.append(f'<g opacity="{1 if k == 0 else 0}">{anim}{inner}</g>')
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} 400" width="{W}" height="400" role="img" '
-           f'font-family="{MONO}" aria-labelledby="t d"><title id="t">hi.ai</title>'
-           f'<desc id="d">The line fn main() {{println!("hello world");}} is retyped until it prints "hi ai", '
-           f'in each of the six designs in turn. The first design is html.</desc>' + "".join(groups) + "</svg>")
+    title, desc = (("hi.ai", 'The line fn main() {println!("hello world");} is retyped until it prints "hi ai". Then two agents work side by side in their own terminals: one builds a change, the other reviews it, the tests pass and the change is merged.')
+                   if kind == "hero" else ("How hi.ai works", "The hi-ai server and the window talk over 127.0.0.1 only, both on your computer. The server starts your agents as their own programs, one terminal each, reads their session logs, writes hooks after your yes, makes one git worktree per task and keeps notes in git. The agents talk to their own services as they always do."))
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
+           f'font-family="{MONO}" aria-labelledby="t d"><title id="t">{title}</title><desc id="d">{desc} The designs change in turn, html first.</desc>'
+           + "".join(groups) + "</svg>")
     found = {c.upper() for c in re.findall(r"#[0-9A-Fa-f]{6}", svg)}
-    assert found <= {c.upper() for c in allowed}, "a colour not in web/designs.json: " + str(found - allowed)
+    assert found <= allowed, "a colour not in web/designs.json: " + str(found - allowed)
     return svg
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["cycle"]:
-        print(cycle())
+    if sys.argv[1:2] in (["cycle"], ["cycle", "hero"], ["cycle", "how"]):
+        print(cycle(sys.argv[2] if len(sys.argv) == 3 else "hero"))
         sys.exit(0)
     if sys.argv[1:2] == ["still"]:
         g, t, a = colours()

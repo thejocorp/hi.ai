@@ -1,7 +1,5 @@
-// The guide: it helps a person understand what graph prompting is, what context watching is, skills, RAG, the brain.
-// A helper that explains how things work, what they do and why, with a toggle to turn it on and off.
-// One card under each page's title: what the page is, why it matters, how it works, one thing to try, and the
-// terms it uses. The switch in the title bar turns it on and off for every page; the choice stays in this browser.
+// The guide: one card under each page's title with three parts, What, Why and How, then one thing to try, a few tips
+// about working with agents, and the terms the page uses. The switch in the title bar turns it on and off for every page; the choice stays in this browser.
 (() => {
   const TERMS = {
     'agent': ['Agent', 'A program that takes a task and works on it in a loop: a language model decides the next step, then uses tools such as reading files, running commands or searching the web, until the task is done. hi.ai drives the CLI agents installed on this computer.'],
@@ -12,7 +10,6 @@
     'skill': ['Skill', 'A folder with a SKILL.md file that teaches an agent one kind of job. At the start the agent sees only each skill\'s one line description; it reads the full file when a task matches. Many skills therefore cost little until one is needed.'],
     'rules': ['Rules file', 'Standing instructions an agent reads at every start, such as CLAUDE.md or AGENTS.md. They load in full each time, so every line has a cost. hi.ai flags rules that contradict each other.'],
     'tool-server': ['Tool server (MCP)', 'A program that gives an agent extra tools through the Model Context Protocol. Each server adds its tool descriptions to the start load, whether the tools are used or not.'],
-    'rag': ['Retrieval', 'Finding the few notes, files or skills that matter for a task and putting only those into the prompt (retrieval augmented generation). The agent then works from facts about your project instead of guessing, and the prompt stays small.'],
     'graph-prompting': ['Graph prompting', 'Splitting work into steps wired as a graph instead of one long prompt. Each step (node) has one job and can use its own model: a builder drafts, a critic reviews, a gate decides. Results become easier to check, failures show where they happen, and cheap models can do the simple steps.'],
     'node': ['Node', 'One step in a graph: a prompt for a model or an agent, a tool call, or a check. Its input is the output of the nodes wired into it.'],
     'gate': ['Gate', 'A node that decides whether the work passes or goes back for another round, based on a score or a test. It turns "looks fine" into a rule.'],
@@ -33,7 +30,7 @@
     'proposal': ['Proposal', 'A change to a note that an agent suggests. It waits for your yes; only then is it written to the vault and committed. Agents never write the brain directly.'],
     'worktree': ['Worktree', 'A second working copy of a git repository on its own branch. Each task runs in its own worktree, so agents never overwrite each other or your files, and you review the changes before they are merged.'],
     'code-graph': ['Code graph', 'A map of a codebase: its functions and classes and which one calls which. An agent asks the map where something lives instead of reading every file, which saves time and tokens on large projects.'],
-    'deep-research': ['Deep research', 'A long, sourced answer that a tool such as Perplexity or DeepSeek makes by searching and reading many pages. hi.ai does not make one; it keeps the ones you made'],
+    'deep-research': ['Deep research', 'A long, sourced answer that a research tool makes by searching and reading many pages. hi.ai does not make one for you; it keeps the ones you made elsewhere and files them by project.'],
     'claim-check': ['Claim check', 'The judge model reads a claim next to the stored passage it cites and marks it supported, partly supported or not supported. A claim without a source is listed as not checked.'],
     'judge': ['Judge', 'The model that reads a claim next to the stored passage it cites and marks it supported, partly supported, contradicted or not checked. It needs strong reasoning; set it on the Setup page under Reports.'],
     'recipe': ['Recipe', 'A saved choice of which start load parts are on. It is a JSON Canvas file, so Obsidian opens it too.'],
@@ -43,111 +40,249 @@
     'mesh': ['Private mesh network', 'An encrypted network between your own devices, such as this computer and your phone, that works from anywhere. The phone link uses it, so the board is never open to the internet.'],
     'git': ['Git and host', 'Git tracks the history of changes in a folder. A git host (such as GitHub, GitLab, Gitea or Forgejo) holds a copy of that repository on a server so you can back it up and collaborate.'],
     'ssh-key': ['SSH key', 'A pair of files on your computer used to prove who you are to a git host without typing a password. You keep the private key on this computer and paste the public key (.pub) at the host.'],
-    'working-mode': ['Working mode', 'The mode an agent starts in: as usual, plan (reads and plans, changes nothing), build (may edit files; asks before other risky actions) or review (read only, for checking someone\'s work). Agents without a start flag open as usual and say why.'],
+    'working-mode': ['Working mode', 'The mode an agent starts in: Standard, plan (reads and plans, changes nothing), build (may edit files; asks before other risky actions) or review (read only, for checking someone\'s work). Agents without a start flag open in their standard way and say why.'],
   };
 
+  // One entry per page. what / why / how are the three parts of the card. how lines read "Control: what it does and when
+  // to use it", each control named as it shows on the page. tips are short habits for working with AI agents.
   const PAGES = {
     '/projects': {
-      what: 'A project is a name and the folder its code lives in. The one you pick here or in the title bar sets what the board shows and where a new task starts.',
-      why: 'Agents do better work with a clear scope. Switching projects keeps tasks, folders and reviews apart, so work on one app never mixes with another.',
-      how: ['Pick a project in the title bar; the board shows only its tasks.', 'Create a project with a name and a folder; a folder that does not exist yet is made.', 'Add a code folder found on this computer with one click. Remove forgets the entry only; files and tasks stay.'],
-      try: 'Switch to a project in the title bar, then open the Board: it now shows that project\'s tasks.',
+      what: 'The list of your projects. A project is a name and the folder its code lives in.',
+      why: 'Every task, terminal and review belongs to one project, so work on one app never mixes with another.',
+      how: [
+        'Project picker in the title bar: choose the project you work on now. Open tasks, the Board and new terminals follow it.',
+        'New project: type a name and a folder, then press Create project. A folder that does not exist yet is made. The check command is optional: it is what a task runs to prove its work, for example cargo test.',
+        'Code folders on this computer: folders with a git repo that are not projects yet. One click adds one.',
+        'Remove: forgets the project only. Its files and tasks stay.',
+        'Save roles and Automatic rounds: on a project you can pick which agent writes the brief and which one builds. Use them once you work with two agents.',
+        'Test set: a few tasks you run again after you change rules or skills. Runs shows the results, and Show side by side compares two runs.',
+      ],
+      try: 'Create a project for a folder you work in, then pick it in the title bar.',
+      tips: ['One project per codebase. Agents work better with a small, clear scope than with a whole home folder.'],
       terms: ['worktree', 'agent'],
     },
-    '/idea': {
-      what: 'Your workspace. Your agent (Claude Code, agy, Hermes or a plain shell) runs in a terminal on this page, and hi.ai writes the prompts you send it.',
-      why: 'An agent does better work with a clear prompt and only the context that matters. Here you see that context as a graph, switch parts off, and watch what every turn of the session costs.',
+    '/turn': {
+      what: 'One list of everything that waits for you: questions from agents, finished work to review, failed checks, setup gaps and notes to approve.',
+      why: 'Agents stop and wait when they need you. Here you see all of it in one place instead of opening every page.',
       how: [
-        'Pick a start mode (as usual, plan, build or review) and open an agent with one click. It starts in the project folder, like in your own terminal, and also shows on the Board.',
-        'Click Write or speak on a terminal pane, then type or speak your idea. hi.ai searches your brain notes, skills, repos and code graph, and a model writes the prompt. Each part shows its tokens; click one to leave it out.',
-        'Send puts the prompt into the focused terminal; Copy takes it anywhere else. Still in the terminal itself: the agent\'s own menus and pickers, free text answers to its questions, and long back and forth. Write or speak in Your idea for the rest.',
+        'The list: the most urgent rows come first. An agent that asks a question or waits for you is at the top, then failed checks, setup gaps, usage limits, reviews and notes the brain proposes.',
+        'The button on a row: opens the page or card where that item is decided. Answer there and the row disappears.',
+        'The number in the menu: how many rows wait. It shows on every page.',
       ],
-      try: 'Pick plan, open claude, write or speak one sentence about a small change, press Write the prompt, then Send.',
-      terms: ['working-mode', 'skill', 'token', 'rag', 'agent'],
+      try: 'Open this page after a break and clear the top row first.',
+      tips: ['Answer an agent that waits before you start new work. A stopped agent costs nothing, but it also does nothing.'],
+      terms: ['agent', 'worktree', 'proposal'],
+    },
+    '/idea': {
+      what: 'Your workspace. Open one or more agents in terminals here, write what you want in your own words, and send it.',
+      why: 'One window for all your agents. hi.ai helps you write a clear prompt with only the context that matters, and shows what every turn costs.',
+      how: [
+        'The open row: one button per agent that is set up. A click starts it in the project folder, like in your own terminal. Press it again for a second terminal.',
+        'Start as: Standard starts the agent the usual way. Plan reads and plans and changes nothing. Build may edit files and asks before risky steps. Review only reads, to check someone else\'s work. Choose before you open the agent. Not every agent supports every mode, and hi.ai says so under the row.',
+        'The tabs: each terminal is a tab. The x on a tab ends that terminal and closes it. Split shows a second terminal beside the first. Stop ends the agent\'s work in the focused terminal. Open on the board shows the same task on the Board.',
+        'Plan, Compact and Context: Plan types the agent\'s plan command. Compact makes it sum up the conversation to free space. Context shows how many tokens the session holds now.',
+        'Side question and Ask: ask something on the side without filling the main conversation. Interrupt stops the turn that runs now and keeps the session open.',
+        'Lesson for AGENTS.md: asks the agent which one line would have prevented its mistake today. You see the line and decide if it goes into the rules file.',
+        'Review session: another agent reads what changed in this folder and lists its findings below. Nothing is merged.',
+        'Mark: your context target in percent. The bar turns red past it, a sign to compact or start fresh.',
+        'Your idea and Write the prompt: write what you want, then press the button. hi.ai adds the notes, skills and code that matter. The microphone icon dictates instead of typing.',
+        'The prompt and its context: click a part to leave it out and save tokens. Send types the prompt into the focused terminal. Copy takes it anywhere else. Make a card puts it on the Board as a task.',
+        'Plan, slice, verify: Ask for a plan, Check the plan with another agent, then Add a slice for each step. A slice is done when its check command passes.',
+        'Tokens of the session: what the session loaded at the start and what each turn added.',
+      ],
+      try: 'Choose Plan, open an agent, write one sentence about a small change, press Write the prompt, then Send.',
+      tips: [
+        'Give an agent one clear goal at a time. Two goals in one prompt make both worse.',
+        'Compact before the context fills, not after the agent starts forgetting.',
+        'Let a second agent review the work of the first. A fresh reader finds what the writer missed.',
+      ],
+      terms: ['working-mode', 'context', 'token', 'skill', 'rag', 'agent'],
     },
     '/board': {
-      what: 'The task board for your agents. Each card is one task with its own live terminal, from waiting to running to review.',
-      why: 'Several agents can work at once without getting in each other\'s way: each task has its own worktree, and nothing reaches your branch until you have reviewed the changes.',
-      how: ['Add a task with a prompt and a folder.', 'Start it: the agent runs in its terminal, in its own copy of the repo. Its questions appear on the card.', 'Review the changes, then merge or discard them.', 'Switch to Tasks to see pending and done cards, edit or remove waiting tasks, and send step changes to a running session.'],
-      try: 'Add a small task, such as "add one line to the README", start it, and watch the agent work in the terminal.',
-      terms: ['worktree', 'agent', 'mesh'],
+      what: 'A board of tasks for your agents. A card moves from Backlog through Running to Review and Done, and each task works in its own copy of your folder.',
+      why: 'Several agents work at once without touching each other\'s files, and nothing reaches your own branch until you have read the change and merged it.',
+      how: [
+        'Board and Tasks: Board shows the cards in columns. Switch to Tasks to see pending and done cards, edit or remove waiting ones and send a step change to a running session.',
+        'New task: describe the job in the Task box. Add picture or file attaches a screenshot or a document. The microphone icon dictates.',
+        'Agent and model, Start as, Folder: choose who works, how it starts (Standard, plan, build or review) and where. Leave Folder empty for the project folder.',
+        'Add task: puts the card in Backlog.',
+        'Start: runs the agent in its own copy of the repo. Its questions show on the card. Context ready marks a card whose notes are written. Stop ends a running task.',
+        'Run check: runs the project\'s check command. If it fails, Send to the agent hands the failure back for another round.',
+        'Review session: a second agent reads the change and lists findings. Nothing is merged.',
+        'Merge: puts the change into your branch. Done files the card. Run again starts it once more. Remove deletes the card.',
+      ],
+      try: 'Add a small task, for example "add one line to the README", press Start, and watch the agent work in its terminal.',
+      tips: [
+        'Plan first on big changes: run a task in plan mode, read the plan, then run a second task in build mode.',
+        'Keep tasks small. A change you can review in two minutes is a change you will actually review.',
+      ],
+      terms: ['worktree', 'agent', 'working-mode', 'mesh'],
     },
     '/': {
-      what: 'Graph Canvas sends one prompt through several steps and shows what each step adds, its tokens and its time.',
-      why: 'This is graph prompting. A separate critic catches mistakes the writer misses, a gate makes "good enough" a rule, and simple steps can run on cheap models.',
-      how: ['The builder writes a first answer.', 'The critic reviews it and gives a score with reasons.', 'The gate passes the work or sends it back for another round.'],
-      try: 'Press Run and open each step in turn: compare what went in with what came out.',
+      what: 'Graph Canvas runs one task through a chain of steps instead of one prompt, and shows each step as it works: what it got, what it wrote and how long it took. The chain here scopes the task into three questions, answers them side by side, writes the answer, checks it and sends it back if the score is too low.',
+      why: 'A single prompt is one try. A chain gives a writer, a reviewer and a gate with a pass mark, so a weak answer is caught and redone. You see why an answer is good, and cheap steps can run on cheap models.',
+      how: [
+        'Task box: type what the graph should work on. Press the sparkle icon inside to have it reworded.',
+        'Run: starts the chain. Press it again for another task. It is off while a run is in progress.',
+        'The graph: the step that works now is lit and finished steps are filled. An arrow marked retry means the gate sent the work back. A number like x2 counts the rounds.',
+        'Steps on the right: every step in order, with what went in and what came out. Open one and compare.',
+        'The line under the graph: the state, the number of rounds and the seconds.',
+      ],
+      try: 'Type a question you want a sourced answer to, press Run, then open the Checker step and read its score.',
+      tips: ['Split a big job into steps that each have one job. A step that only reviews is better at it than a step that also writes.'],
       terms: ['graph-prompting', 'node', 'gate', 'model'],
     },
     '/research': {
-      what: 'A place for deep researches you made elsewhere, in Perplexity, DeepSeek or any other tool. Each one is kept once in your vault and sorted by project.',
-      why: 'A research is worth keeping where your agents can use it. hi.ai gives every agent of a project a short index of its researches, so none of them starts from zero.',
-      how: ['Paste the text or drop a .md or .txt file, then name the title, where it came from, its date and its project.', 'hi.ai saves it as Markdown in the vault under research/ and indexes it into the brain when it runs.', 'Each agent of the project gets an index with title, one line and path, and reads the text with hi-ai brain find or hi-ai brain read.'],
-      try: 'Add one research to one project, then open that project in Skills & Hooks and look for research-<project> in an agent skills folder.',
-      terms: ['deep-research'],
+      what: 'Your research library. Add a research you made elsewhere, with any research tool, or run one through your own provider key, and hi.ai files it by project.',
+      why: 'A research is worth keeping where your agents can use it. Every agent of the project gets a short index of its researches, so none of them starts from zero.',
+      how: [
+        'Title, Project, Where it came from, Date: describe the research. Choose All projects if every project should see it.',
+        'The text box and Pick a file: paste the text, or pick a .md or .txt file.',
+        'Keep: saves it as a Markdown note in your vault under research/ and adds it to the brain.',
+        'Your research: the list of what you kept, by project.',
+        'What the agents see: the index each agent of the project gets, with title, one line and path. The agent reads the full text only when it needs it.',
+      ],
+      try: 'Paste one research you already have, name its project and press Keep. Then ask an agent of that project about it.',
+      tips: ['Keep the source and the date. A research without a source cannot be checked, and old ones go stale.'],
+      terms: ['deep-research', 'vault'],
     },
     '/reports': {
-      what: 'Check any report: hi.ai fetches every source it cites, finds the passage, and marks each claim.',
-      why: 'Reports written by AI, including those from web sites, often cite pages that do not say what the claim says. The check shows it line by line.',
-      how: ['Paste a report with its links, or open one made here.', 'hi.ai fetches each source once and keeps a copy.', 'The judge marks each claim; claims without a source are listed as not checked.'],
-      try: 'Paste a report with links from another AI tool and press Check.',
+      what: 'A report checker. Paste a report with its links and hi.ai looks up each source and marks, claim by claim, whether the source really says it.',
+      why: 'Reports written by AI often cite pages that do not say what the claim says. This shows it line by line, before you rely on the report.',
+      how: [
+        'The box and Pick a file: paste the report with its links, or pick a .md or .txt file.',
+        'Check: fetches each source once, keeps a copy and has the judge mark every claim. Claims without a source are listed as not checked.',
+        'Progress and Result: follow the check, then read each claim with the passage it was compared to.',
+        'Earlier checks: reopen a result you have run before.',
+      ],
+      try: 'Paste a report with links from any AI tool and press Check.',
+      tips: ['Never forward a report an AI wrote without checking its sources. Ask the agent for links to the exact page, not just the site.'],
       terms: ['claim-check', 'judge', 'rag'],
     },
     '/brain': {
-      what: 'The shared memory of all your agents: Markdown notes in a vault, served in three sizes and searched by meaning.',
-      why: 'Agents forget everything between sessions. The brain gives them your decisions, maps and rules, and the three sizes keep the cost low: the saving figure below shows how much.',
-      how: ['An agent scans the one line summaries, opens an overview, and reads the full text only when it needs it.', 'OpenViking finds notes by meaning, so other words for the same thing still match.', 'An agent can only propose a change. Your yes writes it and commits it to git.'],
-      try: 'Type a topic into Ask the brain below, in other words than your notes use. The matches are what an agent would read first.',
-      terms: ['rag', 'tiers', 'openviking', 'memory-layers', 'embedding', 'vault', 'proposal'],
+      what: 'The shared notes of all your agents. They are Markdown files in a folder (the vault), kept in git, which agents can search and read.',
+      why: 'Agents forget everything when a session ends. The brain holds your decisions, maps and rules, so every new session starts informed. Each note comes in three sizes, so an agent reads one line first and the full text only when needed. That saves tokens.',
+      how: [
+        'Vault: where the notes live on this computer.',
+        'Agents and Connect agents to the brain: an agent reads the brain only when it has the skill that tells it to. This links that skill into the agent\'s own skills folder.',
+        'Ask the brain and Search: the same search an agent runs. Type a topic in your own words. The hits are what an agent would read first.',
+        'Proposals: an agent can suggest a note or a change. Yes, apply writes and commits it. No drops it. Nothing is written without your yes.',
+        'Notes: every note with its one line and the tokens of its three sizes, L0 (one line), L1 (overview) and L2 (full text). Click a size to open it.',
+        'Recent reads: what agents read lately.',
+      ],
+      try: 'Search for a decision you made, in other words than the note uses. A hit means an agent would find it too.',
+      tips: [
+        'Write a decision down once, in the brain. Do not repeat it in every prompt.',
+        'Keep notes short and one idea each. A short note costs little and gets read.',
+      ],
+      terms: ['vault', 'tiers', 'rag', 'embedding', 'proposal', 'openviking', 'memory-layers'],
     },
     '/code': {
-      what: 'A map of your code: its functions and which one calls which, so an agent can find its way without reading every file.',
-      why: 'On large projects most of an agent\'s tokens go into reading files to find things. A map answers "where is this used?" in one step.',
-      how: ['Index a repository once; the map updates as the code changes.', 'Ask a question in plain words or by name.', 'Agents use the same map through their tools.'],
+      what: 'A map of one code folder: its functions and which one calls which. You index a folder once and then ask where a function is used.',
+      why: 'On a large project an agent spends most of its tokens reading files to find things. A map answers "where is this used?" in one step, so it reads less and finds more.',
+      how: [
+        'Repo and Index: type the folder of a repository and press Index. Run it again after big changes.',
+        'Where is this used and Ask: type a function name and press Ask. You get the places that call it.',
+        'Agents use the same map through their tools, so you do not have to ask for them.',
+      ],
       try: 'Index one of your repos, then ask where a function you know is called.',
+      tips: ['Before you let an agent change a function, ask where it is used. The list shows how far the change reaches.'],
       terms: ['code-graph', 'tool-server', 'token'],
     },
-    '/agents': {
-      what: 'Your agents and models: what each entry runs, how to add or change it, how fast it answers, and what a call costs.',
-      why: 'Each entry shows the agent\'s real name and the model id it gets. The cheapest agent that can do the job is the right one, and these figures come from real calls.',
-      how: ['Add an agent from the catalogue or by hand, set its model flag and models (blank runs the agent\'s own default), or remove one.', 'Every change writes agents.json safely after keeping one copy from before the first edit, and shows across every page on its next load.', 'Every call hi.ai makes is logged without the prompt text; seconds and tokens are the median of the last 20 calls.'],
-      try: 'Add an agent or a model above, then check Setup or Cockpit to see it there too.',
-      terms: ['agent', 'model', 'token'],
-    },
     '/budget': {
-      what: 'Start load shows what your agent reads before you type a word, part by part, with the tokens each part costs.',
-      why: 'This is watching the context. Every token loaded at the start is paid for again on every turn and competes for the model\'s attention. Cutting what does not help makes sessions cheaper and answers sharper.',
-      how: ['hi.ai reads the log of your last agent session.', 'It splits the start load into its parts: system prompt, rules files, skills, tool servers and memory.', 'Long sessions cost more per step, because each step sends the whole conversation again.'],
-      try: 'Find the largest part and ask whether every session really needs it. Then try leaving it out under Skills & Hooks.',
+      what: 'Start load: everything your agent reads before you type a word, part by part, with the tokens each part costs. It is read from the log of your last session.',
+      why: 'Every token loaded at the start is paid again on every turn and takes attention from your task. Cutting what does not help makes sessions cheaper and answers sharper.',
+      how: [
+        'Start load of your last session: the total and the biggest parts.',
+        'What it is made of: system prompt, rules files, skills, tool servers and memory, each with its tokens. Find the largest one and ask if every session needs it.',
+        'How your sessions ran, last 30 days: calls and tokens. Each call sends the whole conversation again, so each step of a long session costs more than the one before.',
+        'Start load of the last sessions: one bar per session, to see whether the start load grows.',
+        'Rules that disagree: two rules files that say opposite things. The agent follows one of them by chance. Fix the pair.',
+        'To switch a part off, use Skills & Hooks.',
+      ],
+      try: 'Find the largest part and ask whether every session really needs it.',
+      tips: ['Start a fresh session for a new topic. The old conversation costs tokens on every turn and may confuse the agent.'],
       terms: ['start-load', 'context', 'skill', 'rules', 'tool-server', 'token'],
     },
     '/checker': {
-      what: 'The Checker runs code checks over your agents\' setup and lists each finding with its proof.',
-      why: 'Rules and skills that are too long, skills that read alike, missing folders and tools that do not answer make an agent load the wrong thing or nothing. Code finds them for free; you decide if each one matters.',
-      how: ['It reads the start load of your last session, your rules files and skills, the description overlap between skills, each agent\'s skills folder, and the tools and keys hi.ai checks.', 'Each finding shows a file, a count or a log line, and a yes or no for you.', 'A judge model is optional and off.'],
-      try: 'Open a finding, read its proof, and answer yes or no.',
-      terms: ['start-load', 'skill', 'rules'],
+      what: 'The Checker looks over your agents\' setup with plain code, no model, and lists what looks wrong. Each finding shows its proof, such as a file, a count or a line from the log. You answer: is it a real problem, yes or no.',
+      why: 'Rules that are too long, skills that read alike, missing folders and tools that do not answer make an agent load the wrong thing or nothing. The Checker finds them for free and you decide which ones matter.',
+      how: [
+        'Check again: runs all checks anew. Run it after you change rules, skills or tools.',
+        'The result line: how many errors, things to look at, ok and notes.',
+        'The groups: what each agent loads at start, rules files and skills, skills that read alike, agent places, how a session grew, tools and keys.',
+        'Yes and No, fine: your answer on a finding. Your answer is saved. Press it again to take it back.',
+        'Judge model: optional and off. When you pick one in Setup, Ask the judge appears on a finding. It never answers without quoting the proof.',
+      ],
+      try: 'Open a finding, read its proof and press Yes or No, fine.',
+      tips: ['Check the setup now and then. Agents get worse quietly when rules and skills pile up.'],
+      terms: ['start-load', 'skill', 'rules', 'judge'],
     },
     '/canvas': {
-      what: 'An agent picker with the rules file, skills folder and hooks file your agent uses, plus project rules, skills and what starts a session.',
-      why: 'Each CLI agent reads different folders and files, and not every agent has hooks. Every turn also pays for start load, so knowing where rules, skills and switches live stops wasted tokens and misplaced rules.',
-      how: ['Pick an agent at the top to see the paths it reads and copy them, or see where to add a missing path.', 'Switch rules and hooks below: agents without hooks still get the git leak-guard hook. Edit the rules file your picked agent reads and link skills between folders.', 'On the start-load graph, click a part to switch plugins, tool servers or core tools off for Claude Code terminals hi.ai opens, and save switches as a recipe.'],
-      try: 'Pick an agent at the top and switch to another one to see its paths, rules file and hooks.',
-      terms: ['start-load', 'recipe', 'skill', 'tool-server'],
+      what: 'The files that steer your agent: its rules file, its skills and its hooks. Pick an agent at the top and this page shows where it reads them, what its next terminal starts with, and lets you edit rules and add skills.',
+      why: 'Each agent reads different files, and not every agent has hooks. Rules and skills decide how well an agent works, and each one costs tokens in every session. Here you keep the useful ones and drop the rest.',
+      how: [
+        'Agent: pick an agent at the top to see its rules file, skills folder and hooks file.',
+        'The next terminal starts with: the start load of the next terminal. Switch everything on resets the switches. Save as a recipe stores them as a file, and Load a recipe brings one back.',
+        'Parts, measured in your last session: click a part to see what it is. Switch plugins, tool servers or core tools off for the terminals hi.ai starts. Dashed parts are off.',
+        'Where a rule lives: the same rule is strong as a hook and weak as a plain line in a rules file.',
+        'Rules for this project: switch a rule on or off. You see the exact change first. Yes, write it applies it and Cancel drops it. Agents without hooks still get the git leak-guard hook.',
+        'Rules and skills check: type in Find a skill, plugin or problem to filter. Leave it empty to see everything that needs a look, such as rules files that are too long.',
+        'Project rules: edit the rules file in the box and press Save. Keep one short line per rule.',
+        'Skill gold: skills that fit this project, picked from every skill on this computer. Nothing is added until you click.',
+        'Skills of every agent: which agent has which skill. A link gives an agent a skill without a copy.',
+      ],
+      try: 'Pick an agent at the top, then switch to another one to see how its files differ.',
+      tips: [
+        'Write a rule only for a mistake the agent really made. A short rules file is read, a long one is skimmed.',
+        'A hook is stronger than a rule. A rule asks the agent, a hook makes it.',
+      ],
+      terms: ['rules', 'skill', 'start-load', 'recipe', 'tool-server'],
+    },
+    '/agents': {
+      what: 'The coding agents you can run, and the models they use. For each entry it shows the program, the model it runs, how fast it answers and what a call costs.',
+      why: 'The cheapest agent that can do a job is the right one. These figures come from your real calls, so you choose by evidence.',
+      how: [
+        'Your agents: the list of entries. Change the model of one, or remove it.',
+        'Add from the catalogue: one click adds a known agent. More agents from the catalogue shows the rest.',
+        'Add your own command: for an agent that is not in the catalogue. Give a short name and its one-shot command. The terminal command and the model flag are optional.',
+        'Calls and cost: per agent and model, the number of calls, seconds, tokens and cost per call, and its usage line. Seconds and tokens are the median of the last 20 calls.',
+        'Every CLI agent: what each agent is best at and how it takes a prompt. Install them in Setup.',
+      ],
+      try: 'Add an agent from the catalogue, then look for its open button in the Cockpit.',
+      tips: [
+        'Use a strong model for planning and review and a cheap one for routine edits.',
+        'A model you do not set runs on the agent\'s own default.',
+      ],
+      terms: ['agent', 'model', 'token'],
+    },
+    '/requests': {
+      what: 'The log of every request hi.ai sent to an agent or a model, with its state, time, tokens and error. It stays on this computer.',
+      why: 'When something is slow, costly or fails, this shows which call and why.',
+      how: [
+        'Project, Agent and State: filter the list.',
+        'Export: saves the shown rows to a file.',
+        'Clear: removes the log from this computer after you confirm.',
+      ],
+      try: 'Filter State to the failed requests and read the error.',
+      tips: ['Check the log when a bill looks high. One loop that repeats a call shows up here at once.'],
+      terms: ['agent', 'token'],
     },
     '/setup': {
       what: 'Checks that this computer has what hi.ai needs, and connects your agents and models to the jobs they do.',
-      why: 'Each job needs a different strength. A fast, cheap model is enough for the idea box; checking reports needs strong reasoning. Picking well here sets the quality and cost of everything else.',
-      how: ['First pick your system: Linux. Install commands follow it.', 'Get started: pick subscription agents, API keys or local models, and follow its three steps.', 'Models adds a model from a server on this computer or a paid API; Connections picks the agent and model for each job.', 'The check lists each tool as ok, to check or missing, each with a fix. Extras such as the brain server and dictation are optional.'],
-      try: 'Open Connections and see which agent checks reports. Press Check again after any change.',
-      terms: ['agent', 'model', 'local-model', 'quantization', 'openai-api', 'judge', 'openviking', 'git', 'ssh-key'],
-    },
-    '/turn': {
-      what: 'Collects everything that waits for your answer, review or setup across Plan & Board, Brain, Setup and agent usage limits.',
-      why: 'Lets you see what blocks progress in one list without checking four separate pages.',
-      how: ['Items are sorted from most urgent (questions and waiting agents) to failed checks, setup gaps, usage limits, reviews and brain proposals.', 'Click any row button to open the page or card where the decision is made.'],
-      try: 'Check the count badge in the menu from any page, then open Your turn to clear the top item.',
-      terms: ['agent', 'worktree', 'proposal'],
+      why: 'Each job needs a different strength. A small, fast model is enough to reword a text. Judging a report needs a strong one. Choosing well here sets the quality and cost of everything else.',
+      how: [
+        'Welcome: Express does it all with one summary and one yes. Manual goes one step at a time. Skip for now shows the whole page.',
+        'Your system: pick Linux, macOS or Windows so that the install commands fit.',
+        'Get started: pick subscription agents, API keys or local models and follow its steps.',
+        'This computer and Check again: each tool is ok, to check or missing, with a fix. Press Check again after any change.',
+        'Connections: pick which agent and model does which job.',
+        'Models: Add model adds a model server on this computer or a paid API. Look again scans for local ones.',
+        'Voice, Brain, Checker judge and Git and hosts: optional extras. Each shows what it needs first.',
+      ],
+      try: 'Press Check again, then open Connections and see which agent does which job.',
+      tips: ['Start with one agent and one model that work. Add more once you know what you need.'],
+      terms: ['agent', 'model', 'local-model', 'quantization', 'openai-api', 'judge', 'git', 'ssh-key'],
     },
   };
 
@@ -185,13 +320,20 @@
     more.onclick = () => { const o = body.hidden; open(o); store('hi.ai.guide.open' + location.pathname, o ? '1' : '0'); };
     head.append(el('span', 'g-label', 'guide'), line, more, hide);
     const grid = el('div', 'g-grid');
-    for (const [h, t] of [['What it is', page.what], ['Why it matters', page.why]]) {
+    for (const [h, t] of [['What', page.what], ['Why', page.why]]) {
       const s = el('section'); s.append(el('h3', null, h), el('p', null, t)); grid.append(s);
     }
     const how = el('section', 'g-how'); const ol = el('ol');
-    page.how.forEach(t => ol.append(el('li', null, t)));
-    how.append(el('h3', null, 'How it works'), ol);
-    const tr = el('p', 'g-try'); tr.append(el('b', null, 'Try it'), document.createTextNode(page.try));
+    page.how.forEach(t => {
+      // "Control: what it does" shows the control name in bold
+      const li = el('li'), i = t.indexOf(': ');
+      if (i > 0 && i < 60) li.append(el('b', null, t.slice(0, i + 1)), document.createTextNode(t.slice(i + 1)));
+      else li.textContent = t;
+      ol.append(li);
+    });
+    how.append(el('h3', null, 'How'), ol);
+    const tr = el('div', 'g-tryset');
+    for (const [lab, txt] of [['Try it', [page.try]], ['Tip', page.tips || []]]) txt.forEach(t => { const p = el('p', 'g-try'); p.append(el('b', null, lab), document.createTextNode(t)); tr.append(p); });
     const terms = el('div', 'g-terms'), def = el('div', 'g-def');
     def.hidden = true; def.setAttribute('aria-live', 'polite');
     terms.append(el('span', 'g-tl', 'Terms'));

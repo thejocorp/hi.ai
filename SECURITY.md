@@ -31,13 +31,13 @@ Files (default places; `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` m
 - In a project, after your yes to a rule or a skill link: the agent's own settings, hooks and skills files (for Claude Code `.claude/settings.local.json`; other agents' places are in `docs/agent-places-proof.md`), and, after a yes at the end of a session, one lesson line in `AGENTS.md`.
 - It reads, and never writes, your agent's own folder (for the start load pages) and the repos under `~/src` (or `HI_AI_REPOS`) for the idea box. It reads the agents' session records for the tokens of each turn.
 
-Keyring: a model server's key is stored in, and read from, the system keyring. hi.ai never writes it anywhere else unless you choose a file.
+Keyring: a model server's key and a deep research key are stored in, and read from, the system keyring. hi.ai never writes it anywhere else unless you choose a file.
 
 Network, and when:
 
 - **Once a day while hi.ai runs:** the public model list from `raw.githubusercontent.com`. It is kept only when its signature verifies. Set `HI_AI_CATALOG_URL` to an empty value to turn it off.
 - **Only after your yes in Setup:** the install commands it showed you (they run in a terminal as you), and downloads of a local model server, a model, the speech model and its graphics libraries, and OpenViking's installer, from GitHub, Hugging Face and NVIDIA.
-- **When you use them:** a model call to the server you set up (a local one or a hosted one, the prompt goes there), the report check (it fetches the public pages a report cites; local and private addresses are refused), and a clone of a repository you picked.
+- **When you use them:** a model call to the server you set up (a local one or a hosted one, the prompt goes there), the report check (it fetches the public pages a report cites; local and private addresses are refused), a clone of a repository you picked, and a deep research you start on `/research`: your question and your key go to the provider you picked (OpenAI, Perplexity or Google), and hi.ai asks it every 15 seconds how the job goes until the report is back.
 - **Local only:** the agents' hooks call `hi-ai hook`, which posts to this computer's own server.
 - Your agents then send what they always send, with their normal network access. Apart from the calls above, hi.ai sends nothing anywhere: it has no usage tracking.
 

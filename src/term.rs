@@ -497,7 +497,8 @@ mod tests {
         let voice = text("voice.js");
         assert!(voice.contains("canUse") && voice.contains("ui.readyOnly") && voice.contains("d.ready"), "voice.js does not gate the mic button on voice setup");
         let ui_css = text("ui.css");
-        assert!(ui_css.contains("body.term-open>main{animation:none}"), "ui.css does not stop main's transform animation when a terminal is open");
+        // a transform on main would move the fixed terminal with it, so main never animates
+        assert!(!ui_css.contains("body>main{animation") && !ui_css.contains("@keyframes hi-in"), "ui.css animates main, which moves an open terminal");
         let head = board.split("</head>").next().unwrap_or("");
         assert!(head.contains("--vv-h") && head.contains("--vv-top"), "board.html does not set --vv-h and --vv-top before first paint");
     }

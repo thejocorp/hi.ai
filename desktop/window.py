@@ -8,7 +8,8 @@ when the server stops.
 
     python3 window.py <url> [<design> <ground> <ink> <signal>]
 
-The server passes the picked design and its three colours; a new pick shows in the title bar at the next start.
+The server passes the picked design and its three colours. A new pick changes the window icon at once; its title bar
+colours show at the next start.
 """
 import http.cookiejar
 import json
@@ -190,7 +191,8 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     colours(app, design)
     data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    app.setWindowIcon(QIcon(os.path.join(data, "icons/hicolor/scalable/apps/hi-ai.svg")))
+    icon = os.path.join(data, "icons/hicolor/scalable/apps/hi-ai.svg")
+    app.setWindowIcon(QIcon(icon))
     profile = QWebEngineProfile("hi-ai", app)
     # no disk cache: a new hi.ai build shows its new pages at once
     profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
@@ -199,7 +201,8 @@ def main():
     QLocalServer.removeServer(SOCKET)
     server.listen(SOCKET)
 
-    # "show" from a second start, "quit" from the server when hi.ai stops (tray Quit, Ctrl-C, the X here)
+    # "show" from a second start, "quit" from the server when hi.ai stops (tray Quit, Ctrl-C, the X here),
+    # "icon" from the server once a new design repainted the icon file
     def incoming():
         while server.hasPendingConnections():
             c = server.nextPendingConnection()
@@ -208,6 +211,9 @@ def main():
                 msg = bytes(c.readAll())
                 if msg.startswith(b"show"):
                     win.bring()
+                elif msg.startswith(b"icon"):
+                    # a new QIcon reads the file again; the old one keeps the old design
+                    app.setWindowIcon(QIcon(icon))
                 elif msg.startswith(b"quit"):
                     win.quitting = True
                     win.close()

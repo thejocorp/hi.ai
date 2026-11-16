@@ -480,6 +480,9 @@ mod tests {
             assert!(std::process::Command::new("git").arg("-C").arg(&vault).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(a).output().unwrap().status.success(), "{a:?}")
         };
         git(&["init", "-q"]);
+        // the vault commits with its own name, so the test does not depend on the machine having one
+        git(&["config", "user.name", "t"]);
+        git(&["config", "user.email", "t@example.invalid"]);
         let mut store = projects::Store::default();
         for n in ["Alpha Web", "Beta CLI"] {
             let f = base.join(n.replace(' ', "-"));

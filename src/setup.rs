@@ -2280,14 +2280,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn sign_in_rows_say_what_is_found_and_ask_the_agent() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tmp("signin");
         let (home, bin) = (d.join("home"), d.join("bin"));
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(&bin).unwrap();
         let claude = bin.join("claude");
-        fs::write(&claude, "#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\n").unwrap();
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::write_script(&claude, "#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\n");
         let path = std::ffi::OsString::from(bin.as_os_str());
         let rows = sign_rows(&home, &path, |_| false);
         assert_eq!(rows.len(), 1, "only agents found on PATH: {rows:?}");
@@ -2305,7 +2303,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn sign_rows_reads_status_commands_ignores_secrets_and_times_out() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tmp("signin-states");
         let home = d.join("home");
         fs::create_dir_all(home.join(".claude")).unwrap();
@@ -2315,8 +2312,7 @@ mod tests {
 
         let write_cmd = |dir: &FsPath, name: &str, body: &str| {
             let p = dir.join(name);
-            fs::write(&p, body).unwrap();
-            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::write_script(&p, body);
         };
 
         let bin1 = d.join("bin1");
@@ -2495,13 +2491,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_page_sets_a_job_and_adds_a_found_agent_and_keeps_the_old_file() {
-        use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("hiai-conn-{}", std::process::id()));
         let bin = d.join("bin");
         fs::create_dir_all(&bin).unwrap();
         for b in ["codex", "gemini"] {
-            fs::write(bin.join(b), "#!/bin/sh\n").unwrap();
-            fs::set_permissions(bin.join(b), fs::Permissions::from_mode(0o755)).unwrap();
+            crate::write_script(&bin.join(b), "#!/bin/sh\n");
         }
         let path = bin.clone().into_os_string();
         let p = d.join("agents.json");

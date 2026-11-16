@@ -1152,12 +1152,20 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
         Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     };
     let mut agents = vec![];
+    // the model behind each role, as a person reads it (names.rs): the catalogue and the agents' own settings
+    let (cat, home, hermes) = (crate::names::catalog(), crate::budget::home_dir(), session::hermes_root());
+    let shown = |cmd: &[String]| {
+        let v = crate::names::view(cmd, &cat, &home, &hermes);
+        (crate::names::short(&v), crate::names::long(&v), v)
+    };
     for a in &cfg.agents {
         for m in &a.models {
             let key = format!("{}/{}", a.name, m.name);
             let spec = cfg.resolve_interactive(&key);
             let steer = spec.as_ref().is_ok_and(steers);
-            agents.push(json!({"key": key, "ok": spec.is_ok(), "why": spec.err(), "exe": exe_of(a.interactive.as_deref().unwrap_or(&a.command)), "steer": steer}));
+            let exe = exe_of(a.interactive.as_deref().unwrap_or(&a.command));
+            let (short, long, view) = shown(&spec.as_ref().map(|s| s.command.clone()).unwrap_or_else(|_| cfg.resolve(&key).map(|s| s.command).unwrap_or_default()));
+            agents.push(json!({"key": key, "ok": spec.is_ok(), "why": spec.err(), "exe": exe, "steer": steer, "shows": format!("{exe} · {short}"), "about": long, "model": view}));
         }
     }
     // installed agents from hi.ai's directory that agents.json does not cover yet
@@ -1167,12 +1175,12 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
         if !covered && c.group != crate::catalog::Group::Shell && crate::setup::on_path(c.bin, &path).is_some() {
             let key = format!("cli/{}", c.bin);
             let steer = cfg.resolve_interactive(&key).is_ok_and(|s| steers(&s));
-            agents.push(json!({"key": key, "ok": true, "why": null, "exe": c.bin, "name": c.name, "steer": steer}));
+            agents.push(json!({"key": key, "ok": true, "why": null, "exe": c.bin, "name": c.name, "steer": steer, "shows": format!("{} · {}", c.bin, crate::names::short(&json!({}))), "about": crate::names::long(&json!({"own": true}))}));
         }
     }
     if cfg.agent("shell").is_none() {
         let sh = cfg.resolve_interactive(agent::SHELL).map(|s| s.command).unwrap_or_default();
-        agents.push(json!({"key": agent::SHELL, "ok": true, "why": null, "exe": exe_of(&sh)}));
+        agents.push(json!({"key": agent::SHELL, "ok": true, "why": null, "exe": exe_of(&sh), "shows": exe_of(&sh)}));
     }
     // S64: Setup's model servers, for a pane's model picker: the model id the server gets, and whether it runs here
     let models: Vec<Value> = cfg
@@ -1213,7 +1221,7 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
             if let Some(h) = heads.get(&c.id) {
                 v["head"] = json!(h);
             }
-            v["why_not"] = json!(spec.err());
+            v["why_not"] = json!(spec.as_ref().err());
             v["live"] = json!(live);
             v["has_term"] = json!(has_term);
             // Close asks first only when something runs in the terminal: an agent, or a program in a shell
@@ -1241,6 +1249,14 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
             if c.profile.is_none() && named.is_some() {
                 v["profile"] = json!(named);
             }
+            let cmd = spec.as_ref().map(|s| s.command.clone()).unwrap_or_default();
+            let (short, long, _) = shown(&cmd);
+            v["shows"] = json!(match (cmd.is_empty(), c.agent.starts_with("shell")) {
+                (true, _) => c.agent.clone(),
+                (false, true) => exe_of(&cmd),
+                (false, false) => format!("{} · {short}", exe_of(&cmd)),
+            });
+            v["about"] = json!(long);
             v
         })
         .collect();
@@ -1249,7 +1265,7 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
         true => session::hermes_profiles(&session::hermes_root()),
         false => (vec![], String::new()),
     };
-    Json(json!({"cards": cards, "agents": agents, "models": models, "config": app.files.config.display().to_string(),
+    Json(json!({"cards": cards, "agents": agents, "models": models, "model_names": crate::names::names(&cat), "config": app.files.config.display().to_string(),
         "profiles": if profiles.len() > 1 { profiles } else { vec![] }, "sticky_profile": sticky,
         "terminals": term::is_loopback(&app.board.addr), "read_only": watch.is_some(), "notice": app.board.notice}))
     .into_response()
@@ -7650,27 +7666,79 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    /// the review batch of 16 Nov (Jo's own words): wording and controls that must not come back
+    fn web_text(name: &str) -> String {
+        fs::read_to_string(FsPath::new(env!("CARGO_MANIFEST_DIR")).join(name)).unwrap()
+    }
+
+    #[test]
+    fn pages_never_again_say_as_usual_your_turn_or_review_in_another_agent() {
+        for f in ["web/guide.js", "web/idea.html", "web/board.html", "web/menu.html", "web/turn.html", "web/lines.json", "docs/USING.md"] {
+            let t = web_text(f);
+            for bad in ["as usual", "Your turn", "your turn", "Review in another agent", "Still in the terminal itself"] {
+                assert!(!t.contains(bad), "{f} says {bad} again");
+            }
+        }
+        assert!(web_text("web/menu.html").contains(">Open tasks</a>"));
+        assert!(web_text("web/idea.html").contains("btn('Review session'") && web_text("web/board.html").contains("act('Review session'"));
+    }
+
+    #[test]
+    fn nothing_claims_four_terminals_in_parallel() {
+        for f in ["README.md", "docs/USING.md", "web/idea.html", "web/board.html", "web/index.html"] {
+            let t = web_text(f).to_lowercase();
+            for bad in ["up to four", "up to 4 ", "four ai agents", "four terminals", "4 terminals"] {
+                assert!(!t.contains(bad), "{f} claims {bad}");
+            }
+        }
+    }
+
+    #[test]
+    fn cockpit_terminal_has_no_close_button_and_every_tab_has_an_x_that_can_move() {
+        let idea = web_text("web/idea.html");
+        assert!(!idea.contains("h('button', '', 'Close')"), "the pane head has a Close button again");
+        for need in ["'tabx'", "'Close ' + label(c)", "hiaiTermClose(c.id", "draggable = true", "w.ondrop", "e.altKey", "'ArrowLeft'", "'hi.ai.ws.order'", "keep[0]"] {
+            assert!(idea.contains(need), "idea.html lacks {need}");
+        }
+    }
+
+    #[test]
+    fn every_speak_button_is_a_microphone_icon_and_the_graph_prompt_has_one() {
+        for f in ["web/idea.html", "web/board.html"] {
+            assert!(!web_text(f).contains(">Speak</button>"), "{f} has a text Speak button");
+        }
+        let voice = web_text("web/voice.js");
+        assert!(voice.contains("MIC_ICON") && voice.contains("'Speak'") && !voice.contains("b.textContent = recording"));
+        let home = web_text("web/index.html");
+        assert!(home.contains("id=\"speak\"") && home.contains("hiVoice(document.getElementById('speak'), document.getElementById('task-in')"));
+    }
+
+    #[test]
+    fn cockpit_lists_the_open_tasks_above_its_terminals() {
+        let idea = web_text("web/idea.html");
+        assert!(idea.contains("id=\"otasks\"") && idea.contains("fetch('/turn.json')") && idea.contains("a.href = it.href"));
+        assert!(idea.find("id=\"otasks\"").unwrap() < idea.find("aria-label=\"Terminals\"").unwrap());
+    }
+
     #[test]
     fn idea_and_board_pages_have_modes_and_idea_box_ui() {
         let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
         let idea = fs::read_to_string(web.join("idea.html")).unwrap();
         let board = fs::read_to_string(web.join("board.html")).unwrap();
-        let line = "Still in the terminal itself: the agent's own menus and pickers, free text answers to its questions, and long back and forth. Write or speak in Your idea for the rest.";
         for need in [
             "start as",
-            "as usual",
+            "Standard",
             "reads and plans, changes nothing",
             "may edit files; asks before other risky actions",
             "read only, for checking someone",
             "Write or speak",
             "URLSearchParams(location.search).get('term')",
-            line,
         ] {
             assert!(idea.contains(need), "idea.html lacks {need}");
         }
         for need in [
             "Start as",
-            "as usual",
+            "Standard",
             "reads and plans, changes nothing",
             "may edit files; asks before other risky actions",
             "read only, for checking someone",
@@ -7678,7 +7746,6 @@ mod tests {
             "c.mode + ' mode'",
             "Write or speak",
             "/idea?term=",
-            line,
         ] {
             assert!(board.contains(need), "board.html lacks {need}");
         }

@@ -91,6 +91,9 @@ pub struct ModelCfg {
     pub id: Option<String>,
     pub in_per_mtok: Option<f64>,
     pub out_per_mtok: Option<f64>,
+    /// the effort the agent starts with (`--effort`), for agents whose flag hi.ai has checked; none: its own default
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 /// one agent and model, ready to start
@@ -170,6 +173,9 @@ impl Config {
         let mut command = base;
         if let (Some(id), false) = (&m.id, a.model_flag.is_empty()) {
             command.extend([a.model_flag.clone(), id.clone()]);
+        }
+        if let Some(e) = m.effort.as_ref().filter(|e| crate::names::effort_levels(&crate::names::exe_of(&command)).is_some_and(|l| l.contains(&e.as_str()))) {
+            command.extend(["--effort".into(), e.clone()]);
         }
         Ok(Spec { agent: an.into(), model: mn.into(), command, cwd: a.cwd.clone(), task_arg: interactive && a.task_arg, hooks: a.hooks.clone().filter(|_| interactive) })
     }

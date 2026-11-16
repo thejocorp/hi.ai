@@ -1,4 +1,4 @@
-//! "Your turn": one read-only list of everything hi.ai already knows is waiting for the person,
+//! "Open tasks": one read-only list of everything hi.ai already knows is waiting for the person,
 //! ordered from most blocking to least blocking, and newest first within each kind.
 
 use crate::{

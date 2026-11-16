@@ -8,7 +8,7 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-serif,system-ui,sans-serif}
-main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+main{max-width:1180px;margin:0 auto;padding:24px 16px 48px}
 header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 h1{margin:0;font-size:28px}
 a{color:var(--ink)}
@@ -37,6 +37,11 @@ pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(
 .logo{display:block;width:371px;max-width:100%;height:auto}
 .bar{display:flex;gap:10px;flex-wrap:wrap}
 .bar>*{flex:1 1 200px;min-width:0}
+.ways{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.ways .card{margin-top:16px}
+label.one{display:block;font-size:14px;margin-top:10px}
+.jobs li .t{font-weight:600}
+@media (max-width:900px){.ways{grid-template-columns:1fr}}
 @media (max-width:700px){.grid{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="/ui.css">
@@ -48,9 +53,11 @@ pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Keep the deep researches you made elsewhere, sorted by project. Every agent of a project sees a short index of them and reads the text from the vault.</p>
-  <section class="card">
-    <h2>Add a research</h2>
+<p class="purpose">Two ways to bring in a research. Either way it is kept in the vault under its project, and every agent of that project sees it in a short index.</p>
+<div class="ways">
+  <section class="card" id="way-add">
+    <h2>Add a research you made</h2>
+    <p class="sub">Made with Perplexity, ChatGPT, Gemini or any other tool in the browser: paste the text, drop a .md or .txt file on the box, or pick one.</p>
     <div class="grid">
       <label>Title<input id="title" maxlength="200" placeholder="What it is about"></label>
       <label>Project<select id="project" aria-label="Project"></select></label>
@@ -65,6 +72,25 @@ pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(
     </div>
     <p class="sub">PDF and Word files are not read yet: paste the text or save it as Markdown first.</p>
   </section>
+  <section class="card" id="way-run">
+    <h2>Run a deep research with your own key</h2>
+    <p class="sub">Pick a provider whose API key you have and type the question. The research runs at the provider for some minutes, so you can leave this page. The finished report is kept like an added one.</p>
+    <div class="grid">
+      <label>Provider<select id="prov" aria-label="Provider"></select></label>
+      <label>Project<select id="dproject" aria-label="Project for the deep research"></select></label>
+    </div>
+    <p class="sub" id="pinfo"></p>
+    <label class="one">API key<input id="dkey" type="password" autocomplete="off" spellcheck="false"></label>
+    <label class="one">Title, if you want one<input id="dtitle" maxlength="200" placeholder="Else the start of the question"></label>
+    <textarea id="dq" aria-label="Question" maxlength="20000" placeholder="The question, what you already know, and what the report should cover."></textarea>
+    <div class="btns">
+      <button type="button" class="go" id="drun">Start the research</button>
+      <span class="sub" id="dmsg" role="status"></span>
+    </div>
+    <ul class="items jobs" id="jobs" aria-label="Deep researches"></ul>
+    <div class="btns"><button type="button" id="dclear" hidden>Clear finished</button></div>
+  </section>
+</div>
   <section class="card">
     <h2>Your research</h2>
     <div class="bar">
@@ -148,7 +174,7 @@ async function load() {
   try {
     data = await (await fetch('/research.json')).json();
     const cur = $('show').value, add = $('project').value;
-    fill($('show'), true, cur); fill($('project'), false, add);
+    fill($('show'), true, cur); fill($('project'), false, add); fill($('dproject'), false, $('dproject').value);
     draw();
   } catch { say('hi.ai is not reachable.', true); }
 }
@@ -177,7 +203,73 @@ $('keep').onclick = async () => {
   } catch (x) { say(x.message, true); }
   $('keep').disabled = false;
 };
+// ---- a deep research with the person's own key: the job runs at the provider; this page only asks how it goes ----
+let deep = { providers: [], jobs: [] }, dtimer = 0, doneSeen = null;
+const dsay = (t, bad) => { $('dmsg').className = bad ? 'sub err' : 'sub'; $('dmsg').textContent = t; };
+const prov = () => deep.providers.find(p => p.id === $('prov').value) || deep.providers[0];
+function drawProv() {
+  const p = prov(); if (!p) return;
+  const docs = el('a', p.name + "'s docs"); docs.href = p.docs; docs.target = '_blank'; docs.rel = 'noopener';
+  $('pinfo').replaceChildren(el('b', p.model), document.createTextNode('. Cost: ' + p.cost + ' '), docs, document.createTextNode('.'));
+  $('dkey').placeholder = p.has_key ? 'Kept in the keyring. Type a new key only to replace it.' : 'Your ' + p.name + ' API key';
+}
+function jobRow(j) {
+  const li = el('li'), p = deep.providers.find(x => x.id === j.provider) || { name: j.provider };
+  li.append(el('div', j.title, 't'));
+  const line = j.state === 'running' ? 'Running at ' + p.name + ': ' + (j.note || 'started') + '.'
+    : j.state === 'done' ? 'Done. Kept as a research of ' + (j.project && j.project !== 'all' ? j.project : 'all projects') + ': ' + j.path
+    : 'Failed. ' + j.error;
+  li.append(el('div', line, j.state === 'failed' ? 'sub err' : 'sub'));
+  return li;
+}
+function drawDeep() {
+  $('jobs').replaceChildren(...deep.jobs.map(jobRow));
+  $('dclear').hidden = !deep.jobs.some(j => j.state !== 'running');
+}
+async function loadDeep(keys) {
+  try {
+    const d = await (await fetch('/research/deep.json' + (keys ? '?keys=1' : ''))).json();
+    if (keys) {
+      const was = $('prov').value;
+      deep.providers = d.providers || [];
+      $('prov').replaceChildren(...deep.providers.map(p => { const o = el('option', p.name); o.value = p.id; return o; }));
+      if (deep.providers.some(p => p.id === was)) $('prov').value = was;
+      drawProv();
+    }
+    deep.jobs = d.jobs || [];
+    drawDeep();
+    // a job that finished since the last look: the list below gets its research
+    const done = new Set(deep.jobs.filter(j => j.state === 'done').map(j => j.id));
+    if (doneSeen && [...done].some(id => !doneSeen.has(id))) load();
+    doneSeen = done;
+    clearTimeout(dtimer);
+    if (deep.jobs.some(j => j.state === 'running')) dtimer = setTimeout(() => loadDeep(false), 4000);
+  } catch { dsay('hi.ai is not reachable.', true); }
+}
+$('prov').onchange = drawProv;
+async function startDeep(fileOk) {
+  const p = prov();
+  if (!p) return;
+  if (!$('dq').value.trim()) { dsay('Type the question first.', true); return; }
+  if (!p.has_key && !$('dkey').value.trim()) { dsay('Type your ' + p.name + ' API key first.', true); return; }
+  $('drun').disabled = true;
+  try {
+    const j = await post('/research/deep/start', { provider: p.id, key: $('dkey').value, file_ok: !!fileOk, question: $('dq').value, title: $('dtitle').value, project: $('dproject').value });
+    if (j.ask) {
+      $('drun').disabled = false;
+      if (await hiaiAsk(j.ask, { yes: 'Keep it in a file', no: 'Cancel' })) await startDeep(true);
+      return;
+    }
+    dsay('Started at ' + p.name + '. You can leave this page.');
+    $('dkey').value = ''; $('dq').value = ''; $('dtitle').value = '';
+    await loadDeep(true);
+  } catch (x) { dsay(x.message, true); }
+  $('drun').disabled = false;
+}
+$('drun').onclick = () => startDeep(false);
+$('dclear').onclick = async () => { try { await post('/research/deep/clear', {}); await loadDeep(false); } catch (x) { dsay(x.message, true); } };
 load();
+loadDeep(true);
 </script>
 <script src="/ui.js" defer></script>
 </body>
