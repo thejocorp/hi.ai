@@ -313,3 +313,35 @@ async fn ctrl_c_style_shutdown_stops_the_agent_before_the_server_exits() {
     assert!(gone, "the server did not exit within {:?}", t0.elapsed());
     assert!(!alive(&pid), "the agent outlived the server");
 }
+
+// Jo, 16 Nov: closing a terminal took Stop, then Close. Close now stops and closes in one step, and asks first only while
+// something runs in it. The card's "busy" is what the question reads: an idle shell is not busy, a program in it is, an agent always.
+#[cfg(unix)]
+#[tokio::test]
+async fn close_asks_only_while_an_agent_or_a_program_runs_in_the_terminal() {
+    let s = server("busy", &[("shell", "exec sh -i\n"), ("fake", "sleep 30\n")]).await;
+    let work = s.dir.join("plain");
+    fs::create_dir_all(&work).unwrap();
+    let new = |agent: &'static str| {
+        let (s, work) = (&s, work.clone());
+        async move {
+            let (code, c) = s.post("/board/new", json!({"task": "go", "agent": agent, "folder": work})).await;
+            assert_eq!(code, 200, "{c}");
+            let id = c["id"].as_str().unwrap().to_string();
+            assert_eq!(s.post(&format!("/board/{id}/start"), json!({})).await.0, 202);
+            id
+        }
+    };
+    let sh = new("shell/m").await;
+    let idle = s.until(&sh, "the shell is live", |c| c["live"] == true).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(idle["busy"], false, "an idle shell closes without asking: {idle}");
+    assert_eq!(s.post(&format!("/board/{sh}/send"), json!({"text": "sleep 20"})).await.0, 204);
+    s.until(&sh, "a program runs in the shell", |c| c["busy"] == true).await;
+    let agent = new("fake/m").await;
+    s.until(&agent, "an agent counts as busy", |c| c["live"] == true && c["busy"] == true).await;
+    for id in [&sh, &agent] {
+        assert_eq!(s.post(&format!("/board/{id}/stop"), json!({})).await.0, 204);
+        s.until(id, "stopped", |c| c["live"] == false && c["busy"] == false).await;
+    }
+}

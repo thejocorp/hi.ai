@@ -21,5 +21,13 @@ for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.js'))) {
   n++;
   try { new Function(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (e) { bad++; console.log(`check-pages: ${f}: ${e.message}`); }
 }
+// Close on a terminal stops it and closes it in one step (Jo, 16 Nov: Stop first, then Close was too much). Every place
+// that closes a terminal goes through hiaiTermClose, and the right click menu offers it.
+for (const f of ['board.html', 'idea.html', 'drawer.js']) {
+  n++;
+  if (!fs.readFileSync(path.join(dir, f), 'utf8').includes('hiaiTermClose(')) { bad++; console.log(`check-pages: ${f}: closing a terminal must go through hiaiTermClose (stop and close in one step)`); }
+}
+n++;
+if (!fs.readFileSync(path.join(dir, 'menu.html'), 'utf8').includes("['Close terminal'")) { bad++; console.log('check-pages: menu.html: the terminal menu lacks Close terminal'); }
 console.log(bad ? `check-pages: ${bad} of ${n} page scripts do not parse` : `check-pages: all ${n} page scripts parse`);
 process.exit(bad ? 1 : 0);

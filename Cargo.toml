@@ -18,11 +18,13 @@ serde = { version = "1", features = ["derive"] }
 ksni = "0.3"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 serde_json = "1"
-tungstenite = "0.29"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "signal", "fs", "io-util"] }
 # already in the tree through rustls; its sha256 checks the small model's downloads (local.rs)
 ring = "0.17"
 keyring = "4.2"
+
+[dev-dependencies]
+tungstenite = "0.29"
 
 [profile.dev]
 # no debug info: the build box has little disk

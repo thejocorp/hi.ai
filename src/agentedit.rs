@@ -38,7 +38,7 @@ fn role_of(o: &Map<String, Value>, key: &str) -> String {
     o.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-/// the jobs (idea box, reports and research, web search) that name this agent, or this agent and model
+/// the jobs (idea box, reports) that name this agent, or this agent and model
 fn jobs(get: &dyn Fn(&str) -> String, agent: &str, model: Option<&str>) -> Vec<&'static str> {
     setup::ROLES
         .iter()
@@ -58,8 +58,7 @@ fn jobs(get: &dyn Fn(&str) -> String, agent: &str, model: Option<&str>) -> Vec<&
 pub fn entries(cfg: &Config, path: &OsStr) -> Vec<Value> {
     let role = |k: &str| match k {
         "idea" => cfg.idea.clone(),
-        "judge" => cfg.judge.clone(),
-        _ => cfg.search.clone(),
+        _ => cfg.judge.clone(),
     };
     cfg.agents
         .iter()
@@ -610,7 +609,7 @@ mod tests {
         // an id with no model flag is never given to the program, so the page must not show it as the model
         assert_eq!((e[1]["models"][1]["runs"].clone(), e[1]["models"][1]["not_passed"].clone()), (Value::Null, json!(true)));
         assert_eq!(e[0]["models"][0]["jobs"], json!(["Idea box"]));
-        assert_eq!(e[0]["jobs"], json!(["Idea box", "Reports and research"]));
+        assert_eq!(e[0]["jobs"], json!(["Idea box", "Reports"]));
         assert_eq!((e[0]["terminal"].clone(), e[1]["terminal"].clone(), e[2]["found"].clone()), (json!(true), json!(false), json!(false)));
         assert_eq!(e[0]["lists_models"], json!(false));
         // what the catalogue offers: each with the entry that runs it now

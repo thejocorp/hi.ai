@@ -226,6 +226,8 @@ window.hiaiAsk = (text, o = {}) => new Promise(res => {
     const err = Object.assign(document.createElement('small'), { className: 'enherr', role: 'status' });
     if (field.parentNode) field.replaceWith(wrap);
     wrap.append(field, btn, err);
+    // a one line field centres the button, a taller one keeps it at the first line (the button is 28 px)
+    new ResizeObserver(() => wrap.style.setProperty('--enh-top', (field.offsetHeight < 64 ? (field.offsetHeight - 28) / 2 : 6) + 'px')).observe(field);
     let before = null, after = null, allowed = false, busy = false, quiet = false;
     const draw = () => {
       const undo = before !== null && field.value === after;

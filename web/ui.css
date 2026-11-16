@@ -9,7 +9,7 @@
   --rail:216px;--bar:66px;--status:26px;
   accent-color:var(--ink);
 }
-html{background:var(--ground);scrollbar-color:var(--ink) var(--ground)}
+html{background:var(--ground);color:var(--ink);scrollbar-color:var(--ink) var(--ground)}
 body{font-variant-numeric:tabular-nums;padding-bottom:var(--status);color:var(--ink)}
 *{scrollbar-width:thin}
 ::selection{background:var(--ink);color:var(--ground)}
@@ -237,9 +237,9 @@ dialog.ask button{font:inherit;border-radius:10px;padding:6px 14px}
 button.tbtn,.phead button.tbtn,.drawer .dhead button.tbtn{display:inline-grid;place-items:center;flex:none;width:24px;height:22px;padding:0;border-radius:6px}
 
 /* the enhance button at a text field (ui.js): a small icon in the field's top right corner, in the app's own colours */
-.enh{position:relative;display:block;min-width:0;flex:1 1 auto}
+.enh{--enh-top:6px;position:relative;display:block;min-width:0;flex:1 1 auto}
 html .enh>:is(textarea,input){width:100%;padding-right:38px;box-sizing:border-box}
-.enhbtn{position:absolute;top:6px;right:6px;display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:8px;background:var(--ground);color:var(--ink);cursor:pointer}
+.enhbtn{position:absolute;top:var(--enh-top);right:6px;display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:8px;background:var(--ground);color:var(--ink);cursor:pointer}
 .enhbtn:hover:not([aria-disabled=true]){background:var(--ink);color:var(--ground);border-color:var(--ink)}
 .enhbtn.undo{border-color:var(--ink)}
 .enhbtn[aria-disabled=true]{border:1px dashed var(--ink);background:var(--ground);color:var(--ink);cursor:default}

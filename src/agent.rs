@@ -52,10 +52,7 @@ pub struct Config {
     /// "agent/model" the idea box uses
     #[serde(default)]
     pub idea: String,
-    /// "agent/model" that answers web searches for the research engine
-    #[serde(default)]
-    pub search: String,
-    /// "agent/model" that marks report claims and runs the research stages; empty means the idea agent
+    /// "agent/model" that marks report claims; empty means the idea agent
     #[serde(default)]
     pub judge: String,
     #[serde(default)]

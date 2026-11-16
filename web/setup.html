@@ -173,6 +173,7 @@ ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
     <h2>Welcome to hi.ai</h2>
     <div id="firstq">
       <p class="lead">How do you want to set up? You can skip any step; what you skip waits on this page as a card.</p>
+      <p class="sub">An agent started here has your rights on this computer: hi.ai is not a sandbox. <a href="https://github.com/thejocorp/hi.ai/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">What it protects and what not</a></p>
       <div class="paths" role="group" aria-label="How to set up">
         <button type="button" class="path" data-mode="express"><b>Express</b><span>One summary of what fits this computer and one yes. hi.ai does the rest and ends with its first answer.</span></button>
         <button type="button" class="path" data-mode="manual"><b>Manual</b><span>One step at a time: your computer, cloud and subscriptions, agent, local AI, voice, git, brain, first answer.</span></button>
@@ -266,7 +267,7 @@ ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
     <details class="needs"><summary>Run your own model server instead</summary><ol>
       <li>Install a model server: Ollama is the easiest start, llama.cpp gives the most control; LM Studio and vLLM work too.</li>
       <li>Download a model that fits your memory: the picks below are sized for this computer's free memory.</li>
-      <li>Open <a href="#models">Found on this computer</a>, add the model, and pick it under <a href="#conn">Connections</a>. For research, run SearXNG on this computer as the web search.</li>
+      <li>Open <a href="#models">Found on this computer</a>, add the model, and pick it under <a href="#conn">Connections</a>.</li>
     </ol></details></div>
     <details class="needs"><summary>What each feature needs</summary>
       <table>
@@ -275,8 +276,7 @@ ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
           <tr><td>Idea box</td><td>Any model.</td><td>Yes</td></tr>
           <tr><td>Graph Canvas</td><td>A model for each step; cheap models do simple steps well.</td><td>Yes</td></tr>
           <tr><td>Board tasks</td><td>An agent that edits files and runs commands in a terminal.</td><td>Yes, with an agent such as opencode or aider pointed at your model server</td></tr>
-          <tr><td>Research</td><td>A judge with strong reasoning, and web search: a search agent or SearXNG.</td><td>Yes, with SearXNG; a 30B class model or larger for good reports</td></tr>
-          <tr><td>Reports and Seat</td><td>The judge model.</td><td>Yes</td></tr>
+          <tr><td>Reports</td><td>The judge model.</td><td>Yes</td></tr>
           <tr><td>Brain server</td><td>OpenViking with an embedding model and a summary model.</td><td>Yes</td></tr>
           <tr><td>Code map</td><td>codebase-memory-mcp; no model.</td><td>Yes</td></tr>
           <tr><td>Dictation</td><td>Hex, a speech model that runs on this computer.</td><td>Yes</td></tr>
@@ -848,24 +848,7 @@ function card(it) {
     c.append(el('div', 'After the install, log in once: open the agent in a terminal and follow its login steps. Then check again.', 'sub'));
   } else if (it.group === 'network') { if (it.note) c.append(el('div', it.note, 'sub')); }
   else if (it.group !== 'config' && it.status === 'missing') c.append(installBlock(it));
-  if (it.id === 'searxng') c.append(searxForm());
   return c;
-}
-
-// the SearXNG address, checked with a real json search before it is saved
-function searxForm() {
-  const f = el('form', null, 'srv one'), msg = el('div', null, 'sub'); msg.setAttribute('role', 'status');
-  const lab = el('label'); lab.append(el('span', 'SearXNG address'));
-  const inp = el('input'); inp.placeholder = 'http://127.0.0.1:8888'; inp.maxLength = 300; inp.autocomplete = 'off'; lab.append(inp);
-  const b = el('button', 'Save address', 'go'); b.type = 'submit';
-  f.append(lab, b);
-  f.onsubmit = async e => {
-    e.preventDefault(); b.disabled = true; msg.textContent = 'Asking SearXNG for a test search.';
-    try { await post('/setup/searxng', { url: inp.value }); msg.textContent = 'Saved. Research now searches through it.'; load(); }
-    catch (x) { msg.textContent = x.message; }
-    b.disabled = false;
-  };
-  const box = el('div'); box.append(f, msg); return box;
 }
 
 // the agents found that hi.ai can sign in; the sign-in runs in the terminal drawer

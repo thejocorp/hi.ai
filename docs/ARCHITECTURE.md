@@ -19,7 +19,7 @@ One Rust binary, `hi-ai`. `src/main.rs` reads the command line. A subcommand (`d
 | `src/brain.rs` | the vault index in three levels and `hi-ai brain` |
 | `src/proposal.rs` | a change to the vault waits as a proposal; a yes writes and commits one path |
 | `src/report.rs` | the report checker: fetches each cited source (public addresses only), finds the passage, asks the agent for a mark |
-| `src/research.rs` | the ten stage research engine, each stage saved as a JSON file |
+| `src/research.rs` | the Research space: researches kept in the vault by project, and the index skill each agent of a project reads |
 | `src/code.rs` | the code graph, through the one shot CLI of codebase-memory-mcp |
 | `src/setup.rs` | the table of outside tools, `hi-ai doctor` and the install cards of `/setup` |
 | `src/voice.rs` | dictation through Hex |
@@ -34,7 +34,7 @@ One Rust binary, `hi-ai`. `src/main.rs` reads the command line. A subcommand (`d
 2. The router answers with the page's built in HTML. The page then calls its JSON routes, for example `/board.json` or `/research/start`.
 3. A route that starts a program or changes a file also checks the Origin header (`board::guard`, `term::origin_ok`): only a hi.ai page on this computer may do that.
 4. The route calls its module. Slow work (file scans, git) runs in `spawn_blocking`. An agent call starts the CLI as a child process; its stdout is the answer and `agent.rs` adds one line to the call log.
-5. Long jobs (a graph run, a report check, a research run) run as tokio tasks and write their state. The page polls the state route (`/state`, `/reports/<id>/state.json`, `/research/<id>/state.json`) and redraws.
+5. Long jobs (a graph run, a report check) run as tokio tasks and write their state. The page polls the state route (`/state`, `/reports/<id>/state.json`) and redraws.
 6. A board terminal streams both ways over `/term/<id>/ws`. The terminal lives in the server, so a reload of the page reconnects and replays its output; Ctrl-C or SIGTERM stops every terminal before the server exits.
 
 ## The app window

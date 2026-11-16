@@ -1000,7 +1000,7 @@ function showTerm(c) {
   $('termtitle').textContent = 'Terminal: ' + (c.task || c.agent + ' session').slice(0, 60);
   $('termidea').href = '/idea?term=' + encodeURIComponent(c.id);
   term = new Terminal({fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme()});
-  fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); hiaiTermKeys(term, sayTerm); syncTermMode(); syncViewport();
+  fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); hiaiTermKeys(term, sayTerm); term.hiaiClose = closeTerm; syncTermMode(); syncViewport();
   term.onData(d => { if (!term.quiet && !isReadOnly() && sock && sock.readyState === 1) sock.send(JSON.stringify({input: d})); });
   term.onResize(({cols, rows}) => { if (!isReadOnly() && sock && sock.readyState === 1) sock.send(JSON.stringify({resize: [cols, rows]})); });
   connect(c.id, mine); load(true);
@@ -1028,7 +1028,8 @@ function hideTerm() {
   seq++; if (sock) { sock.close(); sock = null; } if (term) { term.dispose(); term = null; }
   open = null; $('termbox').hidden = true; $('termstate').textContent = ''; document.body.classList.remove('term-open');
 }
-$('termclose').onclick = () => { hideTerm(); load(true); };
+const closeTerm = () => open && hiaiTermClose(open, () => { hideTerm(); load(true); });
+$('termclose').onclick = closeTerm;
 const robs = new ResizeObserver(fitTerm);
 robs.observe($('term'));
 robs.observe($('termbar'));

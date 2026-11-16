@@ -28,7 +28,7 @@
     if (sock) { sock.close(); sock = null; }
     if (!term) {
       term = new Terminal({ fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme() });
-      fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(box); hiaiTermKeys(term, say);
+      fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(box); hiaiTermKeys(term, say); term.hiaiClose = closeIt;
       term.onData(d => { if (!term.quiet && sock && sock.readyState === 1) sock.send(JSON.stringify({ input: d })); });
       term.onResize(({ cols, rows }) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({ resize: [cols, rows] })); });
       new ResizeObserver(fitNow).observe(box);
@@ -63,7 +63,8 @@
     attach(name, j.id);
   }
   function toggle() { if (!el.hidden) show(false); else if (id && !ended) show(true); else shell(); }
-  el.querySelector('.dclose').onclick = () => show(false);
+  const closeIt = () => id && !ended ? hiaiTermClose(id, () => { ended = true; show(false); }) : show(false);
+  el.querySelector('.dclose').onclick = closeIt;
   if (btn) btn.onclick = toggle;
   document.addEventListener('keydown', e => { if (e.ctrlKey && e.code === 'Backquote') { e.preventDefault(); e.stopPropagation(); toggle(); } }, true);
   window.hiDrawer = { attach, toggle };

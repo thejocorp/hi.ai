@@ -1216,6 +1216,8 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
             v["why_not"] = json!(spec.err());
             v["live"] = json!(live);
             v["has_term"] = json!(has_term);
+            // Close asks first only when something runs in the terminal: an agent, or a program in a shell
+            v["busy"] = json!(live && app.board.term(&c.id).is_some_and(|t| !c.agent.starts_with("shell") || t.foreground_busy()));
             v["check_running"] = json!(check_running);
             v["brief_writing"] = json!(app.board.brief_writing(&c.id));
             if let Some(cmd) = check_running_command {

@@ -35,3 +35,31 @@ fn version_prints_and_exits() {
         assert_eq!(String::from_utf8_lossy(&o.stdout), format!("hi.ai {}\n", env!("CARGO_PKG_VERSION")));
     }
 }
+
+#[test]
+fn research_add_and_list_keep_a_file_under_its_project_in_a_fresh_home() {
+    let home = std::env::temp_dir().join(format!("hiai-cli-research-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let file = home.join("pumps.md");
+    std::fs::write(&file, "# Heat pumps\n\nThey win. Really.\n").unwrap();
+    let go = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_hi-ai"))
+            .args(args)
+            .env("HOME", &home)
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("HI_AI_VAULT")
+            .env_remove("HI_AI_VIKING")
+            .output()
+            .unwrap()
+    };
+    let o = go(&["research", "add", file.to_str().unwrap(), "--project", "nowhere"]);
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("No project called"), "{o:?}");
+    let o = go(&["research", "add", file.to_str().unwrap(), "--project", "all", "--source", "Perplexity", "--date", "2026-11-10"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8_lossy(&go(&["research", "list"]).stdout).to_string();
+    assert!(out.contains("Heat pumps (2026-11-10, Perplexity)") && out.contains("research/all/2026-11-10-heat-pumps.md"), "{out}");
+    assert!(home.join(".local/share/hi.ai/vault/research/all/2026-11-10-heat-pumps.md").is_file());
+    let _ = std::fs::remove_dir_all(&home);
+}

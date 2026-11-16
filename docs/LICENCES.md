@@ -59,7 +59,7 @@ against the sha256 the publisher lists before it is used. They run as separate p
 | qrcode 0.14 (SVG only, no image parts) | the QR code that pairs a phone | MIT OR Apache-2.0 | dependency since the phone link (S24); it added 1 package |
 | portable-pty 0.9 | terminals on the board | MIT | dependency, in use since step S13 |
 | xterm.js 6.0.0 and its fit addon 0.11.0 | the terminal in the page | MIT | the minified files and their licence texts are in `web/vendor/`, served by hi.ai itself, no CDN |
-| tokio-tungstenite, tungstenite (axum `ws` feature) | the terminal websocket; tungstenite's blocking client also speaks DevTools to the browser seat (S20) | MIT, MIT OR Apache-2.0 | dependency; tungstenite 0.29 is a direct one since S20, already in the tree, so no new package |
+| tokio-tungstenite, tungstenite (axum `ws` feature) | the terminal websocket; tungstenite's client is used by the terminal tests | MIT, MIT OR Apache-2.0 | dependency; tungstenite 0.29 is a direct dev dependency, already in the tree |
 | Tauri v2 (`desktop/window`) | the app window (`hi-ai-window`) | MIT OR Apache-2.0 (see The app window) | own package (`desktop/window/Cargo.toml`), in use |
 | JSON Canvas | the graph file format | MIT, check when added | file format |
 | OpenViking | an optional brain server | AGPL-3.0 (server); its Rust CLI and TypeScript SDK are Apache-2.0 | separate program, optional, never copied in |
@@ -68,8 +68,6 @@ against the sha256 the publisher lists before it is used. They run as separate p
 | BASE | ideas only | FSL-1.1, not open source, no competing use | no code, no dependency |
 | MultiPass-Research, grim | ideas only | no licence | no code |
 | Meng To's Skills | design rules | MIT | guidance for building, not shipped |
-| open_deep_research, smolagents' open deep research, GPT Researcher, STORM | ideas for the research engine | MIT (archived), Apache-2.0, Apache-2.0, MIT | ideas only for now; check again before any code is taken |
-| SearXNG | web search for research | AGPL-3.0 | separate service the person runs, over HTTP, never copied in |
 | Vibe Kanban, agentapi, the parallel agents desktop app by stravu | ideas for the board and terminals | Apache-2.0, MIT (archived), MIT | ideas only for now |
 | Skill vetting checks (agenticskills.io), Anthropic's note on shell commands in skills | ideas for the safety scan of a skill | not checked, web pages | ideas only, no code taken |
 | Skill gold sources (anthropics/skills, obra/superpowers, mattpocock/skills, addyosmani/agent-skills, pbakaus/impeccable, vercel-labs/agent-skills, trailofbits/skills) | public skill repositories hi.ai can read on a click | none, MIT, MIT, MIT, Apache-2.0, none, CC-BY-SA-4.0 (GitHub records, 16 Nov 2026) | read only copy in hi.ai's own folder, linked into a project, never copied into a repo |

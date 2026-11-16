@@ -247,7 +247,7 @@ pub fn list(dir: &Path, root: &Path) -> Vec<Value> {
     v
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let mut c = Command::new("git");
     c.arg("-C").arg(root).args(args);
     // a git that hangs is ended after a minute

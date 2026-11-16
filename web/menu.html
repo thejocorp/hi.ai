@@ -41,6 +41,7 @@ hiaiTermMenu.open = (term, x, y) => {
     ['Select all', () => { term.selectAll(); say('Selected everything.'); }],
     ['Find', () => hiaiTermFind(term)],
     ['Clear', () => { term.clear(); say('Cleared the scrollback.'); }],
+    ...(term.hiaiClose ? [['Close terminal', () => term.hiaiClose()]] : []),
     ['Font larger', () => hiaiTermFont(term, say, 1)], ['Font smaller', () => hiaiTermFont(term, say, -1)], ['Font reset', () => hiaiTermFont(term, say, 0)]];
   const m = Object.assign(document.createElement('div'), { className: 'termmenu' }); m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Terminal');
   const bs = items.map(([name, run]) => { const b = Object.assign(document.createElement('button'), { type: 'button', textContent: name }); b.setAttribute('role', 'menuitem'); b.onclick = () => { hiaiTermMenu.close(); Promise.resolve(run()).then(() => { if (name !== 'Find') term.focus(); }); }; m.append(b); return b; });
@@ -116,6 +117,17 @@ window.hiaiLocalTime = () => new Date().toLocaleString('sv-SE').slice(0, 16);
 window.hiaiTermMarkdown = (text, meta, conv) => {
   const [agent, model] = (meta.agent || 'terminal').split('/'), fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map(r => r.length + 1)));
   return '# ' + agent + ' session\n\n- Agent: ' + agent + '\n' + (model && model !== 'default' ? '- Model: ' + model + '\n' : '') + (meta.folder ? '- Folder: ' + meta.folder + '\n' : '') + '- Date: ' + hiaiLocalTime() + '\n\n## Terminal\n\n' + fence + 'text\n' + text + '\n' + fence + '\n' + (conv ? '\n' + conv.trimEnd() + '\n' : '');
+};
+/* S76: Close on a terminal stops what runs in it and closes it, in one step. When an agent or a program still runs in it,
+   hi.ai asks first in its own question (Enter closes, Escape keeps); an idle shell closes without asking. then() hides the view. */
+window.hiaiTermClose = async (id, then) => {
+  let c = null; try { c = ((await (await fetch('/board.json')).json()).cards || []).find(x => x.id === id); } catch { /* no card list: only the view closes */ }
+  if (c && c.live) {
+    if (c.busy && !await hiaiAsk('Close this terminal? It stops ' + (c.agent.startsWith('shell') ? 'the program running in it' : 'the ' + c.agent.split('/')[0] + ' session') + '.', { yes: 'Close', no: 'Keep' })) return false;
+    // not awaited: a shell that ignores TERM takes up to 3 seconds to go, and the view should not wait for that
+    fetch('/board/' + encodeURIComponent(id) + '/stop', { method: 'POST' }).catch(() => { /* the server is gone, so is the terminal */ });
+  }
+  then(); return true;
 };
 window.hiaiTermTools = (term, meta, say) => {
   const svg = d => '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';

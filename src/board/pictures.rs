@@ -301,11 +301,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn write_script(path: &FsPath, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        fs::write(path, body).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    use crate::write_script;
 
     #[cfg(target_os = "linux")]
     fn gone(pid: &str) -> bool {

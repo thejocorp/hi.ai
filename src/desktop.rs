@@ -295,44 +295,83 @@ fn find_window(next_to: Option<&Path>, path: &[PathBuf]) -> Option<PathBuf> {
     next_to.into_iter().chain(path.iter().map(PathBuf::as_path)).map(|d| d.join(name)).find(|p| p.is_file())
 }
 
-/// The app window: the Tauri one when its program is found, else the Qt one; both take the address.
-fn app_window(url: &str, tauri: Option<PathBuf>, qt: impl FnOnce(&str) -> Option<Command>) -> Option<Command> {
-    match tauri {
-        Some(p) => {
-            let mut c = Command::new(p);
-            c.arg(url);
-            Some(c)
+/// How long a window program may take to fail. One that exits with a failure inside this time did not open a window.
+/// shortcut: a fixed bound, so a window that dies later is not retried; upgrade with a ready line from the window
+const WINDOW_START: Duration = Duration::from_millis(1500);
+
+/// Starts a window program and watches it for WINDOW_START. Err names why it did not start: a failure exit with the
+/// last line it wrote to `log`. A program still running after the bound counts as started; its pid comes back.
+fn start_window(c: Command, log: &Path) -> Result<u32, String> {
+    let name = Path::new(c.get_program()).file_name().map_or("the window".into(), |f| f.to_string_lossy().into_owned());
+    let err = log.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::File::create(log));
+    let mut child = detached(c).stdout(Stdio::null()).stderr(err.map_or(Stdio::null(), Stdio::from)).spawn().map_err(|e| format!("{name} did not run: {e}"))?;
+    let until = Instant::now() + WINDOW_START;
+    loop {
+        match child.try_wait().map_err(|e| format!("{name}: {e}"))? {
+            Some(st) if st.success() => return Ok(child.id()),
+            Some(st) => {
+                let code = st.code().map_or("a signal".to_string(), |c| format!("code {c}"));
+                let last = std::fs::read_to_string(log).ok().and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().chars().take(200).collect::<String>()));
+                return Err(match last {
+                    Some(l) => format!("{name} exited at once with {code}: {l}"),
+                    None => format!("{name} exited at once with {code}"),
+                });
+            }
+            None if Instant::now() >= until => return Ok(child.id()),
+            None => std::thread::sleep(Duration::from_millis(20)),
         }
-        None => qt(url),
     }
+}
+
+/// Starts app windows in turn, each made only when reached: a window that fails at once hands over to the next one.
+/// Err names each failure; an empty Err means none of the windows is installed.
+fn first_app_window(tries: &[&dyn Fn() -> Option<Command>], log: &Path) -> Result<u32, Vec<String>> {
+    let mut why = Vec::new();
+    for make in tries {
+        let Some(c) = make() else { continue };
+        match start_window(c, log) {
+            Ok(pid) => return Ok(pid),
+            Err(e) => why.push(e),
+        }
+    }
+    Err(why)
 }
 
 fn open_window(url: &str) -> std::io::Result<()> {
     let exe_dir = exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
     let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let log = state_dir().join("window.log");
     // an app window carries its own name, so the taskbar shows {ai}; a Chromium app window is named after its host,
     // and another app's launcher that claims that name puts its icon on hi.ai. Both app windows also hide into the tray.
-    if let Some(c) = app_window(url, find_window(exe_dir.as_deref(), &path), qt_window) {
-        return detached(c).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ());
-    }
-    // the person's default browser when it is of the Chromium family, else the plain address in whatever opens links
-    let c = match crate::browsers::current().0.ok() {
-        Some(b) => {
-            // shortcut: raising an open window needs wmctrl on X11; on Wayland or without it a second window opens, upgrade with a portal call
-            let raised = Command::new("wmctrl").args(["-x", "-a", "hi-ai"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-            if raised.is_ok_and(|s| s.success()) {
-                return Ok(());
-            }
-            let profile = data_home().join("hi.ai/window");
-            std::fs::create_dir_all(&profile)?;
-            window_cmd(&b.argv, url, &profile)
-        }
-        None => {
-            let mut c = Command::new("xdg-open");
+    let tauri = || {
+        find_window(exe_dir.as_deref(), &path).map(|p| {
+            let mut c = Command::new(p);
             c.arg(url);
             c
-        }
+        })
     };
+    let qt = || qt_window(url);
+    match first_app_window(&[&tauri, &qt], &log) {
+        Ok(_) => return Ok(()),
+        Err(why) if !why.is_empty() => eprintln!("the app window did not start: {}; trying the next way to open hi.ai", why.join("; ")),
+        Err(_) => {}
+    }
+    // the person's default browser when it is of the Chromium family, else the plain address in whatever opens links
+    if let Ok(b) = crate::browsers::current().0 {
+        // shortcut: raising an open window needs wmctrl on X11; on Wayland or without it a second window opens, upgrade with a portal call
+        let raised = Command::new("wmctrl").args(["-x", "-a", "hi-ai"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        if raised.is_ok_and(|s| s.success()) {
+            return Ok(());
+        }
+        let profile = data_home().join("hi.ai/window");
+        std::fs::create_dir_all(&profile)?;
+        match start_window(window_cmd(&b.argv, url, &profile), &log) {
+            Ok(_) => return Ok(()),
+            Err(e) => eprintln!("the browser window did not start: {e}; opening the address with xdg-open"),
+        }
+    }
+    let mut c = Command::new("xdg-open");
+    c.arg(url);
     detached(c).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ())
 }
 
@@ -915,6 +954,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_tauri_window_comes_first_then_the_qt_window() {
         let dir = tmp("find-window");
@@ -927,13 +967,53 @@ mod tests {
         assert_eq!(find_window(Some(&a), std::slice::from_ref(&b)), Some(b.join(name)), "on PATH when not next to this program");
         std::fs::write(a.join(name), "").unwrap();
         assert_eq!(find_window(Some(&a), std::slice::from_ref(&b)), Some(a.join(name)), "next to this program wins");
-        let qt = |_: &str| Some(Command::new("qt"));
-        let first = app_window("http://x/", Some(a.join(name)), |_| panic!("the Tauri window is found, Qt must not be tried")).unwrap();
-        assert_eq!(first.get_program(), a.join(name).as_os_str());
-        let args: Vec<_> = first.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
-        assert_eq!(args, ["http://x/"]);
-        assert_eq!(app_window("http://x/", None, qt).unwrap().get_program(), "qt");
-        assert!(app_window("http://x/", None, |_| None).is_none(), "neither: the browser takes over");
+        let log = dir.join("window.log");
+        let tauri = || Some(sh("exit 0"));
+        let tries: [&dyn Fn() -> Option<Command>; 2] = [&tauri, &|| panic!("the Tauri window started, Qt must not be tried")];
+        assert!(first_app_window(&tries, &log).is_ok());
+        let qt = || Some(sh("exit 0"));
+        let tries: [&dyn Fn() -> Option<Command>; 2] = [&|| None, &qt];
+        assert!(first_app_window(&tries, &log).is_ok(), "no Tauri window: the Qt one");
+        let none: [&dyn Fn() -> Option<Command>; 1] = [&|| None];
+        assert_eq!(first_app_window(&none, &log), Err(vec![]), "neither: the browser takes over");
+    }
+
+    /// a shell script as a window program, for the tests below
+    #[cfg(unix)]
+    fn sh(script: &str) -> Command {
+        let mut c = Command::new("sh");
+        c.args(["-c", script]);
+        c
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_window_that_exits_127_at_once_hands_over_to_the_next_way() {
+        let dir = tmp("exit-127");
+        let log = dir.join("window.log");
+        let script = "echo 'error while loading shared libraries: libwebkit2gtk-4.1.so.0: cannot open shared object file' >&2; exit 127";
+        let why = start_window(sh(script), &log).unwrap_err();
+        assert!(why.contains("exited at once with code 127") && why.contains("libwebkit2gtk"), "the reason names the failure: {why}");
+        let tried = std::cell::Cell::new(false);
+        let bad = || {
+            tried.set(true);
+            Some(sh(script))
+        };
+        let good = || Some(sh("exec sleep 30"));
+        let tries: [&dyn Fn() -> Option<Command>; 2] = [&bad, &good];
+        let pid = first_app_window(&tries, &log).expect("the second window starts");
+        assert!(tried.get(), "the first window was tried");
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_window_that_keeps_running_is_kept() {
+        let log = tmp("keeps-running").join("window.log");
+        let pid = start_window(sh("exec sleep 30"), &log).expect("still running after the bound counts as started");
+        let alive = Command::new("kill").args(["-0", &pid.to_string()]).status().is_ok_and(|s| s.success());
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+        assert!(alive, "the window is not stopped by the check");
     }
 
     #[test]

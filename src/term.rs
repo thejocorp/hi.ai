@@ -284,6 +284,15 @@ impl Term {
         None
     }
 
+    /// a program other than the shell itself holds the terminal (the shell is its own group leader)
+    // shortcut: unix only; on Windows a shell always counts as idle, add a process check when Close must ask there
+    pub fn foreground_busy(&self) -> bool {
+        #[cfg(unix)]
+        return self.master.lock().unwrap().process_group_leader().is_some_and(|g| g as u32 != self.pid);
+        #[cfg(not(unix))]
+        false
+    }
+
     pub fn exit_code(&self) -> Option<i32> {
         *self.exit.lock().unwrap()
     }

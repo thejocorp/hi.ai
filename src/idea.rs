@@ -453,10 +453,9 @@ pub async fn ask_json(system: &str, prompt: &str, who: &str, files: &Files) -> R
 }
 
 /// what each text field is for, by the area the page names; the writer is told this and the rules below, nothing else
-const AREAS: [(&str, &str); 10] = [
+const AREAS: [(&str, &str); 9] = [
     ("agent-task", "a task the person will give to a coding agent that works on its own in their project"),
     ("graph-task", "the task for a prompt graph: a chain of steps (builder, critic, gate) that each improve one prompt"),
-    ("research", "a research question that agents will answer with searches and sources"),
     ("web-question", "a question the person will paste into a web AI site and read the answer of"),
     ("board-task", "a task for a card on a board; an agent in a terminal will take it up"),
     ("side-question", "a short side question put to a coding agent that is in the middle of other work"),
@@ -555,11 +554,11 @@ mod tests {
         let d = tmp("enhance");
         fs::create_dir_all(&d).unwrap();
         let files = Files { config: d.join("agents.json"), log: d.join("log.jsonl") };
-        assert_eq!(enhance("research", "why is the sky blue", &files).await.unwrap(), None);
+        assert_eq!(enhance("web-question", "why is the sky blue", &files).await.unwrap(), None);
         assert!(!enhance_on(&files));
         fs::write(&files.config, r#"{"idea": "w/m", "agents": [{"name": "w", "command": ["echo", "{\"text\": \"Why is the sky blue?\"}"], "models": [{"name": "m"}]}]}"#).unwrap();
         assert!(enhance_on(&files));
-        assert_eq!(enhance("research", "why is the sky blue", &files).await.unwrap().as_deref(), Some("Why is the sky blue?"));
+        assert_eq!(enhance("web-question", "why is the sky blue", &files).await.unwrap().as_deref(), Some("Why is the sky blue?"));
         assert!(enhance("a-folder", "x", &files).await.is_err());
         let log = fs::read_to_string(&files.log).unwrap_or_default();
         assert!(!log.contains("sky blue"), "the text is not logged");
@@ -590,7 +589,7 @@ mod tests {
                 found += 1;
             }
         }
-        assert!(found >= 10, "{found}");
+        assert!(found >= 8, "{found}");
     }
 
     fn skill(dir: &Path, name: &str, desc: &str) {

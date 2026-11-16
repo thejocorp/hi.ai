@@ -11,47 +11,33 @@ body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 ui-sans-s
 main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
 header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 h1{margin:0;font-size:28px}
-.tag,a{color:var(--ink)}
+a{color:var(--ink)}
 .card{background:var(--ground);border:1px solid var(--ink);border-radius:14px;padding:18px 20px;margin-top:16px}
 h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
-.sub{color:var(--ink);font-size:14px;margin-top:6px}
-.err{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark)}
-textarea,input[type=number]{width:100%;background:var(--ground);color:var(--ink);border:1px solid var(--ink);border-radius:10px;padding:10px 12px;font:15px/1.4 ui-sans-serif,system-ui,sans-serif}
-textarea{min-height:84px;resize:vertical}
-#outtext{min-height:150px}
-#max{width:auto}
+h3{margin:18px 0 6px;font-size:18px}
+.sub{color:var(--ink);font-size:14px;margin-top:6px;overflow-wrap:anywhere}
+.err{padding-left:8px;border-left:2px solid var(--mark)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid label{display:block;font-size:14px;min-width:0}
+input,textarea{width:100%;background:var(--ground);color:var(--ink);border:1px solid var(--ink);border-radius:10px;padding:10px 12px;font:15px/1.4 ui-sans-serif,system-ui,sans-serif;min-width:0}
+textarea{min-height:170px;resize:vertical;margin-top:10px}
+textarea.over{outline:2px dashed var(--mark);outline-offset:2px}
+.grid select{width:100%}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
-.btns .sub{min-width:0}
 button,label.pick{font:inherit;border-radius:10px;padding:8px 18px;min-height:40px;display:inline-flex;align-items:center}
 label.pick{position:relative;color:var(--ink);background:var(--ground);border:1px solid var(--ink);cursor:pointer}
 label.pick:hover{background:var(--ink);color:var(--ground)}
 label.pick:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
-#outlines,#outres{margin-top:12px}
-pre{margin:0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(--mono);color:var(--ink);max-height:200px;overflow:auto}
-.strip{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
-.strip li{border:1px solid var(--ink);border-radius:10px;padding:6px 8px;min-width:0;color:var(--ink)}
-.strip b{display:block;font-weight:400;color:var(--ink);font-size:14px;overflow-wrap:anywhere}
-.strip span{font:12px/1.4 var(--mono);color:var(--ink)}
-.done{border-color:var(--ink)}.running{border-color:var(--mark);border-width:2px}.failed{border-color:var(--mark)}.waiting{border-style:dashed}
-.rep h3{margin:18px 0 6px;font-size:20px}.rep h4{margin:16px 0 6px;font-size:16px;color:var(--ink)}
-.rep{overflow-wrap:anywhere}.rep p{margin:8px 0}.rep ul{margin:6px 0;padding-left:20px}.rep li{margin:6px 0}
-a.ref{color:var(--ink);text-decoration:none;border:1px solid var(--ink);border-radius:6px;padding:0 4px;font:13px var(--mono);white-space:nowrap}
-a.ref:hover{background:var(--ink);color:var(--ground)}
-.passage{border-left:3px solid var(--ink);padding:4px 0 4px 12px;margin-top:10px}
-.passage p{white-space:pre-wrap;word-break:break-word;margin:6px 0}
-.wrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse;border:1px solid var(--ink)}
-th,td{text-align:left;padding:8px 10px;vertical-align:top}
-th{font:400 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+ul.items{list-style:none;margin:0;padding:0}
+ul.items li{border:1px solid var(--ink);border-radius:10px;padding:10px 12px;margin-top:8px;min-width:0}
+.t{font-weight:600;overflow-wrap:anywhere}
+.m{font:12px/1.4 var(--mono);overflow-wrap:anywhere}
+pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(--mono);max-height:320px;overflow:auto;border-top:1px solid var(--ink);padding-top:8px}
 .logo{display:block;width:371px;max-width:100%;height:auto}
-ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;font-size:14px}
-@media (max-width:700px){
-  .strip{grid-template-columns:repeat(2,1fr)}
-  table,tbody,tr,td{display:block}thead{display:none}
-  tr{padding:12px 0}
-  td{border:0;padding:3px 0}
-}
+.bar{display:flex;gap:10px;flex-wrap:wrap}
+.bar>*{flex:1 1 200px;min-width:0}
+@media (max-width:700px){.grid{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
@@ -62,242 +48,137 @@ ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;font-size:14px
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Ask a question, or add a report made elsewhere. hi.ai searches the web or fetches the cited pages, checks each claim against its source, and keeps the result.</p>
+<p class="purpose">Keep the deep researches you made elsewhere, sorted by project. Every agent of a project sees a short index of them and reads the text from the vault.</p>
   <section class="card">
-    <h2>Ask a question</h2>
-    <textarea id="q" data-enhance="research" aria-label="Question" maxlength="2000" placeholder="What do you want to know?"></textarea>
+    <h2>Add a research</h2>
+    <div class="grid">
+      <label>Title<input id="title" maxlength="200" placeholder="What it is about"></label>
+      <label>Project<select id="project" aria-label="Project"></select></label>
+      <label>Where it came from<input id="source" maxlength="300" placeholder="For example Perplexity, a paper, a talk"></label>
+      <label>Date<input id="date" type="date"></label>
+    </div>
+    <textarea id="text" aria-label="Research text" placeholder="Paste the research here as Markdown or text, or drop a .md or .txt file on this box."></textarea>
     <div class="btns">
-      <button class="go" id="go">Start</button>
-      <button type="button" id="speak" hidden>Speak</button>
-      <label class="sub" for="max">Depth</label><select id="max" title="How many sources the run reads and checks"><option value="6">Quick, 6 sources</option><option value="12" selected>Standard, 12 sources</option><option value="30">Deep, 30 sources</option></select>
-      <a href="/seat" id="toseat">Choose how to research</a>
+      <button type="button" class="go" id="keep">Keep</button>
+      <label class="pick">Pick a file<input type="file" id="file" accept=".md,.markdown,.txt,text/plain,text/markdown"></label>
       <span class="sub" id="msg" role="status"></span>
     </div>
-    <p class="sub" id="waynow" hidden></p>
-    <p class="sub" id="wiring"></p>
-    <p class="sub">Your agent plans the questions, hi.ai searches, fetches and keeps each page, and every claim in the report links to a stored passage. Each stage is saved, so a stopped run goes on where it stopped.</p>
+    <p class="sub">PDF and Word files are not read yet: paste the text or save it as Markdown first.</p>
   </section>
   <section class="card">
-    <h2>Add a report from outside</h2>
-    <p class="sub">Made a report in Perplexity, Google or another tool? Paste it or pick a file. hi.ai checks every cited source and each claim, and keeps the result in your vault under research/.</p>
-    <textarea id="outtext" aria-label="Report from outside" placeholder="Paste a report with links or numbered sources."></textarea>
-    <div class="btns">
-      <button type="button" class="go" id="outgo">Check and keep</button>
-      <label class="pick">Pick a file<input type="file" id="outfile" accept=".md,.txt,.markdown,text/*"></label>
-      <span class="sub" id="outmsg" role="status"></span>
+    <h2>Your research</h2>
+    <div class="bar">
+      <select id="show" aria-label="Show project"></select>
+      <input id="find" type="search" aria-label="Filter" placeholder="Filter by title, line or source">
     </div>
-    <pre id="outlines" role="log" aria-live="polite" hidden></pre>
-    <div class="sub" id="outres" hidden></div>
+    <div id="groups"></div>
+    <p class="sub" id="none" hidden>Nothing here yet.</p>
   </section>
-  <section class="card" id="run" hidden>
-    <h2 id="title">Run</h2>
-    <ol class="strip" id="strip"></ol>
-    <div class="btns">
-      <button id="resume">Resume</button>
-      <button id="stop">Stop</button>
-      <span class="sub err" id="err" role="alert"></span>
-    </div>
-    <pre id="lines" role="log" aria-live="polite" style="margin-top:12px"></pre>
-  </section>
-  <section class="card rep" id="rep" hidden>
-    <h2>Report</h2>
-    <div id="md"></div>
-    <div class="passage" id="pass" hidden></div>
-  </section>
-  <section class="card" id="aud" hidden>
-    <h2>Source audit</h2>
-    <div class="wrap"><table>
-      <thead><tr><th>Source</th><th>Fetch</th><th>Passages</th><th>Claims</th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table></div>
-  </section>
-  <section class="card">
-    <h2>Earlier runs</h2>
-    <ul class="old" id="old"></ul>
-    <p class="sub" id="none" hidden>No runs yet.</p>
+  <section class="card" id="idx" hidden>
+    <h2>What the agents see</h2>
+    <p class="sub">Each project folder gets one index skill, a link to a file hi.ai keeps current. Hermes loads a project's skills only after <code>hermes skills trust</code>.</p>
+    <div id="agents"></div>
   </section>
 </main>
 <script>
-// which models will do the run, so the wiring is never a guess
-fetch('/setup/connections.json').then(r => r.ok ? r.json() : null).then(d => {
-  if (!d) return;
-  const v = k => (d.roles.find(r => r.key === k) || {}).value;
-  const w = document.getElementById('wiring'), a = document.createElement('a');
-  a.href = '/setup#conn'; a.textContent = 'Change under Setup';
-  w.append('Judge: ' + (v('judge') || v('idea') || 'not set') + '. Web search: ' + (v('search') || 'not set') + '. ', a, '.');
-}).catch(() => {});
-
-// the way the person chose on the Seat page; this page always runs hi.ai's own engine
-fetch('/seat/way.json').then(r => r.ok ? r.json() : null).then(d => {
-  const names = { browser: 'In my own browser', key: 'With my own key', local: 'With a model on this computer' };
-  if (!d || !names[d.way]) return;
-  const p = document.getElementById('waynow');
-  p.textContent = 'Your choice: ' + names[d.way].toLowerCase() + '. ' + (d.way === 'browser' ? 'Start runs hi.ai\'s own engine; to ask on a site in your browser, use Choose how to research.' : 'Start runs the engine with the models set in Setup.');
-  p.hidden = false;
-}).catch(() => {});
-
 const $ = id => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
-const WORD = { done: 'done', running: 'running', failed: 'failed', waiting: 'waiting' };
-const FETCH = { ok: 'read', http_error: 'could not be read', too_big: 'too big', refused: 'refused', timeout: 'timed out', error: 'could not be read', not_text: 'not a text page' };
-let timer = null, current = null, passages = {};
-const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : null;
-function link(href, text, cls) { const a = el('a', text, cls); a.href = href; if (/^https?:/i.test(href)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; } return a; }
-function showPassage(id) {
-  const p = passages[id]; const box = $('pass'); if (!p) return;
-  box.hidden = false;
-  const kids = [el('strong', 'Passage ' + id + (p.counter ? ' (from the counter search)' : ''))];
-  const src = el('div', null, 'sub');
-  const u = safeUrl(p.url);
-  src.append(u ? link(u, p.host) : el('span', p.host), document.createTextNode('  '));
-  if (p.copy) src.append(link('/research/' + current + '/files/' + p.copy, 'Kept copy'));
-  kids.push(src, el('p', p.text));
-  box.replaceChildren(...kids);
-  box.scrollIntoView({ block: 'nearest' });
-}
-function inline(parent, text) {
-  for (const part of text.split(/(\[p\d+\])/)) {
-    const m = /^\[(p\d+)\]$/.exec(part);
-    if (m) { const a = el('a', part, 'ref'); a.href = '#' + m[1]; a.onclick = e => { e.preventDefault(); showPassage(m[1]); }; parent.append(a); }
-    else if (part) parent.append(document.createTextNode(part));
-  }
-}
-// text nodes only: the report comes from an agent
-function renderMd(md) {
-  const out = []; let ul = null;
-  for (const line of md.split('\n')) {
-    if (line.startsWith('- ')) { if (!ul) { ul = el('ul'); out.push(ul); } const li = el('li'); inline(li, line.slice(2)); ul.append(li); continue; }
-    ul = null;
-    if (!line.trim()) continue;
-    const h = /^(#{1,3}) (.*)$/.exec(line);
-    if (h) out.push(el(h[1].length === 1 ? 'h3' : 'h4', h[2])); else { const p = el('p'); inline(p, line); out.push(p); }
-  }
-  $('md').replaceChildren(...out);
-}
-function render(s) {
-  $('run').hidden = false;
-  $('title').textContent = s.question;
-  $('strip').replaceChildren(...s.stages.map((g, i) => { const li = el('li', null, g.status); li.append(el('b', (i + 1) + ' ' + g.name), el('span', WORD[g.status] || g.status)); if (g.note) li.title = g.note; return li; }));
-  $('lines').textContent = (s.lines || []).join('\n');
-  $('lines').scrollTop = 1e9;
-  $('err').textContent = s.error || '';
-  const finished = s.stages.every(g => g.status === 'done');
-  $('stop').disabled = !s.running;
-  $('resume').disabled = s.running || finished;
-  passages = {}; for (const p of s.passages || []) passages[p.id] = p;
-  $('rep').hidden = !s.report;
-  if (s.report) renderMd(s.report);
-  $('aud').hidden = !(s.audit || []).length;
-  $('rows').replaceChildren(...(s.audit || []).map(a => {
-    const tr = document.createElement('tr'); const t = document.createElement('td');
-    let host = a.url; try { host = new URL(a.url).host; } catch {}
-    const u = safeUrl(a.url); const x = u ? link(u, host) : el('span', host); x.title = a.url; t.append(x);
-    if (a.copy) { t.append(document.createTextNode('  '), link('/research/' + s.id + '/files/' + a.copy, 'Kept copy')); }
-    const f = el('td', FETCH[a.status] || a.status); if (a.status !== 'ok') f.className = 'err';
-    tr.append(t, f, el('td', String(a.passages)), el('td', String(a.claims))); return tr;
-  }));
-  return s.running;
-}
-async function poll(id) {
-  try {
-    const r = await fetch('/research/' + id + '/state.json'); if (!r.ok) throw 0;
-    if (!render(await r.json())) { clearInterval(timer); loadList(); }
-  } catch { clearInterval(timer); $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable.'; }
-}
-function watch(id) { current = id; $('pass').hidden = true; clearInterval(timer); poll(id); timer = setInterval(() => poll(id), 1500); }
+let data = { projects: [], items: [], indexes: [] };
+const say = (t, bad) => { $('msg').className = bad ? 'sub err' : 'sub'; $('msg').textContent = t; };
 async function post(url, body) {
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'That failed.'); return j;
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'That failed.');
+  return j;
 }
-$('go').onclick = async () => {
-  const question = $('q').value.trim();
-  $('msg').className = 'sub'; $('msg').textContent = '';
-  if (!question) { $('msg').className = 'sub err'; $('msg').textContent = 'Type a question first.'; return; }
-  try { const j = await post('/research/start', { question, max_sources: Number($('max').value) || 12 }); location.hash = j.id; watch(j.id); }
-  catch (e) { $('msg').className = 'sub err'; $('msg').textContent = e.message || 'hi.ai is not reachable.'; }
-};
-$('toseat').onclick = () => { $('toseat').href = '/seat?prompt=' + encodeURIComponent($('q').value.trim()); };
-$('resume').onclick = async () => { try { await post('/research/' + current + '/resume'); $('err').textContent = ''; watch(current); } catch (e) { $('err').textContent = e.message; } };
-$('stop').onclick = async () => { try { await post('/research/' + current + '/stop'); } catch (e) { $('err').textContent = e.message; } };
-async function loadList() {
-  try {
-    const l = await (await fetch('/research.json')).json() || [];
-    $('none').hidden = l.length > 0;
-    $('old').replaceChildren(...l.map(x => {
-      const li = document.createElement('li');
-      const a = el('a', x.question.length > 70 ? x.question.slice(0, 70) + '...' : x.question); a.href = '#' + x.id; a.onclick = () => watch(x.id);
-      li.append(a, el('span', '  ' + (x.running ? 'running' : x.status) + ', ' + (x.created || '').replace('T', ' ').replace('Z', ' UTC'), 'sub'));
-      return li;
-    }));
-  } catch {}
+function fill(sel, withAll, keep) {
+  const opts = [];
+  const all = el('option', withAll ? 'All projects' : 'All projects (every project sees it)'); all.value = withAll ? '' : 'all'; opts.push(all);
+  for (const p of data.projects) { const o = el('option', p.name); o.value = p.name; opts.push(o); }
+  sel.replaceChildren(...opts);
+  if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
 }
-loadList();
-if (location.hash.length > 1) watch(location.hash.slice(1));
-
-let outTimer = null, outSeq = 0;
-function stopOutside() { clearTimeout(outTimer); outTimer = null; }
-async function pollOutside(id, seq) {
-  if (seq !== outSeq) return;
-  try {
-    const r = await fetch('/reports/' + id + '/state.json');
-    if (seq !== outSeq) return;
-    const j = await r.json().catch(() => null);
-    if (!r.ok || !j) {
-      stopOutside(); $('outgo').disabled = false;
-      $('outmsg').className = 'sub err'; $('outmsg').textContent = (j && j.error) || 'hi.ai is not reachable.';
-      return;
-    }
-    const lines = j.lines || [];
-    $('outlines').hidden = !lines.length;
-    $('outlines').textContent = lines.join('\n');
-    $('outlines').scrollTop = 1e9;
-    if (j.done) {
-      stopOutside(); $('outgo').disabled = false;
-      if (j.error) { $('outmsg').className = 'sub err'; $('outmsg').textContent = j.error; return; }
-      $('outmsg').className = 'sub'; $('outmsg').textContent = '';
-      const t = (j.result && j.result.totals) || {};
-      const summary = (t.supported || 0) + ' supported, ' + (t.partly || 0) + ' partly, ' + (t.contradicted || 0) + ' contradicted, ' + (t.not_checked || 0) + ' not checked';
-      const doneAt = lines.lastIndexOf('Done.');
-      const kept = doneAt > 0 ? lines[doneAt - 1] : '';
-      const a = el('a', 'Open the full check'); a.href = '/reports#' + id;
-      const parts = [el('div', summary)];
-      if (kept) parts.push(el('div', kept));
-      const linkLine = el('div'); linkLine.append(a); parts.push(linkLine);
-      $('outres').replaceChildren(...parts);
-      $('outres').hidden = false;
-      return;
-    }
-    outTimer = setTimeout(() => pollOutside(id, seq), 1000);
-  } catch {
-    stopOutside(); $('outgo').disabled = false;
-    $('outmsg').className = 'sub err'; $('outmsg').textContent = 'hi.ai is not reachable.';
+function row(e) {
+  const li = el('li');
+  li.append(el('div', e.title, 't'));
+  if (e.line && e.line !== e.title) li.append(el('div', e.line, 'sub'));
+  li.append(el('div', [e.date, e.source].filter(Boolean).join(', ') + '  ' + e.path, 'm'));
+  const b = el('div', null, 'btns');
+  const read = el('button', 'Read'); let pre = null;
+  read.onclick = async () => {
+    if (pre) { pre.remove(); pre = null; read.textContent = 'Read'; return; }
+    try {
+      const j = await (await fetch('/research/read?path=' + encodeURIComponent(e.path))).json();
+      pre = el('pre', j.text || j.error || ''); li.append(pre); read.textContent = 'Close';
+    } catch { say('hi.ai is not reachable.', true); }
+  };
+  const to = el('select'); to.setAttribute('aria-label', 'Move ' + e.title + ' to project'); fill(to, false, e.project);
+  const mv = el('button', 'Move');
+  mv.onclick = async () => { try { const j = await post('/research/move', { path: e.path, project: to.value }); say(j.message); await load(); } catch (x) { say(x.message, true); } };
+  const rm = el('button', 'Remove');
+  rm.onclick = async () => {
+    if (!await hiaiAsk('Remove "' + e.title + '"? A copy goes to the trash folder.', { yes: 'Remove', no: 'Keep', danger: true })) return;
+    try { const j = await post('/research/remove', { path: e.path }); say(j.message); await load(); } catch (x) { say(x.message, true); }
+  };
+  b.append(read, to, mv, rm);
+  li.append(b);
+  return li;
+}
+function draw() {
+  const sel = $('show').value, q = $('find').value.trim().toLowerCase();
+  const items = data.items.filter(e => (!sel || e.project.toLowerCase() === sel.toLowerCase()) && (!q || [e.title, e.line, e.source].join(' ').toLowerCase().includes(q)));
+  const by = {};
+  for (const e of items) (by[e.project] = by[e.project] || []).push(e);
+  const out = [];
+  for (const p of Object.keys(by)) {
+    const h = el('h3', (p === 'all' ? 'All projects' : p) + ' (' + by[p].length + ')');
+    const ul = el('ul', null, 'items'); ul.append(...by[p].map(row));
+    out.push(h, ul);
   }
+  $('groups').replaceChildren(...out);
+  $('none').hidden = items.length > 0;
+  $('idx').hidden = !data.indexes.length;
+  $('agents').replaceChildren(...data.indexes.map(i => {
+    const d = el('div', null, 'sub');
+    d.append(el('b', i.project + ': '), document.createTextNode(i.agents.length ? i.agents.map(a => a.label + ' ' + a.state).join(', ') : 'no agent found on this computer'));
+    return d;
+  }));
 }
-function watchOutside(id) { stopOutside(); pollOutside(id, ++outSeq); }
-$('outgo').onclick = async () => {
-  const text = $('outtext').value;
-  $('outmsg').className = 'sub'; $('outmsg').textContent = '';
-  if (!text.trim()) { $('outmsg').className = 'sub err'; $('outmsg').textContent = 'Paste a report or pick a file first.'; return; }
-  stopOutside(); ++outSeq;
-  $('outgo').disabled = true;
-  $('outlines').hidden = true; $('outlines').textContent = '';
-  $('outres').hidden = true; $('outres').replaceChildren();
+async function load() {
   try {
-    const r = await fetch('/reports/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { $('outmsg').className = 'sub err'; $('outmsg').textContent = j.error || 'The check failed.'; $('outgo').disabled = false; return; }
-    watchOutside(j.id);
-  } catch {
-    $('outmsg').className = 'sub err'; $('outmsg').textContent = 'hi.ai is not reachable.'; $('outgo').disabled = false;
-  }
+    data = await (await fetch('/research.json')).json();
+    const cur = $('show').value, add = $('project').value;
+    fill($('show'), true, cur); fill($('project'), false, add);
+    draw();
+  } catch { say('hi.ai is not reachable.', true); }
+}
+$('show').onchange = draw; $('find').oninput = draw;
+$('date').value = new Date().toISOString().slice(0, 10);
+async function takeFile(f) {
+  if (!f) return;
+  if (!/\.(md|markdown|txt)$/i.test(f.name)) { say('Only .md and .txt files are read. For a PDF or Word file, paste the text.', true); return; }
+  $('text').value = await f.text();
+  if (!$('title').value.trim()) { const h = /^# (.+)$/m.exec($('text').value); $('title').value = h ? h[1].trim() : f.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '); }
+  say('Read ' + f.name + '.');
+}
+$('file').onchange = async e => { await takeFile(e.target.files[0]); e.target.value = ''; };
+const t = $('text');
+t.ondragover = e => { e.preventDefault(); t.classList.add('over'); };
+t.ondragleave = () => t.classList.remove('over');
+t.ondrop = async e => { e.preventDefault(); t.classList.remove('over'); await takeFile(e.dataTransfer.files[0]); };
+$('keep').onclick = async () => {
+  if (!$('title').value.trim()) { say('Give it a title first.', true); return; }
+  if (!t.value.trim()) { say('Paste the text or pick a file first.', true); return; }
+  $('keep').disabled = true;
+  try {
+    const j = await post('/research/add', { title: $('title').value, text: t.value, source: $('source').value, date: $('date').value, project: $('project').value });
+    say(j.message); $('title').value = ''; $('source').value = ''; t.value = '';
+    await load();
+  } catch (x) { say(x.message, true); }
+  $('keep').disabled = false;
 };
-$('outfile').onchange = async e => {
-  const f = e.target.files[0];
-  if (f) { $('outtext').value = await f.text(); e.target.value = ''; }
-};
+load();
 </script>
-<script src="/voice.js"></script>
-<script>hiVoice(document.getElementById('speak'), document.getElementById('q'), document.getElementById('msg'));</script>
 <script src="/ui.js" defer></script>
 </body>
 </html>

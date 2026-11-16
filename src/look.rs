@@ -439,7 +439,7 @@ mod tests {
                 assert!(filled.contains(&line_html(id, &stem).unwrap()), "{id}.{stem} missing rendered line");
             }
         }
-        assert_eq!(page_count, 16);
+        assert_eq!(page_count, 15);
     }
 
     #[test]

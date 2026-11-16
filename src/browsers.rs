@@ -156,19 +156,10 @@ pub fn decide(default: Option<Browser>, usable: &[Browser], chosen: Option<&str>
     }
 }
 
-fn choice_file() -> PathBuf {
-    crate::seat::profile().with_file_name("seat-browser")
-}
-
-pub fn choose(name: &str) {
-    let _ = std::fs::write(choice_file(), name);
-}
-
 /// what the page needs: the browser to start (or why none), and the browsers to pick from
 pub fn current() -> (Result<Browser, String>, Vec<Browser>) {
     let u = usable(&std::env::var_os("PATH").unwrap_or_default());
-    let chosen = std::fs::read_to_string(choice_file()).ok();
-    (decide(system_default(), &u, chosen.as_deref().map(str::trim)), u)
+    (decide(system_default(), &u, None), u)
 }
 
 #[cfg(test)]

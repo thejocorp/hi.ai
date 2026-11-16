@@ -50,7 +50,6 @@ mod record;
 mod report;
 mod research;
 mod rules;
-mod seat;
 mod session;
 mod setup;
 mod skills;
@@ -80,7 +79,6 @@ const REPORTS_PAGE: &str = include_str!("../web/reports.html");
 const RESEARCH_PAGE: &str = include_str!("../web/research.html");
 const SETUP_PAGE: &str = include_str!("../web/setup.html");
 const PROJECTS_PAGE: &str = include_str!("../web/projects.html");
-const SEAT_PAGE: &str = include_str!("../web/seat.html");
 const BOARD_PAGE: &str = include_str!("../web/board.html");
 const TURN_PAGE: &str = include_str!("../web/turn.html");
 const XTERM_JS: &str = include_str!("../web/vendor/xterm.js");
@@ -116,7 +114,7 @@ usage:
   hi-ai brain ls|find|overview|read|raw|propose|help
   hi-ai code index|where|status
   hi-ai report check <file> [--max-claims N]
-  hi-ai research start|resume|stop|show
+  hi-ai research add <file> --project <name>|list [--project <name>]
   hi-ai usage-tap                 Claude Code's status line data on stdin; saves its usage limits for hi.ai and passes the data on
   hi-ai --help                    this text
   hi-ai --version                 the version (also -V)
@@ -284,7 +282,7 @@ async fn ask_cli(args: &[String]) -> i32 {
         }
         k => k.map(|k| k.unwrap_or_default()),
     };
-    // the caller (a graph, the research engine) sets the real time limit; this only stops a server that never ends
+    // the caller (a graph) sets the real time limit; this only stops a server that never ends
     let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(1800)).build() else { return 1 };
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
     match chat_at(&http, &url, &model, key.as_deref(), json!([{"role": "user", "content": prompt}]), extra).await {
@@ -733,89 +731,6 @@ async fn report_file(State(app): State<Arc<App>>, headers: HeaderMap, axum::extr
 }
 
 #[derive(Deserialize)]
-struct ResearchReq {
-    question: String,
-    #[serde(default)]
-    max_sources: Option<usize>,
-}
-
-/// starts a research run: it makes hi.ai search, fetch the web and call the agent, so only the hi.ai page on this computer may
-async fn research_start(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<ResearchReq>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
-    let q = r.question.trim().to_string();
-    if q.is_empty() || q.chars().count() > research::MAX_QUESTION_CHARS {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("The question must be 1 to {} characters.", research::MAX_QUESTION_CHARS)}))).into_response();
-    }
-    let root = research::root();
-    let id = research::new_id();
-    let max = r.max_sources.unwrap_or(research::DEFAULT_SOURCES).clamp(1, research::MAX_SOURCES);
-    let started = research::env(&app.files, false).and_then(|e| research::create(&root, &id, &q, max).and_then(|_| research::begin(&root, &id)).map(|_| e));
-    match started {
-        Ok(e) => {
-            research::spawn(e, id.clone());
-            Json(json!({"id": id})).into_response()
-        }
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(root.join(&id));
-            (StatusCode::CONFLICT, Json(json!({"error": e}))).into_response()
-        }
-    }
-}
-
-async fn research_resume(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
-    match research::env(&app.files, false).and_then(|e| research::begin(&research::root(), &id).map(|_| e)) {
-        Ok(e) => {
-            research::spawn(e, id.clone());
-            Json(json!({"id": id})).into_response()
-        }
-        Err(e) => (StatusCode::CONFLICT, Json(json!({"error": e}))).into_response(),
-    }
-}
-
-async fn research_stop(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
-    match research::stop(&research::root(), &id) {
-        Ok(()) => Json(json!({"id": id})).into_response(),
-        Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e}))).into_response(),
-    }
-}
-
-async fn research_state(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
-    match tokio::task::spawn_blocking(move || research::state(&research::root(), &id)).await.ok().flatten() {
-        Some(v) => Json(v).into_response(),
-        None => (StatusCode::NOT_FOUND, Json(json!({"error": "No such run."}))).into_response(),
-    }
-}
-
-async fn research_list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
-    Json(tokio::task::spawn_blocking(|| research::list(&research::root())).await.ok()).into_response()
-}
-
-/// a kept copy of a page, as plain text like the report checker's (the folder layout is the same)
-async fn research_file(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path((id, file)): axum::extract::Path<(String, String)>) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
-    match report::copy_path(&research::root(), &id, &file).and_then(|p| std::fs::read(p).ok()) {
-        Some(b) => ([("content-type", "text/plain; charset=utf-8"), ("x-content-type-options", "nosniff")], b).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-#[derive(Deserialize)]
 struct CodeReq {
     repo: String,
     #[serde(default)]
@@ -1033,21 +948,11 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/reports/{id}/state.json", get(report_state))
         .route("/reports/{id}/files/{file}", get(report_file))
         .route("/research", get(|| async { page(RESEARCH_PAGE, "/research") }))
-        .route("/research.json", get(research_list))
-        .route("/research/start", post(research_start))
-        .route("/research/{id}/state.json", get(research_state))
-        .route("/research/{id}/resume", post(research_resume))
-        .route("/research/{id}/stop", post(research_stop))
-        .route("/research/{id}/files/{file}", get(research_file))
-        .route("/seat", get(|| async { page(SEAT_PAGE, "/seat") }))
-        .route("/seat.json", get(seat::state))
-        .route("/seat/way.json", get(seat::way_state))
-        .route("/seat/way", post(seat::way_route))
-        .route("/seat/web-sites", post(seat::web_sites_route))
-        .route("/seat/open", post(seat::open_route))
-        .route("/seat/fill", post(seat::fill_route))
-        .route("/seat/take", post(seat::take_route))
-        .route("/seat/paste", post(seat::paste_route).layer(axum::extract::DefaultBodyLimit::max(4 << 20)))
+        .route("/research.json", get(research::list_route))
+        .route("/research/read", get(research::read_route))
+        .route("/research/add", post(research::add_route))
+        .route("/research/move", post(research::move_route))
+        .route("/research/remove", post(research::remove_route))
         .route("/code", get(|| async { page(CODE_PAGE, "/code") }))
         .route("/code/status.json", get(code_status))
         .route("/code/index", post(code_index))
@@ -1070,7 +975,6 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/setup/local.json", get(setup::local))
         .route("/setup/model-server", post(setup::add_server))
         .route("/setup/key-to-keyring", post(setup::key_to_keyring_route))
-        .route("/setup/searxng", post(setup::set_searx))
         .route("/setup/system", post(setup::set_system))
         .route("/setup/starter", post(setup::write_starter_route))
         .route("/setup/install/{id}", post(setup::install))
@@ -1281,10 +1185,8 @@ async fn write_gate(State(h): State<Arc<Hosts>>, req: Request, next: Next) -> Re
 
 /// The menu's sections that hold more than one page; their pages show as tabs over the content (S72). Each old
 /// address still opens its own page, so links and the guide keep working.
-const TABS: &[(&str, &[(&str, &str)])] = &[
-    ("Research", &[("/research", "Research"), ("/reports", "Reports"), ("/seat", "Research setup")]),
-    ("Brain & Context", &[("/brain", "Brain"), ("/code", "Code"), ("/budget", "Start load"), ("/checker", "Checker")]),
-];
+const TABS: &[(&str, &[(&str, &str)])] =
+    &[("Research", &[("/research", "Research"), ("/reports", "Reports")]), ("Brain & Context", &[("/brain", "Brain"), ("/code", "Code"), ("/budget", "Start load"), ("/checker", "Checker")])];
 
 /// a page with the one shared menu (web/menu.html): its own item marked, its section's tabs over the content, and `id`'s design
 fn page_for(html: &str, path: &str, id: &str) -> String {
@@ -1467,7 +1369,7 @@ async fn hook() {
 // Shared with `run` so a subcommand cannot exist in one without the other; keeping the words in one const
 // list and driving both `is_server_start` and the subcommand match from it is least fragile because adding
 // a branch to `run` without updating `SUBCOMMANDS` stops it from running, and tests check both stay in sync.
-const SUBCOMMANDS: &[&str] = &["--help", "-h", "help", "--version", "-V", "ask", "follow", "brain", "code", "report", "research", "seat", "doctor", "open", "desktop", "hook", "rule", "usage-tap"];
+const SUBCOMMANDS: &[&str] = &["--help", "-h", "help", "--version", "-V", "ask", "follow", "brain", "code", "report", "research", "doctor", "open", "desktop", "hook", "rule", "usage-tap"];
 
 fn is_server_start(args: &[String]) -> bool {
     is_server_start_with(args, desktop::has_screen())
@@ -1519,7 +1421,6 @@ async fn run(mut args: Vec<String>) {
             "code" => std::process::exit(code::cli(&args[1..])),
             "report" => std::process::exit(report::cli(&args[1..]).await),
             "research" => std::process::exit(research::cli(&args[1..]).await),
-            "seat" => std::process::exit(seat::cli(&args[1..]).await),
             "doctor" => std::process::exit(setup::cli(&args[1..]).await),
             // plain `hi-ai` opens the app; with no screen it serves instead, so a terminal on a server still gets an answer
             "open" => std::process::exit(desktop::open_cli()),
@@ -1650,7 +1551,6 @@ mod tests {
             ("/reports", REPORTS_PAGE),
             ("/research", RESEARCH_PAGE),
             ("/setup", SETUP_PAGE),
-            ("/seat", SEAT_PAGE),
             ("/board", BOARD_PAGE),
             ("/turn", TURN_PAGE),
         ];
@@ -2302,7 +2202,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn report_and_research_reads_refuse_a_foreign_page_and_a_listen_address_off_this_computer() {
+    async fn report_reads_refuse_a_foreign_page_and_a_listen_address_off_this_computer() {
         let files = agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") };
         let local = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files.clone()));
         let mut lan = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files);
@@ -2313,7 +2213,6 @@ mod tests {
         let two = |a: &str, b: &str| axum::extract::Path((a.to_string(), b.to_string()));
         for (app, h) in [(local, foreign), (lan, HeaderMap::new())] {
             assert_eq!(report_file(State(app.clone()), h.clone(), two("1-0", "s01.txt")).await.status(), StatusCode::FORBIDDEN);
-            assert_eq!(research_file(State(app.clone()), h.clone(), two("1-0", "s01.txt")).await.status(), StatusCode::FORBIDDEN);
             assert_eq!(report_state(State(app.clone()), h.clone(), axum::extract::Path("1-0".into())).await.status(), StatusCode::FORBIDDEN);
             assert_eq!(report_list(State(app.clone()), h.clone()).await.status(), StatusCode::FORBIDDEN);
         }
@@ -2342,13 +2241,12 @@ mod tests {
     }
 
     #[test]
-    fn the_research_page_checks_and_keeps_outside_reports() {
+    fn the_research_page_keeps_researches_made_elsewhere_and_has_no_runner() {
         let html = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/research.html")).unwrap();
-        assert!(html.contains("Add a report from outside"));
-        assert!(html.contains("/reports/check"));
-        assert!(html.contains("/reports/"));
-        assert!(html.contains("/reports#"));
-        for bad in ["confirm(", "alert(", "prompt(", "innerHTML"] {
+        for want in ["Add a research", "/research/add", "/research/move", "/research/remove", "PDF and Word files are not read yet"] {
+            assert!(html.contains(want), "web/research.html must have {want}");
+        }
+        for bad in ["confirm(", "alert(", "prompt(", "innerHTML", "/research/start", "state.json"] {
             assert!(!html.contains(bad), "web/research.html must not use {bad}");
         }
     }

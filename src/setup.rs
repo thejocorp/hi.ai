@@ -395,7 +395,7 @@ const TOOLS: &[Tool] = &[
         bins: &["git"],
         version: &["--version"],
         feature: "The board gives every task its own branch and worktree, and Review shows the diff.",
-        without: "The board cannot start a task. Graphs, the idea box and research still run.",
+        without: "The board cannot start a task. Graphs and the idea box still run.",
         page: "https://git-scm.com/install/linux",
         note: "",
         install: git_cmd,
@@ -408,7 +408,7 @@ const TOOLS: &[Tool] = &[
         env: "",
         bins: &["claude"],
         version: &["--version"],
-        feature: "A CLI agent for graph nodes, the idea box, the board and research.",
+        feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         page: "https://code.claude.com/docs/en/setup",
         note: "",
@@ -423,7 +423,7 @@ const TOOLS: &[Tool] = &[
         env: "",
         bins: &["codex"],
         version: &["--version"],
-        feature: "A CLI agent for graph nodes, the idea box, the board and research.",
+        feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         page: "https://github.com/openai/codex",
         note: NPM_NOTE,
@@ -438,7 +438,7 @@ const TOOLS: &[Tool] = &[
         env: "",
         bins: &["gemini"],
         version: &["--version"],
-        feature: "A CLI agent for graph nodes, the idea box, the board and research.",
+        feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         page: "https://github.com/google-gemini/gemini-cli",
         note: NPM_NOTE,
@@ -453,7 +453,7 @@ const TOOLS: &[Tool] = &[
         env: "",
         bins: &["opencode"],
         version: &["--version"],
-        feature: "A CLI agent for graph nodes, the idea box, the board and research.",
+        feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         // its documented install is a script piped to a shell, so no command here
         page: "https://github.com/anomalyco/opencode",
@@ -468,7 +468,7 @@ const TOOLS: &[Tool] = &[
         env: "",
         bins: &["aider"],
         version: &["--version"],
-        feature: "A CLI agent for graph nodes, the idea box, the board and research.",
+        feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         // its documented installs are a script or pip, which Debian blocks outside a venv, so no command here
         page: "https://aider.chat/docs/install.html",
@@ -483,7 +483,7 @@ const TOOLS: &[Tool] = &[
         env: "",
         bins: &["hermes"],
         version: &["--version"],
-        feature: "A CLI agent for graph nodes, the idea box, the board and research.",
+        feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         // its documented install is a script piped to a shell, so no command here
         page: "https://github.com/NousResearch/hermes-agent",
@@ -533,20 +533,6 @@ const TOOLS: &[Tool] = &[
         page: "https://www.chromium.org/getting-involved/download-chromium/",
         note: "",
         install: chromium_cmd,
-    },
-    Tool {
-        id: "searxng",
-        name: "SearXNG address",
-        group: Group::Optional,
-        required: false,
-        env: "HI_AI_SEARXNG",
-        bins: &[],
-        version: &[],
-        feature: "Web search for the research engine.",
-        without: "Research uses the search agent from agents.json, or has no search.",
-        page: "https://docs.searxng.org/admin/installation.html",
-        note: "SearXNG is a search server you run yourself; it keeps research fully on your own machines. Run it, allow the json format in its settings, then save its address here.",
-        install: |_| None,
     },
 ];
 
@@ -808,7 +794,7 @@ pub fn report_sync(files: &agent::Files, f: Family, path: &OsStr, wait: Duration
         _ => 2,
     });
     let found: Vec<String> = options.iter().filter(|o| o.status != Status::Missing).map(|o| o.id.clone()).collect();
-    let mut agents = cfg_item("agents", "A CLI agent", false, Status::Ok, "", "Graph nodes, the idea box, the board and research.", "hi.ai runs with --dry: the demo graph runs on canned answers.");
+    let mut agents = cfg_item("agents", "A CLI agent", false, Status::Ok, "", "Graph nodes, the idea box and the board.", "hi.ai runs with --dry: the demo graph runs on canned answers.");
     agents.group = "agent";
     agents.options = options;
     if found.is_empty() {
@@ -865,7 +851,7 @@ pub fn report_sync(files: &agent::Files, f: Family, path: &OsStr, wait: Duration
         if c.idea.is_empty() && !idea_env {
             problems.push("idea is not set, so the idea box uses word matches.".to_string());
         }
-        for (k, v) in [("idea", &c.idea), ("search", &c.search), ("judge", &c.judge)] {
+        for (k, v) in [("idea", &c.idea), ("judge", &c.judge)] {
             if !v.is_empty() {
                 if let Err(e) = c.resolve(v) {
                     problems.push(format!("{k}: {e}"));
@@ -873,9 +859,9 @@ pub fn report_sync(files: &agent::Files, f: Family, path: &OsStr, wait: Duration
             }
         }
         items.push(if problems.is_empty() {
-            cfg_item("agent-keys", "idea and search keys", false, Status::Ok, "The keys that are set point at a known agent and model.", "", "")
+            cfg_item("agent-keys", "idea and judge keys", false, Status::Ok, "The keys that are set point at a known agent and model.", "", "")
         } else {
-            cfg_item("agent-keys", "idea and search keys", false, Status::Warn, problems.join(" "), "The idea box and the research search.", "They fall back to word matches or no search.")
+            cfg_item("agent-keys", "idea and judge keys", false, Status::Warn, problems.join(" "), "The idea box and report checks.", "They fall back to word matches or the idea agent.")
         });
 
         let mut lines = vec![];
@@ -914,7 +900,7 @@ pub fn report_sync(files: &agent::Files, f: Family, path: &OsStr, wait: Duration
     items.push(if writable {
         cfg_item("state-dir", "State folder", true, Status::Ok, format!("{} is writable.", tilde(&state)), "", "")
     } else {
-        cfg_item("state-dir", "State folder", true, Status::Missing, format!("{} cannot be written.", tilde(&state)), "The board, calls log and research saves.", "Nothing is saved.")
+        cfg_item("state-dir", "State folder", true, Status::Missing, format!("{} cannot be written.", tilde(&state)), "The board and the calls log.", "Nothing is saved.")
     });
 
     // the vault, when it is set or already there
@@ -936,7 +922,7 @@ pub fn report_sync(files: &agent::Files, f: Family, path: &OsStr, wait: Duration
         });
     }
 
-    for t in TOOLS.iter().filter(|t| t.group == Group::Optional && t.id != "searxng") {
+    for t in TOOLS.iter().filter(|t| t.group == Group::Optional) {
         items.push(tool_item(t, f, path, wait));
     }
     let host = fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).ok().filter(|h| !h.is_empty()).unwrap_or_else(|| "this computer".into());
@@ -982,39 +968,9 @@ fn finish(r: &mut Report) {
     r.summary = format!("{} ok, {} to check, {} missing.{more}{}", n(Status::Ok), n(Status::Warn), n(Status::Missing), if r.ok { "" } else { " A required item is not ok." });
 }
 
-/// the SearXNG address: set and answering is ok; unset is fine when a search agent can do the job
-async fn searx_item(f: Family, search_agent: bool, wait: Duration) -> Item {
-    let t = tool("searxng").unwrap();
-    let mut it = cfg_item(t.id, t.name, false, Status::Ok, "", t.feature, t.without);
-    (it.group, it.page, it.note, it.install) = ("optional", t.page.into(), t.note.into(), (t.install)(f).map(String::from));
-    let Some(url) = crate::research::searx_url() else {
-        (it.status, it.line) = if search_agent { (Status::Ok, "Not set. Research uses your search agent.".into()) } else { (Status::Missing, "Not set.".into()) };
-        return it;
-    };
-    let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() else { return it };
-    let mut last = String::new();
-    for i in 0..TRIES {
-        match http.get(format!("{url}/search")).query(&[("q", "test"), ("format", "json")]).send().await {
-            Ok(r) if r.status().is_success() => {
-                it.line = "Answers.".into();
-                return it;
-            }
-            Ok(r) => last = format!("Answered with {}. Its settings must allow the json format.", r.status()),
-            Err(_) => last = "Did not answer.".into(),
-        }
-        if i + 1 < TRIES {
-            tokio::time::sleep(wait).await;
-        }
-    }
-    (it.status, it.line) = (Status::Warn, format!("{last} Check the address below or HI_AI_SEARXNG."));
-    it
-}
-
 pub async fn report(files: &agent::Files, port_check: bool) -> Report {
     let (f, path, files2) = (family(), std::env::var_os("PATH").unwrap_or_default(), files.clone());
     let mut r = tokio::task::spawn_blocking(move || report_sync(&files2, f, &path, WAIT, port_check)).await.unwrap_or_else(|_| report_sync(files, f, OsStr::new(""), Duration::ZERO, false));
-    let search_agent = agent::Config::load(&files.config).is_ok_and(|c| !c.search.is_empty());
-    r.items.push(searx_item(f, search_agent, WAIT).await);
     r.items.push(mesh_item());
     r.items.push(brain_item().await);
     finish(&mut r);
@@ -1119,11 +1075,8 @@ fn fail(code: StatusCode, msg: &str) -> Response {
 // ---------- connections: which agent does which job (the model, the CLI agent, the connections) ----------
 
 /// the jobs an agent does for hi.ai: key in agents.json, name on the page, what it is for
-pub(crate) const ROLES: &[(&str, &str, &str)] = &[
-    ("idea", "Idea box", "Turns a rough idea into a clear task for an agent."),
-    ("judge", "Reports and research", "Checks the claims in a report and runs the research steps. Not set: the idea box agent does it."),
-    ("search", "Web search", "Answers the web searches of a research run. Pick an agent that can search the web."),
-];
+pub(crate) const ROLES: &[(&str, &str, &str)] =
+    &[("idea", "Idea box", "Turns a rough idea into a clear task for an agent."), ("judge", "Reports", "Checks the claims in a report. Not set: the idea box agent does it.")];
 
 fn found_clis(path: &OsStr) -> Vec<String> {
     TOOLS.iter().filter(|t| t.group == Group::Agent && find(t, path).is_some()).map(|t| t.id.to_string()).collect()
@@ -1157,8 +1110,7 @@ pub fn connections_view(cfg_path: &FsPath, path: &OsStr) -> Value {
             let v = cfg
                 .map(|c| match *k {
                     "idea" => c.idea.clone(),
-                    "judge" => c.judge.clone(),
-                    _ => c.search.clone(),
+                    _ => c.judge.clone(),
                 })
                 .unwrap_or_default();
             json!({"key": k, "name": n, "what": w, "value": v})
@@ -1770,43 +1722,6 @@ pub(crate) fn add_model_server(config: &FsPath, name: &str, base: &str, model_id
         Ok(())
     })?;
     Ok((key, writer))
-}
-
-#[derive(serde::Deserialize)]
-pub struct SearxReq {
-    url: String,
-}
-
-/// saves the SearXNG address after it answers a json search; an empty address removes the setting
-pub async fn set_searx(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<SearxReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
-    let (url, file) = (r.url.trim().trim_end_matches('/').to_string(), crate::research::searx_file());
-    if url.is_empty() {
-        return match fs::remove_file(&file) {
-            Ok(()) => Json(json!({"saved": ""})).into_response(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Json(json!({"saved": ""})).into_response(),
-            Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("cannot remove {}: {e}", file.display())),
-        };
-    }
-    if !(url.starts_with("http://") || url.starts_with("https://")) || url.len() > 300 {
-        return fail(StatusCode::BAD_REQUEST, "The address starts with http:// or https://, for example http://127.0.0.1:8888.");
-    }
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(8)).build().unwrap_or_default();
-    let answer = http.get(format!("{url}/search")).query(&[("q", "test"), ("format", "json")]).send().await;
-    let ok = match answer {
-        Ok(r) if r.status().is_success() => r.json::<Value>().await.is_ok_and(|v| v["results"].is_array()),
-        _ => false,
-    };
-    if !ok {
-        return fail(StatusCode::BAD_REQUEST, "SearXNG did not give a json answer there. Check the address, and that its settings list json under search formats.");
-    }
-    let saved = file.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::write(&file, json!({"url": url}).to_string() + "\n"));
-    match saved {
-        Ok(()) => Json(json!({"saved": url})).into_response(),
-        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("cannot write {}: {e}", file.display())),
-    }
 }
 
 #[derive(serde::Deserialize)]
@@ -2739,14 +2654,14 @@ mod tests {
         assert_eq!(item(&r, "agents-json").status, Status::Warn);
         assert!(item(&r, "agents-json").line.contains("not valid") && r.starter.is_none());
         let cmd = d.join("coder").display().to_string();
-        let ok = json!({"idea": "coder/small", "search": "coder/nope", "agents": [{"name": "coder", "command": [cmd], "models": [{"name": "small"}]}, {"name": "ghost", "command": ["no-such-tool"], "models": []}]});
+        let ok = json!({"idea": "coder/small", "judge": "coder/nope", "agents": [{"name": "coder", "command": [cmd], "models": [{"name": "small"}]}, {"name": "ghost", "command": ["no-such-tool"], "models": []}]});
         fs::write(&f.config, ok.to_string()).unwrap();
         let r = report_sync(&f, Family::Debian, &path, Duration::ZERO, false);
         assert_eq!(item(&r, "agents-json").status, Status::Ok);
         let cmds = item(&r, "agent-commands");
         assert!(cmds.status == Status::Warn && cmds.line.contains("ghost") && !cmds.line.contains("coder"));
         let keys = item(&r, "agent-keys");
-        assert!(keys.status == Status::Warn && keys.line.contains("search") && !keys.line.contains("idea:"), "{}", keys.line);
+        assert!(keys.status == Status::Warn && keys.line.contains("judge") && !keys.line.contains("idea:"), "{}", keys.line);
         assert!(r.starter.is_none());
     }
 
