@@ -532,7 +532,14 @@ impl Board {
     #[allow(clippy::too_many_arguments)]
     fn add_card(&self, task: &str, agent: &str, folder: Option<String>, session: bool, model: Option<String>, from: Option<String>, test: Option<String>) -> Card {
         self.edit(|cards| {
-            let n = cards.iter().filter_map(|c| c.id.strip_prefix('c')?.parse::<u64>().ok()).max().unwrap_or(0) + 1;
+            // an id is never handed out twice, so a removed card's pictures, agy log and branch never pass to a new card
+            let last_at = self.path.with_extension("last-id");
+            let last = fs::read_to_string(&last_at).ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
+            let n = cards.iter().filter_map(|c| c.id.strip_prefix('c')?.parse::<u64>().ok()).max().unwrap_or(0).max(last) + 1;
+            if let Some(d) = last_at.parent() {
+                let _ = fs::create_dir_all(d);
+            }
+            let _ = fs::write(&last_at, n.to_string());
             let created = now_secs();
             let c = Card {
                 id: format!("c{n}"),
@@ -706,12 +713,6 @@ pub async fn file_view(State(app): State<Arc<App>>, Path(id): Path<String>, Quer
     }
 }
 
-/// a file name that may hold keys: .env files, ssh keys, certificates
-fn secret_name(path: &str) -> bool {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
-    name.starts_with(".env") || name.starts_with("id_") || ["pem", "key", "p12", "pfx"].iter().any(|e| name.ends_with(&format!(".{e}")))
-}
-
 /// one changed file before and after, for the side by side view: the base and the branch, or for a session the last
 /// commit and the folder
 pub async fn diff_file(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
@@ -725,7 +726,7 @@ pub async fn diff_file(State(app): State<Arc<App>>, Path(id): Path<String>, Quer
     if path.is_empty() || path.starts_with('/') || path.split('/').any(|s| s == "..") || path.contains('\0') {
         return fail(StatusCode::BAD_REQUEST, "Give a path inside the project.").into_response();
     }
-    if secret_name(&path) {
+    if work::secret_looking(&path) {
         return fail(StatusCode::FORBIDDEN, format!("{path} may hold keys, so hi.ai does not show it.")).into_response();
     }
     // a file missing on one side is empty there: it was added or removed
@@ -751,7 +752,7 @@ fn read_inside(root: &std::path::Path, rel: &str) -> Result<String, String> {
     if !p.starts_with(&root) {
         return Err(format!("{rel} is outside the folder of this terminal."));
     }
-    if secret_name(&p.to_string_lossy()) {
+    if work::secret_looking(&p.to_string_lossy()) {
         return Err(format!("{rel} may hold keys, so hi.ai does not show it."));
     }
     let meta = fs::metadata(&p).map_err(|e| e.to_string())?;
@@ -914,9 +915,10 @@ fn http(root: &str, method: &str, path: &str, token: &str, body: &str, until: st
     let (host, prefix) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
     let has_port = host.rsplit_once(':').is_some_and(|(_, p)| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
     let at = if has_port { host.to_string() } else { format!("{host}:80") };
-    let left = until.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero())?;
-    let mut s = TcpStream::connect_timeout(&at.to_socket_addrs().ok()?.next()?, left.min(Duration::from_secs(1))).ok()?;
-    s.set_read_timeout(Some(left)).ok()?;
+    let left = || until.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero());
+    // every address of the name in turn: localhost is often ::1 first while the server listens on 127.0.0.1 only
+    let mut s = at.to_socket_addrs().ok()?.find_map(|a| TcpStream::connect_timeout(&a, left()?.min(Duration::from_secs(1))).ok())?;
+    s.set_read_timeout(Some(left()?)).ok()?;
     let path = if prefix.is_empty() { path.to_string() } else { format!("{prefix}/{path}") };
     let auth = if token.is_empty() { String::new() } else { format!("Authorization: Bearer {token}\r\nx-api-key: {token}\r\nanthropic-version: 2023-06-01\r\n") };
     let head = format!("{method} /{path} HTTP/1.0\r\nHost: {host}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len());
@@ -1537,24 +1539,25 @@ pub(crate) async fn merge_card_with(app: &Arc<App>, id: &str, projects_path: &Fs
         if work::tracked_dirty(&path) {
             return MergeOutcome::Failed(StatusCode::CONFLICT, "The agent's work is not saved as a commit yet, so it cannot be merged.".into());
         }
+        // every reason in one question, since one yes skips them all
+        // shortcut: the yes is not tied to the reasons shown, so a check that ends between the question and the yes is not asked about again; send a hash of the reasons back if that happens
         if !confirm {
+            let mut why = Vec::new();
             let loose = work::untracked_files(&path);
             if !loose.is_empty() {
-                return MergeOutcome::NeedConfirm(format!(
-                    "These files are in no commit: {}. They are removed with the card's folder when it is merged, unless you copy them first.",
-                    loose_list(&loose)
-                ));
+                why.push(format!("These files are in no commit: {}. They are removed with the card's folder when it is merged, unless you copy them first.", loose_list(&loose)));
             }
             if let Some(ck) = &c.check {
                 let head_now = work::head(FsPath::new(&path));
-                if let Some(reason) = merge_confirm_reason(ck, head_now.as_deref()) {
-                    return MergeOutcome::NeedConfirm(reason);
-                }
+                why.extend(merge_confirm_reason(ck, head_now.as_deref()));
             } else {
                 let store = projects::load(&projects_path);
                 if card_project(&store, &c).is_some_and(|p| !p.check_command.trim().is_empty()) {
-                    return MergeOutcome::NeedConfirm("No check ran on this card.".into());
+                    why.push("No check ran on this card.".into());
                 }
+            }
+            if !why.is_empty() {
+                return MergeOutcome::NeedConfirm(why.join(" "));
             }
         }
         match work::merge(&repo, &branch) {
@@ -2569,13 +2572,16 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, projects_path: &FsPath,
     let t = match t {
         Ok(t) => t,
         Err(e) => {
+            // the agent never ran: no work time counts and its hook token goes
             app.board.edit(|cards| {
                 for c in cards.iter_mut().filter(|c| c.id == id) {
+                    c.work_since = None;
                     if fresh {
                         (c.worktree, c.branch, c.repo, c.base) = (None, None, None, None);
                     }
                 }
             });
+            app.board.tokens.lock().unwrap().remove(id);
             if let (true, Some(t)) = (fresh, &tree) {
                 let _ = work::drop_tree(&t.repo, &t.path, &t.branch, true);
             }
@@ -4604,12 +4610,15 @@ mod tests {
             cs[0].column = Column::Running;
             cs[1].column = Column::ContextReady;
         });
-        let b2 = Board::load(path, "127.0.0.1:1");
+        let b2 = Board::load(path.clone(), "127.0.0.1:1");
         let cards = b2.cards();
         assert_eq!(cards.len(), 2);
         assert_eq!((cards[0].task.as_str(), cards[0].findings.clone(), cards[0].folder.as_deref()), ("Write a haiku", vec!["Looks fine".to_string()], Some("/tmp")));
         assert_eq!((cards[0].column, cards[1].column), (Column::Review, Column::ContextReady));
         assert_eq!(b2.add("Third", "tool/small", None, false).id, "c3");
+        // the newest card goes, the board restarts: its id is not handed out again (its pictures and log would pass on)
+        b2.edit(|cs| cs.retain(|c| c.id != "c3"));
+        assert_eq!(Board::load(path, "127.0.0.1:1").add("Fourth", "tool/small", None, false).id, "c4");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -4710,8 +4719,11 @@ mod tests {
         assert!(read_inside(&dir, ".env").unwrap_err().contains("keys"));
         assert!(read_inside(&dir, "src").is_err());
         // Windows paths use the backslash; the key check must see the file name there too
-        assert!(secret_name(r"C:\work\app\.env") && secret_name(r"src\id_rsa") && secret_name(r"C:\k\site.PEM") && secret_name("a/b/.env.local"));
-        assert!(!secret_name(r"C:\work\app\main.rs") && !secret_name("src/main.rs"));
+        let secret = work::secret_looking;
+        assert!(secret(r"C:\work\app\.env") && secret(r"src\id_rsa") && secret(r"C:\k\site.PEM") && secret("a/b/.env.local"));
+        // the views refuse every name a commit leaves out
+        assert!(secret(".netrc") && secret(".npmrc") && secret("credentials.json") && secret("secrets.yaml") && secret("app.keystore") && secret("id_dsa"));
+        assert!(!secret(r"C:\work\app\main.rs") && !secret("src/main.rs") && !secret(".env.example") && !secret("id_rsa.pub"));
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -5686,6 +5698,18 @@ mod tests {
             assert_eq!(yes.status(), StatusCode::NO_CONTENT);
             assert_eq!(app.board.cards()[0].column, Column::Done);
             assert!(r.join("work.txt").exists());
+            let _ = fs::remove_dir_all(r);
+        }
+
+        // a loose file and a missing check are asked about together, since one yes skips both (ultra review, 16 Nov)
+        {
+            let (r, pfile, _, board, id, _, _) = review_card_repo("merge-two-reasons", "true");
+            let app = test_app(board);
+            let wt = app.board.cards()[0].worktree.clone().unwrap();
+            fs::write(FsPath::new(&wt).join("notes.txt"), "draft").unwrap();
+            let body = resp_json(merge_card_with(&app, &id, &pfile, false).await).await;
+            let e = body["error"].as_str().unwrap();
+            assert!(e.contains("notes.txt") && e.ends_with("No check ran on this card."), "{e}");
             let _ = fs::remove_dir_all(r);
         }
     }

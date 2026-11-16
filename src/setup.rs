@@ -637,10 +637,22 @@ fn read_limited(r: impl Read) -> String {
 /// runs a command with a time limit; its stdout and stderr, or None when it cannot start or runs too long
 pub(crate) fn run_capture(bin: &FsPath, args: &[&str], limit: Duration) -> Option<(String, String)> {
     let mut c = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    // both pipes are read while it runs: a tool that writes more than a pipe holds (a long model list) would wait for us forever
+    let (out, err) = (read_while_running(c.stdout.take()), read_while_running(c.stderr.take()));
     wait_child(&mut c, limit)?;
-    let out = c.stdout.take().map(read_limited).unwrap_or_default();
-    let err = c.stderr.take().map(read_limited).unwrap_or_default();
-    Some((out, err))
+    Some((out.join().unwrap_or_default(), err.join().unwrap_or_default()))
+}
+
+/// the first MB of a pipe, read on its own thread; the rest is read and dropped so the writer never blocks
+fn read_while_running(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        if let Some(mut p) = pipe {
+            let _ = (&mut p).take(1 << 20).read_to_end(&mut kept);
+            let _ = std::io::copy(&mut p, &mut std::io::sink());
+        }
+        String::from_utf8_lossy(&kept).into_owned()
+    })
 }
 
 /// reads the first non-empty line from standard output, only when the command exited with code 0
@@ -1710,6 +1722,12 @@ pub(crate) fn add_model_server(config: &FsPath, name: &str, base: &str, model_id
         let list = o.entry("agents").or_insert_with(|| json!([])).as_array_mut().ok_or("\"agents\" is not a list.")?;
         match list.iter_mut().find(|a| a["name"] == name) {
             Some(a) if a["command"].get(1) == Some(&json!("ask")) => {
+                let mut command = command.clone();
+                // a model added without a key keeps the key the server already has (the page clears the key field after each add)
+                let had = serde_json::from_value::<Vec<String>>(a["command"].clone()).ok().and_then(|c| key_arg(&c));
+                if let (None, Some((_, at))) = (key_at, had) {
+                    command.extend(["--key-in".into(), at]);
+                }
                 a["command"] = json!(command);
                 let models = a["models"].as_array_mut().ok_or("\"models\" is not a list.")?;
                 if !models.iter().any(|x| x["id"] == m["id"]) {
@@ -2242,6 +2260,16 @@ mod tests {
     use super::*;
     use crate::agent::tests::tmp;
 
+    /// a tool that prints more than a pipe holds (a long model list) is read while it runs, not stuck until the time limit
+    #[cfg(unix)]
+    #[test]
+    fn a_long_output_is_read_whole_and_in_time() {
+        let started = Instant::now();
+        let (out, err) = run_capture(FsPath::new("sh"), &["-c", "head -c 300000 /dev/zero | tr '\\0' a; echo done >&2"], Duration::from_secs(10)).unwrap();
+        assert_eq!((out.len(), err.trim()), (300_000, "done"));
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    }
+
     #[test]
     fn state_from_applies_each_tools_rule() {
         assert_eq!(state_from(CheckKind::None, Some(0), "ok"), SignState::NotKnown);
@@ -2585,6 +2613,14 @@ mod tests {
         let v: Value = serde_json::from_slice(&fs::read(&cfg).unwrap()).unwrap();
         assert_eq!((v["idea"].as_str(), v["agents"].as_array().unwrap().len(), v["agents"][0]["models"].as_array().unwrap().len()), (Some("local/m1"), 1, 2));
         assert_eq!(v["agents"][0]["command"][1], "ask");
+        // a model added later without a key keeps the server's key; a new key replaces it
+        let command = |cfg: &FsPath| serde_json::from_slice::<Value>(&fs::read(cfg).unwrap()).unwrap()["agents"][0]["command"].as_array().unwrap()[2..].to_vec();
+        add_model_server(&cfg, "local", "http://127.0.0.1:8093/v1", "m3", "m3", Some("/k/one")).unwrap();
+        add_model_server(&cfg, "local", "http://127.0.0.1:8093/v1", "m4", "m4", None).unwrap();
+        assert_eq!(command(&cfg), [json!("--endpoint"), json!("http://127.0.0.1:8093/v1"), json!("--key-in"), json!("/k/one")]);
+        add_model_server(&cfg, "local", "http://127.0.0.1:8093/v1", "m5", "m5", Some("/k/two")).unwrap();
+        assert_eq!(command(&cfg)[3], "/k/two");
+        assert_eq!(command(&cfg).len(), 4, "one key pair, never two");
         fs::write(&cfg, r#"{"agents": [{"name": "coder", "command": ["claude", "-p"]}]}"#).unwrap();
         assert!(add_model_server(&cfg, "coder", "http://127.0.0.1:8093/v1", "m", "m", None).unwrap_err().contains("not a model server"));
         let _ = fs::remove_dir_all(d);

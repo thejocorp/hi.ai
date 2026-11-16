@@ -1077,7 +1077,17 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/drawer.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], DRAWER_JS) }))
         .route("/catalog.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], CATALOG_JS) }))
         .route("/voice.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], VOICE_JS) }))
-        .route("/ui.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], UI_JS.replace("__VERSION__", env!("CARGO_PKG_VERSION"))) }))
+        .route(
+            "/ui.js",
+            get(|| async {
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/javascript"), (axum::http::header::CACHE_CONTROL, "no-cache")],
+                    UI_JS.replace("__VERSION__", env!("CARGO_PKG_VERSION")).replace("__SERVER_START__", &std::process::id().to_string()),
+                )
+            }),
+        )
+        // which start of the server this is: a page made by an earlier start (before an install) reloads (web/ui.js)
+        .route("/server-start", get(|| async { std::process::id().to_string() }))
         .route("/quit", post(quit))
         // {hi} greets on the desktop launcher; {ai} marks the running app (tab, taskbar, tray); both in the picked design
         .route("/icon-hi.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], look::icon(look::ICONS_HI, &look::design())) }))
@@ -1240,8 +1250,7 @@ struct Hosts {
 
 impl Hosts {
     fn from_env(addr: &str) -> Hosts {
-        let extra = std::env::var("HI_AI_HOSTS").unwrap_or_default().split(',').map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
-        Hosts { addr: addr.into(), extra }
+        Hosts { addr: addr.into(), extra: term::extra_hosts() }
     }
 
     fn ok(&self, host: &str) -> bool {
@@ -2069,6 +2078,23 @@ mod tests {
         phone::stop(&app);
         let _ = std::fs::remove_file(&board_path);
         run.expect("test timed out").unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_page_knows_which_server_start_made_it() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let mut app = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") });
+        app.board = Arc::new(board::Board::load(std::env::temp_dir().join(format!("hiai-test-board-start-{}.json", std::process::id())), &addr));
+        let router = gated(routes(Arc::new(app)), &addr);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let text = |p: &str| {
+            let url = format!("http://{addr}{p}");
+            async move { reqwest::get(url).await.unwrap().text().await.unwrap() }
+        };
+        let start = text("/server-start").await;
+        assert_eq!(start, std::process::id().to_string());
+        assert!(text("/ui.js").await.contains(&format!("const serverStart = '{start}'")), "ui.js carries the start that served it");
     }
 
     #[tokio::test]

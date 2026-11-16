@@ -267,9 +267,9 @@ pub struct Saved {
 
 /// File names hi.ai never puts into a commit by itself when they are new (untracked): the usual places for keys and tokens.
 /// shortcut: names only, the content is not read; a secret in another name or inside a source file still goes in, upgrade with a content scan.
-/// id_rsa.pub and id_ed25519.pub are public keys and stay out of this rule.
-fn secret_looking(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+/// id_rsa.pub and id_ed25519.pub are public keys and stay out of this rule. The board's file views refuse the same names.
+pub fn secret_looking(path: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
     // a template holds no secret: .env.example and the like go in
     if [".example", ".sample", ".template", ".dist"].iter().any(|t| name.ends_with(t)) {
         return false;
@@ -278,15 +278,13 @@ fn secret_looking(path: &str) -> bool {
     name == ".env"
         || name == ".npmrc"
         || name == ".netrc"
-        || name == "id_ecdsa"
+        || matches!(name.as_str(), "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519" | "id_ecdsa_sk" | "id_ed25519_sk")
         || name.ends_with(".pfx")
         || name.ends_with(".keystore")
         || name.starts_with(".env.")
         || name.ends_with(".pem")
         || name.ends_with(".key")
         || name.ends_with(".p12")
-        || name == "id_rsa"
-        || name == "id_ed25519"
         || matches!(stem, "credentials" | "secrets" | "secret")
 }
 

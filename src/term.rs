@@ -354,10 +354,20 @@ impl Term {
 /// The page that talks to a terminal must be served by this very server. Another site in the same
 /// browser sends its own Origin, so it is refused. A request with no Origin is refused too.
 pub fn origin_ok(headers: &HeaderMap, addr: &str) -> bool {
+    origin_ok_with(headers, addr, &extra_hosts())
+}
+
+fn origin_ok_with(headers: &HeaderMap, addr: &str, extra: &[String]) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else { return false };
     let Some(host) = origin.strip_prefix("http://") else { return false };
     let port = addr.rsplit_once(':').map_or("", |(_, p)| p);
-    host == addr || (is_loopback(addr) && [format!("localhost:{port}"), format!("127.0.0.1:{port}")].iter().any(|h| h == host))
+    let local = is_loopback(addr) && [format!("localhost:{port}"), format!("127.0.0.1:{port}"), format!("[::1]:{port}")].iter().any(|h| h == host);
+    host == addr || local || extra.iter().any(|h| h.eq_ignore_ascii_case(host))
+}
+
+/// the other names the person lets reach hi.ai (HI_AI_HOSTS, comma separated): the Host check and the Origin check take the same
+pub fn extra_hosts() -> Vec<String> {
+    std::env::var("HI_AI_HOSTS").unwrap_or_default().split(',').map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect()
 }
 
 pub fn is_loopback(addr: &str) -> bool {
@@ -367,6 +377,21 @@ pub fn is_loopback(addr: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// a name let in with HI_AI_HOSTS may send changes too, not only read (ultra review, 16 Nov)
+    #[test]
+    fn a_page_under_an_extra_host_name_may_send_changes() {
+        let from = |o: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::ORIGIN, o.parse().unwrap());
+            h
+        };
+        let extra = ["Hi.lan:8650".to_string()];
+        assert!(origin_ok_with(&from("http://hi.lan:8650"), "127.0.0.1:8650", &extra));
+        assert!(origin_ok_with(&from("http://[::1]:8650"), "127.0.0.1:8650", &[]));
+        assert!(!origin_ok_with(&from("http://hi.lan:8650"), "127.0.0.1:8650", &[]));
+        assert!(!origin_ok_with(&from("http://other.test:8650"), "127.0.0.1:8650", &extra));
+    }
 
     /// a page that joins a running terminal gets its old output first; fed straight into xterm.js, the answers to the
     /// questions in it were typed into the agent on every page load (14 Nov: "]11;rgb:…" in the Hermes prompt)

@@ -24,8 +24,14 @@
     running = (b.cards || []).filter(c => c.column === 'running').length;
     show();
   }).catch(() => {});
+  // after an install the server starts again and the pages it serves change; a page from the earlier start reloads,
+  // except while someone types in it
+  const serverStart = '__SERVER_START__';
+  const fresh = () => fetch('/server-start').then(r => r.ok ? r.text() : serverStart).then(id => {
+    if (id !== serverStart && !document.activeElement?.matches('input,textarea,[contenteditable="true"]')) location.reload();
+  }).catch(() => {});
   tick();
-  setInterval(() => { if (!document.hidden) tick(); }, 5000);
+  setInterval(() => { if (!document.hidden) { tick(); fresh(); } }, 5000);
 
   // the project and worktree every page works in, in the card on top of the menu (S72); the board and Cockpit follow it
   const sw = document.querySelector('header.top .switch');

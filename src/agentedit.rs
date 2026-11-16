@@ -7,7 +7,7 @@ use crate::{
     board,
     catalog::{self, Cli},
     idea::split_line,
-    setup, App,
+    projects, setup, App,
 };
 use axum::{
     extract::{Query, State},
@@ -38,19 +38,26 @@ fn role_of(o: &Map<String, Value>, key: &str) -> String {
     o.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
+/// whether a key ("agent" or "agent/model") names this agent, or this agent and model
+fn names(key: &str, agent: &str, model: Option<&str>) -> bool {
+    match model {
+        Some(m) => key == format!("{agent}/{m}"),
+        None => key == agent || key.split_once('/').is_some_and(|(a, _)| a == agent),
+    }
+}
+
 /// the jobs (idea box, reports) that name this agent, or this agent and model
 fn jobs(get: &dyn Fn(&str) -> String, agent: &str, model: Option<&str>) -> Vec<&'static str> {
-    setup::ROLES
-        .iter()
-        .filter(|role| {
-            let v = get(role.0);
-            match model {
-                Some(m) => v == format!("{agent}/{m}"),
-                None => v == agent || v.split_once('/').is_some_and(|(a, _)| a == agent),
-            }
-        })
-        .map(|role| role.1)
-        .collect()
+    setup::ROLES.iter().filter(|role| names(&get(role.0), agent, model)).map(|role| role.1).collect()
+}
+
+/// the project roles and the cards not done yet that name this agent or model: they would point at nothing once it goes
+fn used_elsewhere(store: &projects::Store, cards: &[board::Card], agent: &str, model: Option<&str>) -> Vec<String> {
+    let roles = store.projects.iter().flat_map(|p| [("lead", &p.roles.lead), ("builder", &p.roles.builder), ("fallback", &p.roles.fallback)].map(|(role, key)| (p, role, key)));
+    let mut used: Vec<String> = roles.filter(|(_, _, key)| names(key, agent, model)).map(|(p, role, _)| format!("the {role} of {}", p.name)).collect();
+    let open = cards.iter().filter(|c| c.column != board::Column::Done && (names(&c.agent, agent, model) || c.model.as_deref().is_some_and(|k| names(k, agent, model))));
+    used.extend(open.map(|c| format!("card {}", c.id)));
+    used
 }
 
 /// what the page lists: per entry its real name, program, model flag and models. A model shows the id only when the
@@ -404,6 +411,21 @@ pub async fn change_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(
     if let Err(e) = board::guard(&app, &headers) {
         return e.into_response();
     }
+    // a removed or renamed agent or model must not leave a project or an open card pointing at nothing
+    let (old, new) = (r.model.trim(), r.name.trim());
+    let going = match r.op.as_str() {
+        "remove_agent" => Some(None),
+        "remove_model" => Some(Some(old)),
+        "set_model" if !old.is_empty() && old != new => Some(Some(old)),
+        _ => None,
+    };
+    if let Some(model) = going {
+        let used = used_elsewhere(&projects::load(&projects::path()), &app.board.cards(), &r.agent, model);
+        if !used.is_empty() {
+            let what = model.map_or(r.agent.clone(), |m| format!("{}/{m}", r.agent));
+            return fail(StatusCode::CONFLICT, format!("{what} is still used by {}. Pick another agent there first, or wait until the card is done.", used.join(", ")));
+        }
+    }
     match change(&app.files.config, &r) {
         Ok(()) => page(&app),
         Err(e) => fail(StatusCode::BAD_REQUEST, e),
@@ -487,6 +509,26 @@ pub async fn models_route(State(app): State<Arc<App>>, headers: HeaderMap, Query
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_role_or_an_open_card_holds_on_to_its_agent_and_model() {
+        let d = agent::tests::tmp("agentedit-used");
+        fs::create_dir_all(d.join("alpha")).unwrap();
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Alpha", d.join("alpha").to_str().unwrap(), "").unwrap();
+        store.projects[0].roles.builder = "coder/big".into();
+        let b = board::Board::load(d.join("board.json"), "127.0.0.1:1");
+        let open = b.add("Fix it", "other/small", None, false);
+        b.add("Old", "coder/plain", None, false);
+        let mut cards = b.cards();
+        cards[0].model = Some("local/m1".into());
+        cards[1].column = board::Column::Done;
+        assert_eq!(used_elsewhere(&store, &cards, "coder", Some("big")), ["the builder of Alpha"]);
+        assert_eq!(used_elsewhere(&store, &cards, "coder", None), ["the builder of Alpha"], "a done card holds nothing");
+        assert_eq!(used_elsewhere(&store, &cards, "local", None), [format!("card {}", open.id)], "a card's model server counts too");
+        assert!(used_elsewhere(&store, &cards, "coder", Some("plain")).is_empty());
+        let _ = fs::remove_dir_all(d);
+    }
 
     fn req(op: &str, f: impl FnOnce(&mut Req)) -> Req {
         let mut r = Req { op: op.into(), ..Default::default() };

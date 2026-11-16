@@ -222,6 +222,7 @@ fn allowed(path: &str) -> bool {
             | "/graph"
             | "/ui.css"
             | "/ui.js"
+            | "/server-start"
             | "/icon-hi.svg"
             | "/icon-ai.svg"
             | "/voice.js"

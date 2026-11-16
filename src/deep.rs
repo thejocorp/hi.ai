@@ -295,7 +295,18 @@ pub async fn drive(r: &Run, id: &str, key: &str) -> Result<String, String> {
                     Seen::Done(text) => {
                         let src = format!("{} deep research, {}", p.name, p.model);
                         let text = format!("{}\n\n## The question asked\n\n{}\n", text.trim(), job.question.trim());
-                        let e = research::add(&r.vault, &r.store, &research::New { title: &job.title, text: &text, source: &src, date: "", project: &job.project })?;
+                        let e = match research::add(&r.vault, &r.store, &research::New { title: &job.title, text: &text, source: &src, date: "", project: &job.project }) {
+                            Ok(e) => e,
+                            Err(e) => {
+                                // the report is paid for: it waits beside the job list instead of being lost
+                                let kept = r.jobs.with_file_name(format!("{id}.md"));
+                                let saved = match fs::write(&kept, &text) {
+                                    Ok(()) => format!("The report is kept at {}.", kept.display()),
+                                    Err(w) => format!("The report could not be kept either ({w})."),
+                                };
+                                return Err(format!("{e} {saved} {}'s job id is {remote}.", p.name));
+                            }
+                        };
                         change(&r.jobs, id, |j| (j.state, j.path, j.note) = ("done".into(), e.path.clone(), "kept as a research".into()));
                         return Ok(e.path);
                     }
@@ -605,6 +616,21 @@ mod tests {
         let e = drive(&r, &id, "sk-test").await.unwrap_err();
         assert_eq!(e, "Google Gemini stopped the research (failed): The research could not be completed.");
         assert_eq!(research::list(&r.vault).len(), 4, "only the restarted job added one");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// a paid report that cannot become a research (its project went meanwhile) waits in a file, and the error names the provider's job
+    #[tokio::test]
+    async fn a_paid_report_that_cannot_be_kept_as_a_research_waits_in_a_file() {
+        let (at, _) = standin(None).await;
+        let (dir, mut r) = rig("lost");
+        r.base = Some(at);
+        let id = job(&r, "openai", None);
+        change(&r.jobs, &id, |j| j.project = "Gone".into());
+        let e = drive(&r, &id, "sk-test").await.unwrap_err();
+        let kept = dir.join(format!("{id}.md"));
+        assert!(e.contains(&kept.display().to_string()) && e.contains("openai-job-1"), "{e}");
+        assert!(fs::read_to_string(&kept).unwrap().contains("Heat pumps work in old houses"));
         let _ = fs::remove_dir_all(dir);
     }
 
