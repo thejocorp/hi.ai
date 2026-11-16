@@ -1,0 +1,20 @@
+#!/bin/sh
+# Fills the main branch of the public hi.ai-releases repository from this commit: the release workflow, SECURITY.md and a
+# README of the top of ours plus its Install part. Run it after any of those changed; it commits nothing here.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+repo=https://github.com/thejocorp/hi.ai-releases.git
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export GIT_INDEX_FILE="$work/index"
+add() { git update-index --add --cacheinfo "100644,$1,$2"; }
+add "$(git rev-parse HEAD:.github/workflows/packages.yml)" .github/workflows/packages.yml
+add "$(git rev-parse HEAD:SECURITY.md)" SECURITY.md
+# the top stops before the picture, whose file stays in this repository
+add "$(git show HEAD:README.md | awk -v top=1 '/^<img|^## /{top=0} /^## /{install=($0=="## Install")} top||install' | git hash-object -w --stdin)" README.md
+tree=$(git write-tree)
+git fetch -q "$repo" main
+if [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree" ]; then echo "hi.ai-releases is up to date"; exit 0; fi
+commit=$(git commit-tree "$tree" -p FETCH_HEAD -m "From hi.ai $(git rev-parse --short HEAD)")
+git push -q "$repo" "$commit:refs/heads/main"
+echo "hi.ai-releases main is now $commit"

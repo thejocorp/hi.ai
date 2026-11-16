@@ -1,17 +1,22 @@
 # Builds what a person downloads: the app window with the hi-ai server inside it (AppImage and deb, NSIS installer, dmg),
 # the plain server of each system, and a static Linux server for computers without a desktop.
 # Ubuntu 22.04 on purpose: the oldest glibc the runners have, so the result runs on older systems.
-# It runs on every push to main, so a broken bundle shows before a release, for a version tag and on a manual start.
-# A version tag (v0.1.1) makes a release here: signed update files, latest.json for the app's updater, a test install
-# with the install lines on Linux, Windows and macOS, and only when all of that passed the release becomes the one people
-# get. It needs the secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable
-# UPDATER_PUBKEY (docs/RELEASING.md).
+# It runs in the public hi.ai-releases repository (tools/publish-releases-repo puts it there), which builds for free and
+# reads the private code with the read-only deploy key CODE_KEY. Started by hand without a tag it builds main only.
+# With a version tag of the code (v0.1.1) it makes a release there: signed update files, latest.json for the app's
+# updater, a test install with the install lines on Linux, Windows and macOS, and only when all of that passed the
+# release becomes the one people get. It needs the secrets CODE_KEY, TAURI_SIGNING_PRIVATE_KEY and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable UPDATER_PUBKEY (docs/RELEASING.md).
 name: packages
+run-name: ${{ inputs.tag && format('release {0}', inputs.tag) || 'build main' }}
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag of the code to release, for example v0.1.1. Empty builds main without a release.
+        required: false
+env:
+  TAG: ${{ inputs.tag }}
 permissions:
   contents: read
 jobs:
@@ -23,6 +28,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: thejocorp/hi.ai
+          ref: ${{ inputs.tag || 'main' }}
+          ssh-key: ${{ secrets.CODE_KEY }}
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -43,7 +52,7 @@ jobs:
           cp target/release/hi-ai$ext out/hi-ai-${RUNNER_OS}$ext
       # only a release build carries the updater's address and key; the window starts its updater only when they are there
       - name: Release settings
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.tag != ''
         shell: bash
         working-directory: desktop/window
         env:
@@ -51,7 +60,7 @@ jobs:
         run: |
           [ -n "$PUBKEY" ] || { echo "::error::the repository variable UPDATER_PUBKEY is missing (docs/RELEASING.md)"; exit 1; }
           v=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' tauri.conf.json)
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::the tag is $GITHUB_REF_NAME, tauri.conf.json says $v (tools/release sets both)"; exit 1; }
+          [ "v$v" = "$TAG" ] || { echo "::error::the tag is $TAG, tauri.conf.json says $v (tools/release sets both)"; exit 1; }
           printf '{"bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","endpoints":["https://github.com/%s/releases/latest/download/latest.json"]}}}' \
             "$(printf %s "$PUBKEY" | tr -d '\r\n ')" "$GITHUB_REPOSITORY" > release.json
           echo "RELEASE=--config release.json" >> "$GITHUB_ENV"
@@ -87,6 +96,10 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: thejocorp/hi.ai
+          ref: ${{ inputs.tag || 'main' }}
+          ssh-key: ${{ secrets.CODE_KEY }}
       - run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools
@@ -100,7 +113,7 @@ jobs:
 
   # a test release first: the updater and the install lines only look at the latest release, which this is not yet
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: inputs.tag != ''
     needs: [bundles, static]
     runs-on: ubuntu-22.04
     permissions:
@@ -109,10 +122,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       PUBKEY: ${{ vars.UPDATER_PUBKEY }}
-      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
+          repository: thejocorp/hi.ai
+          ref: ${{ inputs.tag || 'main' }}
+          ssh-key: ${{ secrets.CODE_KEY }}
           path: src
       - uses: actions/download-artifact@v4
         with:
@@ -152,7 +167,9 @@ jobs:
       - name: Update list and test release
         working-directory: out
         run: |
-          notes=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" --jq .message 2>/dev/null || true)
+          # the tag's own text, which a checkout may have replaced by a plain tag
+          git -C ../src fetch -q --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          notes=$(git -C ../src tag -l --format='%(contents)' "$TAG")
           url=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG
           jq -n --arg v "${TAG#v}" --arg notes "$notes" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg url "$url" \
             --rawfile appimage hi.ai-linux-x86_64.AppImage.sig --rawfile deb hi.ai-linux-amd64.deb.sig \
@@ -163,8 +180,8 @@ jobs:
                "windows-x86_64": {signature: ($exe | rtrimstr("\n")), url: "\($url)/hi.ai-windows-x86_64-setup.exe"},
                "darwin-aarch64": {signature: ($app | rtrimstr("\n")), url: "\($url)/hi.ai-macos-aarch64.app.tar.gz"}}}' > latest.json
           printf '%s\n' "${notes:-hi.ai ${TAG#v}}" > ../notes.md
-          gh release create "$TAG" --verify-tag --prerelease --title "hi.ai ${TAG#v}" --notes-file ../notes.md ./*
-  # the install lines from the README, run against this release as a person would run them, with this commit's scripts
+          gh release create "$TAG" --target main --prerelease --title "hi.ai ${TAG#v}" --notes-file ../notes.md ./*
+  # the install lines from the README, run against this release as a person would run them, with its own scripts
   install:
     needs: release
     strategy:
@@ -179,16 +196,15 @@ jobs:
           - os: macos-latest
     runs-on: ${{ matrix.os }}
     env:
-      HIAI_VERSION: ${{ github.ref_name }}
+      HIAI_VERSION: ${{ inputs.tag }}
       DISPLAY: ${{ matrix.desktop }}
       HI_AI_ADDR: 127.0.0.1:8650
     steps:
-      - uses: actions/checkout@v4
       - if: runner.os != 'Windows'
-        run: sh < install.sh
+        run: curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh" | sh
       - if: runner.os == 'Windows'
         shell: pwsh
-        run: Get-Content -Raw install.ps1 | iex
+        run: irm "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/install.ps1" | iex
       - name: The installed hi.ai answers
         shell: bash
         run: |
@@ -212,4 +228,4 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - run: gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --prerelease=false --latest
+      - run: gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --prerelease=false --latest
