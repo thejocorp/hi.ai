@@ -5437,7 +5437,11 @@ mod tests {
         if !std::process::Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success()) {
             return;
         }
-        let (r, pfile, b, id) = preview_card_repo("preview-life", "python3 -m http.server $PORT --bind 127.0.0.1");
+        let (r, pfile, b, id) = preview_card_repo(
+            "preview-life",
+            // not http.server: its bind does a name lookup (getfqdn) that can stall for many seconds on a macOS runner
+            "python3 -c \"import os,socketserver as s; s.TCPServer.allow_reuse_address=True; s.TCPServer(('127.0.0.1',int(os.environ['PORT'])),s.BaseRequestHandler).serve_forever()\"",
+        );
         b.start_preview_with(&id, &pfile, Duration::from_secs(60), Some(vec![])).unwrap();
         wait_preview_up(&b, &id, "the server answers").await;
         let url = b.preview_view(&id).unwrap()["url"].as_str().unwrap().to_string();
