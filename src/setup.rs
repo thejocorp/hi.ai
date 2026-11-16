@@ -1053,7 +1053,7 @@ async fn brain_item() -> Item {
         None => cfg_item("viking", name, false, Status::Missing, "Not set up. Agents read the notes from the vault folder.", feature, without),
     };
     it.group = "optional";
-    it.note = "Install it with one click on the Brain card, or follow the README, section Brain server, for one you run yourself.".into();
+    it.note = "The README, section Brain server, has the steps: install OpenViking, write ~/.config/hi.ai/viking.json, then check again.".into();
     it
 }
 
@@ -1288,38 +1288,8 @@ pub(crate) fn memory_bytes() -> Option<f64> {
     capped_meminfo_bytes("MemTotal:", &meminfo, &cgroup, |p| fs::read_to_string(p).ok())
 }
 
-/// free memory: MemAvailable, or less under a cgroup limit, where what the cgroup already holds counts as used
 pub(crate) fn free_memory_bytes_from(meminfo: &str, cgroup: &str, read: impl Fn(&FsPath) -> Option<String>) -> Option<f64> {
-    let kb = meminfo_kb(meminfo, "MemAvailable:")?;
-    Some(cgroup_room(cgroup, read).map_or(kb * 1024.0, |r| r.min(kb * 1024.0)))
-}
-
-/// the room left under the cgroup limits on the way up: memory.max less what that level holds (memory.current without
-/// the inactive file cache no process maps, which the kernel takes back first; a model server's mapped weights count
-/// as held); the smallest wins. A level without memory.current counts as empty.
-fn cgroup_room(cgroup: &str, read: impl Fn(&FsPath) -> Option<String>) -> Option<f64> {
-    let rel = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?;
-    let mut p = FsPath::new("/sys/fs/cgroup").join(rel.trim().trim_start_matches('/'));
-    let mut min: Option<f64> = None;
-    while p.starts_with("/sys/fs/cgroup") {
-        if let Some(max) = read(&p.join("memory.max")).and_then(|s| s.trim().parse::<f64>().ok()) {
-            let current = read(&p.join("memory.current")).and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(0.0);
-            let stat = read(&p.join("memory.stat")).unwrap_or_default();
-            let field = |k: &str| stat.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix(' ')?.trim().parse::<f64>().ok()).unwrap_or(0.0);
-            let cache = (field("inactive_file") - field("file_mapped")).max(0.0);
-            let room = (max - (current - cache).max(0.0)).max(0.0);
-            min = Some(min.map_or(room, |m| m.min(room)));
-        }
-        if !p.pop() {
-            break;
-        }
-    }
-    min
-}
-
-/// whether a cgroup memory limit applies to this process (a container, a limited user)
-pub(crate) fn cgroup_limited() -> bool {
-    cgroup_limit(&fs::read_to_string("/proc/self/cgroup").unwrap_or_default(), |p| fs::read_to_string(p).ok()).is_some()
+    capped_meminfo_bytes("MemAvailable:", meminfo, cgroup, read)
 }
 
 /// free memory this process may use, in bytes: MemAvailable, capped by any cgroup memory limit
@@ -3108,48 +3078,12 @@ mod tests {
     }
 
     #[test]
-    fn setup_local_step_places_found_servers_first_and_folds_manual_steps() {
-        let html = include_str!("../web/setup.html");
-        for want in [
-            "id=\"localfound\"",
-            "Run your own model server instead",
-            "Looking for a model server on this computer.",
-            "Look for a model server on this computer",
-            "No model server answers on this computer.",
-            "'Use it'",
-            "renderFound($('servers'), lastServers, lastAgents)",
-            "renderFound($('localfound'), lastServers, lastAgents)",
-            "models(false);\nopenFound();",
-        ] {
-            assert!(html.contains(want), "setup.html missing {want}");
-        }
-        let local = html.find("data-for=\"local\"").unwrap();
-        let found = html[local..].find("id=\"localfound\"").unwrap() + local;
-        let small = html[local..].find("id=\"small\"").unwrap() + local;
-        let code = html[local..].find("id=\"code\"").unwrap() + local;
-        let manual = html[local..].find("<details class=\"needs\"><summary>Run your own model server instead</summary><ol>").unwrap() + local;
-        assert!(found < small && small < code && code < manual, "unexpected order in local steps");
-        assert!(html[manual..].contains("Install a model server:"));
-        assert!(html[manual..].contains("href=\"#models\""));
-        assert!(html[manual..].contains("href=\"#conn\""));
-    }
-
-    #[test]
     fn free_memory_readers_parse_meminfo_nvidia_smi_and_amd_sysfs() {
         let meminfo = "MemTotal:       32768000 kB\nMemFree:         2000000 kB\nMemAvailable:   15728640 kB\n";
         let cg = "0::/user.slice/app.scope\n";
         assert_eq!(free_memory_bytes_from(meminfo, cg, |_| None), Some(15728640.0 * 1024.0));
         let capped = free_memory_bytes_from(meminfo, cg, |p| p.ends_with("app.scope/memory.max").then(|| "8589934592\n".into()));
         assert_eq!(capped, Some(8_589_934_592.0));
-        // what the cgroup already holds is not free: 8 GiB limit, 3 GiB held of which 1 GiB is inactive file cache
-        let held = free_memory_bytes_from(meminfo, cg, |p| match p.file_name()?.to_str()? {
-            "memory.max" if p.ends_with("app.scope/memory.max") => Some("8589934592\n".into()),
-            "memory.current" if p.ends_with("app.scope/memory.current") => Some("3221225472\n".into()),
-            "memory.stat" if p.ends_with("app.scope/memory.stat") => Some("anon 2147483648\ninactive_file 1073741824\nfile_mapped 268435456\n".into()),
-            _ => None,
-        });
-        // 8 GiB less (3 GiB less the 0.75 GiB of cache nothing maps)
-        assert_eq!(held, Some(6_174_015_488.0), "free memory under a cgroup limit subtracts what the cgroup already holds");
         assert_eq!(free_memory_bytes_from("MemTotal: 1000 kB\n", cg, |_| None), None);
 
         let nv = "NVIDIA GeForce RTX 3090, 24576, 15360\nNVIDIA Tesla, 16384, [N/A]\n";

@@ -129,13 +129,6 @@
       try: 'Find the largest part and ask whether every session really needs it. Then try leaving it out under Skills & Hooks.',
       terms: ['start-load', 'context', 'skill', 'rules', 'tool-server', 'token'],
     },
-    '/checker': {
-      what: 'The Checker runs code checks over your agents\' setup and lists each finding with its proof.',
-      why: 'Rules and skills that are too long, skills that read alike, missing folders and tools that do not answer make an agent load the wrong thing or nothing. Code finds them for free; you decide if each one matters.',
-      how: ['It reads the start load of your last session, your rules files and skills, the description overlap between skills, each agent\'s skills folder, and the tools and keys hi.ai checks.', 'Each finding shows a file, a count or a log line, and a yes or no for you.', 'A judge model is optional and off.'],
-      try: 'Open a finding, read its proof, and answer yes or no.',
-      terms: ['start-load', 'skill', 'rules'],
-    },
     '/canvas': {
       what: 'An agent picker with the rules file, skills folder and hooks file your agent uses, plus project rules, skills and what starts a session.',
       why: 'Each CLI agent reads different folders and files, and not every agent has hooks. Every turn also pays for start load, so knowing where rules, skills and switches live stops wasted tokens and misplaced rules.',
@@ -149,13 +142,6 @@
       how: ['First pick your system: Linux. Install commands follow it.', 'Get started: pick subscription agents, API keys or local models, and follow its three steps.', 'Models adds a model from a server on this computer or a paid API; Connections picks the agent and model for each job.', 'The check lists each tool as ok, to check or missing, each with a fix. Extras such as the brain server and dictation are optional.'],
       try: 'Open Connections and see which agent does research. Press Check again after any change.',
       terms: ['agent', 'model', 'local-model', 'quantization', 'openai-api', 'judge', 'search-agent', 'openviking', 'git', 'ssh-key'],
-    },
-    '/turn': {
-      what: 'Collects everything that waits for your answer, review or setup across Plan & Board, Brain, Setup and agent usage limits.',
-      why: 'Lets you see what blocks progress in one list without checking four separate pages.',
-      how: ['Items are sorted from most urgent (questions and waiting agents) to failed checks, setup gaps, usage limits, reviews and brain proposals.', 'Click any row button to open the page or card where the decision is made.'],
-      try: 'Check the count badge in the menu from any page, then open Your turn to clear the top item.',
-      terms: ['agent', 'worktree', 'proposal'],
     },
   };
 

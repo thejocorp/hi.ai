@@ -351,22 +351,4 @@ mod tests {
         assert!(js.contains("'/canvas':"));
         assert!(js.contains("Pick an agent at the top"));
     }
-
-    #[test]
-    fn non_claude_agent_hides_claude_start_load() {
-        let html = include_str!("../web/canvas.html");
-        for needle in [
-            "picked.bin !== 'claude'",
-            "measures the start load only from Claude Code",
-            "Not measured",
-            "id=\"cv\"",
-            "id=\"startbar\"",
-            "id=\"startnote\"",
-            "$('cv').hidden =",
-            "$('startbar').hidden =",
-            "$('startnote').hidden =",
-        ] {
-            assert!(html.contains(needle), "web/canvas.html missing expected piece: {needle}");
-        }
-    }
 }

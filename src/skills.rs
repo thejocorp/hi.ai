@@ -52,13 +52,9 @@ pub fn places(home: &Path, claude: &Path, hermes: &Path, project: Option<&Path>)
 }
 
 pub fn places_default() -> Vec<Place> {
-    places_for(crate::projects::here())
-}
-
-/// the places of every agent that is here, and the project's own when one is given
-pub fn places_for(project: Option<PathBuf>) -> Vec<Place> {
     let home = crate::budget::home_dir();
     let hermes = std::env::var_os("HERMES_HOME").map_or_else(|| home.join(".hermes"), PathBuf::from);
+    let project = crate::projects::here();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut v = places(&home, &crate::budget::claude_home(), &hermes, project.as_deref());
     let (custom_places, _) = crate::catalog::load_places(&crate::catalog::places_path());
@@ -170,7 +166,7 @@ fn answer(r: Result<PathBuf, String>) -> Response {
     }
 }
 
-pub(crate) fn label_of(agent: &str) -> &'static str {
+fn label_of(agent: &str) -> &'static str {
     if agent == "shared" {
         "Shared folder"
     } else {
@@ -208,47 +204,6 @@ pub fn note_for(agent: Option<&str>, has_hermes: bool) -> Option<String> {
     } else {
         None
     }
-}
-
-/// the one skill that sends an agent to the brain: written once into the shared folder, never over something there
-const BRAIN_SKILL: &str = include_str!("../data/hi-ai-brain/SKILL.md");
-
-/// Where the brain skill stands for each agent's own skills folder ("you" scope); with `apply` it first writes the
-/// skill into the shared folder and links it where it is not yet. Each row: agent, label, state "linked" or "not linked", why when it failed.
-pub fn brain_rows(pl: &[Place], apply: bool) -> Vec<Value> {
-    let Some(shared) = pl.iter().find(|p| p.agent == "shared" && p.scope == "you") else { return vec![] };
-    let real = shared.dir.join("hi-ai-brain");
-    if apply && !real.join("SKILL.md").is_file() {
-        if let Err(e) = fs::create_dir_all(&real).and_then(|_| fs::write(real.join("SKILL.md"), BRAIN_SKILL)) {
-            return vec![json!({"agent": "shared", "label": label_of("shared"), "state": "not linked", "why": format!("Cannot write the skill: {e}")})];
-        }
-    }
-    let same = |at: &Path| fs::canonicalize(at).ok().is_some_and(|a| fs::canonicalize(&real).ok() == Some(a));
-    pl.iter()
-        .filter(|p| p.agent != "shared" && p.scope == "you")
-        .map(|p| {
-            let at = p.dir.join("hi-ai-brain");
-            let mut why = None;
-            if apply && !same(&at) {
-                why = link(&real, p).err();
-            }
-            json!({"agent": p.agent, "label": label_of(p.agent), "state": if same(&at) { "linked" } else { "not linked" }, "why": why})
-        })
-        .collect()
-}
-
-pub async fn brain_status(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
-    Json(json!({"agents": tokio::task::spawn_blocking(|| brain_rows(&places_default(), false)).await.unwrap_or_default()})).into_response()
-}
-
-pub async fn brain_connect(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
-    Json(json!({"agents": tokio::task::spawn_blocking(|| brain_rows(&places_default(), true)).await.unwrap_or_default()})).into_response()
 }
 
 pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -355,27 +310,6 @@ pub async fn trigger(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): J
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_brain_skill_is_written_once_and_linked_for_each_agent_and_a_status_call_writes_nothing() {
-        let d = crate::agent::tests::tmp("brainskill");
-        let home = d.join("home");
-        let pl = places(&home, &home.join(".claude"), &home.join(".hermes"), None);
-        let before = brain_rows(&pl, false);
-        assert!(before.iter().all(|r| r["state"] == "not linked") && !home.join(".agents").exists(), "{before:?}");
-        let rows = brain_rows(&pl, true);
-        assert_eq!(rows.iter().map(|r| r["agent"].as_str().unwrap()).collect::<Vec<_>>(), ["claude", "hermes"]);
-        assert!(rows.iter().all(|r| r["state"] == "linked"), "{rows:?}");
-        let text = fs::read_to_string(home.join(".claude/skills/hi-ai-brain/SKILL.md")).unwrap();
-        assert!(text.contains("hi-ai brain find") && text.lines().nth(2).unwrap().len() < 200, "short description");
-        assert!(fs::symlink_metadata(home.join(".hermes/skills/hi-ai-brain")).unwrap().file_type().is_symlink());
-        assert_eq!(brain_rows(&pl, true), rows, "a second call changes nothing");
-        // something else called hi-ai-brain is left alone and named
-        fs::remove_file(home.join(".hermes/skills/hi-ai-brain")).unwrap();
-        fs::create_dir_all(home.join(".hermes/skills/hi-ai-brain")).unwrap();
-        let rows = brain_rows(&pl, true);
-        assert!(rows[1]["state"] == "not linked" && rows[1]["why"].as_str().unwrap().contains("leaves it"), "{rows:?}");
-    }
 
     #[test]
     fn a_skill_shows_where_each_agent_has_it_and_links_never_copy() {

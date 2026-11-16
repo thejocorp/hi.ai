@@ -159,11 +159,10 @@ mod tests {
         let (home, proj) = (d.join("home"), d.join("proj"));
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         std::fs::create_dir_all(proj.join(".claude")).unwrap();
-        let sample = SAMPLE.replace("DIR", &proj.display().to_string().replace('\\', "/"));
+        let sample = SAMPLE.replace("DIR", &proj.display().to_string());
         (d.join("usage.json"), home, proj, sample)
     }
 
-    #[cfg(unix)]
     fn line(cmd: &str) -> String {
         json!({"statusLine": {"type": "command", "command": cmd}}).to_string()
     }

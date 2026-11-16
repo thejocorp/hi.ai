@@ -20,7 +20,7 @@
   hiaiDesigns(bar);
   fetch('/graph').then(r => r.json()).then(r => { brain.textContent = 'brain: ' + r.brain; }).catch(() => {});
   const tick = () => fetch('/board.json').then(r => r.json()).then(b => {
-    menuTerms(b.cards || [], b.agents || []);
+    menuTerms(b.cards || []);
     running = (b.cards || []).filter(c => c.column === 'running').length;
     show();
   }).catch(() => {});
@@ -50,13 +50,6 @@
     }
   };
   if (sw) { window.hiaiSwitch = draw; fetch('/projects.json').then(r => r.ok ? r.json() : null).then(draw).catch(() => {}); }
-  const nav = document.querySelector('header.top .rail nav');
-  if (nav) {
-    const edge = () => nav.classList.toggle('atend', nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 2);
-    nav.addEventListener('scroll', edge, { passive: true });
-    addEventListener('resize', edge);
-    edge();
-  }
 })();
 
 // The design (S89): one icon in the status bar opens the six designs. A pick changes the page at once, without a reload:
@@ -145,7 +138,7 @@ function hiaiDesigns(bar) {
 }
 
 // Live badges in the menu (S72), from real data only: terminals that run and wait, the focused pane's context,
-// agents found on PATH, and Setup while something needed is missing
+// agents ready, and Setup while something needed is missing
 function badge(href, text, red, hint, dot) {
   const a = document.querySelector('header.top nav a[href="' + href + '"]');
   if (!a) return;
@@ -156,31 +149,23 @@ function badge(href, text, red, hint, dot) {
   b.replaceChildren(text, Object.assign(document.createElement('span'), { className: 'vh', textContent: hint ? ' ' + hint : '' }));
   if (dot) b.append(Object.assign(document.createElement('i'), { title: dot }));
 }
-function menuTerms(cards, agents) {
+function menuTerms(cards) {
   const live = cards.filter(c => c.live), waits = live.filter(c => (c.questions || []).length).length;
   badge('/idea', live.length ? String(live.length) : '', false, (live.length === 1 ? 'terminal runs' : 'terminals run') + (waits ? ', ' + waits + ' waiting for you' : ''), waits ? waits + ' waiting for you' : '');
   // the pane Cockpit had in focus last, the same share it shows over that pane
   let id = null; try { id = JSON.parse(localStorage.getItem('hi.ai.ws.tab')); } catch { /* private window */ }
   const c = live.find(c => c.id === id);
   if (!c) { badge('/brain', ''); return; }
-  const exe = ((agents || []).find(a => a.key === c.agent) || {}).exe || (c.agent || '').split('/')[0];
   fetch('/board/' + c.id + '/session.json').then(r => r.json()).then(s => {
-    const ok = s && !s.none && !s.error;
-    const used = ok ? s.context_now : 0;
-    // shortcut: Claude Code keeps 200k tokens (1M when the agent key names 1m) when session.window is absent; other agents show the bar only when session.window is known
-    const win = ok ? (s.window || (exe === 'claude' ? (/1m/i.test(c.agent) ? 1e6 : 2e5) : 0)) : 0;
-    badge('/brain', used && win ? Math.round(used / win * 100) + ' %' : '', false, 'context of the focused terminal');
+    const used = s && !s.none && !s.error ? s.context_now : 0;
+    badge('/brain', used ? Math.round(used / (/1m/i.test(c.agent) ? 1e6 : 2e5) * 100) + ' %' : '', false, 'context of the focused terminal');
   }).catch(() => {});
 }
 Promise.all(['/catalog.json', '/setup/connections.json'].map(u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null))).then(([cat, con]) => {
   const n = cat ? cat.agents.filter(a => a.installed).length : null;
-  if (n !== null) badge('/agents', n ? n + ' found' : 'none', !n, n ? '' : 'no agent installed');
+  if (n !== null) badge('/agents', n ? n + ' ready' : 'none', !n, n ? '' : 'no agent installed');
   if (n !== null && con) badge('/setup', !n || !con.choices.length ? 'action' : '', true, 'something needed is missing');
 });
-window.hiaiTurnBadge = n => badge('/turn', n ? String(n) : '', true, 'items wait for you');
-fetch('/turn.json').then(r => r.ok ? r.json() : null).then(d => {
-  if (d && Array.isArray(d.items)) window.hiaiTurnBadge(d.items.length);
-}).catch(() => {});
 
 // a new install with no model yet: one line under the title that leads to Get started
 if (location.pathname !== '/setup') fetch('/setup/connections.json').then(r => r.ok ? r.json() : null).then(d => {

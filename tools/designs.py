@@ -19,8 +19,8 @@ FONT_DIRS = (
 LOGO_SIZE = 100
 SVG_NS = "{http://www.w3.org/2000/svg}"
 PAGES = (
-    "agents", "board", "brain", "budget", "canvas", "checker", "code", "idea",
-    "index", "projects", "reports", "requests", "research", "seat", "setup", "turn",
+    "agents", "board", "brain", "budget", "canvas", "code", "idea",
+    "index", "projects", "reports", "requests", "research", "seat", "setup",
 )
 CLASSES = {"rk", "rt", "ri", "rp", "rs", ""}
 HEX_RE = re.compile(r"^#[0-9A-F]{6}$")

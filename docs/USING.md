@@ -25,7 +25,7 @@ hi.ai is one program, `hi-ai`, with its web pages built in. Linux only for now.
 
 ### From the package
 
-The package is for x86_64 Linux, old or new: `hi-ai` in it is one static program that needs no system libraries.
+The package is for x86_64 Linux with glibc 2.39 or newer (`ldd --version` shows yours).
 
 1. Download `hi-ai-0.1.0-linux-x86_64.tar.gz` and `SHA256SUMS` from the releases page into one folder, for example `~/Downloads`.
 2. Check the sum, unpack, read the install script, run it:
@@ -87,7 +87,6 @@ Every page works on canned or empty data before you add an agent. To run your ow
 
 | Feature | Page | Command |
 | --- | --- | --- |
-| Your turn: everything waiting for you across the project | `/turn` | page only |
 | Prompt graph: builder, critic and gate, watched while it runs | `/` | `hi-ai serve [graph.json] [--dry]`, then a task at `Idea:` |
 | Idea box: an idea becomes a prompt, a plan and the skills and repos it needs | `/idea` | page only |
 | Start load: what loads into an agent session, your sessions of the last 30 days, rules that disagree | `/budget` | page only |
@@ -143,11 +142,7 @@ Hermes Agent (`hermes` 0.21.6) has no start mode (inside the session `/plan` wri
    **The Brain card.** Setup has a Brain card: notes only, notes plus search by meaning, and other memory tools (listed with why none is offered yet). Each choice says what it needs and what leaves the computer. Search by meaning is recommended only when OpenViking is set up and answers. With notes only picked, hi.ai does not use OpenViking even when it is set up. Picking downloads nothing.
 4. **Graph canvas.** Prompts, skills, rules and repos as nodes with their token weight. Switch them on and off, wire agent flows, save a working graph as a recipe.
 5. **Agents and models.** Any CLI agent, any model. Usage aware: the cheapest one that can do the job.
-6. **Board and live terminals.** Every running agent has a terminal, its own git worktree, and a card. Each card shows its six steps (Brief, Build, Check, Round, Look, Merge) and which one it is on. Automatic rounds (running the project's check command when a turn ends and sending failures back to the agent, up to three rounds) are off until you turn them on for a project on `/projects`. On Unix, a card's terminal stops an ordinary `git push` through its environment (`GIT_CONFIG_COUNT`, needs git 2.31 or newer) and shows why, without writing to your repository; it does not stop `--no-verify`, `git -c`, a push from another folder, or tools with their own stored credentials, and on Windows there is no hook. Its questions arrive as cards you answer. Paste, drop or pick a picture or file in the task or the terminal; long pasted text in the task becomes a `.txt` file. hi.ai saves them in `~/.local/state/hi.ai/files/` and gives the agent the path (a Claude Code agent may read that folder without asking).
-
-   **Builders run once per round.** Also off until you turn it on for a project on `/projects`. The builder gets the brief as one prompt and exits when it is done. With automatic rounds on, hi.ai then commits its work, runs the check and starts the same agent again in the same worktree with the brief and the failing lines, up to three rounds. This works with any agent that has a one-shot form, not only agents with hooks.
-
-   **Preview pictures.** While a card's preview link is up, Take pictures saves a desktop (1440 wide) and a phone (390 wide) screenshot with your Chromium browser under `~/.local/state/hi.ai/files/pictures/` and shows them on the card.
+6. **Board and live terminals.** Every running agent has a terminal, its own git worktree, and a card. On Unix, a card's terminal stops an ordinary `git push` through its environment (`GIT_CONFIG_COUNT`, needs git 2.31 or newer) and shows why, without writing to your repository; it does not stop `--no-verify`, `git -c`, a push from another folder, or tools with their own stored credentials, and on Windows there is no hook. Its questions arrive as cards you answer. Paste, drop or pick a picture or file in the task or the terminal; long pasted text in the task becomes a `.txt` file. hi.ai saves them in `~/.local/state/hi.ai/files/` and gives the agent the path (a Claude Code agent may read that folder without asking).
 
    **Phone.** The Phone card at the bottom of the board switches the phone link on. hi.ai then also listens on this computer's address in a private mesh network (a mesh VPN in 100.64.0.0/10, never the open internet) and shows a QR code. Scan it once with the phone; the code works once, for 10 minutes. The phone then has the board, the agents' terminals with a reply box and keys (Enter, Esc, Up, Down, Tab), the agents' questions as buttons, and pictures from the camera roll. Only those views are open to it, and only a paired device gets access. The link switches off after 30 quiet minutes, with Switch off, or when hi.ai stops; after a restart of hi.ai the phone pairs again. The computer and the phone must both be in that mesh network.
 7. **Deep research.** A cited report from any model, with every source checked.
@@ -250,9 +245,6 @@ On this computer, with a local embedding model and a hosted model writing the su
 
 1. `uv tool install openviking`, then `uv pip install --python ~/.local/share/uv/tools/openviking/bin/python "llama-cpp-python[server]"`.
 2. Put an English embedding model at `~/.cache/openviking/models/bge-small-en-v1.5-f16.gguf` (67 MB, from CompendiumLabs/bge-small-en-v1.5-gguf).
-
-   Or use Setup's Brain card to set up the embedding model instead: it runs at `http://127.0.0.1:8095/v1` when hi.ai needs it, and `VIKING_EMBED=hi.ai tools/viking-up` then skips its own embedding server.
-
 3. `~/.openviking/ov.conf`: `server.host` 127.0.0.1, `server.root_api_key` `${OPENVIKING_ROOT_KEY}`, `embedding.dense` provider `openai` at `http://127.0.0.1:1934/v1` with dimension 384, `vlm` provider `openai` at your model server's address with a key placeholder such as `${NAME_API_KEY}`. Put a random root key in `~/.config/api-keys/openviking` (mode 600).
 4. `tools/viking-up` starts the embedding server and OpenViking on 127.0.0.1 and hands OpenViking its keys: the root key, and for every `${NAME_API_KEY}` in ov.conf the file `~/.config/api-keys/name`. Make an account with the root key (`POST /api/v1/admin/accounts`, see OpenViking's accounts guide) and keep its user key in its own file; only a user key can read notes.
 5. `~/.config/hi.ai/viking.json`:
@@ -261,17 +253,13 @@ On this computer, with a local embedding model and a hosted model writing the su
 {"url": "http://127.0.0.1:1933", "key_file": "~/.config/api-keys/openviking-hiai", "start": ["~/path/to/hi-ai/tools/viking-up"]}
 ```
 
-hi.ai runs `start` at startup when OpenViking fails to answer.
-
-**One click instead.** After the embedding model, the Brain card on Setup has "Install OpenViking": it shows the download (about 375 MB), the disk it takes (about 1 GB) and the memory it needs (about 0.5 GB) first, then gets uv's own build, a Python uv manages and OpenViking 0.5.5 into `~/.local/share/hi.ai/openviking/` (nothing system wide, no sudo). It runs on 127.0.0.1:8096 while hi.ai runs, uses the embedding job on 127.0.0.1:8095, makes its own account with a key only you can read, writes `viking.json`, checks that it answers and copies your notes in. "Short lines written by" picks what writes each note's short line and overview: the local model when it fits, else one of your model servers, else none; without a writer search by meaning still works, but results come without short lines. A cloud writer receives the text of your notes, and its key reaches OpenViking only through its environment. "Uninstall OpenViking" removes the folder, the index and `viking.json`; the vault stays. An OpenViking you set up yourself is left as it is. `HI_AI_VIKING` and `HI_AI_VIKING_KEY` override the file. Then `hi-ai brain sync`; the Setup page shows whether OpenViking answers.
+hi.ai runs `start` at startup when OpenViking fails to answer. `HI_AI_VIKING` and `HI_AI_VIKING_KEY` override the file. Then `hi-ai brain sync`; the Setup page shows whether OpenViking answers.
 
 ## Models: local, API or subscription
 
 The Setup page starts with **Get started**: subscription agents (CLI agents you sign into), API keys (pay per use), or local models (everything on this computer). Each way shows its three steps, and a table shows what each feature needs and whether it runs fully local.
 
 **Models** on the Setup page shows this computer's memory and graphics cards, which model size fits, and the model servers that answer on this computer (Ollama, llama.cpp, LM Studio, vLLM). One click adds a model as an agent; a paid API needs its address, model and key. The key is kept in `~/.config/api-keys/hi-ai-<name>` (mode 600); `agents.json` names the file, never the key.
-
-The model list (sizes, memory, licences, cloud offers) is built into hi.ai, so it works offline. Once a day hi.ai also fetches the public list from [thejocorp/hi-ai-models](https://github.com/thejocorp/hi-ai-models) and keeps it only when its ed25519 signature matches the key built into hi.ai and its check day is newer. The fetch sends nothing about you. `HI_AI_CATALOG_URL` and `HI_AI_CATALOG_KEY` (hex public key) point it elsewhere; `HI_AI_CATALOG_URL=` (empty) turns the fetch off.
 
 Such an agent runs `hi-ai ask`, which sends the prompt to the server's OpenAI compatible `/chat/completions` and prints the answer like a CLI agent, so the idea box, graph steps, research and reports can all use it:
 
@@ -323,7 +311,7 @@ The first round trip of the automatic seat, with your own Perplexity account:
 
 The **Requests** menu item and `/requests` show every request hi.ai sends to an agent or a model, newest first (the last 500 shown, filterable by project, agent and state). Each entry lists its kind (such as idea prompt, card start, cockpit send, round, review, enhance, brief, report, research, brain, setup or graph step), who sent it, the agent and model, its state (`waiting`, `running`, `sent`, `done`, `failed`), the seconds it took, the input and output tokens when the agent reports them (`–` when unknown), any error and the text sent.
 
-The record lives in `$XDG_STATE_HOME/hi.ai/requests.jsonl` (default `~/.local/state/hi.ai/requests.jsonl`), next to the call log (`agent-calls.jsonl`), created private to your user (mode 0600). When it grows past 4 MB, hi.ai moves it to `requests.1.jsonl` (one older file kept and not shown on the page; the one before it is dropped). Request text is cut at 2000 characters and passed through the same secret guard as exports and round messages (lines with a private-key block or a private word are left out). A line typed straight into an agent terminal is recorded when you press Enter, as "typed in terminal" with the state sent (what the agent does next is not told). Shell terminals are not recorded, and neither are single keys (`Esc`, `Tab`, `Ctrl+C`, arrows). Do not type a password into an agent terminal: the secret guard catches keys and private words, not every secret.
+The record lives in `$XDG_STATE_HOME/hi.ai/requests.jsonl` (default `~/.local/state/hi.ai/requests.jsonl`), next to the call log (`agent-calls.jsonl`), created private to your user (mode 0600). When it grows past 4 MB, hi.ai moves it to `requests.1.jsonl` (one older file kept and not shown on the page; the one before it is dropped). Request text is cut at 2000 characters and passed through the same secret guard as exports and round messages (lines with a private-key block or a private word are left out). Typing straight into a terminal and the terminal keys (`Esc`, `Tab`, `Ctrl+C`, `Up`, `Down`, `Enter`) are not recorded.
 
 ## Data and privacy
 
@@ -348,7 +336,7 @@ What is never stored or logged: the prompt text in the call log (`agent-calls.js
 
 What leaves this computer:
 - hi.ai listens on 127.0.0.1 and answers only to local host names (see Run the demo), keeping other machines and other web pages out.
-- Network traffic starts only with you, except the daily check of the public model list (see Models; it can be turned off). Three things send: the demo model call when a key is set (the prompt goes to that service), the report check and research (they fetch the pages they cite or find, public addresses only), and an Install button on `/setup` (it runs the command it showed you, after your yes).
+- Network traffic starts only with you. Three things send: the demo model call when a key is set (the prompt goes to that service), the report check and research (they fetch the pages they cite or find, public addresses only), and an Install button on `/setup` (it runs the command it showed you, after your yes).
 - Your CLI agents run as you, in terminals, and send what they always send, keeping their normal network access.
 
 ## Uninstall

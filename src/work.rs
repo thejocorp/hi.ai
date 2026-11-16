@@ -14,10 +14,6 @@ pub const DIFF_CAP: usize = 200_000;
 pub const NO_PUSH_MSG: &str =
     "hi.ai: a card's agent may only edit and commit, so an ordinary git push stops here. Push from your own checkout, or merge the card on the board. This does not stop git push --no-verify.";
 
-/// git refuses a commit until it knows who makes it; hi.ai does not invent a name for the person
-const NO_GIT_NAME: &str =
-    "git does not know your name and email yet, so nothing was committed. Set them once in a terminal: git config --global user.name \"Your Name\" and git config --global user.email \"you@example.com\".";
-
 #[cfg(unix)]
 static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -293,11 +289,6 @@ fn secret_looking(path: &str) -> bool {
 const LOCK_TRIES: u32 = if cfg!(test) { 30 } else { 5 };
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 100 } else { 400 });
 
-/// true when git's error says it does not know who makes the commit
-fn no_git_name(e: &str) -> bool {
-    e.contains("Author identity unknown") || e.contains("Please tell me who you are")
-}
-
 /// commits whatever the agent left, with the person's own git identity.
 /// With `branch`, nothing is committed when the worktree has another branch checked out.
 /// New files that look like secrets are left out and named; files git already tracks are committed as before.
@@ -328,7 +319,6 @@ pub fn commit_work(path: &str, task: &str, branch: Option<&str>) -> Result<Saved
             Ok(head) => return Ok(Saved { head, left_out }),
             Err(e) if e.contains("index.lock") && turn < LOCK_TRIES => std::thread::sleep(LOCK_WAIT),
             Err(e) if e.contains("index.lock") => return Err("git's index in the card's folder stayed locked by another git command, so nothing was committed.".into()),
-            Err(e) if no_git_name(&e) => return Err(NO_GIT_NAME.into()),
             Err(e) => return Err(e),
         }
     }
@@ -850,12 +840,5 @@ pub mod tests {
         assert!(make_tree_from(&plain.display().to_string(), "c3", Some("HEAD")).is_err());
         let _ = fs::remove_dir_all(plain);
         let _ = fs::remove_dir_all(r);
-    }
-
-    #[test]
-    fn a_missing_git_name_is_recognised_and_other_errors_are_not() {
-        let real = "Author identity unknown\n\n*** Please tell me who you are.";
-        assert!(no_git_name(real), "a real git error must be recognised");
-        assert!(!no_git_name("fatal: not a git repository"));
     }
 }

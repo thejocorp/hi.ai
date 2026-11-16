@@ -1,7 +1,7 @@
-# Builds what a person downloads: the app window with the hi-ai server inside it (AppImage and deb, NSIS installer, dmg),
-# the plain server of each system, and a static Linux server for computers without a desktop.
+# Windows and macOS come back after the first release; the removed entries are in the parent of commit a32c26d.
+# Builds what a person downloads: the app window with the hi-ai server inside it (AppImage and deb),
+# and a static Linux server for computers without a desktop.
 # Ubuntu 22.04 on purpose: the oldest glibc the runners have, so the result runs on older systems.
-# macOS minutes are rationed: only on a public repository, on a commit message with the macos tag, or on a manual start.
 name: packages
 on:
   push:
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event.repository.private == false || contains(github.event.head_commit.message, '[macos]') || github.event_name == 'workflow_dispatch') && '["ubuntu-22.04","windows-latest","macos-latest"]' || '["ubuntu-22.04","windows-latest"]') }}
+        os: [ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,10 +31,9 @@ jobs:
         shell: bash
         run: |
           triple=$(rustc -vV | sed -n 's/^host: //p')
-          ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
           mkdir -p desktop/window/binaries out
-          cp target/release/hi-ai$ext desktop/window/binaries/hi-ai-$triple$ext
-          cp target/release/hi-ai$ext out/hi-ai-${RUNNER_OS}$ext
+          cp target/release/hi-ai desktop/window/binaries/hi-ai-$triple
+          cp target/release/hi-ai out/hi-ai-${RUNNER_OS}
       - name: Bundles
         shell: bash
         working-directory: desktop/window
@@ -42,14 +41,9 @@ jobs:
           # linuxdeploy is an AppImage itself and the runners have no FUSE
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
-          case "$RUNNER_OS" in
-            Linux) bundles=appimage,deb ;;
-            Windows) bundles=nsis ;;
-            macOS) bundles=dmg ;;
-          esac
-          cargo tauri build --bundles $bundles
+          cargo tauri build --bundles appimage,deb
           mkdir -p ../../out
-          find target/release/bundle -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.exe' -o -name '*.dmg' \) -exec cp {} ../../out/ \;
+          find target/release/bundle -type f \( -name '*.AppImage' -o -name '*.deb' \) -exec cp {} ../../out/ \;
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ runner.os }}

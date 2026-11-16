@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -781,95 +781,6 @@ fn modes_json(bin: &str, name: &str) -> Value {
     }
 }
 
-pub const MAX_MODELS: usize = 3000;
-
-/// How an agent prints its available model ids (S77). Checked 16 Nov 2026 against each tool's `--help` and a live
-/// run; only tools that have such a command are listed here.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ModelsFormat {
-    /// First whitespace-separated word of each line, skipping lines that start with a word in `skip`.
-    FirstWord { skip: &'static [&'static str] },
-    /// Table with `provider` and `model` in columns 1 and 2 joined with `/`, skipping the header row.
-    ProviderModelTable,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct ModelsCmd {
-    pub args: &'static [&'static str],
-    pub format: ModelsFormat,
-    pub checked: &'static str,
-}
-
-pub fn models_cmd(bin: &str) -> Option<ModelsCmd> {
-    match bin {
-        "opencode" => Some(ModelsCmd { args: &["models"], format: ModelsFormat::FirstWord { skip: &["Fetching", "Error"] }, checked: "opencode models --help and a live run (6.4 s), 16 Nov 2026" }),
-        "crush" => Some(ModelsCmd { args: &["models"], format: ModelsFormat::FirstWord { skip: &["Fetching", "Error"] }, checked: "crush models --help and a live run (1772 lines), 16 Nov 2026" }),
-        "pi" => Some(ModelsCmd { args: &["--list-models"], format: ModelsFormat::ProviderModelTable, checked: "pi --help and pi --list-models live run, 16 Nov 2026" }),
-        "agy" => {
-            Some(ModelsCmd { args: &["models"], format: ModelsFormat::FirstWord { skip: &["Fetching", "Error"] }, checked: "agy models --help and live runs (signed in and signed out), 16 Nov 2026" })
-        }
-        // shortcut: cursor-agent models signed-in output was not seen (signed out only); assumes first word per line, update once seen signed in
-        "cursor-agent" => {
-            Some(ModelsCmd { args: &["models"], format: ModelsFormat::FirstWord { skip: &["Fetching", "Error"] }, checked: "cursor-agent models --help and a signed-out run, 16 Nov 2026" })
-        }
-        _ => None,
-    }
-}
-
-fn has_skip_prefix(line: &str, skip: &[&str]) -> bool {
-    skip.iter().any(|p| line.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t', ':', '.'])))
-}
-
-/// Parses model ids from a command's stdout: trimmed, no empty ids, no duplicates, order kept, at most 3000.
-pub fn parse_models(cmd: &ModelsCmd, out: &str) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let mut ids = Vec::new();
-    // a table counts only below its header: pi prints "No models available. ..." without one
-    let mut header_seen = false;
-    for raw in out.lines() {
-        let line = raw.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let id = match cmd.format {
-            ModelsFormat::FirstWord { skip } => {
-                if has_skip_prefix(line, skip) {
-                    continue;
-                }
-                let Some(word) = line.split_whitespace().next() else {
-                    continue;
-                };
-                word.to_string()
-            }
-            ModelsFormat::ProviderModelTable => {
-                if has_skip_prefix(line, &["Fetching", "Error"]) {
-                    continue;
-                }
-                let mut cols = line.split_whitespace();
-                let (Some(provider), Some(model)) = (cols.next(), cols.next()) else {
-                    continue;
-                };
-                if provider.eq_ignore_ascii_case("provider") && model.eq_ignore_ascii_case("model") {
-                    header_seen = true;
-                    continue;
-                }
-                if !header_seen || provider.chars().all(|c| matches!(c, '-' | '─' | '=')) {
-                    continue;
-                }
-                format!("{provider}/{model}")
-            }
-        };
-        if id.is_empty() || !seen.insert(id.clone()) {
-            continue;
-        }
-        ids.push(id);
-        if ids.len() >= MAX_MODELS {
-            break;
-        }
-    }
-    ids
-}
-
 pub fn find(bin: &str) -> Option<Cli> {
     all().into_iter().find(|c| c.bin == bin)
 }
@@ -1293,39 +1204,5 @@ mod tests {
         assert_eq!(hermes["modes"]["none"], "Hermes has no start mode. Inside the session /plan writes a plan.");
         let qwen = arr.iter().find(|a| a["bin"] == "qwen").unwrap();
         assert_eq!(qwen["modes"]["none"], "hi.ai has not checked a start mode for Qwen Code.");
-    }
-
-    #[test]
-    fn parse_models_handles_lines_tables_fetching_headers_and_duplicates() {
-        let oc = models_cmd("opencode").unwrap();
-        assert_eq!(parse_models(&oc, "\n  opencode/big-pickle  \nopencode/alpha\n\nopencode/big-pickle\n"), vec!["opencode/big-pickle", "opencode/alpha"]);
-
-        let agy = models_cmd("agy").unwrap();
-        let agy_out = "Fetching available models...\n\ngemini-4-argon-high\tGemini 4 Argon (High)\ngemini-4-argon-high\tGemini 4 Argon (High)\nclaude-sonnet-4\tClaude Sonnet 4\nError: Please sign in to view available models.\n";
-        assert_eq!(parse_models(&agy, agy_out), vec!["gemini-4-argon-high", "claude-sonnet-4"]);
-        assert!(parse_models(&agy, "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.\n").is_empty());
-
-        let pi = models_cmd("pi").unwrap();
-        let pi_out = "provider   model   context  max-out  thinking  images\n\nlocal-arc  arc-qwen38  65.5K  8192  yes  no\nlocal-arc  arc-qwen38  65.5K  8192  yes  no\nanthropic  claude-sonnet  200K  16K  yes  yes\n";
-        assert_eq!(parse_models(&pi, pi_out), vec!["local-arc/arc-qwen38", "anthropic/claude-sonnet"]);
-        // pi in a home with no provider, seen on the agents VM 16 Nov 2026: no table, so no ids
-        assert!(parse_models(&pi, "No models available. Use /login to log into a provider via OAuth or API key. See:\n  /x/docs/providers.md\n").is_empty());
-
-        let cur = models_cmd("cursor-agent").unwrap();
-        assert!(parse_models(&cur, "Error: Authentication required. Run 'agent login'.\n").is_empty());
-
-        // cap at 3000
-        let many: String = (0..3050).map(|i| format!("m/{i}\n")).collect();
-        let capped = parse_models(&models_cmd("crush").unwrap(), &many);
-        assert_eq!(capped.len(), 3000);
-        assert_eq!((capped[0].as_str(), capped[2999].as_str()), ("m/0", "m/2999"));
-
-        for bin in ["opencode", "crush", "pi", "agy", "cursor-agent"] {
-            let cmd = models_cmd(bin).unwrap();
-            assert!(cmd.checked.contains("16 Nov 2026") && cmd.checked.contains("--help"), "{bin}");
-        }
-        for bin in ["claude", "codex", "gemini", "copilot", "hermes", "aider", "unknown"] {
-            assert!(models_cmd(bin).is_none(), "{bin} has no models command");
-        }
     }
 }

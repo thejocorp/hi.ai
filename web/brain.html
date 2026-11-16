@@ -72,13 +72,6 @@ ol.hits span{color:var(--ink);font-size:14px;line-height:1.5}
     <p class="sub" id="backend"></p>
     <p class="sub" id="msg" role="status">Loading.</p>
   </section>
-  <section class="card" id="connect">
-    <h2>Agents</h2>
-    <p class="sub">An agent reads the brain only when it has the skill that tells it to. One short skill, linked into each agent's own skills folder.</p>
-    <div id="clist"></div>
-    <div class="btns"><button type="button" id="cgo" hidden>Connect agents to the brain</button></div>
-    <p class="sub" id="cmsg" role="status"></p>
-  </section>
   <section class="card" id="search">
     <h2>Ask the brain</h2>
     <form id="findform" class="find">
@@ -278,21 +271,6 @@ function proposals(list) {
     }
     $('none').hidden = d.reads.length > 0;
   } catch { $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?'; }
-})();
-(async () => {
-  const show = d => {
-    const rows = d.agents || [];
-    $('clist').replaceChildren(...rows.map(a => el('div', a.label + ': ' + (a.why ? a.why : a.state), a.why ? 'sub err' : 'sub')));
-    const open = rows.some(a => a.state !== 'linked');
-    $('cgo').hidden = !open;
-    if (!rows.length) $('cmsg').textContent = 'No agent skills folder was found on this computer.';
-  };
-  try { show(await (await fetch('/brain/connect.json')).json()); } catch { $('cmsg').textContent = 'hi.ai is not reachable.'; }
-  $('cgo').onclick = async () => {
-    $('cgo').disabled = true;
-    try { show(await (await fetch('/brain/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json()); } catch { $('cmsg').textContent = 'The agents could not be connected.'; }
-    $('cgo').disabled = false;
-  };
 })();
 </script>
 <script src="/ui.js" defer></script>

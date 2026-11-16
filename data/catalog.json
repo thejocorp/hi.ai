@@ -1,6 +1,6 @@
 {
   "about": "Facts that change: which models hi.ai offers, with their sizes, the memory they need and where each fact comes from. hi.ai carries this file, so it works offline. Every entry names its source and the day it was checked.",
-  "checked": "2026-11-16",
+  "checked": "2026-11-14",
   "local_chat": {
     "picked_from": "Atomic Agent's curated list (MIT): github.com/AtomicBot-ai/atomic-agent, commit 1c5eacc, src/local-llm/catalog/models-catalog.ts",
     "memory": "ram_gb is the memory a computer should have for the model to run comfortably, min_ram_gb the least it runs with; both from the list above, in decimal GB",
@@ -17,7 +17,7 @@
         "licence": "Apache-2.0",
         "about": "Tiny and quick. Writes prompts and short answers on almost any computer.",
         "source": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "qwen-3.5-4b",
@@ -31,7 +31,7 @@
         "licence": "Apache-2.0",
         "about": "Small and quick to download. Good for prompts and everyday questions.",
         "source": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "gemma-4-e4b",
@@ -45,7 +45,7 @@
         "licence": "Apache-2.0",
         "about": "Small Gemma from Google, for 8 GB computers and up.",
         "source": "https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "qwen-3.5-9b",
@@ -59,7 +59,7 @@
         "licence": "Apache-2.0",
         "about": "Everyday mid-size model. Thinks more carefully than the small ones.",
         "source": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "gemma-4-12b",
@@ -73,7 +73,7 @@
         "licence": "Apache-2.0",
         "about": "Mid-size Gemma from Google, for 12 GB computers and up.",
         "source": "https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "gemma-4-26b-a4b",
@@ -87,7 +87,7 @@
         "licence": "Apache-2.0",
         "about": "Big Gemma that stays quick for its size.",
         "source": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "gemma-4-31b",
@@ -101,7 +101,7 @@
         "licence": "Apache-2.0",
         "about": "The biggest Gemma, for 24 GB computers and up.",
         "source": "https://huggingface.co/unsloth/gemma-4-31B-it-qat-GGUF",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "qwen-3.8-27b",
@@ -115,7 +115,7 @@
         "licence": "Apache-2.0",
         "about": "The newest big Qwen, for 28 GB computers and up.",
         "source": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "qwen-3.6-35b-a3b",
@@ -129,7 +129,7 @@
         "licence": "Apache-2.0",
         "about": "Big Qwen that stays quick for its size, for 36 GB computers and up.",
         "source": "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       }
     ]
   },
@@ -148,7 +148,7 @@
         "licence": "Apache-2.0",
         "about": "Mistral's coding agent model, 24 billion parameters, all of them used for every word.",
         "source": "https://huggingface.co/mistralai/Devstral-Small-2-24B-Instruct-2512",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "qwen-3-coder-30b-a3b",
@@ -161,7 +161,7 @@
         "licence": "Apache-2.0",
         "about": "Qwen's coding model, 30.5 billion parameters of which about 3 billion work on each word, so it is fast on the processor.",
         "source": "https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "qwen-3-coder-next",
@@ -174,13 +174,12 @@
         "licence": "Apache-2.0",
         "about": "Qwen's newest coding model (January 2026), 79.7 billion parameters on the Qwen3-Next design; for computers with 64 GB or more.",
         "source": "https://huggingface.co/Qwen/Qwen3-Coder-Next",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       }
     ]
   },
   "brain_embed": {
-    "picked_from": "Atomic Agent's curated embedding list (MIT): github.com/AtomicBot-ai/atomic-agent, commit 1c5eacc, src/local-llm/catalog/models-catalog.ts; the BGE models, whose GGUF file, dimension and pooling it names. File sizes from each GGUF repository's file list, licences from BAAI's model records, ctx from max_seq_length in each model's sentence_bert_config.json on Hugging Face (checked 16 Nov 2026).",
-    "memory": "hi.ai's own estimate until measured: need_gb is the file plus 0.5 GB for the embedding server and runtime.",
+    "picked_from": "Atomic Agent's curated embedding list (MIT): github.com/AtomicBot-ai/atomic-agent, commit 1c5eacc, src/local-llm/catalog/models-catalog.ts; the BGE models, whose GGUF file, dimension and pooling it names. File sizes from each GGUF repository's file list, licences from BAAI's model records.",
     "models": [
       {
         "id": "bge-small-en-v1.5",
@@ -190,12 +189,11 @@
         "size_gb": 0.037,
         "dim": 384,
         "pooling": "cls",
-        "ctx": 512,
         "languages": "English",
         "licence": "MIT",
         "about": "The smallest: fast on any computer, notes in English.",
         "source": "https://huggingface.co/BAAI/bge-small-en-v1.5",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "bge-base-en-v1.5",
@@ -205,12 +203,11 @@
         "size_gb": 0.118,
         "dim": 768,
         "pooling": "cls",
-        "ctx": 512,
         "languages": "English",
         "licence": "MIT",
         "about": "Finds notes by meaning more closely than the small one, still light.",
         "source": "https://huggingface.co/BAAI/bge-base-en-v1.5",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "bge-m3",
@@ -220,12 +217,11 @@
         "size_gb": 0.635,
         "dim": 1024,
         "pooling": "cls",
-        "ctx": 8192,
         "languages": "more than 100 languages",
         "licence": "MIT",
         "about": "For notes in other languages than English, and long notes (8,192 tokens).",
         "source": "https://huggingface.co/BAAI/bge-m3",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       }
     ]
   },
@@ -244,7 +240,7 @@
         ],
         "link": "https://claude.com/pricing",
         "source": "https://claude.com/pricing",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "chatgpt",
@@ -258,7 +254,7 @@
         ],
         "link": "https://chatgpt.com/pricing",
         "source": "https://chatgpt.com/pricing",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "google-ai",
@@ -272,7 +268,7 @@
         ],
         "link": "https://one.google.com/about/google-ai-plans/",
         "source": "https://one.google.com/about/google-ai-plans/",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       },
       {
         "id": "copilot",
@@ -286,7 +282,7 @@
         ],
         "link": "https://github.com/features/copilot/plans",
         "source": "https://github.com/features/copilot/plans",
-        "checked": "2026-11-16"
+        "checked": "2026-11-14"
       }
     ],
     "pay_as_you_go": [
@@ -302,7 +298,7 @@
         "live": "https://openrouter.ai/api/v1/models",
         "link": "https://openrouter.ai/settings/keys",
         "source": "https://openrouter.ai/docs/quickstart",
-        "checked": "2026-11-16",
+        "checked": "2026-11-14",
         "how": "In hi.ai: Setup, Models, add an API with the address https://openrouter.ai/api/v1 and your key."
       },
       {
@@ -317,7 +313,7 @@
         ],
         "link": "https://platform.claude.com/settings/keys",
         "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-        "checked": "2026-11-16",
+        "checked": "2026-11-14",
         "how": "In hi.ai: Setup, Models, add an API with the address https://api.anthropic.com/v1/ and your key.",
         "how_source": "https://docs.claude.com/en/api/openai-sdk"
       },
@@ -333,7 +329,7 @@
         ],
         "link": "https://aistudio.google.com/apikey",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
-        "checked": "2026-11-16",
+        "checked": "2026-11-14",
         "how": "In hi.ai: Setup, Models, add an API with the address https://generativelanguage.googleapis.com/v1beta/openai/ and your key.",
         "how_source": "https://ai.google.dev/gemini-api/docs/openai"
       },
@@ -342,7 +338,7 @@
         "name": "OpenAI API",
         "maker": "OpenAI",
         "good_for": "OpenAI's models for your own scripts and agents, paid per use.",
-        "plans": "Pay per use; the official page refused an automatic check on 14 and 16 Nov 2026, so open it to see the prices.",
+        "plans": "Pay per use; the official page refused an automatic check on 14 Nov 2026, so open it to see the prices.",
         "free": "Not checked.",
         "agents": [
           "hi.ai"
@@ -353,25 +349,5 @@
         "how": "In hi.ai: Setup, Models, add an API with the address https://api.openai.com/v1 and your key."
       }
     ]
-  },
-  "brain_server": {
-    "name": "OpenViking",
-    "package": "openviking",
-    "version": "0.5.5",
-    "python": "3.12",
-    "licence": "AGPL-3.0",
-    "source": "https://pypi.org/project/openviking/0.5.5/",
-    "code": "https://github.com/volcengine/OpenViking",
-    "checked": "2026-11-16",
-    "download_mb": 375,
-    "disk_mb": 980,
-    "install_peak_mb": 1900,
-    "ram_gb": 0.5,
-    "measured": "On the agents VM, 16 Nov 2026: uv 0.13.8 and Python 3.12 from uv, then OpenViking 0.5.5 from PyPI; 357 MB came over the network (plus 18 MB for uv), the folder held 1.9 GB before uv's cache was removed and 0.98 GB after; the server held 489 MB with one note written.",
-    "uv": {
-      "source": "https://github.com/astral-sh/uv/releases",
-      "licence": "MIT or Apache-2.0",
-      "checked": "2026-11-16"
-    }
   }
 }

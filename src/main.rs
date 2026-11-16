@@ -22,19 +22,15 @@ mod agentedit;
 mod agentsmd;
 mod board;
 mod brain;
-#[cfg(test)]
-mod brain_cases;
 mod brainchoice;
 mod browsers;
 mod budget;
 mod calls;
 mod canvas;
 mod catalog;
-mod checker;
 mod code;
 mod conflicts;
 mod desktop;
-mod gold;
 mod hygiene;
 mod idea;
 mod keys;
@@ -57,11 +53,9 @@ mod skills;
 mod stream;
 mod term;
 mod toolshed;
-mod turn;
 mod usage;
 mod usagetap;
 mod viking;
-mod vikingsetup;
 mod voice;
 mod work;
 
@@ -69,7 +63,6 @@ const DEFAULT_GRAPH: &str = include_str!("../examples/graph.json");
 const PAGE: &str = include_str!("../web/index.html");
 const MENU: &str = include_str!("../web/menu.html");
 const CANVAS_PAGE: &str = include_str!("../web/canvas.html");
-const CHECKER_PAGE: &str = include_str!("../web/checker.html");
 const BUDGET_PAGE: &str = include_str!("../web/budget.html");
 const AGENTS_PAGE: &str = include_str!("../web/agents.html");
 const REQUESTS_PAGE: &str = include_str!("../web/requests.html");
@@ -82,7 +75,6 @@ const SETUP_PAGE: &str = include_str!("../web/setup.html");
 const PROJECTS_PAGE: &str = include_str!("../web/projects.html");
 const SEAT_PAGE: &str = include_str!("../web/seat.html");
 const BOARD_PAGE: &str = include_str!("../web/board.html");
-const TURN_PAGE: &str = include_str!("../web/turn.html");
 const XTERM_JS: &str = include_str!("../web/vendor/xterm.js");
 const XTERM_CSS: &str = include_str!("../web/vendor/xterm.css");
 const FIT_JS: &str = include_str!("../web/vendor/addon-fit.js");
@@ -104,6 +96,7 @@ async fn monaco(axum::extract::Path(p): axum::extract::Path<String>) -> Response
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
+const WEBGL_JS: &str = include_str!("../web/vendor/addon-webgl.js");
 const HELP: &str = "hi.ai: a prompt graph you can watch
 
 usage:
@@ -119,7 +112,6 @@ usage:
   hi-ai research start|resume|stop|show
   hi-ai usage-tap                 Claude Code's status line data on stdin; saves its usage limits for hi.ai and passes the data on
   hi-ai --help                    this text
-  hi-ai --version                 the version (also -V)
 
 hi.ai does the same as hi-ai once `hi-ai desktop install` has run.
 
@@ -992,13 +984,7 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/voice.json", get(|| async { Json(voice::status()) }))
         .route("/brain/options.json", get(brainchoice::options_route))
         .route("/brain/choose", post(brainchoice::choose))
-        .route("/brain/viking.json", get(vikingsetup::state_route))
-        .route("/brain/viking/install", post(vikingsetup::install_route))
-        .route("/brain/viking/uninstall", post(vikingsetup::uninstall_route))
-        .route("/brain/viking/writer", post(vikingsetup::writer_route))
         .route("/brain/backfill", post(brain_backfill))
-        .route("/brain/connect.json", get(skills::brain_status))
-        .route("/brain/connect", post(skills::brain_connect))
         .route("/voice/options.json", get(voice::options_route))
         .route("/voice/choose", post(voice::choose))
         .route("/voice/setup.json", get(voice::setup_state))
@@ -1007,10 +993,8 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/voice/stop", post(voice_stop))
         .route("/agents", get(|| async { page(AGENTS_PAGE, "/agents") }))
         .route("/agents.json", get(agentedit::list))
-        .route("/agents/models.json", get(agentedit::models_route))
         .route("/requests", get(|| async { page(REQUESTS_PAGE, "/requests") }))
         .route("/requests.json", get(requests_json))
-        .route("/requests/clear", post(requests_clear))
         .route("/usage.json", get(usage::route))
         .route("/agents/change", post(agentedit::change_route))
         .route("/brain", get(|| async { page(BRAIN_PAGE, "/brain") }))
@@ -1058,7 +1042,6 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/projects/check", post(projects::check_route))
         .route("/projects/roles", post(projects::roles_route))
         .route("/projects/auto", post(projects::auto_route))
-        .route("/projects/once", post(projects::once_route))
         .route("/projects/resume", post(projects::resume_route))
         .route("/projects/preview", post(projects::preview_route))
         .route("/projects/remove", post(projects::remove_route))
@@ -1081,16 +1064,12 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/setup/small-model/term", post(local::follow_term))
         .route("/setup/local/code/begin", post(local::begin_code))
         .route("/setup/local/code.json", get(local::code_state))
-        .route("/setup/local/embed/begin", post(local::begin_embed))
-        .route("/setup/local/embed.json", get(local::embed_state))
         .route("/setup/local-picks.json", get(local::picks_route))
         .route("/setup/local/ensure", post(local::ensure_route))
         .route("/setup/cloud.json", get(setup::cloud))
         .route("/setup/first-answer", post(setup::first_answer))
         .route("/setup/git.json", get(setup::git_state))
         .route("/setup/git-host", post(setup::set_git_host))
-        .route("/turn", get(|| async { page(TURN_PAGE, "/turn") }))
-        .route("/turn.json", get(turn::route))
         .route("/board", get(|| async { page(BOARD_PAGE, "/board") }))
         .route("/board.json", get(board::state))
         .route("/board/tasks.json", get(board::tasks))
@@ -1129,8 +1108,6 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/board/{id}/round", post(board::round_card))
         .route("/board/{id}/preview", post(board::preview_card))
         .route("/board/{id}/preview/stop", post(board::stop_preview_card))
-        .route("/board/{id}/pictures", post(board::pictures::take_card))
-        .route("/board/{id}/picture/{width}", get(board::pictures::picture_file))
         .route("/board/{id}/links", post(board::card_links))
         .route("/board/{id}/lesson", get(agentsmd::lesson).post(agentsmd::add))
         .route("/board/{id}/lesson/ask", post(agentsmd::ask))
@@ -1155,13 +1132,9 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/vendor/addon-fit.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], FIT_JS) }))
         .route("/vendor/monaco/{*path}", get(monaco))
         .route("/vendor/addon-search.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], SEARCH_JS) }))
+        .route("/vendor/addon-webgl.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], WEBGL_JS) }))
         .route("/vendor/xterm.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], XTERM_CSS) }))
         .route("/budget", get(|| async { page(BUDGET_PAGE, "/budget") }))
-        .route("/checker", get(|| async { page(CHECKER_PAGE, "/checker") }))
-        .route("/checker.json", get(checker::route))
-        .route("/checker/judge", get(checker::judge_get).post(checker::judge_set))
-        .route("/checker/ask", post(checker::ask_route))
-        .route("/checker/answers", get(checker::answers_get).post(checker::answers_set))
         .route("/look", post(look::set))
         .route("/ui.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], UI_CSS) }))
         .route("/guide.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], GUIDE_JS) }))
@@ -1179,12 +1152,6 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/canvas", get(|| async { page(CANVAS_PAGE, "/canvas") }))
         .route("/rules.json", get(rules::list))
         .route("/skills.json", get(skills::list))
-        .route("/gold/index.json", get(gold::index_route))
-        .route("/gold.json", get(gold::gold_route))
-        .route("/gold/add", post(gold::add_route))
-        .route("/gold/remove", post(gold::remove_route))
-        .route("/gold/sources", post(gold::sources_route))
-        .route("/gold/public", post(gold::public_route))
         .route("/agents-md.json", get(agentsmd::get))
         .route("/agents-md", post(agentsmd::put))
         .route("/skills/link", post(skills::link_route))
@@ -1281,10 +1248,8 @@ async fn write_gate(State(h): State<Arc<Hosts>>, req: Request, next: Next) -> Re
 
 /// The menu's sections that hold more than one page; their pages show as tabs over the content (S72). Each old
 /// address still opens its own page, so links and the guide keep working.
-const TABS: &[(&str, &[(&str, &str)])] = &[
-    ("Research", &[("/research", "Research"), ("/reports", "Reports"), ("/seat", "Research setup")]),
-    ("Brain & Context", &[("/brain", "Brain"), ("/code", "Code"), ("/budget", "Start load"), ("/checker", "Checker")]),
-];
+const TABS: &[(&str, &[(&str, &str)])] =
+    &[("Research", &[("/research", "Research"), ("/reports", "Reports"), ("/seat", "Research setup")]), ("Brain & Context", &[("/brain", "Brain"), ("/code", "Code"), ("/budget", "Start load")])];
 
 /// a page with the one shared menu (web/menu.html): its own item marked, its section's tabs over the content, and `id`'s design
 fn page_for(html: &str, path: &str, id: &str) -> String {
@@ -1310,14 +1275,6 @@ async fn requests_json(State(app): State<Arc<App>>, headers: HeaderMap) -> Respo
         return e.into_response();
     }
     Json(json!({"requests": record::list(&record::file_of(&app.files.log))})).into_response()
-}
-
-/// removes all saved request records on this computer
-async fn requests_clear(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
-    Json(json!({"cleared": record::clear(&record::file_of(&app.files.log))})).into_response()
 }
 
 fn page(html: &str, path: &str) -> Html<String> {
@@ -1381,7 +1338,6 @@ async fn shutdown(app: Arc<App>) {
     // research, report checks and the idea box run agents outside the board's terminals
     tokio::join!(app.board.stop_all(), agent::stop_all());
     local::stop().await;
-    vikingsetup::stop();
 }
 
 fn sgr(hex: &str, bold: bool) -> String {
@@ -1467,7 +1423,7 @@ async fn hook() {
 // Shared with `run` so a subcommand cannot exist in one without the other; keeping the words in one const
 // list and driving both `is_server_start` and the subcommand match from it is least fragile because adding
 // a branch to `run` without updating `SUBCOMMANDS` stops it from running, and tests check both stay in sync.
-const SUBCOMMANDS: &[&str] = &["--help", "-h", "help", "--version", "-V", "ask", "follow", "brain", "code", "report", "research", "seat", "doctor", "open", "desktop", "hook", "rule", "usage-tap"];
+const SUBCOMMANDS: &[&str] = &["--help", "-h", "help", "ask", "follow", "brain", "code", "report", "research", "seat", "doctor", "open", "desktop", "hook", "rule", "usage-tap"];
 
 fn is_server_start(args: &[String]) -> bool {
     is_server_start_with(args, desktop::has_screen())
@@ -1478,11 +1434,6 @@ fn is_server_start_with(args: &[String], has_screen: bool) -> bool {
         None => !has_screen,
         Some(cmd) => !SUBCOMMANDS.contains(&cmd),
     }
-}
-
-/// the server takes only `--dry` and `--tray` (and a graph file); any other word starting with "-" is a typo, never a start
-fn unknown_option(args: &[String]) -> Option<&str> {
-    args.iter().map(String::as_str).find(|a| a.starts_with('-') && !matches!(*a, "--dry" | "--tray"))
 }
 
 fn main() {
@@ -1504,10 +1455,6 @@ async fn run(mut args: Vec<String>) {
         Some(cmd) if SUBCOMMANDS.contains(&cmd) => match cmd {
             "--help" | "-h" | "help" => {
                 print!("{HELP}");
-                return;
-            }
-            "--version" | "-V" => {
-                println!("hi.ai {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
             "ask" => std::process::exit(ask_cli(&args[1..]).await),
@@ -1538,10 +1485,6 @@ async fn run(mut args: Vec<String>) {
             args.remove(0);
         }
         Some(_) => {}
-    }
-    if let Some(bad) = unknown_option(&args) {
-        eprintln!("hi.ai: unknown option {bad}\n{HELP}");
-        std::process::exit(2);
     }
     let src = match args.iter().find(|a| !a.starts_with("--")) {
         Some(p) => std::fs::read_to_string(p).unwrap_or_else(|e| die(format!("cannot read {p}: {e}"))),
@@ -1641,7 +1584,6 @@ mod tests {
             ("/projects", PROJECTS_PAGE),
             ("/canvas", CANVAS_PAGE),
             ("/budget", BUDGET_PAGE),
-            ("/checker", CHECKER_PAGE),
             ("/agents", AGENTS_PAGE),
             ("/requests", REQUESTS_PAGE),
             ("/code", CODE_PAGE),
@@ -1652,7 +1594,6 @@ mod tests {
             ("/setup", SETUP_PAGE),
             ("/seat", SEAT_PAGE),
             ("/board", BOARD_PAGE),
-            ("/turn", TURN_PAGE),
         ];
         let rail = |p: &str| p.split_once("<div class=\"rail\">").and_then(|(_, r)| r.split_once("</nav>\n<button")).map(|(m, _)| m.to_string()).expect("a page without the shared menu");
         let unmarked = |m: &str| m.replace(" aria-current=\"page\"", "").replace(" aria-current=\"true\"", "");
@@ -1691,7 +1632,7 @@ mod tests {
             assert!(html.contains("<p class=\"sig\"><code>") && html.contains("<script src=\"/ui.js\" defer></script>"), "{path} lacks its code line or the status bar");
         }
         assert!(page(REPORTS_PAGE, "/reports").0.contains("<a href=\"/research\" aria-current=\"true\""), "a tab marks its menu item as the section");
-        assert_eq!(plain.matches(" href=\"").count(), 11, "the switcher's link and ten menu items");
+        assert_eq!(plain.matches(" href=\"").count(), 10, "the switcher's link and nine menu items");
     }
 
     fn check_main_rules(css: &str, name: &str) -> Result<(), String> {
@@ -1798,32 +1739,6 @@ mod tests {
         let index = std::fs::read_to_string(web.join("index.html")).unwrap();
         assert!(index.contains("<main>\n  <div class=\"panes\">") && index.contains(".panes { flex: 1 1 0; display: grid;"));
         assert!(index.contains("main > p.firstrun { margin: 14px 20px 4px; }"));
-    }
-
-    /// S75: below 900 px the menu strip fades its right edge until scrolled to the end
-    #[test]
-    fn narrow_nav_fades_right_edge_until_at_end() {
-        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
-        let ui_css = std::fs::read_to_string(web.join("ui.css")).unwrap();
-        assert!(ui_css.contains("mask-image:linear-gradient(to right"));
-        assert!(ui_css.contains("nav.atend"));
-        let ui_js = std::fs::read_to_string(web.join("ui.js")).unwrap();
-        assert!(ui_js.contains("atend"));
-    }
-
-    /// S77: the CLI Agents menu badge reports programs found on PATH ("N found"), never "ready"
-    #[test]
-    fn agents_badge_says_found_not_ready() {
-        let ui_js = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/ui.js")).unwrap();
-        assert!(ui_js.contains("n + ' found'") && !ui_js.contains("' ready'"), "ui.js should say N found, not N ready");
-    }
-
-    /// S77: the menu context badge matches Cockpit's paneContext: session.window first, 200k/1M fallback for claude only
-    #[test]
-    fn menu_context_badge_uses_session_window_or_claude_fallback() {
-        let ui_js = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/ui.js")).unwrap();
-        assert!(ui_js.contains("s.window") && ui_js.contains("exe === 'claude'") && ui_js.contains("used && win"), "ui.js must follow paneContext window rule");
-        assert!(ui_js.contains("shortcut: Claude Code keeps 200k tokens"), "ui.js should keep the shortcut comment");
     }
 
     use super::*;
@@ -2449,8 +2364,6 @@ mod tests {
         assert!(super::is_server_start_with(&s(&["serve", "--dry"]), true));
         assert!(super::is_server_start_with(&s(&["--dry"]), true));
         assert!(super::is_server_start_with(&s(&["graph.json"]), true));
-        assert_eq!(super::unknown_option(&s(&["--dry", "--tray", "g.json"])), None);
-        assert_eq!(super::unknown_option(&s(&["--dry", "-x"])), Some("-x"));
 
         let src = include_str!("main.rs");
         let dispatch = src.split("async fn run(").nth(1).and_then(|s| s.split("_ => unreachable!").next()).expect("subcommand dispatch in run()");
@@ -2576,40 +2489,5 @@ mod tests {
             }
         }
         assert!(checked >= 30, "expected to scan all src/*.rs files, only saw {checked}");
-    }
-
-    #[test]
-    fn the_requests_page_exports_and_clears_without_native_dialogs() {
-        for need in ["/requests/clear", "hiaiAsk(", "Export", "hi-ai-requests.json"] {
-            assert!(REQUESTS_PAGE.contains(need), "web/requests.html must contain {need}");
-        }
-        for bad in ["confirm(", "alert(", "prompt("] {
-            assert!(!REQUESTS_PAGE.contains(bad), "web/requests.html must not use {bad}");
-        }
-    }
-
-    #[tokio::test]
-    async fn requests_clear_checks_origin_and_clears_records() {
-        let dir = agent::tests::tmp("requests-clear");
-        let files = agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") };
-        let rec = record::file_of(&files.log);
-        record::sent(&rec, "idea", "claude/sonnet", None, "one");
-        record::sent(&rec, "send c1", "claude/sonnet", None, "two");
-        let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files));
-
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(requests_clear(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(requests_clear(State(app.clone()), HeaderMap::new()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(record::list(&rec).len(), 2);
-
-        let mut own = HeaderMap::new();
-        own.insert(header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        let res = requests_clear(State(app), own).await;
-        assert_eq!(res.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap();
-        assert_eq!(body["cleared"], 2);
-        assert!(record::list(&rec).is_empty());
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

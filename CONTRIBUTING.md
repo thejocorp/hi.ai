@@ -44,7 +44,7 @@ Both must end with 0 failures and 0 warnings. New logic (a branch, a loop, a par
 CARGO_BUILD_JOBS=2 tools/package
 ```
 
-It builds the release binary as a static program for `x86_64-unknown-linux-musl` (add the target once with `rustup target add x86_64-unknown-linux-musl`; it also needs `musl-gcc`, package `musl-tools` on Debian and Ubuntu), so the archive runs on any x86_64 Linux whatever its glibc. It maps build paths out of the binary, collects the licence text of every crate inside it into `THIRD-PARTY-LICENSES.txt`, runs the leak guard over every file of the package (the binary too), and writes `dist/hi-ai-<version>-linux-<arch>.tar.gz` and `dist/SHA256SUMS`. It needs jq. `dist/` is not committed.
+It builds the release binary with build paths mapped out of it, collects the licence text of every crate inside it into `THIRD-PARTY-LICENSES.txt`, runs the leak guard over every file of the package (the binary too), and writes `dist/hi-ai-<version>-linux-<arch>.tar.gz` and `dist/SHA256SUMS`. It needs jq. `dist/` is not committed.
 
 ## Licence of contributions
 

@@ -44,11 +44,8 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Roles::is_empty")]
     pub roles: Roles,
     /// when the agent of a card stops, hi.ai runs the check by itself and sends a failure back (up to the round limit)
-    #[serde(default)]
+    #[serde(default = "yes")]
     pub auto_rounds: bool,
-    /// when on, a card's builder runs once with its brief and exits; hi.ai then commits, checks and restarts it on a failure
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub once_builders: bool,
     /// a card held back by its agent's usage starts by itself after the reset (off: it waits for the person)
     #[serde(default, skip_serializing_if = "is_false")]
     pub resume_on_reset: bool,
@@ -59,6 +56,10 @@ pub struct Project {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -153,8 +154,7 @@ pub fn add(s: &mut Store, name: &str, folder: &str, check_command: &str) -> Resu
         folder: real.display().to_string(),
         check_command,
         roles: Roles::default(),
-        auto_rounds: false,
-        once_builders: false,
+        auto_rounds: true,
         resume_on_reset: false,
         preview_command: String::new(),
     };
@@ -346,56 +346,50 @@ pub struct AutoReq {
     pub on: bool,
 }
 
-#[derive(Deserialize, Default)]
-pub struct OnceReq {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub on: bool,
-}
-
-fn set_flag_in(proj_path: &Path, id: &str, apply: impl FnOnce(&mut Project)) -> Result<serde_json::Value, (StatusCode, String)> {
+fn set_auto_in(proj_path: &Path, r: &AutoReq) -> Result<serde_json::Value, (StatusCode, String)> {
     let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = load(proj_path);
-    let Some(p) = s.projects.iter_mut().find(|p| p.id == id) else {
+    let Some(p) = s.projects.iter_mut().find(|p| p.id == r.id) else {
         return Err((StatusCode::NOT_FOUND, "There is no such project.".into()));
     };
-    apply(p);
+    p.auto_rounds = r.on;
     save(proj_path, &s).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(view(&s))
 }
 
-async fn set_flag_with(app: &Arc<App>, headers: &HeaderMap, proj_path: &Path, id: String, apply: impl FnOnce(&mut Project) + Send + 'static) -> Response {
-    if let Err(r) = board::guard(app, headers) {
+fn set_resume_in(proj_path: &Path, r: &AutoReq) -> Result<serde_json::Value, (StatusCode, String)> {
+    let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load(proj_path);
+    let Some(p) = s.projects.iter_mut().find(|p| p.id == r.id) else {
+        return Err((StatusCode::NOT_FOUND, "There is no such project.".into()));
+    };
+    p.resume_on_reset = r.on;
+    save(proj_path, &s).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(view(&s))
+}
+
+pub async fn resume_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AutoReq>) -> Response {
+    if let Err(r) = board::guard(&app, &headers) {
         return r.into_response();
     }
-    let proj_path = proj_path.to_path_buf();
-    match tokio::task::spawn_blocking(move || set_flag_in(&proj_path, &id, apply)).await {
+    let proj_path = path();
+    match tokio::task::spawn_blocking(move || set_resume_in(&proj_path, &r)).await {
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err((code, e))) => fail(code, e),
         Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "Changing the projects failed."),
     }
 }
 
-#[cfg(test)]
-fn set_auto_in(proj_path: &Path, r: &AutoReq) -> Result<serde_json::Value, (StatusCode, String)> {
-    let on = r.on;
-    set_flag_in(proj_path, &r.id, |p| p.auto_rounds = on)
-}
-
-pub async fn resume_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AutoReq>) -> Response {
-    let on = r.on;
-    set_flag_with(&app, &headers, &path(), r.id, move |p| p.resume_on_reset = on).await
-}
-
 pub(crate) async fn set_auto_with(app: &Arc<App>, headers: &HeaderMap, r: AutoReq, proj_path: &Path) -> Response {
-    let on = r.on;
-    set_flag_with(app, headers, proj_path, r.id, move |p| p.auto_rounds = on).await
-}
-
-pub(crate) async fn set_once_with(app: &Arc<App>, headers: &HeaderMap, r: OnceReq, proj_path: &Path) -> Response {
-    let on = r.on;
-    set_flag_with(app, headers, proj_path, r.id, move |p| p.once_builders = on).await
+    if let Err(r) = board::guard(app, headers) {
+        return r.into_response();
+    }
+    let proj_path = proj_path.to_path_buf();
+    match tokio::task::spawn_blocking(move || set_auto_in(&proj_path, &r)).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err((code, e))) => fail(code, e),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "Changing the projects failed."),
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -436,10 +430,6 @@ pub async fn preview_route(State(app): State<Arc<App>>, headers: HeaderMap, Json
 
 pub async fn auto_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AutoReq>) -> Response {
     set_auto_with(&app, &headers, r, &path()).await
-}
-
-pub async fn once_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<OnceReq>) -> Response {
-    set_once_with(&app, &headers, r, &path()).await
 }
 
 const MAX_ROLE_CHARS: usize = 200;
@@ -518,12 +508,12 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn automatic_rounds_are_off_by_default_switch_per_project_and_sit_behind_the_guard() {
+    async fn automatic_rounds_are_on_by_default_switch_per_project_and_sit_behind_the_guard() {
         let root = agent::tests::tmp("proj-auto");
         let store_path = root.join("projects.json");
-        // a project saved before the setting existed counts as off
+        // a project saved before the setting existed counts as on
         fs::write(&store_path, r#"{"projects":[{"id":"old","name":"Old","folder":"/x","check_command":"true"}]}"#).unwrap();
-        assert!(!load(&store_path).projects[0].auto_rounds);
+        assert!(load(&store_path).projects[0].auto_rounds);
         let app = Arc::new(App {
             graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
             brain: crate::Brain::Dry(std::time::Duration::ZERO),
@@ -533,16 +523,16 @@ mod tests {
             board: Arc::new(board::Board::load(root.join("board.json"), "127.0.0.1:1")),
             phone: Default::default(),
         });
-        let on = || AutoReq { id: "old".into(), on: true };
-        assert_eq!(set_auto_with(&app, &HeaderMap::new(), on(), &store_path).await.status(), StatusCode::FORBIDDEN);
-        assert!(!load(&store_path).projects[0].auto_rounds, "a refused request changes nothing");
+        let off = || AutoReq { id: "old".into(), on: false };
+        assert_eq!(set_auto_with(&app, &HeaderMap::new(), off(), &store_path).await.status(), StatusCode::FORBIDDEN);
+        assert!(load(&store_path).projects[0].auto_rounds, "a refused request changes nothing");
         let mut own = HeaderMap::new();
         own.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        assert_eq!(set_auto_with(&app, &own, AutoReq { id: "nope".into(), on: true }, &store_path).await.status(), StatusCode::NOT_FOUND);
-        assert_eq!(set_auto_with(&app, &own, on(), &store_path).await.status(), StatusCode::OK);
-        assert!(load(&store_path).projects[0].auto_rounds);
-        assert_eq!(set_auto_with(&app, &own, AutoReq { id: "old".into(), on: false }, &store_path).await.status(), StatusCode::OK);
+        assert_eq!(set_auto_with(&app, &own, AutoReq { id: "nope".into(), on: false }, &store_path).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(set_auto_with(&app, &own, off(), &store_path).await.status(), StatusCode::OK);
         assert!(!load(&store_path).projects[0].auto_rounds);
+        assert_eq!(set_auto_with(&app, &own, AutoReq { id: "old".into(), on: true }, &store_path).await.status(), StatusCode::OK);
+        assert!(load(&store_path).projects[0].auto_rounds);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -850,82 +840,6 @@ mod tests {
             .header(axum::http::header::ORIGIN, &base)
             .header(axum::http::header::CONTENT_TYPE, "application/json")
             .body(r#"{"id":"no-such-project-for-test","lead":"","builder":""}"#)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(valid.status(), reqwest::StatusCode::NOT_FOUND);
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_project_without_auto_rounds_and_a_new_project_read_as_off_and_set_auto_in_toggles() {
-        let root = agent::tests::tmp("proj-auto-default");
-        let store_path = root.join("projects.json");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(&store_path, r#"{"projects":[{"id":"old","name":"Old","folder":"/x"}]}"#).unwrap();
-        assert!(!load(&store_path).projects[0].auto_rounds);
-
-        let mut s = load(&store_path);
-        let added = add(&mut s, "New", &root.join("new-app").display().to_string(), "").unwrap();
-        assert!(!added.auto_rounds);
-        save(&store_path, &s).unwrap();
-        assert!(!load(&store_path).projects[1].auto_rounds);
-
-        set_auto_in(&store_path, &AutoReq { id: added.id.clone(), on: true }).unwrap();
-        assert!(load(&store_path).projects[1].auto_rounds);
-        set_auto_in(&store_path, &AutoReq { id: added.id, on: false }).unwrap();
-        assert!(!load(&store_path).projects[1].auto_rounds);
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[tokio::test]
-    async fn once_builders_defaults_to_off_and_route_switches_it_under_guard() {
-        let root = agent::tests::tmp("proj-once");
-        let store_path = root.join("projects.json");
-        fs::create_dir_all(&root).unwrap();
-        // stored without once_builders: reads as off and omits the false field when saved
-        fs::write(&store_path, r#"{"projects":[{"id":"old","name":"Old","folder":"/x","check_command":"true"}]}"#).unwrap();
-        let loaded = load(&store_path);
-        assert!(!loaded.projects[0].once_builders);
-        assert!(!serde_json::to_string(&loaded.projects[0]).unwrap().contains("\"once_builders\""));
-
-        let app = test_app(&root, PathBuf::from("/nonexistent/agents.json"), "127.0.0.1:1");
-        let req = |id: &str, on: bool| OnceReq { id: id.into(), on };
-        assert_eq!(set_once_with(&app, &HeaderMap::new(), req("old", true), &store_path).await.status(), StatusCode::FORBIDDEN);
-        let mut foreign = HeaderMap::new();
-        foreign.insert(axum::http::header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(set_once_with(&app, &foreign, req("old", true), &store_path).await.status(), StatusCode::FORBIDDEN);
-        assert!(!load(&store_path).projects[0].once_builders, "a refused request changes nothing");
-
-        assert_eq!(set_once_with(&app, &own_origin(), req("nope", true), &store_path).await.status(), StatusCode::NOT_FOUND);
-        let on_res = set_once_with(&app, &own_origin(), req("old", true), &store_path).await;
-        assert_eq!(on_res.status(), StatusCode::OK);
-        assert_eq!(resp_json(on_res).await["projects"][0]["once_builders"].as_bool(), Some(true));
-        assert!(load(&store_path).projects[0].once_builders);
-
-        let off_res = set_once_with(&app, &own_origin(), req("old", false), &store_path).await;
-        assert_eq!(off_res.status(), StatusCode::OK);
-        assert!(!load(&store_path).projects[0].once_builders);
-        assert!(!fs::read_to_string(&store_path).unwrap().contains("\"once_builders\""));
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
-        let routed_app = test_app(&root, PathBuf::from("/nonexistent/agents.json"), &addr);
-        let router = crate::gated(crate::routes(routed_app), &addr);
-        tokio::spawn(async move { axum::serve(listener, router).await });
-
-        let base = format!("http://{addr}");
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let page_res = client.get(format!("{base}/projects")).send().await.unwrap();
-        let cookie = page_res.headers()[axum::http::header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
-        let valid = client
-            .post(format!("{base}/projects/once"))
-            .header(axum::http::header::COOKIE, &cookie)
-            .header(axum::http::header::ORIGIN, &base)
-            .header(axum::http::header::CONTENT_TYPE, "application/json")
-            .body(r#"{"id":"no-such-project-for-test","on":true}"#)
             .send()
             .await
             .unwrap();

@@ -15,8 +15,6 @@ h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;
 .note{color:var(--ink);font:13px/1.45 var(--mono);margin-top:14px}
 .filters{display:flex;flex-wrap:wrap;gap:10px 14px;margin:8px 0 6px}
 .filters label{display:flex;flex-direction:column;gap:4px;font:12px/1.3 var(--mono);color:var(--ink);min-width:0}
-.btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 6px}
-.btns button{font:13px/1.2 var(--mono);border-radius:6px;padding:7px 14px;min-height:36px}
 .req{padding:14px 0}
 .req+.req{border-top:1px solid var(--ink)}
 .rhead{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
@@ -49,10 +47,6 @@ pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var
       <label>Agent<select id="fagent"></select></label>
       <label>State<select id="fstate"></select></label>
     </div>
-    <div class="btns">
-      <button type="button" id="export" disabled>Export</button>
-      <button type="button" class="danger" id="clear" disabled>Clear</button>
-    </div>
     <p class="sub" id="msg" role="status">Loading.</p>
     <div id="list"></div>
     <p class="note">Kept on this computer in the hi.ai state folder, newest first, the last 500 shown. Lines with a key or a private word are left out of the text. Tokens show only when the agent reports them; a dash means unknown. Sent means the text went into a terminal: what the agent does next is not told here.</p>
@@ -74,8 +68,6 @@ function fill(sel, values) {
 function show() {
   const [p, a, s] = ['fproject', 'fagent', 'fstate'].map(id => $(id).value);
   const hit = rows.filter(r => (p === ALL || projectOf(r) === p) && (a === ALL || r.agent === a) && (s === ALL || r.state === s));
-  $('export').disabled = $('clear').disabled = !rows.length;
-  $('msg').className = 'sub';
   $('msg').textContent = rows.length ? hit.length + ' of ' + rows.length + ' requests.' : 'Nothing has been sent yet. A request shows here once hi.ai sends one.';
   // keep the texts the person has open across a refresh
   const open = new Set([...document.querySelectorAll('#list details[open]')].map(x => x.dataset.id));
@@ -98,45 +90,13 @@ async function load() {
     const r = await fetch('/requests.json');
     if (!r.ok) throw 0;
     const body = await r.text();
-    if (body === last) return true; // nothing changed: leave the page as the person has it
+    if (body === last) return; // nothing changed: leave the page as the person has it
     last = body;
     rows = JSON.parse(body).requests || [];
-  } catch { $('msg').className = 'sub'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?'; return false; }
+  } catch { $('msg').textContent = 'hi.ai is not reachable. Is the server running?'; return; }
   fill($('fproject'), rows.map(projectOf)); fill($('fagent'), rows.map(r => r.agent)); fill($('fstate'), rows.map(r => r.state));
   show();
-  return true;
 }
-$('export').onclick = () => {
-  if (!rows.length) return;
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ requests: rows }, null, 2)], { type: 'application/json' }));
-  const a = el('a');
-  a.href = url;
-  a.download = 'hi-ai-requests.json';
-  document.body.append(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-};
-$('clear').onclick = async () => {
-  if (!rows.length) return;
-  const n = rows.length;
-  if (!await hiaiAsk('Clear all ' + n + ' requests? They are removed from this computer. Nothing else is changed.', { yes: 'Clear', no: 'Keep', danger: true })) return;
-  $('export').disabled = $('clear').disabled = true;
-  try {
-    const r = await fetch('/requests/clear', { method: 'POST' });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || 'Could not clear the requests.');
-    last = '';
-    if (await load()) {
-      $('msg').className = 'sub';
-      $('msg').textContent = 'Cleared ' + (typeof d.cleared === 'number' ? d.cleared : n) + ' requests.';
-    }
-  } catch (e) {
-    $('msg').className = 'sub err';
-    $('msg').textContent = e.message || 'Could not clear the requests.';
-    $('export').disabled = $('clear').disabled = !rows.length;
-  }
-};
 ['fproject', 'fagent', 'fstate'].forEach(id => $(id).addEventListener('change', show));
 load();
 setInterval(load, 5000);

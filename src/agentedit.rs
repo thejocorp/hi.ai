@@ -10,14 +10,14 @@ use crate::{
     setup, App,
 };
 use axum::{
-    extract::{Query, State},
+    extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::{collections::HashMap, ffi::OsStr, fs, path::Path, sync::Arc, time::Duration};
+use std::{collections::HashMap, ffi::OsStr, fs, path::Path, sync::Arc};
 
 /// names hi.ai uses itself for the built-in terminal (`shell/default`) and the catalogue (`cli/<program>`)
 const RESERVED: [&str; 2] = ["shell", "cli"];
@@ -75,7 +75,6 @@ pub fn entries(cfg: &Config, path: &OsStr) -> Vec<Value> {
                 .collect();
             json!({
                 "name": a.name, "program": exe, "real": catalog::find(&exe).map(|c| c.name),
-                "lists_models": catalog::models_cmd(&exe).is_some(),
                 "found": a.command.first().is_some_and(|c| setup::on_path(c, path).is_some()),
                 "command": a.command, "interactive": a.interactive,
                 "flag": a.model_flag, "terminal": a.interactive.as_ref().is_some_and(|c| !c.is_empty()),
@@ -112,7 +111,7 @@ pub fn catalogue(cfg: &Config, path: &OsStr) -> Vec<Value> {
         .filter_map(|c| {
             let flag = entry_for(&c).ok()?["model_flag"].as_str().unwrap_or_default().to_string();
             let listed = cfg.agents.iter().find(|a| program(&a.command) == c.bin).map(|a| a.name.clone());
-            Some(json!({"bin": c.bin, "name": c.name, "installed": setup::on_path(c.bin, path).is_some(), "listed": listed, "flag": flag, "lists_models": catalog::models_cmd(c.bin).is_some()}))
+            Some(json!({"bin": c.bin, "name": c.name, "installed": setup::on_path(c.bin, path).is_some(), "listed": listed, "flag": flag}))
         })
         .collect()
 }
@@ -382,80 +381,6 @@ pub async fn change_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(
     }
 }
 
-#[derive(Deserialize, Default)]
-pub struct ModelsQuery {
-    #[serde(default)]
-    bin: String,
-}
-
-const MODELS_LIMIT: Duration = Duration::from_secs(30);
-
-fn first_line_200(s: &str) -> Option<String> {
-    s.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| l.chars().take(200).collect())
-}
-
-fn error_line(out: &str, err: &str) -> String {
-    let useful = |s: &str| s.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("Fetching")).map(|l| l.chars().take(200).collect::<String>());
-    useful(out).or_else(|| useful(err)).or_else(|| first_line_200(out)).or_else(|| first_line_200(err)).unwrap_or_else(|| "It printed nothing.".into())
-}
-
-fn models_for_in(bin: &str, path: &OsStr, limit: Duration) -> Result<Value, StatusCode> {
-    let Some(cli) = catalog::find(bin.trim()) else {
-        return Err(StatusCode::BAD_REQUEST);
-    };
-    let Some(cmd) = catalog::models_cmd(cli.bin) else {
-        return Ok(json!({
-            "bin": cli.bin,
-            "none": format!("{} has no command that lists its models. Leave the id blank for its own default; other ids are in its docs.", cli.name),
-        }));
-    };
-    let Some(exe) = setup::on_path(cli.bin, path) else {
-        return Ok(json!({
-            "bin": cli.bin,
-            "error": format!("{} is not installed on this computer.", cli.bin),
-        }));
-    };
-    let command = if cmd.args.is_empty() { cli.bin.to_string() } else { format!("{} {}", cli.bin, cmd.args.join(" ")) };
-    let Some((out, err)) = setup::run_capture(&exe, cmd.args, limit) else {
-        return Ok(json!({
-            "bin": cli.bin,
-            "command": command,
-            "error": "No answer in 30 seconds.",
-        }));
-    };
-    let ids = catalog::parse_models(&cmd, &out);
-    if ids.is_empty() {
-        return Ok(json!({
-            "bin": cli.bin,
-            "command": command,
-            "error": error_line(&out, &err),
-        }));
-    }
-    Ok(json!({
-        "bin": cli.bin,
-        "command": command,
-        "ids": ids,
-        "count": ids.len(),
-    }))
-}
-
-pub fn models_for(bin: &str, path: &OsStr) -> Result<Value, StatusCode> {
-    models_for_in(bin, path, MODELS_LIMIT)
-}
-
-pub async fn models_route(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<ModelsQuery>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let bin = q.bin;
-    match tokio::task::spawn_blocking(move || models_for(&bin, &path)).await {
-        Ok(Ok(v)) => Json(v).into_response(),
-        Ok(Err(code)) => fail(code, "That agent is not in hi.ai's list."),
-        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "Could not ask the agent for its models."),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,12 +537,10 @@ mod tests {
         assert_eq!(e[0]["models"][0]["jobs"], json!(["Idea box"]));
         assert_eq!(e[0]["jobs"], json!(["Idea box", "Reports and research"]));
         assert_eq!((e[0]["terminal"].clone(), e[1]["terminal"].clone(), e[2]["found"].clone()), (json!(true), json!(false), json!(false)));
-        assert_eq!(e[0]["lists_models"], json!(false));
         // what the catalogue offers: each with the entry that runs it now
         let cat = catalogue(&cfg, OsStr::new(""));
         let of = |bin: &str| cat.iter().find(|c| c["bin"] == bin).cloned();
-        assert_eq!((of("claude").unwrap()["listed"].clone(), of("claude").unwrap()["flag"].clone(), of("claude").unwrap()["lists_models"].clone()), (json!("a"), json!("--model"), json!(false)));
-        assert_eq!((of("opencode").unwrap()["lists_models"].clone(), of("pi").unwrap()["lists_models"].clone()), (json!(true), json!(true)));
+        assert_eq!((of("claude").unwrap()["listed"].clone(), of("claude").unwrap()["flag"].clone()), (json!("a"), json!("--model")));
         assert_eq!((of("qwen").unwrap()["listed"].clone(), of("qwen").unwrap()["flag"].clone()), (Value::Null, json!("")));
         assert!(of("mini").is_none(), "an agent with no one-shot form is not offered");
     }
@@ -669,74 +592,5 @@ mod tests {
                 assert!(!line.to_lowercase().contains("agents"), "{f:?} keeps the agent list in the browser: {line}");
             }
         }
-    }
-
-    #[test]
-    fn agents_page_offers_model_lookup_with_datalist() {
-        let agents = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("web/agents.html")).unwrap();
-        assert!(agents.contains("fetch('/agents/models.json?bin='"), "missing /agents/models.json fetch");
-        assert!(agents.contains("el('datalist')") && agents.contains("setAttribute('list'"), "missing datalist binding");
-        assert!(agents.contains("lists_models") && agents.contains("for its models"), "missing button condition/label");
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn models_route_lists_ids_and_reports_errors_honestly() {
-        let d = crate::agent::tests::tmp("models-route");
-        let bin_dir = d.join("bin");
-        fs::create_dir_all(&bin_dir).unwrap();
-        crate::write_script(&bin_dir.join("opencode"), "#!/bin/sh\necho opencode/big-pickle\necho opencode/small\n");
-        crate::write_script(&bin_dir.join("pi"), "#!/bin/sh\necho 'provider   model   context'\necho 'local-arc  arc-qwen38  65.5K'\n");
-        crate::write_script(&bin_dir.join("agy"), "#!/bin/sh\necho 'Fetching available models...'\necho 'Error: Please sign in to view available models.' >&2\nexit 1\n");
-        crate::write_script(&bin_dir.join("crush"), "#!/bin/sh\nexit 1\n");
-        crate::write_script(&bin_dir.join("cursor-agent"), "#!/bin/sh\nsleep 1\n");
-        let fake_path = std::env::join_paths([&bin_dir]).unwrap();
-
-        let oc = models_for("opencode", &fake_path).unwrap();
-        assert_eq!((oc["bin"].as_str(), oc["command"].as_str(), oc["count"].as_u64()), (Some("opencode"), Some("opencode models"), Some(2)));
-        assert_eq!(oc["ids"], json!(["opencode/big-pickle", "opencode/small"]));
-
-        let pi = models_for("pi", &fake_path).unwrap();
-        assert_eq!((pi["command"].as_str(), pi["ids"].clone()), (Some("pi --list-models"), json!(["local-arc/arc-qwen38"])));
-
-        let agy = models_for("agy", &fake_path).unwrap();
-        assert_eq!((agy["command"].as_str(), agy["error"].as_str()), (Some("agy models"), Some("Error: Please sign in to view available models.")));
-
-        let crush = models_for("crush", &fake_path).unwrap();
-        assert_eq!(crush["error"], "It printed nothing.");
-
-        let slow = models_for_in("cursor-agent", &fake_path, Duration::from_millis(50)).unwrap();
-        assert_eq!(slow["error"], "No answer in 30 seconds.");
-
-        let missing = models_for("opencode", OsStr::new("")).unwrap();
-        assert_eq!(missing["error"], "opencode is not installed on this computer.");
-
-        let none = models_for("claude", &fake_path).unwrap();
-        assert!(none["none"].as_str().unwrap().contains("Claude Code has no command that lists its models."));
-
-        assert_eq!(models_for("no-such-agent", &fake_path), Err(StatusCode::BAD_REQUEST));
-
-        let app = Arc::new(App {
-            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
-            brain: crate::Brain::Dry(Duration::ZERO),
-            run: Default::default(),
-            files: agent::Files { config: d.join("agents.json"), log: d.join("log.jsonl") },
-            usage: Default::default(),
-            board: Arc::new(board::Board::load(d.join("board.json"), "127.0.0.1:1")),
-            phone: Default::default(),
-        });
-        let mut bad_origin = HeaderMap::new();
-        bad_origin.insert(axum::http::header::ORIGIN, "https://evil.example".parse().unwrap());
-        let blocked = models_route(State(app.clone()), bad_origin, Query(ModelsQuery { bin: "claude".into() })).await;
-        assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
-
-        let bad_bin = models_route(State(app.clone()), HeaderMap::new(), Query(ModelsQuery { bin: "no-such".into() })).await;
-        assert_eq!(bad_bin.status(), StatusCode::BAD_REQUEST);
-
-        let ok = models_route(State(app), HeaderMap::new(), Query(ModelsQuery { bin: "claude".into() })).await;
-        assert_eq!(ok.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(&axum::body::to_bytes(ok.into_body(), 1 << 16).await.unwrap()).unwrap();
-        assert!(body["none"].as_str().unwrap().contains("Claude Code has no command"));
-        let _ = fs::remove_dir_all(d);
     }
 }

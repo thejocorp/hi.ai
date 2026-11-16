@@ -299,17 +299,14 @@ async fn ctrl_c_style_shutdown_stops_the_agent_before_the_server_exits() {
     let alive = |p: &str| Command::new("kill").args(["-0", p]).stderr(Stdio::null()).status().unwrap().success();
     assert!(alive(&pid));
     Command::new("kill").args(["-s", "TERM", &s.child.id().to_string()]).status().unwrap();
-    // the server ends itself 6 s after TERM; the bound is wall time, so a loaded machine that stretches every sleep cannot fail it
-    let t0 = std::time::Instant::now();
     let mut gone = false;
-    while t0.elapsed() < Duration::from_secs(40) {
+    for _ in 0..100 {
         if s.child.try_wait().unwrap().is_some() {
             gone = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    eprintln!("server exited {:?} after TERM", t0.elapsed());
-    assert!(gone, "the server did not exit within {:?}", t0.elapsed());
+    assert!(gone, "the server did not exit");
     assert!(!alive(&pid), "the agent outlived the server");
 }

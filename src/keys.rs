@@ -76,7 +76,7 @@ fn keep_file(name: &str, key: &str) -> Result<PathBuf, String> {
 }
 
 /// a key folder hi.ai makes is the owner's alone (700 on Unix); one that exists already keeps its mode
-pub(crate) fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     let mut b = fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]

@@ -493,15 +493,6 @@ async fn run_task(app: &Arc<App>, plan: &Plan, run: &Run, t: &Task, stop: &mut t
             }
         },
     }
-    // an agent that simply exits (one that runs a task and ends) sends no end of turn, so no check ran: run it once here
-    if why.is_none() && o.note.is_none() && b.cards().iter().any(|c| c.id == id && c.check.is_none()) && b.start_check_with(&id, &projects::path(), plan.check_timeout, None).is_ok() {
-        while b.check_running(&id) && t0.elapsed() < plan.task_limit + plan.check_timeout && !*stop.borrow() {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        if *stop.borrow() {
-            why = Some(Status::Stopped);
-        }
-    }
     o.ms = t0.elapsed().as_millis() as u64;
     // a check still running ends with the run's end; the agent is stopped and given time to save what it left
     if why.is_some() {
@@ -517,10 +508,6 @@ async fn run_task(app: &Arc<App>, plan: &Plan, run: &Run, t: &Task, stop: &mut t
     if let Some(c) = b.cards().into_iter().find(|c| c.id == id) {
         o.rounds = c.rounds;
         o.commit = c.check.as_ref().and_then(|k| k.commit.clone());
-        // work that could not be committed (no git name, say) leaves the check's commit at the start commit: say so, do not score it
-        if let Some(n) = c.note.as_deref().filter(|n| n.contains("work could not be saved as a commit")) {
-            o.note = Some(clean(n, true));
-        }
         if o.note.is_none() {
             o.status = match (&why, &c.check) {
                 (Some(s), _) => s.clone(),
@@ -1036,7 +1023,6 @@ mod tests {
             check_command: "sleep 30".into(),
             roles: Default::default(),
             auto_rounds: true,
-            once_builders: false,
             resume_on_reset: false,
             preview_command: String::new(),
         };

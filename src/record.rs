@@ -16,7 +16,6 @@ use std::{
 };
 
 const FILE: &str = "requests.jsonl";
-const OLD: &str = "requests.1.jsonl";
 const MAX_TEXT: usize = 2000;
 const MAX_ERR: usize = 300;
 /// the page shows this many, newest first
@@ -54,7 +53,7 @@ fn append(path: &Path, line: &Value) {
         let _ = fs::create_dir_all(dir);
     }
     if fs::metadata(path).is_ok_and(|m| m.len() > ROTATE_AT) {
-        let _ = fs::rename(path, path.with_file_name(OLD));
+        let _ = fs::rename(path, path.with_file_name("requests.1.jsonl"));
     }
     let mut o = fs::OpenOptions::new();
     o.create(true).append(true);
@@ -73,7 +72,6 @@ pub fn kind_of(who: &str) -> &'static str {
         "skills" => "skill check",
         "review" => "review",
         "send" => "cockpit send",
-        "typed" => "typed in terminal",
         "start" => "card start",
         "round" => "round",
         "brief" => "brief",
@@ -145,62 +143,8 @@ pub fn split_agent_model(key: &str) -> (&str, &str) {
     key.split_once('/').unwrap_or((key, ""))
 }
 
-fn last_sent() -> &'static std::sync::Mutex<(String, i64)> {
-    static L: OnceLock<std::sync::Mutex<(String, i64)>> = OnceLock::new();
-    L.get_or_init(Default::default)
-}
-
-/// a line a person typed into a terminal. The bar's reply is recorded by its own route and then typed through the
-/// same socket, so a line equal to the last record of the last 10 seconds is not recorded twice.
-pub fn typed(path: &Path, id: &str, agent_model: &str, folder: Option<&str>, line: &str) {
-    let line = line.trim();
-    if line.is_empty() {
-        return;
-    }
-    let dup = {
-        let l = last_sent().lock().unwrap_or_else(|e| e.into_inner());
-        l.0 == line && now() - l.1 < 10
-    };
-    if !dup {
-        sent(path, &format!("typed {id}"), agent_model, folder, line);
-    }
-}
-
-/// follows the keys a person types into a terminal and gives back each finished line (Enter). Escape sequences
-/// (arrows, paste marks) are skipped, Backspace edits, Ctrl+C or Ctrl+U drop the line.
-/// shortcut: a line edited with arrows or Ctrl+W is recorded as typed, not as the agent saw it; upgrade if that matters.
-#[derive(Default)]
-pub struct LineTap {
-    buf: String,
-    esc: u8,
-}
-
-impl LineTap {
-    pub fn feed(&mut self, keys: &str) -> Vec<String> {
-        let mut out = vec![];
-        for c in keys.chars() {
-            match (self.esc, c) {
-                (1, '[') => self.esc = 2,
-                (1, _) => self.esc = 0,
-                (2, '\u{40}'..='\u{7e}') => self.esc = 0,
-                (2, _) => {}
-                (_, '\x1b') => self.esc = 1,
-                (_, '\r' | '\n') => out.push(std::mem::take(&mut self.buf)),
-                (_, '\x7f' | '\x08') => {
-                    self.buf.pop();
-                }
-                (_, '\x03' | '\x15') => self.buf.clear(),
-                (_, c) if !c.is_control() && self.buf.len() < 4000 => self.buf.push(c),
-                _ => {}
-            }
-        }
-        out
-    }
-}
-
 /// a text put into a running terminal: the state is "sent", because what the agent does next is not told
 pub fn sent(path: &Path, who: &str, agent_model: &str, folder: Option<&str>, text: &str) {
-    *last_sent().lock().unwrap_or_else(|e| e.into_inner()) = (text.trim().to_string(), now());
     let (agent, model) = split_agent_model(agent_model);
     begin(path, who, agent, model, folder, text, "sent");
 }
@@ -232,17 +176,6 @@ pub fn list(path: &Path) -> Vec<Value> {
             Value::Object(r)
         })
         .collect()
-}
-
-/// removes `requests.jsonl` and `requests.1.jsonl`, returning how many records were shown before the clear.
-/// A request still running when clear runs writes its later lines again into a new file.
-// shortcut: a running request is not cancelled by clear, upgrade when a person asks for it
-pub fn clear(path: &Path) -> usize {
-    let n = list(path).len();
-    for f in [path.to_path_buf(), path.with_file_name(OLD)] {
-        let _ = fs::remove_file(f);
-    }
-    n
 }
 
 #[cfg(test)]
@@ -282,7 +215,7 @@ mod tests {
 
     #[test]
     fn every_sender_has_a_kind() {
-        assert_eq!(["idea", "enhance", "review c1", "send c1", "start c1", "round c1", "n7"].map(kind_of), ["idea prompt", "enhance", "review", "cockpit send", "card start", "round", "graph step"]);
+        assert_eq!(["idea", "enhance", "review c1", "round c1", "n7"].map(kind_of), ["idea prompt", "enhance", "review", "round", "graph step"]);
     }
 
     #[cfg(unix)]
@@ -318,48 +251,12 @@ mod tests {
     }
 
     #[test]
-    fn typed_lines_follow_enter_backspace_paste_marks_and_arrows() {
-        let mut t = LineTap::default();
-        assert!(t.feed("helx\x7flo \x1b[A\x1b[200~wor").is_empty());
-        assert_eq!(t.feed("ld\x1b[201~\r"), vec!["hello world"]);
-        assert_eq!(t.feed("oops\x03fine\rtwo\rthree"), vec!["fine", "two"]);
-        assert_eq!(t.feed("\r"), vec!["three"]);
-        let d = std::env::temp_dir().join(format!("hiai-record-typed-{}", std::process::id()));
-        let f = file_of(&d.join("agent-calls.jsonl"));
-        typed(&f, "c1", "claude/sonnet", None, "from the bar");
-        typed(&f, "c1", "claude/sonnet", None, "  ");
-        sent(&f, "send c1", "claude/sonnet", None, "same text");
-        typed(&f, "c1", "claude/sonnet", None, "same text");
-        let all = list(&f);
-        assert_eq!(all.len(), 2, "empty and just-sent lines are not recorded again");
-        assert_eq!(all.iter().filter(|r| r["kind"] == "typed in terminal").count(), 1);
-        let _ = fs::remove_dir_all(&d);
-    }
-
-    #[test]
     fn a_lone_agent_key_is_recorded_with_no_model() {
         let d = std::env::temp_dir().join(format!("hiai-record-lone-{}", std::process::id()));
         let f = file_of(&d.join("agent-calls.jsonl"));
         sent(&f, "send c1", "solo", None, "go");
         let r = &list(&f)[0];
         assert_eq!((r["agent"].as_str(), r["model"].as_str()), (Some("solo"), Some("")));
-        let _ = fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn clear_removes_both_record_files_and_empties_list() {
-        let d = std::env::temp_dir().join(format!("hiai-record-clear-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        let f = file_of(&d.join("agent-calls.jsonl"));
-        let old = f.with_file_name(OLD);
-        sent(&f, "send c1", "claude/sonnet", None, "first");
-        sent(&f, "idea", "claude/sonnet", None, "second");
-        fs::write(&old, "{}\n").unwrap();
-        assert_eq!(clear(&f), 2);
-        assert!(list(&f).is_empty());
-        assert!(!f.exists());
-        assert!(!old.exists());
-        assert_eq!(clear(&f), 0);
         let _ = fs::remove_dir_all(&d);
     }
 }

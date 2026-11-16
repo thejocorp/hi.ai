@@ -9,7 +9,6 @@
       "brain": [["rp", "["], ["rt", "title"], ["rp", "=\""], ["rs", "what you know"], ["rp", "\"]"], ["", " "], ["rp", "{"], ["", " "], ["rt", "order"], ["rp", ":"], ["", " "], ["ri", "-1"], ["", " "], ["rp", "}"]],
       "budget": [["rp", "."], ["ri", "load"], ["", " "], ["rp", "{"], ["", " "], ["rt", "counter-increment"], ["rp", ":"], ["", " "], ["rs", "tokens"], ["rp", ";"], ["", " "], ["rp", "}"]],
       "canvas": [["rp", "."], ["ri", "part"], ["rp", ":"], ["rk", "not"], ["rp", "(."], ["ri", "needed"], ["rp", ")"], ["", " "], ["rp", "{"], ["", " "], ["rt", "display"], ["rp", ":"], ["", " "], ["ri", "none"], ["rp", ";"], ["", " "], ["rp", "}"]],
-      "checker": [["rp", "."], ["ri", "finding"], ["rp", "::"], ["rk", "after"], ["rp", "{"], ["rt", "content"], ["rp", ":"], ["rk", "attr"], ["rp", "("], ["rt", "proof"], ["rp", ")}"]],
       "code": [["rp", "."], ["ri", "fn"], ["rp", "::"], ["rk", "after"], ["", " "], ["rp", "{"], ["", " "], ["rt", "content"], ["rp", ":"], ["", " "], ["rk", "attr"], ["rp", "("], ["rt", "data-calls"], ["rp", ");"], ["", " "], ["rp", "}"]],
       "idea": [["rp", "."], ["ri", "answer"], ["", " "], ["rp", "{"], ["", " "], ["rt", "grid-area"], ["rp", ":"], ["", " "], ["ri", "idea"], ["", " "], ["rp", "/"], ["", " "], ["ri", "brain"], ["", " "], ["rp", "/"], ["", " "], ["ri", "skills"], ["", " "], ["rp", "/"], ["", " "], ["ri", "code"], ["rp", ";"], ["", " "], ["rp", "}"]],
       "index": [["rp", "."], ["ri", "graph"], ["", " "], ["rp", "{"], ["", " "], ["rt", "animation"], ["rp", ":"], ["", " "], ["ri", "run"], ["", " "], ["ri", "2s"], ["", " "], ["ri", "infinite"], ["rp", ";"], ["", " "], ["rp", "}"]],
@@ -18,8 +17,7 @@
       "research": [["rp", "."], ["ri", "report"], ["rp", "::"], ["rk", "before"], ["", " "], ["rp", "{"], ["", " "], ["rt", "content"], ["rp", ":"], ["", " "], ["rp", "\""], ["rs", "your question"], ["rp", "\""], ["rp", ";"], ["", " "], ["rp", "}"]],
       "requests": [["rp", "."], ["ri", "request"], ["rp", "["], ["rt", "state"], ["rp", "=\""], ["rs", "done"], ["rp", "\"]"], ["", " "], ["rp", "{"], ["", " "], ["rt", "--time"], ["rp", ":"], ["", " "], ["ri", "4s"], ["rp", ";"], ["", " "], ["rp", "}"]],
       "seat": [["rp", "."], ["ri", "way"], ["rp", ":"], ["rk", "checked"], ["", " "], ["rp", "{"], ["", " "], ["rt", "order"], ["rp", ":"], ["", " "], ["ri", "-1"], ["rp", ";"], ["", " "], ["rp", "}"]],
-      "setup": [["rp", "."], ["ri", "missing"], ["rp", "::"], ["rk", "after"], ["", " "], ["rp", "{"], ["", " "], ["rt", "content"], ["rp", ":"], ["", " "], ["rp", "\""], ["rs", "your tools"], ["rp", "\""], ["rp", ";"], ["", " "], ["rp", "}"]],
-      "turn": [["rp", "."], ["ri", "turn"], ["rp", "::"], ["rk", "before"], ["", " {"], ["", " "], ["rt", "order"], ["rp", ":"], ["", " "], ["rs", "1"], ["rp", ";}"]]
+      "setup": [["rp", "."], ["ri", "missing"], ["rp", "::"], ["rk", "after"], ["", " "], ["rp", "{"], ["", " "], ["rt", "content"], ["rp", ":"], ["", " "], ["rp", "\""], ["rs", "your tools"], ["rp", "\""], ["rp", ";"], ["", " "], ["rp", "}"]]
     }
   },
   "html": {
@@ -32,7 +30,6 @@
       "brain": [["rp", "<"], ["rk", "search"], ["rp", ">"], ["rs", "what you know"], ["rp", "</"], ["rk", "search"], ["rp", ">"]],
       "budget": [["rp", "<"], ["rk", "meter"], ["", " "], ["rt", "value"], ["rp", "=\""], ["ri", "0.4"], ["rp", "\">"], ["rs", "tokens"], ["rp", "</"], ["rk", "meter"], ["rp", ">"]],
       "canvas": [["rp", "<"], ["rk", "input"], ["", " "], ["rt", "type"], ["rp", "=\""], ["ri", "checkbox"], ["rp", "\""], ["", " "], ["rt", "name"], ["rp", "=\""], ["ri", "part"], ["rp", "\""], ["", " "], ["rt", "checked"], ["rp", ">"]],
-      "checker": [["rp", "<"], ["rk", "output"], ["", " "], ["rt", "name"], ["rp", "=\""], ["rs", "proof"], ["rp", "\"></"], ["rk", "output"], ["rp", ">"]],
       "code": [["rp", "<"], ["rk", "map"], ["", " "], ["rt", "name"], ["rp", "=\""], ["rs", "your-repo"], ["rp", "\"></"], ["rk", "map"], ["rp", ">"]],
       "idea": [["rp", "<"], ["rk", "output"], ["", " "], ["rt", "for"], ["rp", "=\""], ["ri", "idea brain skills code"], ["rp", "\">"], ["ri", "answer"], ["rp", "</"], ["rk", "output"], ["rp", ">"]],
       "index": [["rp", "<"], ["rk", "progress"], ["rp", ">"], ["rs", "your prompt"], ["rp", "</"], ["rk", "progress"], ["rp", ">"]],
@@ -41,8 +38,7 @@
       "research": [["rp", "<"], ["rk", "article"], ["rp", "><"], ["rk", "h2"], ["rp", ">"], ["rs", "your question"], ["rp", "</"], ["rk", "h2"], ["rp", "></"], ["rk", "article"], ["rp", ">"]],
       "requests": [["rp", "<"], ["rk", "ai-request"], ["", " "], ["rt", "state"], ["rp", "=\""], ["ri", "done"], ["rp", "\">"], ["rs", "ask"], ["rp", "</"], ["rk", "ai-request"], ["rp", ">"]],
       "seat": [["rp", "<"], ["rk", "label"], ["rp", ">"], ["rs", "your choice"], ["rp", "</"], ["rk", "label"], ["rp", ">"]],
-      "setup": [["rp", "<"], ["rk", "ins"], ["", " "], ["rt", "title"], ["rp", "=\""], ["rs", "your tools"], ["rp", "\">"], ["ri", "missing"], ["rp", "</"], ["rk", "ins"], ["rp", ">"]],
-      "turn": [["rp", "<"], ["rk", "mark"], ["rp", ">"], ["ri", "your turn"], ["rp", "</"], ["rk", "mark"], ["rp", ">"]]
+      "setup": [["rp", "<"], ["rk", "ins"], ["", " "], ["rt", "title"], ["rp", "=\""], ["rs", "your tools"], ["rp", "\">"], ["ri", "missing"], ["rp", "</"], ["rk", "ins"], ["rp", ">"]]
     }
   },
   "javascript": {
@@ -55,7 +51,6 @@
       "brain": [["ri", "brain"], ["rp", "."], ["ri", "notes"], ["rp", "()."], ["ri", "find"], ["rp", "(\""], ["rs", "what you know"], ["rp", "\");"]],
       "budget": [["ri", "session"], ["rp", "."], ["ri", "startLoad"], ["rp", "()."], ["ri", "count"], ["rp", "(\""], ["rs", "tokens"], ["rp", "\");"]],
       "canvas": [["ri", "session"], ["rp", "."], ["ri", "start"], ["rp", "("], ["ri", "parts"], ["rp", "."], ["ri", "filter"], ["rp", "("], ["ri", "p"], ["", " "], ["rp", "=>"], ["", " "], ["ri", "p"], ["rp", "."], ["ri", "needed"], ["rp", "()));"]],
-      "checker": [["ri", "checker"], ["rp", "."], ["ri", "run"], ["rp", "()."], ["ri", "map"], ["rp", "("], ["ri", "f"], ["", " "], ["rp", "=>"], ["", " "], ["ri", "f"], ["rp", "."], ["ri", "proof"], ["rp", ");"]],
       "code": [["ri", "code"], ["rp", "."], ["ri", "graph"], ["rp", "(\""], ["rs", "your repo"], ["rp", "\")."], ["ri", "map"], ["rp", "("], ["ri", "f"], ["", " "], ["rp", "=>"], ["", " "], ["ri", "f"], ["rp", "."], ["ri", "calls"], ["rp", "());"]],
       "idea": [["rk", "let"], ["", " "], ["ri", "answer"], ["", " "], ["rp", "="], ["", " "], ["rk", "await"], ["", " "], ["ri", "agent"], ["rp", "."], ["ri", "send"], ["rp", "("], ["ri", "idea"], ["rp", "."], ["ri", "with"], ["rp", "("], ["ri", "brain"], ["rp", ","], ["", " "], ["ri", "skills"], ["rp", ","], ["", " "], ["ri", "code"], ["rp", "));"]],
       "index": [["rk", "await"], ["", " "], ["ri", "graph"], ["rp", "."], ["ri", "run"], ["rp", "(\""], ["rs", "your prompt"], ["rp", "\")."], ["ri", "watch"], ["rp", "();"]],
@@ -64,8 +59,7 @@
       "research": [["rk", "const"], ["", " "], ["ri", "report"], ["", " "], ["rp", "="], ["", " "], ["rk", "await"], ["", " "], ["ri", "research"], ["rp", "."], ["ri", "run"], ["rp", "(\""], ["rs", "your question"], ["rp", "\");"]],
       "requests": [["ri", "requests"], ["rp", "."], ["ri", "get"], ["rp", "(\""], ["rs", "idea"], ["rp", "\")."], ["ri", "state"], ["rp", "("], ["rt", "State"], ["rp", "."], ["rt", "DONE"], ["rp", ");"]],
       "seat": [["ri", "research"], ["rp", "."], ["ri", "way"], ["rp", "(\""], ["rs", "your choice"], ["rp", "\");"]],
-      "setup": [["ri", "setup"], ["rp", "."], ["ri", "check"], ["rp", "(\""], ["rs", "your tools"], ["rp", "\")."], ["ri", "install"], ["rp", "("], ["ri", "missing"], ["rp", ");"]],
-      "turn": [["ri", "turn"], ["rp", "."], ["ri", "next"], ["rp", "(\""], ["rs", "you"], ["rp", "\")."], ["ri", "open"], ["rp", "();"]]
+      "setup": [["ri", "setup"], ["rp", "."], ["ri", "check"], ["rp", "(\""], ["rs", "your tools"], ["rp", "\")."], ["ri", "install"], ["rp", "("], ["ri", "missing"], ["rp", ");"]]
     }
   },
   "python": {
@@ -78,7 +72,6 @@
       "brain": [["ri", "brain"], ["rp", "."], ["ri", "notes"], ["rp", "()."], ["ri", "find"], ["rp", "(\""], ["rs", "what you know"], ["rp", "\")"]],
       "budget": [["ri", "session"], ["rp", "."], ["ri", "start_load"], ["rp", "()."], ["ri", "count"], ["rp", "(\""], ["rs", "tokens"], ["rp", "\")"]],
       "canvas": [["ri", "session"], ["rp", "."], ["ri", "start"], ["rp", "("], ["ri", "p"], ["", " "], ["rk", "for"], ["", " "], ["ri", "p"], ["", " "], ["rk", "in"], ["", " "], ["ri", "parts"], ["", " "], ["rk", "if"], ["", " "], ["ri", "p"], ["rp", "."], ["ri", "needed"], ["rp", "())"]],
-      "checker": [["rp", "["], ["ri", "f"], ["rp", "."], ["ri", "proof"], ["", " "], ["rk", "for"], ["", " "], ["ri", "f"], ["", " "], ["rk", "in"], ["", " "], ["ri", "checker"], ["rp", "."], ["ri", "run"], ["rp", "()]"]],
       "code": [["rp", "["], ["ri", "f"], ["rp", "."], ["ri", "calls"], ["rp", "()"], ["", " "], ["rk", "for"], ["", " "], ["ri", "f"], ["", " "], ["rk", "in"], ["", " "], ["ri", "code"], ["rp", "."], ["ri", "graph"], ["rp", "(\""], ["rs", "your repo"], ["rp", "\")]"]],
       "idea": [["ri", "answer"], ["", " "], ["rp", "="], ["", " "], ["rk", "await"], ["", " "], ["ri", "agent"], ["rp", "."], ["ri", "send"], ["rp", "("], ["ri", "idea"], ["rp", ","], ["", " "], ["ri", "brain"], ["rp", ","], ["", " "], ["ri", "skills"], ["rp", ","], ["", " "], ["ri", "code"], ["rp", ")"]],
       "index": [["rk", "await"], ["", " "], ["ri", "graph"], ["rp", "."], ["ri", "run"], ["rp", "(\""], ["rs", "your prompt"], ["rp", "\")."], ["ri", "watch"], ["rp", "()"]],
@@ -87,8 +80,7 @@
       "research": [["ri", "report"], ["", " "], ["rp", "="], ["", " "], ["rk", "await"], ["", " "], ["ri", "research"], ["rp", "."], ["ri", "run"], ["rp", "(\""], ["rs", "your question"], ["rp", "\")"]],
       "requests": [["ri", "requests"], ["rp", "[\""], ["rs", "idea"], ["rp", "\"]."], ["ri", "state"], ["rp", "("], ["rt", "State"], ["rp", "."], ["rt", "DONE"], ["rp", ")"]],
       "seat": [["ri", "research"], ["rp", "."], ["ri", "way"], ["rp", "(\""], ["rs", "your choice"], ["rp", "\")"]],
-      "setup": [["ri", "setup"], ["rp", "."], ["ri", "check"], ["rp", "(\""], ["rs", "your tools"], ["rp", "\")."], ["ri", "install"], ["rp", "("], ["ri", "missing"], ["rp", ")"]],
-      "turn": [["ri", "turn"], ["rp", "."], ["ri", "next"], ["rp", "(\""], ["rs", "you"], ["rp", "\")."], ["ri", "open"], ["rp", "()"]]
+      "setup": [["ri", "setup"], ["rp", "."], ["ri", "check"], ["rp", "(\""], ["rs", "your tools"], ["rp", "\")."], ["ri", "install"], ["rp", "("], ["ri", "missing"], ["rp", ")"]]
     }
   },
   "rust": {
@@ -101,7 +93,6 @@
       "brain": [["ri", "brain"], ["rp", "."], ["ri", "notes"], ["rp", "("], ["rp", ")"], ["rp", "."], ["ri", "find"], ["rp", "("], ["rp", "\""], ["rs", "what you know"], ["rp", "\""], ["rp", ")"], ["rp", "?"], ["rp", ";"]],
       "budget": [["ri", "session"], ["rp", "."], ["ri", "start_load"], ["rp", "("], ["rp", ")"], ["rp", "."], ["ri", "count"], ["rp", "("], ["rp", "\""], ["rs", "tokens"], ["rp", "\""], ["rp", ")"], ["rp", "?"], ["rp", ";"]],
       "canvas": [["ri", "session"], ["rp", "."], ["ri", "start"], ["rp", "("], ["ri", "parts"], ["rp", "."], ["ri", "filter"], ["rp", "(|"], ["ri", "p"], ["rp", "|"], ["", " "], ["ri", "p"], ["rp", "."], ["ri", "needed"], ["rp", "()))"], ["rp", "?;"]],
-      "checker": [["ri", "checker"], ["rp", ":"], ["rp", ":"], ["ri", "run"], ["rp", "("], ["rp", ")"], ["rp", "."], ["ri", "each"], ["rp", "("], ["rp", "|"], ["ri", "f"], ["rp", "|"], ["", " "], ["ri", "f"], ["rp", "."], ["ri", "proof"], ["rp", "("], ["rp", ")"], ["rp", ")"], ["rp", "?"], ["rp", ";"]],
       "code": [["ri", "code"], ["rp", ":"], ["rp", ":"], ["ri", "graph"], ["rp", "("], ["rp", "\""], ["rs", "your repo"], ["rp", "\""], ["rp", ")"], ["rp", "."], ["ri", "map"], ["rp", "("], ["rp", "|"], ["ri", "f"], ["rp", "|"], ["", " "], ["ri", "f"], ["rp", "."], ["ri", "calls"], ["rp", "("], ["rp", ")"], ["rp", ")"], ["rp", "?"], ["rp", ";"]],
       "idea": [["rk", "let"], ["", " "], ["ri", "answer"], ["", " "], ["rp", "="], ["", " "], ["ri", "agent"], ["rp", "."], ["ri", "send"], ["rp", "("], ["ri", "idea"], ["rp", "."], ["ri", "with"], ["rp", "("], ["ri", "brain"], ["rp", ","], ["", " "], ["ri", "skills"], ["rp", ","], ["", " "], ["ri", "code"], ["rp", "))"], ["rp", "."], ["rk", "await"], ["rp", "?;"]],
       "index": [["ri", "graph"], ["rp", "."], ["ri", "run"], ["rp", "("], ["rp", "\""], ["rs", "your prompt"], ["rp", "\""], ["rp", ")"], ["rp", "."], ["ri", "watch"], ["rp", "("], ["rp", ")"], ["rp", "."], ["rk", "await"], ["rp", "?"], ["rp", ";"]],
@@ -110,8 +101,7 @@
       "research": [["rk", "let"], ["", " "], ["ri", "report"], ["", " "], ["rp", "="], ["", " "], ["ri", "research"], ["rp", ":"], ["rp", ":"], ["ri", "run"], ["rp", "("], ["rp", "\""], ["rs", "your question"], ["rp", "\""], ["rp", ")"], ["rp", "."], ["rk", "await"], ["rp", "?"], ["rp", ";"]],
       "requests": [["ri", "requests"], ["rp", "."], ["ri", "get"], ["rp", "(\""], ["rs", "idea"], ["rp", "\")."], ["ri", "state"], ["rp", "("], ["rt", "State"], ["rp", "::"], ["rt", "Done"], ["rp", ")?;"]],
       "seat": [["ri", "research"], ["rp", "::"], ["ri", "way"], ["rp", "("], ["rp", "\""], ["rs", "your choice"], ["rp", "\""], ["rp", ")"], ["rp", "?"], ["rp", ";"]],
-      "setup": [["ri", "setup"], ["rp", ":"], ["rp", ":"], ["ri", "check"], ["rp", "("], ["rp", "\""], ["rs", "your tools"], ["rp", "\""], ["rp", ")"], ["rp", "."], ["ri", "install"], ["rp", "("], ["rp", "&"], ["ri", "missing"], ["rp", ")"], ["rp", "?"], ["rp", ";"]],
-      "turn": [["ri", "your_turn"], ["rp", "::"], ["ri", "next"], ["rp", "(\""], ["rs", "you"], ["rp", "\")."], ["rk", "await"], ["rp", "?;"]]
+      "setup": [["ri", "setup"], ["rp", ":"], ["rp", ":"], ["ri", "check"], ["rp", "("], ["rp", "\""], ["rs", "your tools"], ["rp", "\""], ["rp", ")"], ["rp", "."], ["ri", "install"], ["rp", "("], ["rp", "&"], ["ri", "missing"], ["rp", ")"], ["rp", "?"], ["rp", ";"]]
     }
   },
   "shell": {
@@ -124,7 +114,6 @@
       "brain": [["rk", "grep"], ["", " "], ["rt", "-r"], ["", " "], ["rp", "\""], ["rs", "what you know"], ["rp", "\""], ["", " "], ["ri", "brain/notes"]],
       "budget": [["rk", "wc"], ["", " "], ["rt", "-w"], ["", " "], ["rp", "<"], ["", " "], ["ri", "session/start-load"]],
       "canvas": [["ri", "session"], ["", " "], ["ri", "start"], ["", " "], ["rp", "$("], ["rk", "grep"], ["", " "], ["rt", "-l"], ["", " "], ["ri", "needed"], ["", " "], ["ri", "parts"], ["rp", "/*)"]],
-      "checker": [["rk", "grep"], ["", " "], ["rt", "-rc"], ["", " "], ["rs", "proof"], ["", " "], ["ri", "checker"], ["", " "], ["rp", "|"], ["", " "], ["rk", "sort"]],
       "code": [["rk", "grep"], ["", " "], ["rt", "-rhoE"], ["", " "], ["rp", "'"], ["rs", "\\w+\\("], ["rp", "'"], ["", " "], ["ri", "your-repo"], ["", " "], ["rp", "|"], ["", " "], ["rk", "sort"], ["", " "], ["rp", "|"], ["", " "], ["rk", "uniq"], ["", " "], ["rt", "-c"]],
       "idea": [["ri", "answer"], ["rp", "=$("], ["rk", "cat"], ["", " "], ["ri", "idea"], ["", " "], ["ri", "brain"], ["", " "], ["ri", "skills"], ["", " "], ["ri", "code"], ["", " "], ["rp", "|"], ["", " "], ["ri", "agent"], ["rp", ")"]],
       "index": [["rk", "watch"], ["", " "], ["ri", "graph"], ["", " "], ["ri", "run"], ["", " "], ["rp", "\""], ["rs", "your prompt"], ["rp", "\""]],
@@ -133,8 +122,7 @@
       "research": [["ri", "report"], ["rp", "=$("], ["ri", "research"], ["", " "], ["ri", "run"], ["", " "], ["rp", "\""], ["rs", "your question"], ["rp", "\""], ["rp", ")"]],
       "requests": [["ri", "requests"], ["", " "], ["ri", "get"], ["", " "], ["rs", "idea"], ["", " "], ["rt", "--state"], ["", " "], ["ri", "done"]],
       "seat": [["rk", "read"], ["", " "], ["rt", "-p"], ["", " "], ["rp", "\""], ["rs", "your choice: "], ["rp", "\""], ["", " "], ["ri", "way"]],
-      "setup": [["rk", "command"], ["", " "], ["rt", "-v"], ["", " "], ["rp", "\"$"], ["ri", "tool"], ["rp", "\""], ["", " "], ["rp", "||"], ["", " "], ["ri", "install"], ["", " "], ["rp", "\"$"], ["ri", "tool"], ["rp", "\""]],
-      "turn": [["rk", "turn"], ["", " "], ["ri", "next"], ["", " "], ["rp", "\""], ["rs", "you"], ["rp", "\""], ["", " "], ["rp", "||"], ["", " "], ["rk", "wait"]]
+      "setup": [["rk", "command"], ["", " "], ["rt", "-v"], ["", " "], ["rp", "\"$"], ["ri", "tool"], ["rp", "\""], ["", " "], ["rp", "||"], ["", " "], ["ri", "install"], ["", " "], ["rp", "\"$"], ["ri", "tool"], ["rp", "\""]]
     }
   }
 }

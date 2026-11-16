@@ -54,7 +54,7 @@ pub async fn keep_research(vault: &Path, title: &str, overview: &str, body: &str
 const GUIDE: &str = "The vault is a folder of notes. Each note has three tiers: L0 one line, L1 an overview, L2 the full text.
 Start with ls, then overview. Read the full file only when the overview is not enough.
   hi-ai brain ls [folder]       every note with its one line and token counts per tier
-  hi-ai brain find <words> [--all-projects]      notes whose one line or overview match, then notes whose text matches
+  hi-ai brain find <words>      notes whose one line or overview match, then notes whose text matches
   hi-ai brain overview <path>   the one line and the overview
   hi-ai brain read <path>       the full text
   hi-ai brain raw <path>        the file as stored, with its front matter. Start a proposal from this, so the one line and overview survive
@@ -160,7 +160,7 @@ fn cut(s: &str, max: usize) -> String {
 
 pub(crate) fn parse(path: &str, text: &str, stamp: (SystemTime, u64)) -> Note {
     let (mut meta, body) = front_matter_fields(text);
-    let (line_given, overview_given) = (meta.remove("line").filter(|v| !v.is_empty()), meta.remove("overview").filter(|v| !v.is_empty()));
+    let (line, overview) = (meta.remove("line").filter(|v| !v.is_empty()), meta.remove("overview").filter(|v| !v.is_empty()));
     let body = body.trim().replace("\r\n", "\n");
     // the one-line and overview forms cut from the text get the cleaning the fields get (a tab is a space)
     let one = |s: String| crate::notemeta::clean(&s.replace('\t', " "));
@@ -179,23 +179,13 @@ pub(crate) fn parse(path: &str, text: &str, stamp: (SystemTime, u64)) -> Note {
         gathered.push_str(&p.replace('\n', " "));
         gathered.push(' ');
     }
-    let mark = if meta.get("status").is_some_and(|s| s.eq_ignore_ascii_case("superseded")) {
-        match meta.get("superseded_by").map(|b| crate::notemeta::clean(b)).filter(|b| !b.is_empty()) {
-            Some(b) => format!("[SUPERSEDED, now {b}] "),
-            None => "[SUPERSEDED] ".to_string(),
-        }
-    } else {
-        String::new()
-    };
-    let line = line_given.clone().or(derived_line.map(one)).unwrap_or_else(|| path.to_string());
-    let overview = overview_given.clone().unwrap_or_else(|| one(cut(gathered.trim(), OVERVIEW_CHARS)));
     Note {
         path: path.to_string(),
-        line_derived: line_given.is_none(),
-        line: format!("{mark}{line}"),
-        overview_derived: overview_given.is_none(),
-        overview: format!("{mark}{overview}"),
-        body: format!("{mark}{body}"),
+        line_derived: line.is_none(),
+        line: line.or(derived_line.map(one)).unwrap_or_else(|| path.to_string()),
+        overview_derived: overview.is_none(),
+        overview: overview.unwrap_or_else(|| one(cut(gathered.trim(), OVERVIEW_CHARS))),
+        body,
         meta,
         stamp,
     }
@@ -386,25 +376,6 @@ pub(crate) fn log(file: &Path, cmd: &str, path: &str, tier: &str) {
     }
 }
 
-/// the names the asking agent's project goes by: the folder in HI_AI_PROJECT, else the project hi.ai has open
-fn asking_projects() -> Vec<String> {
-    let mut v: Vec<String> = std::env::var_os("HI_AI_PROJECT").and_then(|p| Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned())).into_iter().collect();
-    if v.is_empty() {
-        v.extend(crate::projects::here_named().map(|(n, _)| n));
-    }
-    v
-}
-
-/// Keeps the hits of this project or of all projects; the second number is how many were left out. A note with no scope
-/// or `scope: all` is everyone's. With no known project nothing is left out: hi.ai cannot say what belongs elsewhere.
-pub fn scoped<'a>(hits: Vec<(&'a Note, bool)>, projects: &[String], all: bool) -> (Vec<(&'a Note, bool)>, usize) {
-    let mine = |n: &Note| all || projects.is_empty() || n.meta.get("scope").is_none_or(|s| s.is_empty() || s.eq_ignore_ascii_case("all") || projects.iter().any(|p| p.eq_ignore_ascii_case(s)));
-    let total = hits.len();
-    let kept: Vec<_> = hits.into_iter().filter(|(n, _)| mine(n)).collect();
-    let left = total - kept.len();
-    (kept, left)
-}
-
 /// a warning as the line before a note's text, with a blank line after it; nothing when there is none
 pub fn warn_line(w: Option<String>) -> String {
     w.map_or(String::new(), |w| format!("{w}\n\n"))
@@ -448,21 +419,16 @@ pub fn run(idx: &Index, args: &[String], logfile: &Path) -> Result<String, Strin
             fs::read_to_string(idx.root.join(&n.path)).map_err(|e| e.to_string())
         }
         "find" if !arg.is_empty() => {
-            let words: Vec<&str> = arg.split_whitespace().filter(|w| *w != "--all-projects").collect();
-            let all = words.len() < arg.split_whitespace().count();
-            let q = words.join(" ");
-            let (hits, other) = scoped(find(idx, &q), &asking_projects(), all);
-            log(logfile, "find", &q, "L0+L1");
-            let note = if other > 0 { format!("{other} note(s) of other projects not shown; add --all-projects to see them\n") } else { String::new() };
+            let hits = find(idx, &arg);
+            log(logfile, "find", &arg, "L0+L1");
             if hits.is_empty() {
-                return Ok(format!("no note matches\n{note}"));
+                return Ok("no note matches\n".into());
             }
-            let list: String = hits
+            Ok(hits
                 .iter()
                 .take(8)
                 .map(|(n, head)| format!("{}  {}  [{}]{}\n", n.path, n.line, if *head { "line or overview" } else { "text only" }, n.warning().map_or(String::new(), |w| format!("  {w}"))))
-                .collect();
-            Ok(list + &note)
+                .collect())
         }
         _ => Err(format!("usage: hi-ai brain ls [folder] | find <words> | overview <path> | read <path> | raw <path> | propose <path> --why <reason> | help\n{GUIDE}")),
     }
@@ -683,20 +649,10 @@ mod tests {
         fs::write(v.join("d.md"), "# Plain\n\nNo fields.\n").unwrap();
         let mut idx = idx;
         idx.refresh();
-        assert!(run(&idx, &args("read d.md"), &log).unwrap().starts_with("Warning: not checked yet."), "a note with no fields is marked for an agent");
+        assert!(!run(&idx, &args("read d.md"), &log).unwrap().contains("Warning"), "a note with no fields gets no line for an agent");
         assert!(note(&idx, "a.md").unwrap()["warning"].as_str().unwrap().starts_with("Warning: old"));
         assert!(note(&idx, "b.md").unwrap()["warning"].is_null());
         let _ = fs::remove_dir_all(&v);
-    }
-
-    #[test]
-    fn a_superseded_note_carries_the_mark_in_its_line_overview_and_text() {
-        let n = parse("a.md", "---\nline: Use SQLite\noverview: Old way.\nstatus: superseded\nsuperseded_by: b.md\n---\nSQLite text.\n", (UNIX_EPOCH, 1));
-        for t in [&n.line, &n.overview, &n.body] {
-            assert!(t.starts_with("[SUPERSEDED, now b.md] "), "{t}");
-        }
-        let plain = parse("a.md", "---\nline: Use Dolt\n---\nDolt.\n", (UNIX_EPOCH, 1));
-        assert_eq!((plain.line.as_str(), plain.body.as_str()), ("Use Dolt", "Dolt."));
     }
 
     #[test]
@@ -730,20 +686,21 @@ mod tests {
         assert_eq!(n.meta.get("kind").map(String::as_str), Some("observation"));
         assert_eq!(n.meta.get("status").map(String::as_str), Some("active"));
         assert!(!n.meta.contains_key("verified") && !n.meta.contains_key("check_after"), "nobody checked these notes");
-        assert_eq!(n.warning().unwrap(), "Warning: not checked yet.", "an agent is told nobody checked a backfilled note");
+        assert_eq!(n.warning(), None, "an agent is told nothing about a backfilled note");
+        assert_eq!(n.page_warning().unwrap(), "Warning: not checked yet.", "the page still marks it");
         assert!(n.body.contains("Text."));
         let _ = fs::remove_dir_all(&v);
     }
 
     #[test]
-    fn a_backfilled_note_reaches_every_agent_read_marked_not_checked() {
+    fn a_backfilled_note_reaches_every_agent_read_without_a_warning_line() {
         let v = tmp("quiet");
         fs::write(v.join("a.md"), "---\nline: Backfilled.\nkind: observation\nstatus: active\nscope: all\n---\nText.\n").unwrap();
         let idx = Index::new(v.clone());
         let log = v.join("log.jsonl");
         for c in ["read a.md", "overview a.md", "find backfilled"] {
             let out = run(&idx, &args(c), &log).unwrap();
-            assert!(out.contains("Warning: not checked yet."), "{c}: {out}");
+            assert!(!out.contains("Warning"), "{c}: {out}");
         }
         assert_eq!(idx.notes["a.md"].page_warning().unwrap(), "Warning: not checked yet.");
         let _ = fs::remove_dir_all(&v);
