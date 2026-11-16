@@ -907,6 +907,19 @@ pub(crate) fn fits_now(what: &str, need_gb: f64) -> Result<(), String> {
     fit_reason(what, need_gb, (free / 1_073_741_824.0 - mapped).max(0.0), &list).map_or(Ok(()), Err)
 }
 
+/// The same rule for a job on a graphics card: refused with a plain reason when the card has too little free memory
+/// for it. `free_gb` is what the platform reports for that card (setup::hardware); the card's free memory already
+/// counts what every program on it holds, hi.ai's own jobs too.
+// shortcut: only NVIDIA cards report their free memory (nvidia-smi); on other cards the job starts unchecked
+pub(crate) fn fits_card_now(what: &str, card: &str, need_gb: f64, free_gb: Option<f64>) -> Result<(), String> {
+    match free_gb {
+        Some(free) if need_gb > free => {
+            Err(format!("{what} on the {card} needs about {} GB of the card's memory; {} GB is free on it now. Close a program that uses the card first.", round1(need_gb), round1(free)))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn job_cmd(job: &str) -> Result<CmdSpec, String> {
     job_cmd_at(&home(), job)
 }
@@ -1903,6 +1916,15 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), new, "kept byte for byte");
         assert_eq!(catalog_at(&path)["checked"], "2099-01-01");
         let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_card_job_is_refused_when_the_card_has_too_little_free_memory() {
+        let e = fits_card_now("Speech to text", "NVIDIA GeForce GTX 1650", 0.95, Some(0.4)).unwrap_err();
+        assert!(e.contains("about 1 GB") && e.contains("0.4 GB is free") && e.contains("GTX 1650"), "{e}");
+        assert!(fits_card_now("Speech to text", "NVIDIA GeForce GTX 1650", 0.95, Some(3.9)).is_ok());
+        // a card that reports no free memory (Intel, AMD without the sysfs file) is not refused
+        assert!(fits_card_now("Speech to text", "Intel graphics", 0.95, None).is_ok());
     }
 
     #[test]

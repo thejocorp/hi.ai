@@ -1431,9 +1431,19 @@ fn parse_nvidia_smi(raw: &str) -> Vec<Value> {
         let Some((name, total_s)) = rest.rsplit_once(',') else { continue };
         let vram_gb = total_s.trim().parse::<f64>().ok().map(mib_to_gb);
         let free_vram_gb = free_s.trim().parse::<f64>().ok().map(mib_to_gb);
-        gpus.push(json!({"name": name.trim(), "vram_gb": vram_gb, "free_vram_gb": free_vram_gb}));
+        gpus.push(json!({"name": name.trim(), "vendor": "nvidia", "vram_gb": vram_gb, "free_vram_gb": free_vram_gb}));
     }
     gpus
+}
+
+/// adds each NVIDIA card's CUDA level and driver from `nvidia-smi --query-gpu=compute_cap,driver_version
+/// --format=csv,noheader,nounits` lines (a separate query: older drivers do not know compute_cap and fail it whole)
+fn add_cuda_level(gpus: &mut [Value], raw: &str) {
+    for (g, l) in gpus.iter_mut().filter(|g| g["vendor"] == "nvidia").zip(raw.lines()) {
+        let Some((cap, driver)) = l.split_once(',') else { continue };
+        g["compute_cap"] = json!(cap.trim().parse::<f64>().ok());
+        g["driver"] = json!(driver.trim());
+    }
 }
 
 /// parses AMD sysfs mem_info_vram_total and mem_info_vram_used (bytes) into (total_gb, free_gb)
@@ -1454,6 +1464,13 @@ pub(crate) fn hardware() -> Value {
     if let Some(o) = output_within(nv, 5) {
         gpus.extend(parse_nvidia_smi(&String::from_utf8_lossy(&o.stdout)));
     }
+    if !gpus.is_empty() {
+        let mut cuda = Command::new("nvidia-smi");
+        cuda.args(["--query-gpu=compute_cap,driver_version", "--format=csv,noheader,nounits"]).stdin(Stdio::null()).stderr(Stdio::null());
+        if let Some(o) = output_within(cuda, 5) {
+            add_cuda_level(&mut gpus, &String::from_utf8_lossy(&o.stdout));
+        }
+    }
     for card in fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
         let n = card.file_name().to_string_lossy().to_string();
         if !n.starts_with("card") || n.contains('-') {
@@ -1466,11 +1483,11 @@ pub(crate) fn hardware() -> Value {
         match vendor.trim() {
             "0x1002" => {
                 let (vram, free) = amd_vram_gb(total.as_deref(), used.as_deref());
-                gpus.push(json!({"name": "AMD graphics", "vram_gb": vram, "free_vram_gb": free, "cl": "AMD"}));
+                gpus.push(json!({"name": "AMD graphics", "vendor": "amd", "vram_gb": vram, "free_vram_gb": free, "cl": "AMD"}));
             }
             "0x8086" => {
                 let vram = total.as_deref().and_then(|b| b.trim().parse::<f64>().ok()).map(bytes_to_gb);
-                gpus.push(json!({"name": "Intel graphics", "vram_gb": vram, "free_vram_gb": Value::Null, "cl": "INTEL"}));
+                gpus.push(json!({"name": "Intel graphics", "vendor": "intel", "vram_gb": vram, "free_vram_gb": Value::Null, "cl": "INTEL"}));
             }
             _ => {}
         }
@@ -1491,6 +1508,10 @@ pub(crate) fn hardware() -> Value {
         if let Some(o) = g.as_object_mut() {
             o.remove("cl");
         }
+    }
+    // every Apple silicon Mac has its graphics on the chip, sharing the computer's memory
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        gpus.push(json!({"name": "Apple graphics", "vendor": "apple", "vram_gb": Value::Null, "free_vram_gb": Value::Null}));
     }
     json!({"ram_gb": ram_gb, "free_ram_gb": free_ram_gb, "gpus": gpus})
 }
@@ -3157,6 +3178,10 @@ mod tests {
         assert_eq!(parsed.len(), 2);
         assert_eq!((parsed[0]["name"].as_str(), parsed[0]["vram_gb"].as_f64(), parsed[0]["free_vram_gb"].as_f64()), (Some("NVIDIA GeForce RTX 3090"), Some(24.0), Some(15.0)));
         assert_eq!((parsed[1]["vram_gb"].as_f64(), parsed[1]["free_vram_gb"].is_null()), (Some(16.0), true));
+        // the CUDA level goes to the NVIDIA cards in order; a card the query skipped keeps none
+        let mut cards = vec![json!({"vendor": "amd"}), parsed[0].clone(), parsed[1].clone()];
+        add_cuda_level(&mut cards, "7.5, 615.78.08\n");
+        assert_eq!((cards[0].get("driver"), cards[1]["compute_cap"].as_f64(), cards[1]["driver"].as_str(), cards[2].get("driver")), (None, Some(7.5), Some("615.78.08"), None));
 
         assert_eq!(amd_vram_gb(Some("17179869184\n"), Some("2147483648\n")), (Some(16.0), Some(14.0)));
         assert_eq!(amd_vram_gb(Some("8589934592\n"), None), (Some(8.0), None));

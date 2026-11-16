@@ -61,6 +61,9 @@ pub struct Local {
     check: &'static str,
     /// the archive's sha256 when GitHub lists none for it (older uploads), taken from a download on 14 Nov 2026
     sha256: Option<&'static str>,
+    /// runs on an NVIDIA graphics card with sherpa-onnx's CUDA build; memory it holds on the card, in GB
+    card: bool,
+    vram_gb: f64,
 }
 
 pub const LOCALS: &[Local] = &[
@@ -75,6 +78,8 @@ pub const LOCALS: &[Local] = &[
         good_for: "The most accurate one here. Needs about 1 GB free while it writes.",
         check: "encoder.int8.onnx",
         sha256: None,
+        card: false,
+        vram_gb: 0.0,
     },
     Local {
         id: "whisper-base",
@@ -87,8 +92,148 @@ pub const LOCALS: &[Local] = &[
         good_for: "For a computer with little memory. A little less accurate.",
         check: "base-encoder.int8.onnx",
         sha256: Some("911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de"),
+        card: false,
+        vram_gb: 0.0,
+    },
+    // The same model's full precision files on the card. Measured on 16 Nov 2026 on the agents computer's GTX 1650:
+    // the process held 0.93 GB on the card (nvidia-smi) and 1.05 GB of memory. The download is the CUDA build
+    // (255 MB), NVIDIA's libraries (1878 MB) and the model (208 MB) as their makers list them.
+    Local {
+        id: "whisper-base-card",
+        name: "Whisper base on the graphics card",
+        asset: "sherpa-onnx-whisper-base",
+        download_mb: 2341,
+        ram_gb: 1.05,
+        secs: 0.0,
+        languages: "About 100 languages, found by itself or picked",
+        good_for: "Writes on the NVIDIA graphics card, so the processor stays free. A large download: NVIDIA's own libraries come with it.",
+        check: "base-encoder.onnx",
+        sha256: Some("911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de"),
+        card: true,
+        vram_gb: 0.95,
     },
 ];
+
+/// Speech to text on a graphics card (lead's choice, 16 Nov 2026, from the makers' release lists that day):
+/// sherpa-onnx, the engine above, ships builds for NVIDIA cards (CUDA 12 and 13) for Linux and Windows on x64.
+/// whisper.cpp ships GPU builds only for Windows (CUDA, and OpenCL for Adreno); for Linux only processor builds, for
+/// macOS only a library for apps, and no Vulkan or SYCL build anywhere. So hi.ai uses sherpa-onnx's CUDA 13 build,
+/// pinned with the NVIDIA libraries of the same CUDA level, and says on Setup why any other card stays unused.
+const CARD_RELEASE: &str = "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/v2.0.1";
+const CARD_BUILD: &str = "sherpa-onnx-v2.0.1-cuda-13.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu.tar.bz2";
+pub const CARD_BUILD_TEXT: &str = "sherpa-onnx 2.0.1 for CUDA 13, with NVIDIA's CUDA 13.5 and cuDNN 9.28 libraries";
+/// NVIDIA's own lists of its library archives, each with its sha256
+const CUDA_BASE: &str = "https://developer.download.nvidia.com/compute/cuda/redist/";
+const CUDNN_BASE: &str = "https://developer.download.nvidia.com/compute/cudnn/redist/";
+/// the disk the card's set up needs while it unpacks (2.4 GB after it, measured on 16 Nov 2026)
+const CARD_DISK_BYTES: u64 = 3_400_000_000;
+
+fn nvidia_lib() -> PathBuf {
+    home().join("nvidia-cuda13/lib")
+}
+
+/// the address and sha256 of each NVIDIA library archive the CUDA build needs, from NVIDIA's redistrib lists
+fn nvidia_parts(cuda: &Value, cudnn: &Value) -> Option<Vec<(String, String)>> {
+    let part = |base: &str, p: &Value| Some((format!("{base}{}", p["relative_path"].as_str()?), p["sha256"].as_str()?.to_string()));
+    let mut v = ["cuda_cudart", "libcublas", "libcurand"].iter().map(|k| part(CUDA_BASE, &cuda[k]["linux-x86_64"])).collect::<Option<Vec<_>>>()?;
+    // last, so its library on disk means every part is there
+    v.push(part(CUDNN_BASE, &cudnn["cudnn"]["linux-x86_64"]["cuda13"])?);
+    Some(v)
+}
+
+/// The graphics card the speech engine can use here (name, memory, free memory in GB), or the plain reason it writes
+/// on the processor. CUDA 13 runs on cards with CUDA level 7.5 or newer (GeForce 16, RTX 20 and later) and needs
+/// NVIDIA's driver 580 or newer.
+fn card_plan(gpus: &[Value], os: &str, arch: &str) -> Result<(String, Option<f64>, Option<f64>), String> {
+    let nv: Vec<&Value> = gpus.iter().filter(|g| g["vendor"] == "nvidia").collect();
+    let driver = |g: &Value| g["driver"].as_str().and_then(|d| d.split('.').next()?.parse::<u32>().ok());
+    let fits = |g: &Value| g["compute_cap"].as_f64().is_some_and(|c| c >= 7.5) && driver(g).is_some_and(|d| d >= 580);
+    let free = |g: &Value| g["free_vram_gb"].as_f64().or(g["vram_gb"].as_f64()).unwrap_or(0.0);
+    let linux_x64 = (os, arch) == ("linux", "x86_64");
+    if let Some(g) = nv.iter().filter(|g| linux_x64 && fits(g)).max_by(|a, b| free(a).total_cmp(&free(b))) {
+        return Ok((g["name"].as_str().unwrap_or("NVIDIA card").to_string(), g["vram_gb"].as_f64(), g["free_vram_gb"].as_f64()));
+    }
+    let Some(g) = nv.first().copied().or(gpus.first()) else { return Err("No graphics card found, so speech to text writes on the processor.".into()) };
+    let name = g["name"].as_str().unwrap_or("This graphics card");
+    let then = "so speech to text writes on the processor.";
+    Err(match g["vendor"].as_str().unwrap_or("") {
+        "nvidia" if !linux_x64 => format!("{name}: hi.ai has a tested build for NVIDIA cards on Linux with an x64 processor only so far, {then}"),
+        "nvidia" if g["compute_cap"].is_null() => format!("{name}: the NVIDIA driver does not say which CUDA level the card has. The build needs driver 580 or newer, {then}"),
+        "nvidia" if !g["compute_cap"].as_f64().is_some_and(|c| c >= 7.5) => format!("{name} is older than the cards the CUDA 13 build runs on (GeForce 16, RTX 20 and newer), {then}"),
+        "nvidia" => format!(
+            "{name}: the NVIDIA driver here is {}; the CUDA 13 build needs 580 or newer. After a driver update the card can write, until then {then}",
+            g["driver"].as_str().unwrap_or("unknown")
+        ),
+        "apple" => format!("{name}: neither sherpa-onnx nor whisper.cpp offers a ready speech program for it (whisper.cpp has Metal only as a library for apps), {then}"),
+        v => format!(
+            "{name}: neither sherpa-onnx nor whisper.cpp offers a ready build for {} cards (whisper.cpp's Vulkan and SYCL versions must be built from source), {then}",
+            if v == "amd" { "AMD" } else { "Intel" }
+        ),
+    })
+}
+
+fn gpus() -> Vec<Value> {
+    crate::setup::hardware()["gpus"].as_array().cloned().unwrap_or_default()
+}
+
+/// sherpa-onnx prints these and still exits 0 with an empty text when the card does not work: the CUDA libraries
+/// did not load (it then writes on the processor), or a step failed on the card
+fn card_failed(out: &str) -> Option<String> {
+    let l = out.lines().find(|l| l.contains("Failed to enable CUDA") || l.contains("Caught exception") || l.contains("Fallback to cpu"))?;
+    if !l.contains("Caught exception") {
+        return Some("The graphics card did not work: NVIDIA's CUDA libraries did not load.".into());
+    }
+    let msg = out.lines().skip_while(|x| *x != l).nth(1).unwrap_or("").trim();
+    Some(format!("The graphics card did not work: a step failed on it ({}).", msg.chars().take(120).collect::<String>()))
+}
+
+/// the card memory one process holds, in MiB, from `nvidia-smi --query-compute-apps=pid,used_memory
+/// --format=csv,noheader,nounits`
+fn card_mib(raw: &str, pid: u32) -> Option<u64> {
+    raw.lines().find_map(|l| {
+        let (p, m) = l.split_once(',')?;
+        (p.trim().parse::<u32>().ok()? == pid).then(|| m.trim().parse().ok())?
+    })
+}
+
+/// the files of `archive` that match `only` (GNU tar patterns), without the archive's top folder
+async fn unpack_only(archive: &Path, into: &Path, only: &[&str]) -> Result<(), String> {
+    fs::create_dir_all(into).map_err(|e| e.to_string())?;
+    let st = tokio::process::Command::new("tar").arg("-xf").arg(archive).arg("-C").arg(into).args(["--strip-components=1", "--wildcards"]).args(only).status().await;
+    st.is_ok_and(|s| s.success()).then_some(()).ok_or_else(|| format!("{} could not be unpacked (tar; it also needs bzip2 and xz).", archive.display()))
+}
+
+/// sherpa-onnx's CUDA build and the NVIDIA libraries it loads, each checked against the sha256 its maker lists
+async fn set_up_card(http: &reqwest::Client, dir: &Path, c: &mut Cfg) -> Result<(), String> {
+    if let Some(note) = local::check_disk_fit(CARD_DISK_BYTES, local::free_disk_bytes(dir), "the speech engine for the graphics card")? {
+        JOB.say(note);
+    }
+    if !c.card_bin.as_ref().is_some_and(|b| b.is_file()) {
+        JOB.update(|p| p.step = "Looking up the speech engine for NVIDIA cards".into());
+        let rel = local::get_json(http, CARD_RELEASE).await?;
+        let (name, url, sha) = local::pick_asset(&json!([rel]), CARD_BUILD, "").ok_or("sherpa-onnx's release no longer lists its build for NVIDIA cards.")?;
+        let (arc, eng) = (dir.join(&name), dir.join("sherpa-onnx-cuda13"));
+        local::fetch(&JOB, http, &url, &arc, &sha, "the speech engine for NVIDIA cards (sherpa-onnx)").await?;
+        JOB.update(|p| (p.step, p.done, p.total) = ("Unpacking the speech engine".into(), 0, 0));
+        unpack_only(&arc, &eng, &["*/bin/sherpa-onnx-offline", "*/lib/*"]).await?;
+        let _ = fs::remove_file(&arc);
+        c.card_bin = Some(eng.join("bin/sherpa-onnx-offline"));
+        save(c)?;
+    }
+    if !nvidia_lib().join("libcudnn.so.9").is_file() {
+        JOB.update(|p| p.step = "Looking up NVIDIA's CUDA and cuDNN libraries".into());
+        let cuda = local::get_json(http, &format!("{CUDA_BASE}redistrib_13.5.0.json")).await?;
+        let cudnn = local::get_json(http, &format!("{CUDNN_BASE}redistrib_9.28.1.json")).await?;
+        for (url, sha) in nvidia_parts(&cuda, &cudnn).ok_or("NVIDIA's lists no longer name the CUDA 13 libraries.")? {
+            let arc = dir.join(url.rsplit('/').next().unwrap_or("nvidia.tar.xz"));
+            local::fetch(&JOB, http, &url, &arc, &sha, "NVIDIA's libraries for the card").await?;
+            JOB.update(|p| (p.step, p.done, p.total) = ("Unpacking NVIDIA's libraries".into(), 0, 0));
+            unpack_only(&arc, &home().join("nvidia-cuda13"), &["*/lib/*.so*"]).await?;
+            let _ = fs::remove_file(&arc);
+        }
+    }
+    Ok(())
+}
 
 /// the reference sentence the numbers above were measured on
 const REF_SAMPLE_SECS: f64 = 17.6;
@@ -116,6 +261,9 @@ struct Cfg {
     language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bin: Option<PathBuf>,
+    /// sherpa-onnx's CUDA build, for the graphics card
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    card_bin: Option<PathBuf>,
     /// the S70 layout, Parakeet's folder only; read once, then kept under models
     #[serde(default, skip_serializing)]
     model: Option<PathBuf>,
@@ -189,7 +337,8 @@ fn save(c: &Cfg) -> Result<(), String> {
 /// a built-in engine that is downloaded and complete: the program and the model folder
 fn ready_for(c: &Cfg, id: &str) -> Option<(PathBuf, PathBuf)> {
     let l = local_engine(id)?;
-    let (bin, model) = (c.bin.clone()?, c.models.get(id)?.clone());
+    let bin = if l.card { c.card_bin.clone().filter(|_| nvidia_lib().join("libcudnn.so.9").is_file())? } else { c.bin.clone()? };
+    let model = c.models.get(id)?.clone();
     (bin.is_file() && model.join(l.check).is_file()).then_some((bin, model))
 }
 
@@ -237,10 +386,12 @@ fn recommend(ram_gb: f64, cpus: usize) -> &'static str {
 fn engine_args(l: &Local, model: &Path, language: Option<&str>) -> Vec<String> {
     let f = |n: &str| model.join(n).display().to_string();
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
+    // the card gets the full precision files: most int8 steps have no CUDA version and would run on the processor
+    let q = if l.card { "" } else { ".int8" };
     let mut a = match l.id {
-        "whisper-base" => vec![
-            format!("--whisper-encoder={}", f("base-encoder.int8.onnx")),
-            format!("--whisper-decoder={}", f("base-decoder.int8.onnx")),
+        "whisper-base" | "whisper-base-card" => vec![
+            format!("--whisper-encoder={}", f(&format!("base-encoder{q}.onnx"))),
+            format!("--whisper-decoder={}", f(&format!("base-decoder{q}.onnx"))),
             format!("--tokens={}", f("base-tokens.txt")),
             "--whisper-task=transcribe".into(),
             // sherpa-onnx's advice for multilingual Whisper models
@@ -256,6 +407,9 @@ fn engine_args(l: &Local, model: &Path, language: Option<&str>) -> Vec<String> {
         ],
     };
     a.push(format!("--num-threads={threads}"));
+    if l.card {
+        a.push("--provider=cuda".into());
+    }
     a
 }
 
@@ -264,22 +418,34 @@ pub(crate) fn hwm_kb(status: &str) -> Option<u64> {
     status.lines().find_map(|l| l.strip_prefix("VmHWM:"))?.split_whitespace().next()?.parse().ok()
 }
 
-/// One run of the engine on a WAV file: the text, the seconds it took and its peak memory in GB. The engine starts,
-/// loads the model, writes the text and exits, so nothing stays in memory between recordings.
+/// One run of the engine on a WAV file: the text, the seconds it took, its peak memory and, on the card, the card
+/// memory it held, in GB. The engine starts, loads the model, writes the text and exits, so nothing stays in memory
+/// between recordings.
 /// shortcut: the model loads on every recording (about a second); keep sherpa-onnx's server running when that hurts
-async fn run_engine(bin: &Path, args: &[String], wavs: &[PathBuf]) -> Result<(String, f64, f64), String> {
+async fn run_engine(bin: &Path, args: &[String], wavs: &[PathBuf], card: bool) -> Result<(String, f64, f64, f64), String> {
     let t0 = std::time::Instant::now();
     let mut c = tokio::process::Command::new(bin);
-    c.args(args)
-        .args(wavs)
-        // the shared build keeps its libraries in lib/ next to bin/
-        .env("LD_LIBRARY_PATH", bin.parent().and_then(|b| b.parent()).map(|d| d.join("lib")).unwrap_or_default())
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
+    // the shared build keeps its libraries in lib/ next to bin/; the CUDA build also loads NVIDIA's
+    let libs = std::env::join_paths([bin.parent().and_then(|b| b.parent()).map(|d| d.join("lib")).unwrap_or_default(), nvidia_lib()]).unwrap_or_default();
+    c.args(args).args(wavs).env("LD_LIBRARY_PATH", libs).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
     let child = c.spawn().map_err(|e| format!("The speech engine could not start: {e}"))?;
+    let pid = child.id().unwrap_or(0);
     let status = child.id().map(|p| PathBuf::from(format!("/proc/{p}/status")));
+    let card_poll = card.then(|| {
+        let status = status.clone();
+        tokio::spawn(async move {
+            let mut peak = 0;
+            while status.as_ref().is_some_and(|p| p.exists()) {
+                let mut q = tokio::process::Command::new("nvidia-smi");
+                q.args(["--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+                if let Ok(o) = q.output().await {
+                    peak = peak.max(card_mib(&String::from_utf8_lossy(&o.stdout), pid).unwrap_or(0));
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            peak
+        })
+    });
     // VmHWM is the highest the process got; read it while it runs, a finished one has none
     let poll = tokio::spawn(async move {
         let mut peak = 0;
@@ -292,10 +458,17 @@ async fn run_engine(bin: &Path, args: &[String], wavs: &[PathBuf]) -> Result<(St
     let out = tokio::time::timeout(Duration::from_secs(180), child.wait_with_output()).await;
     let secs = t0.elapsed().as_secs_f64();
     let peak = poll.await.unwrap_or(0);
+    let card_peak = match card_poll {
+        Some(p) => p.await.unwrap_or(0) as f64 / 1024.0,
+        None => 0.0,
+    };
     let out = out.map_err(|_| "The speech engine did not finish within 3 minutes.".to_string())?.map_err(|e| format!("The speech engine failed: {e}"))?;
     let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if let Some(why) = card.then(|| card_failed(&all)).flatten() {
+        return Err(why);
+    }
     match heard(&all) {
-        Some(t) if !t.is_empty() => Ok((t, secs, peak as f64 / 1048576.0)),
+        Some(t) if !t.is_empty() => Ok((t, secs, peak as f64 / 1048576.0, card_peak)),
         Some(_) => Err(NO_SPEECH.into()),
         None => Err(format!("The speech engine gave no text (exit {}).", out.status.code().unwrap_or(-1))),
     }
@@ -368,7 +541,10 @@ async fn set_up(id: &'static str) -> Result<(), String> {
         let http = local::http()?;
         let dir = home();
         fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-        if !c.bin.as_ref().is_some_and(|b| b.is_file()) {
+        if l.card {
+            card_plan(&tokio::task::spawn_blocking(gpus).await.unwrap_or_default(), std::env::consts::OS, std::env::consts::ARCH)?;
+            set_up_card(&http, &dir, &mut c).await?;
+        } else if !c.bin.as_ref().is_some_and(|b| b.is_file()) {
             JOB.update(|p| p.step = "Looking up the newest speech engine".into());
             let rel = local::get_json(&http, "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=10").await?;
             let (name, url, sha) = local::pick_asset(&rel, "sherpa-onnx-v", suffix).ok_or("No sherpa-onnx build for this system in its newest releases.")?;
@@ -379,15 +555,18 @@ async fn set_up(id: &'static str) -> Result<(), String> {
             c.bin = Some(local::find_file(&eng, "sherpa-onnx-offline", 3).ok_or("The speech engine archive has no sherpa-onnx-offline.")?);
             let _ = fs::remove_file(&arc);
         }
-        JOB.update(|p| p.step = "Looking up the speech model".into());
-        let models = local::get_json(&http, "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/asr-models").await?;
-        let (mname, murl, msha) = model_asset(&models, l).ok_or("The speech model is not listed in sherpa-onnx's releases any more.")?;
-        let marc = dir.join(&mname);
-        local::fetch(&JOB, &http, &murl, &marc, &msha, &format!("the speech model ({})", l.name)).await?;
-        JOB.update(|p| (p.step, p.done, p.total) = ("Unpacking the speech model".into(), 0, 0));
-        let (a, into) = (marc.clone(), dir.clone());
-        tokio::task::spawn_blocking(move || local::unpack(&a, &into)).await.map_err(|e| e.to_string())??;
-        let _ = fs::remove_file(&marc);
+        // the card and the processor share Whisper's model folder
+        if !dir.join(l.asset).join(l.check).is_file() {
+            JOB.update(|p| p.step = "Looking up the speech model".into());
+            let models = local::get_json(&http, "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/asr-models").await?;
+            let (mname, murl, msha) = model_asset(&models, l).ok_or("The speech model is not listed in sherpa-onnx's releases any more.")?;
+            let marc = dir.join(&mname);
+            local::fetch(&JOB, &http, &murl, &marc, &msha, &format!("the speech model ({})", l.name)).await?;
+            JOB.update(|p| (p.step, p.done, p.total) = ("Unpacking the speech model".into(), 0, 0));
+            let (a, into) = (marc.clone(), dir.clone());
+            tokio::task::spawn_blocking(move || local::unpack(&a, &into)).await.map_err(|e| e.to_string())??;
+            let _ = fs::remove_file(&marc);
+        }
         c.models.insert(id.into(), dir.join(l.asset));
         if ready_for(&c, id).is_none() {
             return Err(format!("The speech model archive did not hold {}.", l.check));
@@ -397,13 +576,23 @@ async fn set_up(id: &'static str) -> Result<(), String> {
     save(&c)?;
     JOB.update(|p| (p.step, p.done, p.total) = ("Measuring it on this computer".into(), 0, 0));
     if let Some((bin, model)) = ready_for(&c, id) {
+        let lang = c.language.clone();
         let measured = match sample10(&model) {
-            Ok(wav) => run_engine(&bin, &engine_args(l, &model, c.language.as_deref()), &[wav]).await,
+            Ok(wav) => run_engine(&bin, &engine_args(l, &model, lang.as_deref()), std::slice::from_ref(&wav), l.card).await.map(|r| (r, wav)),
             Err(e) => Err(e),
         };
         match measured {
-            Ok((_, secs, gb)) => {
-                c.here.insert(id.into(), json!({"secs": (secs * 10.0).round() / 10.0, "sample_secs": 10, "ram_gb": (gb * 100.0).round() / 100.0}));
+            Ok(((_, secs, gb, card_gb), wav)) => {
+                let mut here = json!({"secs": (secs * 10.0).round() / 10.0, "sample_secs": 10, "ram_gb": (gb * 100.0).round() / 100.0});
+                if l.card {
+                    here["vram_gb"] = json!((card_gb * 100.0).round() / 100.0);
+                    // the same build on the processor, so the card's gain shows in numbers
+                    let cpu = local_engine("whisper-base").unwrap_or(l);
+                    if let Ok((_, s, _, _)) = run_engine(&bin, &engine_args(cpu, &model, lang.as_deref()), &[wav], false).await {
+                        here["cpu_secs"] = json!((s * 10.0).round() / 10.0);
+                    }
+                }
+                c.here.insert(id.into(), here);
                 save(&c)?;
             }
             Err(e) => JOB.say(format!("Measuring did not work: {e}")),
@@ -485,11 +674,30 @@ pub async fn transcribe(wav: &[u8]) -> Result<String, String> {
     let pad = vec![0i16; rate as usize / 2];
     let wrote = pieces(&samples, rate as usize).iter().zip(&files).try_for_each(|(p, f)| fs::write(f, wav16(rate, &[&pad[..], p, &pad[..]].concat())));
     let r = match wrote {
-        Ok(()) => run_engine(&bin, &engine_args(l, &model, lang.as_deref()), &files).await,
+        Ok(()) => run_picked(l, &bin, &model, lang.as_deref(), &files).await,
         Err(e) => Err(e.to_string()),
     };
     files.iter().for_each(|f| drop(fs::remove_file(f)));
-    r.map(|x| x.0)
+    r
+}
+
+/// on the card when it is picked and has room for the job now, else on the processor with the same build and model
+async fn run_picked(l: &Local, bin: &Path, model: &Path, lang: Option<&str>, files: &[PathBuf]) -> Result<String, String> {
+    if !l.card {
+        return run_engine(bin, &engine_args(l, model, lang), files, false).await.map(|r| r.0);
+    }
+    let cards = tokio::task::spawn_blocking(gpus).await.unwrap_or_default();
+    let tried = match card_plan(&cards, std::env::consts::OS, std::env::consts::ARCH).and_then(|(name, _, free)| local::fits_card_now("Speech to text", &name, l.vram_gb, free)) {
+        Ok(()) => run_engine(bin, &engine_args(l, model, lang), files, true).await,
+        Err(e) => Err(e),
+    };
+    match tried {
+        Err(e) if e != NO_SPEECH => {
+            eprintln!("voice: {e} It writes on the processor this time.");
+            run_engine(bin, &engine_args(local_engine("whisper-base").unwrap_or(l), model, lang), files, false).await.map(|r| r.0)
+        }
+        r => r.map(|r| r.0),
+    }
 }
 
 fn status_for(e: &str, c: &Cfg, hex_avail: bool, has_sherpa: bool, local_ready: bool) -> Value {
@@ -516,16 +724,40 @@ pub fn options() -> Value {
     let ram = ram_gb();
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
     let can = sherpa_suffix(std::env::consts::OS, std::env::consts::ARCH).is_some();
+    let cards = gpus();
+    let card = card_plan(&cards, std::env::consts::OS, std::env::consts::ARCH);
     let mut list = vec![
         json!({"id": "off", "name": "Off: type only", "good_for": "No speech to text. Turn it on here any time.", "runs": "Nothing runs. Speak is hidden.", "privacy": "The microphone is never used.", "cost": "Free", "ready": true}),
     ];
     if can {
-        list.extend(LOCALS.iter().map(|l| {
-            json!({"id": l.id, "name": l.name, "runs": "This computer, on the processor", "download_mb": l.download_mb, "ram_gb": l.ram_gb, "secs": l.secs,
+        // the card's option shows whenever a card is found: with its build, or with the reason it stays unused
+        list.extend(LOCALS.iter().filter(|l| !l.card || !cards.is_empty()).map(|l| {
+            let mut o = json!({"id": l.id, "name": l.name, "runs": "This computer, on the processor", "download_mb": l.download_mb, "ram_gb": l.ram_gb, "secs": l.secs,
                 "sample_secs": REF_SAMPLE_SECS, "measured_on": "a 28-thread desktop, 2 threads", "here": c.here.get(l.id), "languages": l.languages,
-                "good_for": l.good_for, "cost": "Free", "privacy": "The recording stays on this computer.", "ready": ready_for(&c, l.id).is_some()})
+                "good_for": l.good_for, "cost": "Free", "privacy": "The recording stays on this computer.", "ready": ready_for(&c, l.id).is_some()});
+            if l.card {
+                o["vram_gb"] = json!(l.vram_gb);
+                o["build"] = json!(CARD_BUILD_TEXT);
+                match &card {
+                    Ok((name, total, free)) => {
+                        let mem = match (total, free) {
+                            (Some(t), Some(f)) => format!(" ({t} GB, {f} GB free now)"),
+                            (Some(t), None) => format!(" ({t} GB)"),
+                            _ => String::new(),
+                        };
+                        o["runs"] = json!(format!("This computer, on the {name}{mem}"));
+                    }
+                    Err(why) => {
+                        o["runs"] = json!("Not on this computer");
+                        o["blocked"] = json!(why);
+                    }
+                }
+            }
+            o
         }));
     }
+    let card_fits = card.as_ref().is_ok_and(|(_, _, free)| free.is_none_or(|f| f >= local_engine("whisper-base-card").map_or(0.0, |l| l.vram_gb)));
+    let cards: Vec<String> = cards.iter().map(|g| format!("{}{}", g["name"].as_str().unwrap_or("a graphics card"), g["vram_gb"].as_f64().map(|v| format!(" ({v} GB)")).unwrap_or_default())).collect();
     // S70: the person's own service; picked only by them, never recommended, and the card says where the audio goes
     let cl = c.cloud.as_ref();
     list.push(json!({"id": "cloud", "name": "A speech service you name", "runs": "A service on the internet that takes OpenAI style recordings, with your key",
@@ -535,7 +767,13 @@ pub fn options() -> Value {
     if available() {
         list.push(json!({"id": "hex", "name": "Hex, installed here", "runs": "This computer, through the Hex app", "privacy": "Hex writes the text on this computer.", "cost": "Free", "ready": true}));
     }
-    json!({"ram_gb": ram.map(|r| (r * 10.0).round() / 10.0), "cpus": cpus, "recommended": if can { recommend(ram.unwrap_or(0.0), cpus) } else { "off" },
+    // lead's choice, for Jo's review: a card that can write and has room for it now is recommended over the processor
+    let recommended = match (can, card_fits) {
+        (false, _) => "off",
+        (true, true) => "whisper-base-card",
+        (true, false) => recommend(ram.unwrap_or(0.0), cpus),
+    };
+    json!({"ram_gb": ram.map(|r| (r * 10.0).round() / 10.0), "cpus": cpus, "cards": cards, "recommended": recommended,
         "choice": c.choice, "language": c.language, "options": list})
 }
 
@@ -858,6 +1096,63 @@ mod tests {
         let tokens = format!("--tokens={}", Path::new("/m").join("base-tokens.txt").display());
         assert!(wb.contains(&"--whisper-language=de".to_string()) && wb.contains(&tokens));
         assert!(!engine_args(&LOCALS[0], Path::new("/m"), Some("de")).iter().any(|a| a.contains("language")));
+    }
+
+    #[test]
+    fn a_card_run_that_failed_or_fell_back_to_the_processor_is_not_taken_for_silence_or_for_the_card() {
+        // what sherpa-onnx 2.0.1's CUDA build printed on the agents computer on 16 Nov 2026, exit 0 both times: without
+        // cuDNN an empty text, without NVIDIA's libraries the text from the processor
+        let no_cudnn = "Started\n[E:onnxruntime:, sequential_executor.cc:671 ExecuteKernel] Non-zero status code\nsherpa-onnx/csrc/offline-recognizer-whisper-impl.h:DecodeStream:141 \nCaught exception:\nNon-zero status code returned while running Conv node. Name:'/audioEncoder/conv1/Conv' Status Message: RequireCudnnHandle\nReturn an empty result.\n{\"lang\": \"\", \"text\": \"\", \"tokens\":[]}\n";
+        let no_libs = "Creating recognizer ...\nsherpa-onnx/csrc/session.cc:AppendCudaProviderV2:198 Failed to enable CUDA: libcublasLt.so.13: cannot open shared object file\n. Available providers: TensorrtExecutionProvider, CUDAExecutionProvider, CPUExecutionProvider, . Fallback to cpu\n{\"text\": \"After early nightfall\"}\n";
+        assert_eq!(heard(no_cudnn).as_deref(), Some(""), "read alone, this is silence");
+        assert!(card_failed(no_cudnn).is_some_and(|e| e.contains("Conv node")));
+        assert!(card_failed(no_libs).is_some_and(|e| e.contains("did not load")));
+        assert_eq!(card_failed("Started\n{\"text\": \"hello\"}\n"), None);
+        // the card memory of the engine's own process, from nvidia-smi's list of processes
+        assert_eq!((card_mib("2332874, 930\n17, 12\n", 2332874), card_mib("No running processes found\n", 1)), (Some(930), None));
+        // the card gets the full precision files and CUDA; the processor keeps int8
+        let a = engine_args(local_engine("whisper-base-card").unwrap(), Path::new("/m"), None);
+        assert!(a.contains(&"--provider=cuda".to_string()) && a.iter().any(|x| x.ends_with("base-encoder.onnx")), "{a:?}");
+        assert!(!engine_args(&LOCALS[1], Path::new("/m"), None).iter().any(|x| x.contains("provider")));
+    }
+
+    #[test]
+    fn every_kind_of_card_gets_the_build_or_the_reason_it_stays_unused() {
+        let nv = |cap: Value, driver: &str| json!({"name": "NVIDIA GeForce GTX 1650", "vendor": "nvidia", "vram_gb": 4.0, "free_vram_gb": 3.9, "compute_cap": cap, "driver": driver});
+        let intel = json!({"name": "Intel Arc Pro B60", "vendor": "intel", "vram_gb": 24.0, "free_vram_gb": null});
+        assert_eq!(card_plan(&[intel.clone(), nv(json!(7.5), "615.78.08")], "linux", "x86_64"), Ok(("NVIDIA GeForce GTX 1650".into(), Some(4.0), Some(3.9))));
+        let why = |g: Vec<Value>, os: &str, arch: &str| card_plan(&g, os, arch).unwrap_err();
+        let reasons = [
+            (why(vec![nv(json!(6.1), "615.78.08")], "linux", "x86_64"), "older than"),
+            (why(vec![nv(json!(7.5), "550.120")], "linux", "x86_64"), "550.120"),
+            (why(vec![nv(Value::Null, "")], "linux", "x86_64"), "does not say"),
+            (why(vec![nv(json!(8.7), "615.78.08")], "linux", "aarch64"), "tested build"),
+            (why(vec![intel], "linux", "x86_64"), "Intel cards"),
+            (why(vec![json!({"name": "AMD graphics", "vendor": "amd"})], "linux", "x86_64"), "AMD cards"),
+            (why(vec![json!({"name": "Apple graphics", "vendor": "apple"})], "macos", "aarch64"), "Metal"),
+            (why(vec![], "linux", "x86_64"), "No graphics card"),
+        ];
+        for (r, has) in reasons {
+            assert!(r.contains(has) && r.ends_with("writes on the processor."), "{r}");
+        }
+    }
+
+    #[test]
+    fn the_card_build_and_nvidias_libraries_are_picked_by_exact_name_with_their_makers_sums() {
+        // sherpa-onnx lists a CUDA 12 build beside the CUDA 13 one; the libraries below are CUDA 13's
+        let rel = json!({"tag_name": "v2.0.1", "assets": [
+            {"name": "sherpa-onnx-v2.0.1-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu.tar.bz2", "browser_download_url": "c12", "digest": "sha256:aa"},
+            {"name": CARD_BUILD, "browser_download_url": "c13", "digest": "sha256:40ca"}]});
+        assert_eq!(local::pick_asset(&json!([rel]), CARD_BUILD, ""), Some((CARD_BUILD.into(), "c13".into(), "40ca".into())));
+        let part = |p: &str, sha: &str| json!({"linux-x86_64": {"relative_path": p, "sha256": sha, "size": "1"}});
+        let cuda = json!({"release_date": "2026-11-04", "cuda_cudart": part("cuda_cudart/a.tar.xz", "26ca"), "libcublas": part("libcublas/b.tar.xz", "6da2"), "libcurand": part("libcurand/c.tar.xz", "b583")});
+        let cudnn =
+            json!({"cudnn": {"linux-x86_64": {"cuda12": {"relative_path": "cudnn/x_cuda12.tar.xz", "sha256": "bcd9"}, "cuda13": {"relative_path": "cudnn/x_cuda13.tar.xz", "sha256": "324d"}}}});
+        let p = nvidia_parts(&cuda, &cudnn).unwrap();
+        assert_eq!(p[0], (format!("{CUDA_BASE}cuda_cudart/a.tar.xz"), "26ca".into()));
+        assert_eq!(p[3], (format!("{CUDNN_BASE}cudnn/x_cuda13.tar.xz"), "324d".into()), "cuDNN comes last, for CUDA 13");
+        // a list that misses one gives nothing, so nothing is set up half
+        assert!(nvidia_parts(&json!({"cuda_cudart": cuda["cuda_cudart"].clone()}), &cudnn).is_none());
     }
 
     #[test]

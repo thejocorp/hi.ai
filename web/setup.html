@@ -102,6 +102,7 @@ details.needs a{color:var(--ink)}
 form.srv{display:grid;grid-template-columns:1fr 2fr 2fr 1.5fr auto;gap:10px;align-items:end;margin-top:12px}
 form.srv.one{grid-template-columns:minmax(0,1fr) auto}
 form.srv.three{grid-template-columns:2fr 1.5fr 1.5fr;margin-bottom:12px}
+form.srv[hidden]{display:none}
 form.srv label{min-width:0;display:flex;flex-direction:column;gap:4px;font:12px/1.4 var(--mono);color:var(--ink)}
 form.srv input{font:14px/1.3 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0}
 @media (max-width:900px){.paths{grid-template-columns:1fr}form.srv{grid-template-columns:1fr 1fr}.srvlist li,.srvlist li.found-row{grid-template-columns:minmax(0,1fr)}}
@@ -1184,10 +1185,13 @@ let voiceSel = null, voiceData = null, brainSel = null, brainData = null;
 const gb = x => x.toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' GB';
 function voiceFacts(o) {
   const f = [o.runs];
-  if (o.download_mb) f.push(o.ready ? 'Downloaded already' : 'Download: ' + o.download_mb + ' MB, only when you pick it');
-  if (o.ram_gb) f.push('Memory: about ' + gb(o.ram_gb) + ' while it writes, none between recordings');
+  if (o.blocked) f.push(o.blocked);
+  if (o.build) f.push('Build: ' + o.build);
+  if (o.download_mb && !o.blocked) f.push(o.ready ? 'Downloaded already' : 'Download: ' + o.download_mb + ' MB, only when you pick it');
+  if (o.ram_gb) f.push('Memory: about ' + gb(o.ram_gb) + (o.vram_gb ? ' and ' + gb(o.vram_gb) + ' on the card' : '') + ' while it writes, none between recordings');
   if (o.secs) f.push('Speed: ' + o.secs + ' s for a ' + o.sample_secs + ' s sentence on ' + o.measured_on);
-  if (o.here) f.push('On this computer: ' + o.here.secs + ' s for ' + o.here.sample_secs + ' s of speech, ' + gb(o.here.ram_gb) + ' at most');
+  if (o.here && o.here.vram_gb != null) f.push('On this computer: ' + o.here.secs + ' s on the card' + (o.here.cpu_secs ? ', ' + o.here.cpu_secs + ' s on the processor' : '') + ' for ' + o.here.sample_secs + ' s of speech, ' + gb(o.here.ram_gb) + ' and ' + gb(o.here.vram_gb) + ' on the card at most');
+  else if (o.here) f.push('On this computer: ' + o.here.secs + ' s for ' + o.here.sample_secs + ' s of speech, ' + gb(o.here.ram_gb) + ' at most');
   if (o.languages) f.push('Languages: ' + o.languages);
   f.push(o.cost + '. ' + o.privacy);
   return f;
@@ -1199,13 +1203,14 @@ function voiceBtn() {
   $('voicelang').hidden = !whisper && !cloud;
   $('voicecloud').hidden = !cloud;
   const same = !cloud && o.id === d.choice && o.ready && (!whisper || lang === (d.language || ''));
-  go.disabled = same;
-  go.textContent = same ? 'In use' : cloud ? 'Save and use it' : o.ready ? 'Use it' : 'Download ' + o.download_mb + ' MB and use it';
+  go.disabled = same || !!o.blocked;
+  go.textContent = o.blocked ? 'Not available on this computer' : same ? 'In use' : cloud ? 'Save and use it' : o.ready ? 'Use it' : 'Download ' + o.download_mb + ' MB and use it';
 }
 function showVoice(d) {
   voiceData = d;
   renderLater();
-  $('voicehw').textContent = 'hi.ai may use ' + (d.ram_gb ? d.ram_gb + ' GB of memory and ' : '') + d.cpus + ' processor threads here. Speech to text runs on the processor, so no graphics card is needed.';
+  const cards = d.cards || [];
+  $('voicehw').textContent = 'hi.ai may use ' + (d.ram_gb ? d.ram_gb + ' GB of memory and ' : '') + d.cpus + ' processor threads here. ' + (cards.length ? 'Graphics card: ' + cards.join(', ') + '.' : 'No graphics card found, so speech to text writes on the processor.');
   if (!d.options.some(o => o.id === voiceSel)) voiceSel = d.choice || d.recommended;
   $('voicelangs').value = d.language || '';
   const cl = d.options.find(o => o.id === 'cloud');
