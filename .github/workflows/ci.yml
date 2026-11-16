@@ -1,5 +1,8 @@
-# Windows and macOS come back after the first release; the removed entries are in the parent of commit a32c26d.
-# Runs tools/ci (format, clippy, tests, leak-guard, page scripts) on Linux, and cargo deny on both crates once.
+# Runs tools/ci (format, clippy, tests, leak-guard, page scripts) on Linux, Windows and macOS, and cargo deny on both
+# crates once: it checks the dependency graph of every target, so one run covers all three systems.
+# macOS minutes on a private repository count tenfold, so on a private repo macOS runs only when the commit message
+# contains "[macos]" or the run was started by hand. The list of systems is worked out before the jobs start, because
+# a job's own condition cannot see which system it is for.
 # Without the private word list (kept off the repo), leak-guard checks key shapes only.
 name: ci
 on: [push, pull_request, workflow_dispatch]
@@ -10,13 +13,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: ${{ fromJSON((!github.event.repository.private || contains(github.event.head_commit.message, '[macos]') || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup component add rustfmt clippy
       - run: sh tools/ci
         shell: bash
+      # a key goes into the system keyring and comes back: Keychain on macOS, Credential Manager on Windows.
+      # The Linux runner has no keyring service, so this runs only on the other two.
+      - if: runner.os != 'Linux'
+        run: cargo test real_keyring -- --ignored
+        shell: bash
+        env:
+          HIAI_KEYRING_TEST: 1
   deny:
     runs-on: ubuntu-latest
     steps:

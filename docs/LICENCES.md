@@ -71,5 +71,7 @@ against the sha256 the publisher lists before it is used. They run as separate p
 | open_deep_research, smolagents' open deep research, GPT Researcher, STORM | ideas for the research engine | MIT (archived), Apache-2.0, Apache-2.0, MIT | ideas only for now; check again before any code is taken |
 | SearXNG | web search for research | AGPL-3.0 | separate service the person runs, over HTTP, never copied in |
 | Vibe Kanban, agentapi, the parallel agents desktop app by stravu | ideas for the board and terminals | Apache-2.0, MIT (archived), MIT | ideas only for now |
+| Skill vetting checks (agenticskills.io), Anthropic's note on shell commands in skills | ideas for the safety scan of a skill | not checked, web pages | ideas only, no code taken |
+| Skill gold sources (anthropics/skills, obra/superpowers, mattpocock/skills, addyosmani/agent-skills, pbakaus/impeccable, vercel-labs/agent-skills, trailofbits/skills) | public skill repositories hi.ai can read on a click | none, MIT, MIT, MIT, Apache-2.0, none, CC-BY-SA-4.0 (GitHub records, 16 Nov 2026) | read only copy in hi.ai's own folder, linked into a project, never copied into a repo |
 
 "Check when added" means: read the licence file of the exact version before it goes into Cargo.toml or the page.

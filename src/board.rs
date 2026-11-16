@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    io::{BufRead, BufReader},
     path::{Path as FsPath, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -29,6 +30,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(test)]
+mod flow_tests;
+mod once;
+pub mod pictures;
 pub mod testset;
 
 const MAX_FINDING_CHARS: usize = 2000;
@@ -1221,11 +1226,14 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
             if let Some(pv) = app.board.preview_view(&c.id) {
                 v["preview"] = pv;
             }
+            v["pictures"] = json!(pictures::widths(&app, &c.id));
             if let Some(p) = proj {
                 v["preview_command"] = json!(p.preview_command);
                 v["project_id"] = json!(p.id);
                 v["project_name"] = json!(p.name);
                 v["check_command"] = json!(p.check_command);
+                v["auto_rounds"] = json!(p.auto_rounds);
+                v["once_builders"] = json!(p.once_builders);
             }
             (v["runs"], v["local"]) = (runs, local);
             if c.profile.is_none() && named.is_some() {
@@ -2297,9 +2305,9 @@ async fn start(app: &Arc<App>, id: &str) -> Result<(), Reply> {
 async fn start_at(app: &Arc<App>, id: &str, projects_path: &FsPath, now: u64) -> Result<(), Reply> {
     usage_gate(app, id, projects_path, now).await?;
     #[cfg(unix)]
-    return start_hooked(app, id, work::no_push_hooks_dir).await;
+    return start_hooked_in(app, id, projects_path, work::no_push_hooks_dir).await;
     #[cfg(not(unix))]
-    return start_hooked(app, id, || Ok(PathBuf::new())).await;
+    return start_hooked_in(app, id, projects_path, || Ok(PathBuf::new())).await;
 }
 
 /// puts the slow-start note on a card that is still Running, unless its start is over
@@ -2317,16 +2325,21 @@ fn mark_starting(board: &Board, id: &str, over: &std::sync::atomic::AtomicBool) 
 
 const START_CUT_OFF: &str = "The start stopped unexpectedly. Start the card again.";
 
+#[cfg(all(test, unix))]
+async fn start_hooked(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result<PathBuf, String> + Send + 'static) -> Result<(), Reply> {
+    start_hooked_in(app, id, &projects::path(), hooks_dir).await
+}
+
 /// The start in a task of its own, in an inner task so that a panic is seen: a card claimed Running with no terminal goes
 /// back where it was, with a note, instead of staying Running until the next restart.
-async fn start_hooked(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result<PathBuf, String> + Send + 'static) -> Result<(), Reply> {
+async fn start_hooked_in(app: &Arc<App>, id: &str, projects_path: &FsPath, hooks_dir: impl FnOnce() -> Result<PathBuf, String> + Send + 'static) -> Result<(), Reply> {
     let before = app.board.cards().into_iter().find(|c| c.id == id).map(|c| c.column);
     let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (a, i, o) = (app.clone(), id.to_string(), over.clone());
+    let (a, i, o, pp) = (app.clone(), id.to_string(), over.clone(), projects_path.to_path_buf());
     let mut task = tokio::spawn(async move {
         let inner = tokio::spawn({
             let (a, i) = (a.clone(), i.clone());
-            async move { start_with(&a, &i, hooks_dir).await }
+            async move { start_with_in(&a, &i, &pp, hooks_dir).await }
         });
         let res = match inner.await {
             Ok(r) => r,
@@ -2362,10 +2375,15 @@ fn with_mode(command: &mut Vec<String>, bin: &str, mode: Option<&str>) {
     }
 }
 
+#[cfg(all(test, unix))]
 async fn start_with(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
+    start_with_in(app, id, &projects::path(), hooks_dir).await
+}
+
+async fn start_with_in(app: &Arc<App>, id: &str, projects_path: &FsPath, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
     let card = app.board.claim(id)?;
     let late = app.board.brief_writing(id);
-    start_claimed_with(app, &card, hooks_dir)
+    start_claimed_with(app, &card, projects_path, hooks_dir)
         .await
         .inspect(|_| {
             if late {
@@ -2387,10 +2405,15 @@ async fn start_with(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result
         })
 }
 
-async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
+async fn start_claimed_with(app: &Arc<App>, card: &Card, projects_path: &FsPath, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
     let id = card.id.as_str();
     let cfg = agent::Config::load(&app.files.config).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let spec = cfg.resolve_interactive(&card.agent).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
+    let proj_store = projects::load(projects_path);
+    let proj = card_project(&proj_store, card);
+    let (spec, once_run) = match once::spec(&cfg, card, proj.as_ref()) {
+        Some(s) => (s, true),
+        None => (cfg.resolve_interactive(&card.agent).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?, false),
+    };
     let tok = token().map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let relay = format!("http://{}/relay/{tok}", app.board.addr);
     let model_vars = match &card.model {
@@ -2460,7 +2483,10 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
         command.splice(1..1, extra);
     }
     let exe = exe_of(&command);
-    with_mode(&mut command, &exe, card.mode.as_deref());
+    if !once_run {
+        with_mode(&mut command, &exe, card.mode.as_deref());
+    }
+    let mode_note = (once_run && card.mode.is_some()).then(|| once::mode_note().to_string());
     let brief_text = card.brief.as_deref().map(clean_brief).filter(|s| !s.is_empty());
     let text = brief_text.as_deref().unwrap_or_else(|| card.task.trim());
     // a session has no task: a flag that would take it (hermes chat -q) goes too, or the program stops at once
@@ -2476,10 +2502,12 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
     let exit_wt = wt.clone();
     let exit_branch = tree.as_ref().map(|t| t.branch.clone()).or(card.branch.clone());
     let (env, guard_note) = card_env_with(hook, model_vars, wt.is_some(), hooks_dir);
-    let note = match (note, guard_note) {
-        (Some(a), Some(b)) => Some(format!("{a} {b}")),
-        (a, b) => a.or(b),
-    };
+    let note_parts: Vec<String> = [note, mode_note, guard_note].into_iter().flatten().collect();
+    let note = (!note_parts.is_empty()).then(|| note_parts.join(" "));
+    let rt = tokio::runtime::Handle::current();
+    // a weak handle: a terminal that holds the app would keep it alive as long as the terminal runs
+    let app_exit = once_run.then(|| Arc::downgrade(app));
+    let exit_projects_path = projects_path.to_path_buf();
     // the card is already Running (claimed), so a process that ends at once still lands in Review
     app.board.edit(|cards| {
         for c in cards.iter_mut().filter(|c| c.id == id) {
@@ -2515,6 +2543,10 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, hooks_dir: impl FnOnce(
                 }
             }
         });
+        if let Some(a) = app_exit.as_ref().and_then(std::sync::Weak::upgrade) {
+            let (id, pp) = (cid.clone(), exit_projects_path.clone());
+            rt.spawn(once::after_exit_boxed(a, id, pp, CHECK_TIMEOUT));
+        }
     });
     let t = match t {
         Ok(t) => t,
@@ -2777,6 +2809,11 @@ pub(crate) async fn follow_usage(app: &Arc<App>, projects_path: &FsPath, now: u6
     }
 }
 
+pub(super) fn round_brief(c: &Card, ck: &CheckResult, next_round: u32) -> String {
+    let own = c.brief.as_deref().map(clean_brief).filter(|b| !b.is_empty()).unwrap_or_else(|| c.task.clone());
+    format!("{own}\n\n{}", round_message(ck, next_round, &rules::private_words()))
+}
+
 /// The stopped agent's terminal ends (its work is saved as a commit by the usual exit), and the fallback agent starts
 /// on the same card and worktree with the brief and the failing lines of the check. It counts as the next round.
 async fn round_to_fallback(app: &Arc<App>, c: &Card, fallback: &str, projects_path: &FsPath, now: u64) {
@@ -2799,8 +2836,7 @@ async fn round_to_fallback(app: &Arc<App>, c: &Card, fallback: &str, projects_pa
             return;
         }
     };
-    let own = c.brief.as_deref().map(clean_brief).filter(|b| !b.is_empty()).unwrap_or_else(|| c.task.clone());
-    let brief = format!("{own}\n\n{}", round_message(&ck, n, &rules::private_words()));
+    let brief = round_brief(c, &ck, n);
     let from = c.agent.clone();
     crate::record::sent(&crate::record::file_of(&app.board.path), &format!("round {id}"), fallback, c.folder.as_deref(), &brief);
     app.board.edit(|cards| {
@@ -3159,6 +3195,13 @@ impl Board {
         };
         let _ = tokio::time::timeout(Duration::from_secs(4), wait_flag(&mut done)).await;
         Ok(())
+    }
+
+    pub(super) async fn wait_check(&self, id: &str, limit: Duration) -> bool {
+        let Some(mut done) = self.checks.lock().unwrap().get(id).map(|run| run.done.clone()) else {
+            return true;
+        };
+        tokio::time::timeout(limit, wait_flag(&mut done)).await.is_ok()
     }
 }
 
@@ -3748,6 +3791,43 @@ const MAX_TASK_STEPS: usize = 200;
 const MAX_STEP_SUBJECT_CHARS: usize = 300;
 // shortcut: reads step files up to 1 MB each; raise if a Claude Code task grows past that
 const MAX_STEP_FILE_BYTES: u64 = 1 << 20;
+// shortcut: skips Gemini chat files larger than 20 MB so one huge session cannot stall /board/tasks.json; raise or stream backwards if sessions grow past this
+const MAX_GEMINI_FILE_BYTES: u64 = 20 * 1024 * 1024;
+// shortcut: inspects at most the 50 newest Codex rollout files per card when matching cwd; raise if many sessions share a day
+const MAX_CODEX_SCAN_FILES: usize = 50;
+const SESSION_MTIME_SLACK_SECS: i64 = 60;
+
+enum SessionSteps {
+    Found(Vec<TaskStep>),
+    NoFile,
+    NoList,
+}
+
+fn trim_trailing_slash(s: &str) -> &str {
+    let t = s.trim_end_matches('/');
+    if t.is_empty() && s.starts_with('/') {
+        "/"
+    } else {
+        t
+    }
+}
+
+fn session_cutoff(created: i64) -> SystemTime {
+    let secs = created.saturating_sub(SESSION_MTIME_SLACK_SECS).max(0) as u64;
+    UNIX_EPOCH + Duration::from_secs(secs)
+}
+
+fn subdirs(dir: &FsPath) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir())
+}
+
+fn numbered_steps<'a>(items: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<TaskStep> {
+    items
+        .take(MAX_TASK_STEPS)
+        .enumerate()
+        .map(|(i, (subject, status))| TaskStep { id: (i + 1).to_string(), subject: subject.chars().take(MAX_STEP_SUBJECT_CHARS).collect(), status: status.to_string() })
+        .collect()
+}
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 struct TaskStep {
@@ -3815,6 +3895,239 @@ fn read_claude_steps(transcript: &str, claude_home: &FsPath) -> Vec<TaskStep> {
     parsed.into_iter().map(|(_, s)| s).collect()
 }
 
+fn codex_rollout_files(home: &FsPath, cutoff: SystemTime) -> Vec<PathBuf> {
+    let mut files: Vec<(SystemTime, PathBuf)> = vec![];
+    // walk exactly 3 levels: YYYY / MM / DD / rollout-*.jsonl
+    for y in subdirs(&home.join(".codex").join("sessions")) {
+        for m in subdirs(&y) {
+            for d in subdirs(&m) {
+                let Ok(entries) = fs::read_dir(&d) else {
+                    continue;
+                };
+                for f in entries.flatten() {
+                    let Ok(name) = f.file_name().into_string() else {
+                        continue;
+                    };
+                    if !name.starts_with("rollout-") || !name.ends_with(".jsonl") {
+                        continue;
+                    }
+                    let p = f.path();
+                    let Ok(meta) = fs::metadata(&p) else {
+                        continue;
+                    };
+                    if !meta.is_file() {
+                        continue;
+                    }
+                    let Ok(mtime) = meta.modified() else {
+                        continue;
+                    };
+                    if mtime >= cutoff {
+                        files.push((mtime, p));
+                    }
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    files.truncate(MAX_CODEX_SCAN_FILES);
+    files.into_iter().map(|(_, p)| p).collect()
+}
+
+// Shape from notes, NOT confirmed against real Codex rollout files (Codex 0.163.0 is on the test VM but not signed in, so no real record exists yet):
+// line is JSON with payload.type == "function_call", payload.name == "update_plan",
+// payload.arguments (JSON string or object) -> {"plan": [{"step": "...", "status": "pending"|"in_progress"|"completed"}], ...}
+fn parse_codex_plan_line(v: &Value) -> Option<Vec<TaskStep>> {
+    let payload = v.get("payload")?;
+    if payload.get("type").and_then(Value::as_str) != Some("function_call") || payload.get("name").and_then(Value::as_str) != Some("update_plan") {
+        return None;
+    }
+    let parsed;
+    let args = match payload.get("arguments") {
+        Some(Value::String(s)) => {
+            parsed = serde_json::from_str::<Value>(s).ok()?;
+            &parsed
+        }
+        Some(obj @ Value::Object(_)) => obj,
+        _ => return None,
+    };
+    let plan = args.get("plan").and_then(Value::as_array)?;
+    Some(numbered_steps(plan.iter().filter_map(|item| {
+        let subject = item.get("step").and_then(Value::as_str)?;
+        let status = item.get("status").and_then(Value::as_str)?;
+        Some((subject, status))
+    })))
+}
+
+fn read_codex_steps(folder: &str, created: i64, home: &FsPath) -> SessionSteps {
+    let folder = trim_trailing_slash(folder.trim());
+    if folder.is_empty() {
+        return SessionSteps::NoFile;
+    }
+    // Shape from notes, NOT confirmed against real Codex rollout files (Codex 0.163.0 is on the test VM but not signed in, so no real record exists yet):
+    // first line has payload.cwd matching the card's folder
+    for path in codex_rollout_files(home, session_cutoff(created)) {
+        let Ok(file) = fs::File::open(&path) else {
+            continue;
+        };
+        let mut lines = BufReader::new(file).lines();
+        let Some(Ok(first)) = lines.next() else {
+            continue;
+        };
+        let Ok(first_val) = serde_json::from_str::<Value>(&first) else {
+            continue;
+        };
+        let Some(cwd) = first_val.get("payload").and_then(|p| p.get("cwd")).and_then(Value::as_str) else {
+            continue;
+        };
+        if trim_trailing_slash(cwd) != folder {
+            continue;
+        }
+        let mut last_plan = parse_codex_plan_line(&first_val);
+        for line in lines.map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if let Some(steps) = parse_codex_plan_line(&v) {
+                    last_plan = Some(steps);
+                }
+            }
+        }
+        return match last_plan {
+            Some(steps) => SessionSteps::Found(steps),
+            None => SessionSteps::NoList,
+        };
+    }
+    SessionSteps::NoFile
+}
+
+fn gemini_project_matches(proj_dir: &FsPath, folder: &str) -> bool {
+    let root_file = proj_dir.join(".project_root");
+    let Ok(meta) = fs::metadata(&root_file) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_STEP_FILE_BYTES {
+        return false;
+    }
+    let Ok(file) = fs::File::open(&root_file) else {
+        return false;
+    };
+    let Some(Ok(first)) = BufReader::new(file).lines().next() else {
+        return false;
+    };
+    trim_trailing_slash(first.trim()) == folder
+}
+
+fn gemini_session_file(home: &FsPath, folder: &str, cutoff: SystemTime) -> Option<PathBuf> {
+    let mut best: Option<(SystemTime, PathBuf)> = None;
+    for proj in subdirs(&home.join(".gemini").join("tmp")) {
+        if !gemini_project_matches(&proj, folder) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(proj.join("chats")) else {
+            continue;
+        };
+        for f in entries.flatten() {
+            let Ok(name) = f.file_name().into_string() else {
+                continue;
+            };
+            if !name.starts_with("session-") || !(name.ends_with(".json") || name.ends_with(".jsonl")) {
+                continue;
+            }
+            let p = f.path();
+            let Ok(meta) = fs::metadata(&p) else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() > MAX_GEMINI_FILE_BYTES {
+                continue;
+            }
+            let Ok(mtime) = meta.modified() else {
+                continue;
+            };
+            if mtime >= cutoff && best.as_ref().is_none_or(|b| mtime > b.0 || (mtime == b.0 && p > b.1)) {
+                best = Some((mtime, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+// Shape from notes, NOT confirmed against real Gemini CLI chat files (Gemini 0.64.0 is on the test VM but not signed in, so no real record exists yet):
+// .json: {"messages": [{"toolCalls": [{"name": "write_todos", "args": {"todos": [{"description": "...", "status": "pending"|"in_progress"|"completed"|"cancelled"}]}}]}]}
+// .jsonl: one JSON object per line, either {"messages": [...]} or a message object itself with "toolCalls": [...]
+fn parse_gemini_tool_calls(msg: &Value) -> Option<Vec<TaskStep>> {
+    let calls = msg.get("toolCalls").and_then(Value::as_array)?;
+    let mut last = None;
+    for call in calls {
+        if call.get("name").and_then(Value::as_str) != Some("write_todos") {
+            continue;
+        }
+        let Some(todos) = call.get("args").and_then(|a| a.get("todos")).and_then(Value::as_array) else {
+            continue;
+        };
+        last = Some(numbered_steps(todos.iter().filter_map(|item| {
+            let subject = item.get("description").and_then(Value::as_str)?;
+            let status = item.get("status").and_then(Value::as_str)?;
+            Some((subject, status))
+        })));
+    }
+    last
+}
+
+fn parse_gemini_value(v: &Value) -> Option<Vec<TaskStep>> {
+    let mut last = None;
+    if let Some(msgs) = v.get("messages").and_then(Value::as_array) {
+        for msg in msgs {
+            if let Some(steps) = parse_gemini_tool_calls(msg) {
+                last = Some(steps);
+            }
+        }
+    }
+    if let Some(steps) = parse_gemini_tool_calls(v) {
+        last = Some(steps);
+    }
+    last
+}
+
+fn read_gemini_steps(folder: &str, created: i64, home: &FsPath) -> SessionSteps {
+    let folder = trim_trailing_slash(folder.trim());
+    if folder.is_empty() {
+        return SessionSteps::NoFile;
+    }
+    let Some(path) = gemini_session_file(home, folder, session_cutoff(created)) else {
+        return SessionSteps::NoFile;
+    };
+    let mut last = None;
+    if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+        let Ok(file) = fs::File::open(&path) else {
+            return SessionSteps::NoFile;
+        };
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if let Some(steps) = parse_gemini_value(&v) {
+                    last = Some(steps);
+                }
+            }
+        }
+    } else {
+        let Ok(bytes) = fs::read(&path) else {
+            return SessionSteps::NoFile;
+        };
+        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+            last = parse_gemini_value(&v);
+        }
+    }
+    match last {
+        Some(steps) => SessionSteps::Found(steps),
+        None => SessionSteps::NoList,
+    }
+}
+
+fn session_steps_result(res: SessionSteps) -> (Option<Vec<TaskStep>>, Option<String>) {
+    match res {
+        SessionSteps::Found(steps) => (Some(steps), None),
+        SessionSteps::NoFile => (None, Some("No session file was found for this card yet.".to_string())),
+        SessionSteps::NoList => (None, Some("This session has no task list yet.".to_string())),
+    }
+}
+
 fn card_in_current_project(store: &projects::Store, card: &Card) -> bool {
     let Some(cur_id) = store.current.as_deref().filter(|id| store.projects.iter().any(|p| p.id == *id)) else {
         return true;
@@ -3827,7 +4140,7 @@ fn agent_display_name(agent_key: &str, exe: &str) -> String {
     crate::catalog::find(bin).map_or_else(|| bin.to_string(), |c| c.name.to_string())
 }
 
-fn tasks_in(app: &App, projects_path: &FsPath, claude_home: &FsPath) -> Vec<TaskRow> {
+fn tasks_in(app: &App, projects_path: &FsPath, claude_home: &FsPath, home: &FsPath) -> Vec<TaskRow> {
     let proj_store = projects::load(projects_path);
     let cfg = agent::Config::load(&app.files.config).ok();
     app.board
@@ -3838,15 +4151,18 @@ fn tasks_in(app: &App, projects_path: &FsPath, claude_home: &FsPath) -> Vec<Task
             let (steps, steps_none) = if matches!(c.column, Column::Backlog | Column::ContextReady) || c.agent.trim().is_empty() {
                 (None, None)
             } else {
-                let exe = session_source_with(app, cfg.as_ref(), &c).exe;
-                if exe == "claude" {
-                    match c.transcript.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let src = session_source_with(app, cfg.as_ref(), &c);
+                match src.exe.as_str() {
+                    "claude" => match c.transcript.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                         Some(t) => (Some(read_claude_steps(t, claude_home)), None),
                         None => (None, Some("This card has no session yet.".to_string())),
+                    },
+                    "codex" => session_steps_result(read_codex_steps(&src.folder, src.created, home)),
+                    "gemini" => session_steps_result(read_gemini_steps(&src.folder, src.created, home)),
+                    _ => {
+                        let name = agent_display_name(&c.agent, &src.exe);
+                        (None, Some(format!("hi.ai cannot read the task list of {name} yet.")))
                     }
-                } else {
-                    let name = agent_display_name(&c.agent, &exe);
-                    (None, Some(format!("hi.ai cannot read the task list of {name} yet.")))
                 }
             };
             TaskRow { id: c.id, task: c.task, column: c.column, done: c.column == Column::Done, agent: c.agent, steps, steps_none }
@@ -3854,21 +4170,21 @@ fn tasks_in(app: &App, projects_path: &FsPath, claude_home: &FsPath) -> Vec<Task
         .collect()
 }
 
-pub(crate) async fn tasks_with(app: &Arc<App>, projects_path: &FsPath, claude_home: &FsPath) -> Response {
-    let (a, ppath, chome) = (app.clone(), projects_path.to_path_buf(), claude_home.to_path_buf());
-    match tokio::task::spawn_blocking(move || tasks_in(&a, &ppath, &chome)).await {
+pub(crate) async fn tasks_with(app: &Arc<App>, projects_path: &FsPath, claude_home: &FsPath, home: &FsPath) -> Response {
+    let (a, ppath, chome, uhome) = (app.clone(), projects_path.to_path_buf(), claude_home.to_path_buf(), home.to_path_buf());
+    match tokio::task::spawn_blocking(move || tasks_in(&a, &ppath, &chome, &uhome)).await {
         Ok(rows) => Json(json!({"tasks": rows})).into_response(),
         Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "The tasks could not be read.").into_response(),
     }
 }
 
-/// cards of the chosen project as a task list, with Claude Code steps when readable; read only
+/// cards of the chosen project as a task list, with agent task steps when readable; read only
 pub async fn tasks(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err(r) = guard_read(&app, &headers) {
         return r.into_response();
     }
     let claude_home = session::projects_dir().parent().map(FsPath::to_path_buf).unwrap_or_else(crate::budget::claude_home);
-    tasks_with(&app, &projects::path(), &claude_home).await
+    tasks_with(&app, &projects::path(), &claude_home, &crate::budget::home_dir()).await
 }
 
 const NO_CONVERSATION: &str = "This agent's conversation record could not be read.";
@@ -3930,13 +4246,14 @@ pub async fn ws(State(app): State<Arc<App>>, Path(id): Path<String>, headers: He
     }
     let from_phone = phone.is_some();
     match app.board.term(&id) {
-        Some(t) => up.on_upgrade(move |s| pump(s, app, t, from_phone)),
+        Some(t) => up.on_upgrade(move |s| pump(s, app, t, from_phone, id)),
         None => fail(StatusCode::NOT_FOUND, "That card has no terminal.").into_response(),
     }
 }
 
 /// buffer first, then live output; keys and resizes come back as JSON text, unless the other end only reads
-async fn pump(mut s: WebSocket, app: Arc<App>, t: Arc<Term>, from_phone: bool) {
+async fn pump(mut s: WebSocket, app: Arc<App>, t: Arc<Term>, from_phone: bool, id: String) {
+    let mut tap = crate::record::LineTap::default();
     let (old, mut rx) = t.attach();
     if s.send(Message::Binary(old.into())).await.is_err() {
         return;
@@ -3958,6 +4275,12 @@ async fn pump(mut s: WebSocket, app: Arc<App>, t: Arc<Term>, from_phone: bool) {
                     }
                     if let Some(i) = v["input"].as_str() {
                         t.input(i.as_bytes());
+                        for line in tap.feed(i) {
+                            // a shell is not an agent: its commands are not requests
+                            if let Some(c) = app.board.cards().into_iter().find(|c| c.id == id).filter(|c| !c.agent.starts_with("shell")) {
+                                crate::record::typed(&crate::record::file_of(&app.board.path), &id, &c.agent, c.folder.as_deref(), &line);
+                            }
+                        }
                     } else if let (Some(c), Some(r)) = (v["resize"][0].as_u64(), v["resize"][1].as_u64()) {
                         t.resize(c.min(1000) as u16, r.min(1000) as u16);
                     }
@@ -4605,11 +4928,10 @@ mod tests {
         let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
         let card = board.add("Timeout task", "tool/small", Some(repo.display().to_string()), false);
 
-        board.start_check_with(&card.id, &pfile, Duration::from_secs(2), Some(vec![])).unwrap();
-        for _ in 0..40 {
-            if pidfile.is_file() {
-                break;
-            }
+        // the limit also covers the shell writing its pid file, so it must hold on a loaded machine; the wait is on wall time, not on a count of sleeps
+        board.start_check_with(&card.id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !pidfile.is_file() && Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         let child_pid = fs::read_to_string(&pidfile).unwrap_or_default().trim().to_string();
@@ -4707,7 +5029,22 @@ mod tests {
         assert_eq!(body["rounds"].as_u64(), Some(1));
         assert_eq!(app.board.cards()[0].rounds, 1);
         let recs = crate::record::list(&crate::record::file_of(&app.board.path));
-        assert!(recs.iter().any(|r| r["kind"] == "round" && r["agent"] == "shell" && r["state"] == "sent"), "{recs:?}");
+        assert_eq!(recs.len(), 1);
+        let sent_msg = round_message(app.board.cards()[0].check.as_ref().unwrap(), 1, &rules::private_words());
+        let proj = dir.file_name().unwrap().to_str().unwrap();
+        let round_where = format!("round {}", card.id);
+        assert_eq!(
+            (
+                recs[0]["kind"].as_str(),
+                recs[0]["where"].as_str(),
+                recs[0]["agent"].as_str(),
+                recs[0]["model"].as_str(),
+                recs[0]["project"].as_str(),
+                recs[0]["state"].as_str(),
+                recs[0]["text"].as_str(),
+            ),
+            (Some("round"), Some(round_where.as_str()), Some("shell"), Some("default"), Some(proj), Some("sent"), Some(sent_msg.as_str()))
+        );
 
         // rounds survive reload
         let reloaded = Board::load(dir.join("board.json"), "127.0.0.1:1");
@@ -4733,7 +5070,6 @@ mod tests {
         })
     }
 
-    #[cfg(unix)]
     async fn resp_json(res: Response) -> Value {
         serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap()
     }
@@ -4769,7 +5105,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    async fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+    pub(super) async fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
         for _ in 0..200 {
             if ok() {
                 return;
@@ -4781,7 +5117,7 @@ mod tests {
 
     /// waits until `ok()` holds, waking on every board edit or terminal registration
     #[cfg(unix)]
-    async fn wait_board(b: &Board, what: &str, mut ok: impl FnMut() -> bool) {
+    pub(super) async fn wait_board(b: &Board, what: &str, mut ok: impl FnMut() -> bool) {
         let mut rx = b.changed.subscribe();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
@@ -4851,7 +5187,9 @@ mod tests {
     #[tokio::test]
     async fn a_check_that_fails_twice_and_then_passes_lands_in_review_on_its_head() {
         let tag = "auto-rounds-pass";
-        let cnt = std::env::temp_dir().join(format!("hiai-{tag}-{}", std::process::id()));
+        // the check command is in the round message and a line with one of the person's private words is dropped, so the path has no digits (a pid can hold "54" or "100")
+        let letters: String = std::process::id().to_string().bytes().map(|d| (b'a' + d - b'0') as char).collect();
+        let cnt = std::env::temp_dir().join(format!("hiai-{tag}-{letters}"));
         let cmd = format!("n=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}; if [ $n -ge 3 ]; then echo fine; else echo \"broken line $n\"; exit 1; fi", c = cnt.display());
         let (r, pfile, b, id, wt, t) = running_card(tag, &cmd, true);
         for turn in 1u32..=3 {
@@ -4876,6 +5214,18 @@ mod tests {
             recs.iter().filter(|r| r["kind"] == "round" && r["agent"] == "shell" && r["state"] == "sent").count() == 2
         })
         .await;
+        let recs = crate::record::list(&crate::record::file_of(&b.path));
+        assert_eq!(recs.len(), 2);
+        let proj = r.file_name().unwrap().to_str().unwrap();
+        let round_where = format!("round {id}");
+        for (rec, round_num, line) in [(&recs[1], 1u32, "broken line 1"), (&recs[0], 2u32, "broken line 2")] {
+            assert_eq!(
+                (rec["kind"].as_str(), rec["where"].as_str(), rec["agent"].as_str(), rec["model"].as_str(), rec["project"].as_str(), rec["state"].as_str()),
+                (Some("round"), Some(round_where.as_str()), Some("shell"), Some("default"), Some(proj), Some("sent"))
+            );
+            let text = rec["text"].as_str().unwrap();
+            assert!(text.contains(&format!("Round {round_num} of {ROUND_LIMIT}")) && text.contains(line) && text.ends_with(ROUND_SUFFIX), "{text}");
+        }
         t.stop().await;
         let _ = fs::remove_file(&cnt);
         let _ = fs::remove_dir_all(r);
@@ -6113,6 +6463,93 @@ mod tests {
             ["pty_brief", "pty_task"].iter().all(|a| recs.iter().any(|r| r["kind"] == "card start" && r["agent"] == *a && r["state"] == "sent"))
         })
         .await;
+        let recs = crate::record::list(&crate::record::file_of(&app.board.path));
+        assert_eq!(recs.iter().filter(|r| r["kind"] == "card start").count(), 4);
+        for (card_id, expected_agent, expected_text) in [(&c_pty_brief.id, "pty_brief", brief), (&c_pty_task.id, "pty_task", task)] {
+            let w = format!("start {card_id}");
+            let r = recs.iter().find(|r| r["where"] == w).expect("card start record");
+            assert_eq!(
+                (r["kind"].as_str(), r["agent"].as_str(), r["model"].as_str(), r["project"].is_null(), r["state"].as_str(), r["text"].as_str()),
+                (Some("card start"), Some(expected_agent), Some("m"), true, Some("sent"), Some(expected_text))
+            );
+        }
+
+        app.board.stop_all().await;
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn start_records_card_start_waiting_then_sent_with_project_and_failed_on_early_exit() {
+        let dir = agent::tests::tmp("start-record");
+        let proj_dir = dir.join("my-app");
+        fs::create_dir_all(&proj_dir).unwrap();
+        let out = dir.join("builder.bin");
+        let cfg_path = dir.join("agents.json");
+        let raw_cmd = ["sh".to_string(), "-c".to_string(), format!("stty raw -echo; sleep 1; printf ready; exec cat > '{}'", out.display())];
+        let quit_cmd = ["sh".to_string(), "-c".to_string(), "sleep 1; exit 1".to_string()];
+        fs::write(
+            &cfg_path,
+            json!({"agents": [
+                {"name": "builder", "command": ["true"], "interactive": raw_cmd, "models": [{"name": "sonnet"}]},
+                {"name": "quitter", "command": ["true"], "interactive": quit_cmd, "models": [{"name": "fast"}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board: board.clone(),
+            phone: Default::default(),
+        });
+
+        let folder = proj_dir.display().to_string();
+        let c1 = board.add("Fix the bug", "builder/sonnet", Some(folder.clone()), false);
+        start_with(&app, &c1.id, || Ok(PathBuf::new())).await.unwrap();
+
+        let rec_file = crate::record::file_of(&app.board.path);
+        let recs = crate::record::list(&rec_file);
+        assert_eq!(recs.len(), 1);
+        let rec_id = recs[0]["id"].as_str().unwrap().to_string();
+        let w1 = format!("start {}", c1.id);
+        assert_eq!(
+            (
+                recs[0]["kind"].as_str(),
+                recs[0]["where"].as_str(),
+                recs[0]["agent"].as_str(),
+                recs[0]["model"].as_str(),
+                recs[0]["project"].as_str(),
+                recs[0]["folder"].as_str(),
+                recs[0]["text"].as_str(),
+                recs[0]["state"].as_str(),
+            ),
+            (Some("card start"), Some(w1.as_str()), Some("builder"), Some("sonnet"), Some("my-app"), Some(folder.as_str()), Some("Fix the bug"), Some("waiting"))
+        );
+
+        wait_for("card start record reaches sent", || crate::record::list(&rec_file).iter().any(|r| r["id"] == rec_id && r["state"] == "sent")).await;
+        let recs = crate::record::list(&rec_file);
+        let r1 = recs.iter().find(|r| r["id"] == rec_id).unwrap();
+        assert_eq!(
+            (r1["kind"].as_str(), r1["where"].as_str(), r1["agent"].as_str(), r1["model"].as_str(), r1["project"].as_str(), r1["text"].as_str(), r1["state"].as_str()),
+            (Some("card start"), Some(w1.as_str()), Some("builder"), Some("sonnet"), Some("my-app"), Some("Fix the bug"), Some("sent"))
+        );
+
+        let c2 = board.add("Quick exit", "quitter/fast", Some(folder), false);
+        start_with(&app, &c2.id, || Ok(PathBuf::new())).await.unwrap();
+        let w2 = format!("start {}", c2.id);
+        wait_for("early exit records failed", || crate::record::list(&rec_file).iter().any(|r| r["where"] == w2 && r["state"] == "failed")).await;
+        let recs = crate::record::list(&rec_file);
+        let r2 = recs.iter().find(|r| r["where"] == w2).unwrap();
+        assert_eq!(
+            (r2["kind"].as_str(), r2["agent"].as_str(), r2["model"].as_str(), r2["project"].as_str(), r2["text"].as_str(), r2["state"].as_str(), r2["error"].as_str()),
+            (Some("card start"), Some("quitter"), Some("fast"), Some("my-app"), Some("Quick exit"), Some("failed"), Some("The agent ended before the task was typed."))
+        );
 
         app.board.stop_all().await;
         let _ = fs::remove_dir_all(dir);
@@ -7056,7 +7493,13 @@ mod tests {
         let brief = c.brief.unwrap_or_default();
         assert!(brief.starts_with("Do work") && brief.contains("nope") && brief.contains("Round 1 of 3"), "{brief}");
         let recs = crate::record::list(&crate::record::file_of(&app.board.path));
-        assert!(recs.iter().any(|r| r["kind"] == "round" && r["agent"] == "pf_fb" && r["state"] == "sent"), "{recs:?}");
+        let proj = r.file_name().unwrap().to_str().unwrap();
+        let round_where = format!("round {id}");
+        let round_rec = recs.iter().find(|r| r["kind"] == "round").expect("round record");
+        assert_eq!(
+            (round_rec["where"].as_str(), round_rec["agent"].as_str(), round_rec["model"].as_str(), round_rec["project"].as_str(), round_rec["state"].as_str(), round_rec["text"].as_str()),
+            (Some(round_where.as_str()), Some("pf_fb"), Some("m"), Some(proj), Some("sent"), Some(brief.as_str()))
+        );
         b.stop_all().await;
         let _ = fs::remove_dir_all(r);
     }
@@ -7311,13 +7754,33 @@ mod tests {
 
         let recs = crate::record::list(&crate::record::file_of(&app.board.path));
         assert_eq!(recs.len(), 2);
+        let send_where = format!("send {}", card.id);
+        let folder = work_dir.display().to_string();
         assert_eq!(
-            (recs[0]["kind"].as_str(), recs[0]["agent"].as_str(), recs[0]["model"].as_str(), recs[0]["state"].as_str(), recs[0]["text"].as_str()),
-            (Some("cockpit send"), Some("claude"), Some("sonnet"), Some("sent"), Some("go on"))
+            (
+                recs[0]["kind"].as_str(),
+                recs[0]["where"].as_str(),
+                recs[0]["agent"].as_str(),
+                recs[0]["model"].as_str(),
+                recs[0]["project"].as_str(),
+                recs[0]["folder"].as_str(),
+                recs[0]["state"].as_str(),
+                recs[0]["text"].as_str(),
+            ),
+            (Some("cockpit send"), Some(send_where.as_str()), Some("claude"), Some("sonnet"), Some("my-app"), Some(folder.as_str()), Some("sent"), Some("go on"))
         );
         assert_eq!(
-            (recs[1]["kind"].as_str(), recs[1]["agent"].as_str(), recs[1]["model"].as_str(), recs[1]["state"].as_str(), recs[1]["text"].as_str()),
-            (Some("cockpit send"), Some("claude"), Some("sonnet"), Some("sent"), Some("from bar"))
+            (
+                recs[1]["kind"].as_str(),
+                recs[1]["where"].as_str(),
+                recs[1]["agent"].as_str(),
+                recs[1]["model"].as_str(),
+                recs[1]["project"].as_str(),
+                recs[1]["folder"].as_str(),
+                recs[1]["state"].as_str(),
+                recs[1]["text"].as_str(),
+            ),
+            (Some("cockpit send"), Some(send_where.as_str()), Some("claude"), Some("sonnet"), Some("my-app"), Some(folder.as_str()), Some("sent"), Some("from bar"))
         );
 
         let board_html = fs::read_to_string(FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web/board.html")).unwrap();
@@ -7436,6 +7899,7 @@ mod tests {
         let proj_a = dir.join("proj-a");
         let proj_b = dir.join("proj-b");
         let claude_home = dir.join("claude-home");
+        let user_home = dir.join("user-home");
         fs::create_dir_all(&proj_a).unwrap();
         fs::create_dir_all(&proj_b).unwrap();
 
@@ -7444,7 +7908,7 @@ mod tests {
             &cfg_path,
             json!({"agents": [
                 {"name": "claude", "command": ["claude", "-p"], "interactive": ["claude"], "models": [{"name": "sonnet"}]},
-                {"name": "codex", "command": ["codex"], "interactive": ["codex"], "models": [{"name": "default"}]}
+                {"name": "hermes", "command": ["hermes"], "interactive": ["hermes"], "models": [{"name": "default"}]}
             ]})
             .to_string(),
         )
@@ -7481,7 +7945,7 @@ mod tests {
         let c_run_steps = board.add("Running with steps", "claude/sonnet", pa.clone(), false);
         let c_done_none = board.add("Done no session", "claude/sonnet", pa.clone(), false);
         let c_bad_sid = board.add("Bad session id", "claude/sonnet", pa.clone(), false);
-        let c_codex = board.add("Codex card", "codex/default", pa.clone(), false);
+        let c_hermes = board.add("Hermes card", "hermes/default", pa.clone(), false);
         let _c_other_proj = board.add("Beta task", "claude/sonnet", pb, false);
         let _c_test = board.add_test("t1", "Test task", "claude/sonnet", &proj_a.display().to_string(), None, "HEAD");
         board.edit(|cs| {
@@ -7494,7 +7958,7 @@ mod tests {
             let b = cs.iter_mut().find(|c| c.id == c_bad_sid.id).unwrap();
             b.column = Column::Review;
             b.transcript = Some("/tmp/projects/-x/bad_id.jsonl".into());
-            cs.iter_mut().find(|c| c.id == c_codex.id).unwrap().column = Column::Running;
+            cs.iter_mut().find(|c| c.id == c_hermes.id).unwrap().column = Column::Running;
         });
 
         let app = Arc::new(App {
@@ -7511,7 +7975,7 @@ mod tests {
         foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
         assert_eq!(tasks(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
 
-        let res = tasks_with(&app, &pfile, &claude_home).await;
+        let res = tasks_with(&app, &pfile, &claude_home, &user_home).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
         let rows = body["tasks"].as_array().unwrap();
@@ -7547,8 +8011,8 @@ mod tests {
         let rbad = by_id(&c_bad_sid.id);
         assert_eq!(rbad["steps"].as_array().unwrap().len(), 0);
 
-        let rcodex = by_id(&c_codex.id);
-        assert_eq!(rcodex["steps_none"], "hi.ai cannot read the task list of Codex CLI yet.");
+        let rhermes = by_id(&c_hermes.id);
+        assert_eq!(rhermes["steps_none"], "hi.ai cannot read the task list of Hermes Agent yet.");
 
         // cap at 200 steps after numeric sort
         let many_sid = "many-205";
@@ -7560,12 +8024,291 @@ mod tests {
         app.board.edit(|cs| {
             cs.iter_mut().find(|c| c.id == c_run_steps.id).unwrap().transcript = Some(format!("/tmp/{many_sid}.jsonl"));
         });
-        let res2 = tasks_with(&app, &pfile, &claude_home).await;
+        let res2 = tasks_with(&app, &pfile, &claude_home, &user_home).await;
         let body2: Value = serde_json::from_slice(&axum::body::to_bytes(res2.into_body(), 1 << 20).await.unwrap()).unwrap();
         let many_steps = body2["tasks"].as_array().unwrap().iter().find(|r| r["id"] == c_run_steps.id).unwrap()["steps"].as_array().unwrap();
         assert_eq!(many_steps.len(), 200);
         assert_eq!(many_steps[0]["id"], "1");
         assert_eq!(many_steps[199]["id"], "200");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn write_file_at(path: &FsPath, text: &str, mtime: SystemTime) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        fs::File::options().write(true).open(path).unwrap().set_modified(mtime).unwrap();
+    }
+
+    #[test]
+    fn codex_steps_reads_latest_plan_and_skips_bad_or_unmatched_files() {
+        let dir = agent::tests::tmp("codex-steps");
+        let home = dir.join("home");
+        let folder = "/tmp/repo-alpha";
+        let created = 1_760_000_000i64;
+        let at = |delta: i64| UNIX_EPOCH + Duration::from_secs((created + delta) as u64);
+
+        // no file yet
+        assert_eq!(session_steps_result(read_codex_steps(folder, created, &home)), (None, Some("No session file was found for this card yet.".into())));
+
+        let sessions = home.join(".codex/sessions");
+        // evil.jsonl ignored (name does not start with rollout-)
+        write_file_at(&sessions.join("2026/11/15/evil.jsonl"), &json!({"payload": {"cwd": folder}}).to_string(), at(50));
+        // wrong depth ignored (only 3 levels: YYYY/MM/DD)
+        write_file_at(&sessions.join("2026/11/rollout-shallow.jsonl"), &json!({"payload": {"cwd": folder}}).to_string(), at(50));
+        write_file_at(&sessions.join("2026/11/15/sub/rollout-deep.jsonl"), &json!({"payload": {"cwd": folder}}).to_string(), at(50));
+        // older than created - 60 ignored
+        write_file_at(
+            &sessions.join("2026/11/14/rollout-old.jsonl"),
+            &format!(
+                "{}\n{}",
+                json!({"payload": {"cwd": folder}}),
+                json!({"payload": {"type": "function_call", "name": "update_plan", "arguments": {"plan": [{"step": "Old", "status": "pending"}]}}})
+            ),
+            at(-120),
+        );
+        // newer file for another cwd ignored
+        write_file_at(
+            &sessions.join("2026/11/15/rollout-other.jsonl"),
+            &format!(
+                "{}\n{}",
+                json!({"payload": {"cwd": "/tmp/repo-beta"}}),
+                json!({"payload": {"type": "function_call", "name": "update_plan", "arguments": {"plan": [{"step": "Wrong repo", "status": "pending"}]}}})
+            ),
+            at(40),
+        );
+        // matching cwd without plan gives second sentence
+        let match_file = sessions.join("2026/11/15/rollout-noplan.jsonl");
+        write_file_at(&match_file, &format!("{}\n", json!({"payload": {"cwd": format!("{folder}/")}})), at(10));
+        assert_eq!(session_steps_result(read_codex_steps(folder, created, &home)), (None, Some("This session has no task list yet.".into())));
+
+        // matching file with broken lines, earlier plan, latest plan, and 300-char cut
+        let long_step = "x".repeat(340);
+        let args_str_1 = json!({"plan": [{"step": "Old step", "status": "pending"}]}).to_string();
+        let args_str_2 = json!({"plan": [
+            {"step": "First", "status": "completed"},
+            {"step": long_step, "status": "in_progress"},
+            {"step": "Third", "status": "pending"}
+        ], "explanation": "updated"})
+        .to_string();
+        let body = [
+            json!({"payload": {"cwd": format!("{folder}/")}}).to_string(),
+            "{broken json line".to_string(),
+            json!({"payload": {"type": "function_call", "name": "update_plan", "arguments": args_str_1}}).to_string(),
+            json!({"payload": {"type": "function_call", "name": "update_plan", "arguments": "{not json"}}).to_string(),
+            json!({"payload": {"type": "function_call", "name": "update_plan", "arguments": args_str_2}}).to_string(),
+        ]
+        .join("\n");
+        write_file_at(&sessions.join("2026/11/15/rollout-latest.jsonl"), &body, at(20));
+
+        let (steps, none) = session_steps_result(read_codex_steps(folder, created, &home));
+        assert!(none.is_none());
+        let steps = steps.unwrap();
+        assert_eq!(steps.len(), 3);
+        assert_eq!(steps[0], TaskStep { id: "1".into(), subject: "First".into(), status: "completed".into() });
+        assert_eq!(steps[1].id, "2");
+        assert_eq!(steps[1].subject.chars().count(), 300);
+        assert_eq!(steps[1].status, "in_progress");
+        assert_eq!(steps[2], TaskStep { id: "3".into(), subject: "Third".into(), status: "pending".into() });
+
+        // object arguments and 200 step cap
+        let many: Vec<Value> = (1..=210).map(|i| json!({"step": format!("Step {i}"), "status": "pending"})).collect();
+        let cap_body = format!("{}\n{}", json!({"payload": {"cwd": folder}}), json!({"payload": {"type": "function_call", "name": "update_plan", "arguments": {"plan": many}}}));
+        write_file_at(&sessions.join("2026/11/15/rollout-cap.jsonl"), &cap_body, at(30));
+        let (capped, _) = session_steps_result(read_codex_steps(folder, created, &home));
+        let capped = capped.unwrap();
+        assert_eq!(capped.len(), 200);
+        assert_eq!(capped[0].id, "1");
+        assert_eq!(capped[199].id, "200");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn gemini_steps_reads_json_and_jsonl_todos_and_caps_at_200() {
+        let dir = agent::tests::tmp("gemini-steps");
+        let home = dir.join("home");
+        let folder = "/tmp/repo-gamma";
+        let created = 1_760_000_000i64;
+        let at = |delta: i64| UNIX_EPOCH + Duration::from_secs((created + delta) as u64);
+
+        assert_eq!(session_steps_result(read_gemini_steps(folder, created, &home)), (None, Some("No session file was found for this card yet.".into())));
+
+        // mismatched .project_root ignored
+        let other = home.join(".gemini/tmp/proj-other");
+        fs::create_dir_all(other.join("chats")).unwrap();
+        fs::write(other.join(".project_root"), "/tmp/repo-other\n").unwrap();
+        write_file_at(
+            &other.join("chats/session-other.json"),
+            &json!({"messages": [{"toolCalls": [{"name": "write_todos", "args": {"todos": [{"description": "Wrong", "status": "pending"}]}}]}]}).to_string(),
+            at(100),
+        );
+        assert_eq!(session_steps_result(read_gemini_steps(folder, created, &home)), (None, Some("No session file was found for this card yet.".into())));
+
+        let proj = home.join(".gemini/tmp/proj-gamma");
+        fs::create_dir_all(proj.join("chats")).unwrap();
+        fs::write(proj.join(".project_root"), format!("{folder}/\n")).unwrap();
+
+        // evil name, too-old file, and > 20 MB sparse file skipped
+        write_file_at(
+            &proj.join("chats/evil.json"),
+            &json!({"messages": [{"toolCalls": [{"name": "write_todos", "args": {"todos": [{"description": "Evil", "status": "pending"}]}}]}]}).to_string(),
+            at(90),
+        );
+        write_file_at(
+            &proj.join("chats/session-old.json"),
+            &json!({"messages": [{"toolCalls": [{"name": "write_todos", "args": {"todos": [{"description": "Old", "status": "pending"}]}}]}]}).to_string(),
+            at(-120),
+        );
+        let big = proj.join("chats/session-huge.json");
+        let f = fs::File::create(&big).unwrap();
+        f.set_len(MAX_GEMINI_FILE_BYTES + 1).unwrap();
+        f.set_modified(at(90)).unwrap();
+
+        // file with no write_todos gives second sentence
+        write_file_at(&proj.join("chats/session-empty.json"), &json!({"messages": [{"content": "hi"}]}).to_string(), at(5));
+        assert_eq!(session_steps_result(read_gemini_steps(folder, created, &home)), (None, Some("This session has no task list yet.".into())));
+
+        // .json file: latest write_todos wins and cancelled passes through
+        let long_desc = "g".repeat(320);
+        let chat_json = json!({"messages": [
+            {"toolCalls": [{"name": "write_todos", "args": {"todos": [{"description": "Early", "status": "pending"}]}}]},
+            {"toolCalls": [{"name": "read_file", "args": {"path": "a"}}]},
+            {"toolCalls": [{"name": "write_todos", "args": {"todos": [
+                {"description": "Done step", "status": "completed"},
+                {"description": "Dropped step", "status": "cancelled"},
+                {"description": long_desc, "status": "in_progress"}
+            ]}}]}
+        ]});
+        write_file_at(&proj.join("chats/session-1.json"), &chat_json.to_string(), at(10));
+        let (steps, none) = session_steps_result(read_gemini_steps(folder, created, &home));
+        assert!(none.is_none());
+        let steps = steps.unwrap();
+        assert_eq!(steps.len(), 3);
+        assert_eq!(steps[0], TaskStep { id: "1".into(), subject: "Done step".into(), status: "completed".into() });
+        assert_eq!(steps[1], TaskStep { id: "2".into(), subject: "Dropped step".into(), status: "cancelled".into() });
+        assert_eq!(steps[2].id, "3");
+        assert_eq!(steps[2].subject.chars().count(), 300);
+        assert_eq!(steps[2].status, "in_progress");
+
+        // .jsonl file: broken line skipped, message as a line itself, latest wins
+        let chat_jsonl = [
+            json!({"messages": [{"toolCalls": [{"name": "write_todos", "args": {"todos": [{"description": "First", "status": "pending"}]}}]}]}).to_string(),
+            "{broken".to_string(),
+            json!({"toolCalls": [{"name": "write_todos", "args": {"todos": [
+                {"description": "From jsonl", "status": "in_progress"},
+                {"description": "Cancelled jsonl", "status": "cancelled"}
+            ]}}]})
+            .to_string(),
+        ]
+        .join("\n");
+        write_file_at(&proj.join("chats/session-2.jsonl"), &chat_jsonl, at(20));
+        let (jsteps, _) = session_steps_result(read_gemini_steps(folder, created, &home));
+        let jsteps = jsteps.unwrap();
+        assert_eq!(
+            jsteps,
+            vec![TaskStep { id: "1".into(), subject: "From jsonl".into(), status: "in_progress".into() }, TaskStep { id: "2".into(), subject: "Cancelled jsonl".into(), status: "cancelled".into() },]
+        );
+
+        // 200 step cap
+        let many: Vec<Value> = (1..=205).map(|i| json!({"description": format!("Todo {i}"), "status": "pending"})).collect();
+        write_file_at(&proj.join("chats/session-cap.json"), &json!({"messages": [{"toolCalls": [{"name": "write_todos", "args": {"todos": many}}]}]}).to_string(), at(30));
+        let (capped, _) = session_steps_result(read_gemini_steps(folder, created, &home));
+        let capped = capped.unwrap();
+        assert_eq!(capped.len(), 200);
+        assert_eq!(capped[0].id, "1");
+        assert_eq!(capped[199].id, "200");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn tasks_with_reads_codex_and_gemini_and_keeps_unsupported_agents() {
+        let dir = agent::tests::tmp("tasks-codex-gemini");
+        let proj = dir.join("proj");
+        let wt = dir.join("wt");
+        let claude_home = dir.join("claude-home");
+        let home = dir.join("home");
+        fs::create_dir_all(&proj).unwrap();
+        fs::create_dir_all(&wt).unwrap();
+
+        let cfg_path = dir.join("agents.json");
+        fs::write(
+            &cfg_path,
+            json!({"agents": [
+                {"name": "codex", "command": ["codex"], "interactive": ["codex"], "models": [{"name": "default"}]},
+                {"name": "gemini", "command": ["gemini"], "interactive": ["gemini"], "models": [{"name": "default"}]},
+                {"name": "hermes", "command": ["hermes"], "interactive": ["hermes"], "models": [{"name": "default"}]},
+                {"name": "opencode", "command": ["opencode"], "interactive": ["opencode"], "models": [{"name": "default"}]},
+                {"name": "agy", "command": ["agy"], "interactive": ["agy"], "models": [{"name": "default"}]},
+                {"name": "pi", "command": ["pi"], "interactive": ["pi"], "models": [{"name": "default"}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+
+        let pfile = dir.join("projects.json");
+        let mut store = projects::Store::default();
+        projects::add(&mut store, "Proj", &proj.display().to_string(), "").unwrap();
+        store.current = Some("proj".into());
+        fs::write(&pfile, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+
+        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
+        let pf = Some(proj.display().to_string());
+        let c_codex = board.add("Codex wt", "codex/default", pf.clone(), false);
+        let c_gemini = board.add("Gemini", "gemini/default", pf.clone(), false);
+        let c_hermes = board.add("Hermes", "hermes/default", pf.clone(), false);
+        let c_opencode = board.add("OpenCode", "opencode/default", pf.clone(), false);
+        let c_agy = board.add("Agy", "agy/default", pf.clone(), false);
+        let c_pi = board.add("Pi", "pi/default", pf, false);
+        board.edit(|cs| {
+            for c in cs.iter_mut() {
+                c.column = Column::Running;
+            }
+            cs.iter_mut().find(|c| c.id == c_codex.id).unwrap().worktree = Some(wt.display().to_string());
+        });
+
+        let mtime = UNIX_EPOCH + Duration::from_secs(c_codex.created.max(0) as u64 + 5);
+        write_file_at(
+            &home.join(".codex/sessions/2026/11/15/rollout-1.jsonl"),
+            &format!(
+                "{}\n{}",
+                json!({"payload": {"cwd": wt.display().to_string()}}),
+                json!({"payload": {"type": "function_call", "name": "update_plan", "arguments": json!({"plan": [{"step": "Patch", "status": "in_progress"}]}).to_string()}})
+            ),
+            mtime,
+        );
+        let gproj = home.join(".gemini/tmp/p1");
+        fs::create_dir_all(gproj.join("chats")).unwrap();
+        fs::write(gproj.join(".project_root"), format!("{}\n", proj.display())).unwrap();
+        write_file_at(
+            &gproj.join("chats/session-1.json"),
+            &json!({"messages": [{"toolCalls": [{"name": "write_todos", "args": {"todos": [{"description": "Check", "status": "cancelled"}]}}]}]}).to_string(),
+            mtime,
+        );
+
+        let app = Arc::new(App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: dir.join("calls.jsonl") },
+            usage: Default::default(),
+            board,
+            phone: Default::default(),
+        });
+
+        let res = tasks_with(&app, &pfile, &claude_home, &home).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let rows = body["tasks"].as_array().unwrap();
+        let by_id = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap().clone();
+
+        assert_eq!(by_id(&c_codex.id)["steps"][0]["subject"], "Patch");
+        assert_eq!(by_id(&c_gemini.id)["steps"][0]["status"], "cancelled");
+        assert_eq!(by_id(&c_hermes.id)["steps_none"], "hi.ai cannot read the task list of Hermes Agent yet.");
+        assert_eq!(by_id(&c_opencode.id)["steps_none"], "hi.ai cannot read the task list of OpenCode yet.");
+        assert_eq!(by_id(&c_agy.id)["steps_none"], "hi.ai cannot read the task list of Antigravity CLI yet.");
+        assert_eq!(by_id(&c_pi.id)["steps_none"], "hi.ai cannot read the task list of Pi yet.");
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -7592,6 +8335,7 @@ mod tests {
             "Change this step on your task list. It was: ",
             "Sent to the session.",
             "Changes reach a running session as one message.",
+            "STEP_STATUS[s.status] || s.status",
             "'Done'",
             "'Pending'",
         ] {

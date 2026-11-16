@@ -475,6 +475,7 @@ pub async fn transcribe(wav: &[u8]) -> Result<String, String> {
         return cloud_text(&cloud, wav, c.language.as_deref()).await;
     }
     let (l, bin, model, lang) = current().ok_or("No speech engine is set up yet. Pick one on Setup, under Voice.")?;
+    local::fits_now("Speech to text", l.ram_gb)?;
     let (rate, data) = pcm16(wav).ok_or("That was not a 16-bit WAV recording.")?;
     let samples: Vec<i16> = data.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     static N: AtomicU64 = AtomicU64::new(0);

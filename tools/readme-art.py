@@ -7,10 +7,18 @@ Built for every place that shows a picture through an img tag, a phone among the
   - the animation changes opacity, x, width, fill and stroke, and moves dots along a path; it never moves a clip
     path or a text length, which some phone browsers do not redraw.
 The only colours in the file are the three given. No script, no font file, no outside address.
-usage: python3 -I tools/readme-art.py hero|how BACKGROUND TEXT ACCENT > docs/hero.svg
-       python3 -I tools/readme-art.py hero "#090401" "#BEDEF3" "#CF2F2F" > docs/hero.svg"""
+usage: python3 -I tools/readme-art.py cycle > docs/hero.svg       the six designs in turn, html first (the README picture)
+       python3 -I tools/readme-art.py still > docs/hero-still.svg  the html design, finished, no animation (reduced motion)
+       python3 -I tools/readme-art.py hero|how [DESIGN] > docs/hero.svg
+       DESIGN is a language id from web/designs.json (default: the default design of that file, html).
+       The three colours are read from that file, so a change there and one run redraws both pictures.
+"""
+import json
+import pathlib
 import re
 import sys
+
+DESIGNS = pathlib.Path(__file__).resolve().parent.parent / "web" / "designs.json"
 
 W = 880
 MONO = "ui-monospace,SFMono-Regular,'DejaVu Sans Mono',Menlo,Consolas,monospace"
@@ -26,12 +34,15 @@ def esc(s):
 
 
 class Picture:
-    def __init__(self, ground, text, accent, loop, height):
+    def __init__(self, ground, text, accent, loop, height, still=False):
+        self.still = still  # the finished picture with no animation
         for c in (ground, text, accent):
             assert re.fullmatch(r"#[0-9A-Fa-f]{6}", c), "colours are given as #RRGGBB: " + c
         self.G, self.T, self.A, self.loop, self.H = ground.upper(), text.upper(), accent.upper(), loop, height
 
     def animate(self, attr, frames, smooth=False):
+        if self.still:
+            return ""
         """frames are (second, value) over one loop; the value holds until the next frame, or glides to it when smooth"""
         if frames[0][0] > 0:
             frames = [(0, frames[0][1])] + frames
@@ -194,8 +205,55 @@ def how(p):
     return p.svg("How hi.ai works", "The hi-ai server and the window talk over 127.0.0.1 only, both on your computer. The server starts your agents as their own programs, one terminal each, reads their session logs, writes hooks after your yes, makes one git worktree per task and keeps notes in git. The agents talk to their own services as they always do.", out)
 
 
+def colours(design=None):
+    data = json.loads(DESIGNS.read_text())
+    lang = next((x for x in data["languages"] if x["id"] == (design or data["default"])), None)
+    if lang is None:
+        sys.exit("no design " + design + " in web/designs.json")
+    palette = data["palettes"][lang["palette"]]
+    return palette["ground"]["hex"], palette["ink"]["hex"], palette["signal"]["hex"]
+
+
+def cycle(seconds=4.0):
+    """the six designs of web/designs.json, html first, one after the other: each one is the finished picture of hero(),
+    shown for `seconds` and then swapped for the next. Every design's colours come from the file; a frame holds one design."""
+    data = json.loads(DESIGNS.read_text())
+    order = [data["default"]] + [x["id"] for x in data["languages"] if x["id"] != data["default"]]
+    n, total = len(order), len(order) * seconds
+    groups, allowed = [], set()
+    for k, design in enumerate(order):
+        g, t, a = colours(design)
+        allowed |= {g, t, a}
+        inner = hero(Picture(g, t, a, 14.5, 400, still=True))
+        inner = inner[inner.index(">", inner.index("<svg")) + 1: inner.rindex("</svg>")]
+        inner = re.sub(r'<title id="t">.*?</title><desc id="d">.*?</desc>', "", inner)
+        if k == 0:
+            keys, vals = [0, 1 / n], [1, 0]
+        elif k == n - 1:
+            keys, vals = [0, k / n, 1], [0, 1, 0]
+        else:
+            keys, vals = [0, k / n, (k + 1) / n], [0, 1, 0]
+        anim = (f'<animate attributeName="opacity" dur="{num(total)}s" repeatCount="indefinite" calcMode="discrete" '
+                f'keyTimes="{";".join(num(x) for x in keys)}" values="{";".join(str(v) for v in vals)}"/>')
+        groups.append(f'<g opacity="{1 if k == 0 else 0}">{anim}{inner}</g>')
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} 400" width="{W}" height="400" role="img" '
+           f'font-family="{MONO}" aria-labelledby="t d"><title id="t">hi.ai</title>'
+           f'<desc id="d">The line fn main() {{println!("hello world");}} is retyped until it prints "hi ai", '
+           f'in each of the six designs in turn. The first design is html.</desc>' + "".join(groups) + "</svg>")
+    found = {c.upper() for c in re.findall(r"#[0-9A-Fa-f]{6}", svg)}
+    assert found <= {c.upper() for c in allowed}, "a colour not in web/designs.json: " + str(found - allowed)
+    return svg
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 5 or sys.argv[1] not in ("hero", "how"):
+    if sys.argv[1:2] == ["cycle"]:
+        print(cycle())
+        sys.exit(0)
+    if sys.argv[1:2] == ["still"]:
+        g, t, a = colours()
+        print(hero(Picture(g, t, a, 14.5, 400, still=True)))
+        sys.exit(0)
+    if len(sys.argv) not in (2, 3) or sys.argv[1] not in ("hero", "how"):
         sys.exit(__doc__)
-    which, g, t, a = sys.argv[1:]
-    print(hero(Picture(g, t, a, 14.5, 400)) if which == "hero" else how(Picture(g, t, a, 12.0, 432)))
+    g, t, a = colours(sys.argv[2] if len(sys.argv) == 3 else None)
+    print(hero(Picture(g, t, a, 14.5, 400)) if sys.argv[1] == "hero" else how(Picture(g, t, a, 12.0, 432)))

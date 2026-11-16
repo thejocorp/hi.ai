@@ -110,7 +110,11 @@ check() {
 check_dir() {
   [ -d "$1" ] || { echo "leak-guard: no folder $1"; exit 2; }
   bad=0
-  k=$(grep -r -l -a -E -e "$KEYS" "$1" | tr '\n' ' ')
+  # A binary holds string constants side by side (the key prefixes of our own checks), so a run made only of known prefixes is no key:
+  # strip the prefixes from each match and count what is left. Real keys keep 10 or more body characters.
+  # "sk-" must start a word here: a binary holds words like ask-for-approval
+  bk=$(printf '%s' "$KEYS" | sed 's/|sk-(ant-/|(^|[^A-Za-z0-9])sk-(ant-/')
+  k=$(grep -r -H -o -a -E -e "$bk" "$1" | awk -F: '{f=$1; m=substr($0,length(f)+2); gsub(/sk-|ant-|proj-|xox[abprs]-|gh[pousr]_|github_pat_|AKIA|AIza/,"",m); gsub(/[^A-Za-z0-9]/,"",m); if (length(m)>=10 && !s[f]++) printf "%s ", f}')
   [ -n "$k" ] && { echo "leak-guard: blocked, something that looks like a key in: $k"; bad=1; }
   pat=$(mktemp)
   if words "$pat"; then
@@ -193,6 +197,12 @@ selftest() {
   mkdir p q && printf 'x SECRETHOST y\000' > p/bin && echo fine > q/f || fail "dir setup"
   "$self" --dir q >/dev/null || fail "--dir blocked a clean folder"
   "$self" --dir p >/dev/null && fail "--dir passed a private word in a binary"
+  # S65: key prefixes side by side in a binary are no key; a planted key in a binary still is
+  # the pieces are joined here so this file itself holds no key shape
+  x=xox; k=sk-
+  mkdir r s && printf "\000${k}ant-\000${x}a-${x}b-${x}p-${x}r-${x}s-AKIAghp_github_pat_AIza\000" > r/bin && "$self" --dir r >/dev/null || fail "--dir blocked key prefixes side by side in a binary"
+  printf "\000a${k}for-approval-on-request-and-more\000" >> r/bin && "$self" --dir r >/dev/null || fail "--dir blocked a word that holds sk-"
+  printf "\000${k}ant-${x}a-%s\000" ABCDEFGHIJKLMNOPQRSTUV0123456789 > s/bin && "$self" --dir s >/dev/null && fail "--dir passed a planted key in a binary"
   g() { git -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
   g commit -q -m clean && "$self" --history >/dev/null || fail "--history blocked a clean history"
   echo 'ssh to SecretHost now' > e.txt && git add e.txt && g commit -q -m add && git rm -q e.txt && g commit -q -m gone || fail "history setup"

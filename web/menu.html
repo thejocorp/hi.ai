@@ -3,6 +3,10 @@
    answers the questions in that old text (colours, cursor place) a second time, and sent on they land in the agent as
    typed text. The feed writes that first message with term.quiet set; a page's onData sends nothing while it is set.
    shortcut: a key pressed in those milliseconds is dropped too, tell answers from keys if someone loses one */
+/* S75: the app window (WebKit) lays a page out before it has a size of its own; innerWidth is 0 for its first few
+   hundred ms. A terminal fitted then is 2 columns by 1 row, and the old output its link replays is written in two letter
+   rows that stay after the real fit. So a page fits and connects a terminal only once the window has a size. */
+window.hiaiTermSized = (box, go) => { const ok = () => innerWidth > 0 && box.clientWidth > 0; if (ok()) return go(); const ro = new ResizeObserver(() => { if (ok()) { ro.disconnect(); go(); } }); ro.observe(box); };
 window.hiaiTermFeed = term => { let old = true; return bytes => { if (!old || !bytes.length) { old = false; return term.write(bytes); } old = false; term.quiet = true; term.write(bytes, () => { term.quiet = false; }); }; };
 /* Copy and Export for a terminal (S76). hiaiTermText reads the finished screen text from the terminal's own buffer,
    scrollback included; a wrapped row joins the row before it. hiaiTermKeys gives Ctrl+Shift+C (copy the selection) and
@@ -12,11 +16,101 @@ window.hiaiTermFeed = term => { let old = true; return bytes => { if (!old || !b
 window.hiaiCopy = async text => { try { await navigator.clipboard.writeText(text); } catch { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); } };
 window.hiaiTermText = term => { const b = term.buffer.active; let out = ''; for (let i = 0; i < b.length; i++) out += b.getLine(i).translateToString(true) + (i + 1 < b.length && b.getLine(i + 1).isWrapped ? '' : '\n'); return out.replace(/\s+$/, ''); };
 window.hiaiTermCopy = (term, say) => { const sel = term.getSelection(), text = sel || hiaiTermText(term); if (!text) { say('Nothing to copy yet.'); return; } hiaiCopy(text); say(sel ? 'Copied the selection.' : 'Copied the whole terminal, ' + text.split('\n').length + ' lines.'); };
-window.hiaiTermKeys = (term, say) => term.attachCustomKeyEventHandler(e => {
+/* Links in terminal output open in a new tab on a click. A link that wraps over two or more rows is one link: the rows that
+   continue each other (isWrapped) are read as one line and the range runs from the first row to the last. */
+window.hiaiTermLinks = term => term.registerLinkProvider({ provideLinks: (y, done) => {
+  const b = term.buffer.active; if (!b.getLine(y - 1)) return done();
+  let first = y - 1; while (first > 0 && b.getLine(first).isWrapped) first--;
+  const rows = []; for (let i = first; b.getLine(i) && (i === first || b.getLine(i).isWrapped); i++) rows.push(b.getLine(i).translateToString(i + 1 >= b.length || !b.getLine(i + 1) || !b.getLine(i + 1).isWrapped));
+  const at = o => { for (let r = 0; r < rows.length; r++) { if (o < rows[r].length || r === rows.length - 1) return { x: o + 1, y: first + r + 1 }; o -= rows[r].length; } };
+  const out = [];
+  for (const m of rows.join("").matchAll(/https?:\/\/[^\s<>"\x27`]+[^\s<>"\x27`.,;:!?)\]}]/g)) {
+    const start = at(m.index), end = at(m.index + m[0].length - 1);
+    if (start.y <= y && y <= end.y) out.push({ text: m[0], range: { start, end }, activate: (ev, u) => window.open(u, "_blank", "noopener") });
+  }
+  done(out);
+} });
+/* Right click menu in every terminal: Copy, Paste, Select all, Find, Clear, font size. Keys: Up, Down, Home, End, Enter; Escape
+   closes and hands the focus back to the terminal; the menu key or Shift+F10 opens it from the keyboard.
+   shortcut: Paste needs the browser's clipboard permission, without it the line says Ctrl+Shift+V works */
+window.hiaiTermMenu = term => term.element.addEventListener('contextmenu', e => { e.preventDefault(); hiaiTermMenu.open(term, e.clientX, e.clientY); });
+hiaiTermMenu.open = (term, x, y) => {
+  hiaiTermMenu.close(); const say = term.hiaiSay || (() => {});
+  const items = [['Copy', () => hiaiTermCopy(term, say)],
+    ['Paste', async () => { try { const t = await navigator.clipboard.readText(); if (t) term.paste(t); } catch { say('Paste is blocked here. Use Ctrl+Shift+V.'); } }],
+    ['Select all', () => { term.selectAll(); say('Selected everything.'); }],
+    ['Find', () => hiaiTermFind(term)],
+    ['Clear', () => { term.clear(); say('Cleared the scrollback.'); }],
+    ['Font larger', () => hiaiTermFont(term, say, 1)], ['Font smaller', () => hiaiTermFont(term, say, -1)], ['Font reset', () => hiaiTermFont(term, say, 0)]];
+  const m = Object.assign(document.createElement('div'), { className: 'termmenu' }); m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Terminal');
+  const bs = items.map(([name, run]) => { const b = Object.assign(document.createElement('button'), { type: 'button', textContent: name }); b.setAttribute('role', 'menuitem'); b.onclick = () => { hiaiTermMenu.close(); Promise.resolve(run()).then(() => { if (name !== 'Find') term.focus(); }); }; m.append(b); return b; });
+  m.onkeydown = e => { const i = bs.indexOf(document.activeElement), k = e.key; if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); hiaiTermMenu.close(); term.focus(); return; }
+    const to = k === 'ArrowDown' ? (i + 1) % bs.length : k === 'ArrowUp' ? (i + bs.length - 1) % bs.length : k === 'Home' ? 0 : k === 'End' ? bs.length - 1 : -1;
+    if (to >= 0) { e.preventDefault(); bs[to].focus(); } else if (k === 'Tab') { e.preventDefault(); hiaiTermMenu.close(); term.focus(); } };
+  document.body.append(m);
+  m.style.left = Math.max(4, Math.min(x, innerWidth - m.offsetWidth - 4)) + 'px'; m.style.top = Math.max(4, Math.min(y, innerHeight - m.offsetHeight - 4)) + 'px';
+  bs[0].focus();
+  const away = e => { if (!m.contains(e.target)) hiaiTermMenu.close(); };
+  let gone = false; setTimeout(() => { if (!gone) document.addEventListener('pointerdown', away, true); }); // not for a menu that closed already
+  hiaiTermMenu.close = () => { gone = true; document.removeEventListener('pointerdown', away, true); m.remove(); hiaiTermMenu.close = () => {}; };
+};
+hiaiTermMenu.close = () => {};
+/* The terminal bell: no sound. The head of the terminal flashes for a moment; when the terminal is not in view (other tab,
+   a hidden window or scrolled away) the page also gets a "hiai-bell" event for its tab mark and the window title a star.
+   Bytes of old output replayed on joining (term.quiet) ring nothing. */
+window.hiaiTermBell = term => term.onBell(() => {
+  if (term.quiet) return;
+  let a = term.element, head = null; while (a && !head) { a = a.parentElement; const t = a && a.querySelector('.tbtn'); if (t) head = t.closest('#termhead,.dhead,.phead'); }
+  if (head) { head.classList.add('termbell'); setTimeout(() => head.classList.remove('termbell'), 450); }
+  const r = term.element.getBoundingClientRect(), hidden = document.hidden || !r.width || r.bottom < 0 || r.top > innerHeight;
+  if (!hidden) return;
+  window.dispatchEvent(new CustomEvent('hiai-bell', { detail: { term } }));
+  if (document.hidden && !document.title.startsWith('* ')) { document.title = '* ' + document.title; const back = () => { if (!document.hidden && document.title.startsWith('* ')) { document.title = document.title.slice(2); document.removeEventListener('visibilitychange', back); } }; document.addEventListener('visibilitychange', back); }
+});
+/* Real terminal keys: Ctrl+Shift+F find, Ctrl+Shift+Plus, Minus and 0 font size, Ctrl+Shift+A select all, Ctrl+Shift+K clear, Shift+Home and Shift+End scroll to the top and the bottom
+   (not on an alternate screen, where the program owns the keys). */
+/* Find in a terminal (Ctrl+Shift+F): a small box at the top right of the terminal, Enter next, Shift+Enter before, Esc closes.
+   The search addon loads on first use, so a page does not need its script tag.
+   shortcut: the box lives in the terminal's parent element, a page that hides that parent hides the box too */
+window.hiaiTermFind = async term => {
+  const host = term.element.parentElement; let box = host.querySelector('.termfind'); if (box && box.term !== term) { box.remove(); box = null; } // a pane builds a new terminal, the old box belongs to the dead one
+  if (!box) {
+    if (!window.SearchAddon) await new Promise(ok => document.head.append(Object.assign(document.createElement('script'), { src: '/vendor/addon-search.js', onload: ok, onerror: ok })));
+    if (!window.SearchAddon) return;
+    const sa = new SearchAddon.SearchAddon(); term.loadAddon(sa);
+    if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    box = Object.assign(document.createElement('input'), { type: 'search', className: 'termfind', placeholder: 'Find' });
+    box.term = term; box.setAttribute('aria-label', 'Find in this terminal'); box.style.cssText = 'position:absolute;top:6px;right:18px;z-index:5;width:170px;padding:3px 8px';
+    box.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') { box.hidden = true; sa.clearDecorations(); term.focus(); } else if (e.key === 'Enter' && box.value) { e.preventDefault(); sa[e.shiftKey ? 'findPrevious' : 'findNext'](box.value); } };
+    // a full screen program swaps the buffer under the box: search the screen that is showing now, from a clean start
+    term.buffer.onBufferChange(() => { sa.clearDecorations(); term.clearSelection(); });
+    host.append(box);
+  }
+  box.hidden = false; box.focus(); box.select();
+};
+/* Font size (Ctrl+Shift+Plus, Minus, 0): the step from the page's own size is kept per browser and applied to every terminal that opens.
+   A change fits again with a fit of its own, so the program gets the new columns and rows. */
+window.hiaiTermFont = (term, say, step) => {
+  const base = term.hiaiBase ||= term.options.fontSize, key = 'hi.ai.termfont', get = () => { try { return parseInt(localStorage.getItem(key), 10) || 0; } catch { return 0; } };
+  const put = d => { try { localStorage.setItem(key, String(d)); } catch { /* private window */ } };
+  const size = d => Math.min(32, Math.max(8, base + d));
+  if (step === undefined) { term.options.fontSize = size(get()); return; }
+  const d = step === 0 ? 0 : size(get() + step) - base; put(d); term.options.fontSize = size(d);
+  if (window.FitAddon) { try { if (!term.hiaiFit) term.loadAddon(term.hiaiFit = new FitAddon.FitAddon()); term.hiaiFit.fit(); } catch { /* not laid out */ } }
+  say('Font size ' + term.options.fontSize + '.');
+};
+window.hiaiTermKeys = (term, say) => { term.hiaiSay = say; hiaiTermLinks(term); hiaiTermFont(term, say); hiaiTermBell(term); hiaiTermMenu(term, say); return term.attachCustomKeyEventHandler(e => {
+  if (e.type === 'keydown' && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { e.preventDefault(); const r = term.element.getBoundingClientRect(); hiaiTermMenu.open(term, r.left + 24, r.top + 24); return false; }
+  if (e.type === 'keydown' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'End' || e.code === 'Home') && term.buffer.active.type === 'normal') { e.code === 'End' ? term.scrollToBottom() : term.scrollToTop(); return false; }
   if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return true;
   if (e.code === 'KeyC') { if (e.type === 'keydown') { e.preventDefault(); hiaiTermCopy(term, say); } return false; }
+  if (e.code === 'KeyF') { if (e.type === 'keydown') { e.preventDefault(); hiaiTermFind(term); } return false; }
+  const fs = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 }[e.code];
+  if (fs !== undefined) { if (e.type === 'keydown') { e.preventDefault(); hiaiTermFont(term, say, fs); } return false; }
+  if (e.code === 'KeyA') { if (e.type === 'keydown') { e.preventDefault(); term.selectAll(); say('Selected everything.'); } return false; }
+  if (e.code === 'KeyK') { if (e.type === 'keydown') { e.preventDefault(); term.clear(); say('Cleared the scrollback.'); } return false; }
   return e.code !== 'KeyV';
-});
+}); };
 /* the person's own clock, not world time: "2026-11-14 22:28" */
 window.hiaiLocalTime = () => new Date().toLocaleString('sv-SE').slice(0, 16);
 window.hiaiTermMarkdown = (text, meta, conv) => {
@@ -28,6 +122,7 @@ window.hiaiTermTools = (term, meta, say) => {
   const btn = (name, tip, d, run) => { const b = Object.assign(document.createElement('button'), { type: 'button', className: 'tbtn', title: tip, innerHTML: svg(d) }); b.setAttribute('aria-label', name); b.onclick = async e => { e.stopPropagation(); const t = term(); if (!t || b.disabled) return; b.disabled = true; try { await run(t); } finally { b.disabled = false; } }; return b; };
   return [
     btn('Copy', 'Copy the selected text, or the whole terminal when nothing is selected.', '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/>', t => hiaiTermCopy(t, say)),
+    btn('Find', 'Find in the terminal text (Ctrl+Shift+F).', '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>', t => hiaiTermFind(t)),
     btn('Export as Markdown', 'Save the terminal and its conversation as a Markdown file.', '<path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 13.5h11"/>', async t => {
       const m = meta() || {}, text = hiaiTermText(t), name = ((m.agent || 'terminal').split('/')[0] + '-' + hiaiLocalTime().replace(/[ :]/g, '-')) + '.md';
       let conv = "## Conversation\n\nThis agent's conversation record could not be read.";
@@ -46,6 +141,6 @@ window.hiaiTermTools = (term, meta, say) => {
 };</script>
 <div class="rail">
 <div class="switch" role="group" aria-label="Project and worktree"><a class="manage" href="/projects" title="Add a project, rename one or remove one.">Add or manage</a></div>
-<nav aria-label="Pages"><span class="group" data-head="work"><!--head:work--></span><a href="/idea" title="Your agents in terminals, with the prompt box, voice and the action bar.">Cockpit</a><a href="/board" title="Tasks, each in its own worktree. Review the change, then merge it.">Plan &amp; Board</a><a href="/" title="Send one prompt through steps such as a builder, a critic and a gate.">Graph Canvas</a><a href="/research" title="Research a question, check a pasted report, or check an answer from a web AI.">Research</a><span class="group" data-head="harness"><!--head:harness--></span><a href="/brain" title="Your notes, the map of your code, and what an agent reads before you type.">Brain &amp; Context</a><a href="/canvas" title="What your agent loads at start, part by part. Switch off what a job does not need.">Skills &amp; Hooks</a><span class="group" data-head="system"><!--head:system--></span><a href="/agents" title="Your agents: how fast they answer, what a call costs, what their usage line says.">CLI Agents</a><a href="/requests" title="Every request sent to an agent, with its state, time, tokens and error. Kept on this computer.">Requests</a><a href="/setup" title="Install agents, sign in, connect models.">Setup</a></nav>
+<nav aria-label="Pages"><span class="group" data-head="work"><!--head:work--></span><a href="/turn" title="Everything waiting for you across the project.">Your turn</a><a href="/idea" title="Your agents in terminals, with the prompt box, voice and the action bar.">Cockpit</a><a href="/board" title="Tasks, each in its own worktree. Review the change, then merge it.">Plan &amp; Board</a><a href="/" title="Send one prompt through steps such as a builder, a critic and a gate.">Graph Canvas</a><a href="/research" title="Research a question, check a pasted report, or check an answer from a web AI.">Research</a><span class="group" data-head="harness"><!--head:harness--></span><a href="/brain" title="Your notes, the map of your code, and what an agent reads before you type.">Brain &amp; Context</a><a href="/canvas" title="What your agent loads at start, part by part. Switch off what a job does not need.">Skills &amp; Hooks</a><span class="group" data-head="system"><!--head:system--></span><a href="/agents" title="Your agents: how fast they answer, what a call costs, what their usage line says.">CLI Agents</a><a href="/requests" title="Every request sent to an agent, with its state, time, tokens and error. Kept on this computer.">Requests</a><a href="/setup" title="Install agents, sign in, connect models.">Setup</a></nav>
 <button type="button" class="termbtn" aria-controls="drawer" aria-expanded="false" aria-label="Terminal" aria-keyshortcuts="Control+`" title="A shell over any page. Ctrl+` opens and closes it."><span class="rk">&gt;_</span><span class="tl"> Terminal</span><kbd>Ctrl+`</kbd></button>
 </div>

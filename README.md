@@ -6,7 +6,7 @@
 
 **Go from Prompt Engineering to Harness Engineering, all within a single app.**
 
-<img src="docs/hero.svg" width="880" alt="The line fn main() {println!(&quot;hello world&quot;);} is retyped until it prints hi ai. Then two agents work side by side in their own terminals: one builds a change, the other reviews it, the tests pass and the change is merged.">
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/hero-still.svg"><img src="docs/hero.svg" width="880" alt="The hi.ai picture in six designs in turn, html first. The line fn main() {println!(&quot;hello world&quot;);} is printed as hi ai, then two agents work side by side in their own terminals: one builds a change, the other reviews it, the tests pass and the change is merged."></picture>
 
 ## Why hi.ai?
 
@@ -42,7 +42,7 @@ Whether you are just starting your AI journey or running several agents every da
 
 The whole app: the Cockpit with opencode in one terminal and a shell in the other.
 
-<img src="docs/screens/cockpit-dark.png" width="880" alt="The hi.ai Cockpit page. Two terminals sit side by side in the project orchard: opencode on its start screen on the left, a shell on the right after a check printed 3 passed. Below them is the bar of buttons: Compact, Side question, Ask, Interrupt, Lesson for AGENTS.md and Review in another agent.">
+<img src="docs/screens/cockpit-dark.png" width="880" alt="The hi.ai Cockpit page. Two terminals sit side by side in the project orchard: opencode on the left, a shell on the right after a check printed 3 passed. Below them is the bar of buttons: Compact, Side question, Ask, Interrupt, Lesson for AGENTS.md and Review in another agent.">
 
 A second terminal opens next to opencode and runs the check.
 
@@ -173,7 +173,7 @@ The models it offers for download keep their makers' licences: [Qwen](https://hu
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the checks a change must pass and the rules for the code. The pictures on this page are drawn by `tools/readme-art.py`, which takes the three colours of a design, or taken from the running app. `tools/readme-agents.py` writes the list of agents from the catalogue.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the checks a change must pass and the rules for the code. The pictures on this page are drawn by `tools/readme-art.py`, which reads the colours of a design from web/designs.json, or taken from the running app. `tools/readme-agents.py` writes the list of agents from the catalogue.
 
 ## Licence
 

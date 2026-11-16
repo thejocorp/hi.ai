@@ -53,7 +53,7 @@ ul.rows .act{display:flex;gap:8px;align-items:center;justify-self:end}
 .cmp .head{color:var(--ink);font-size:13px;border-top:0}
 .cmp .tot{font-weight:600}
 .cmp small{display:block;color:var(--ink);font-size:13px}
-.st-passed{color:var(--ink)}.st-failed,.st-timed_out,.st-error{color:var(--signal)}
+.st-passed{color:var(--ink)}.st-failed,.st-timed_out,.st-error{color:var(--ink);text-decoration:underline;text-decoration-color:var(--signal);text-decoration-thickness:2px;text-underline-offset:3px}
 @media (max-width:640px){.cmp .row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.cmp .row>:first-child{grid-column:1 / -1;font-weight:600}.tsbar input,.tsbar select{width:100%}}
 </style>
 <link rel="stylesheet" href="/ui.css">
@@ -146,11 +146,17 @@ function show(d) {
       } catch (e) { $('msg').textContent = e.message; syncDirty(); }
     };
     chk.append(lbl, inp, saveBtn);
-    const autoOn = p.auto_rounds !== false;
+    const autoOn = p.auto_rounds === true;
     const autoBtn = el('button', autoOn ? 'Automatic rounds: on. Turn off' : 'Automatic rounds: off. Turn on'); autoBtn.type = 'button';
     autoBtn.onclick = async () => {
       autoBtn.disabled = true; $('msg').textContent = '';
       try { show(await post('/projects/auto', { id: p.id, on: !autoOn })); } catch (e) { $('msg').textContent = e.message; autoBtn.disabled = false; }
+    };
+    const onceOn = p.once_builders === true;
+    const onceBtn = el('button', onceOn ? 'Builders run once per round: on. Turn off' : 'Builders run once per round: off. Turn on'); onceBtn.type = 'button';
+    onceBtn.onclick = async () => {
+      onceBtn.disabled = true; $('msg').textContent = '';
+      try { show(await post('/projects/once', { id: p.id, on: !onceOn })); } catch (e) { $('msg').textContent = e.message; onceBtn.disabled = false; }
     };
     const pv = el('div', null, 'chk');
     const pl = el('label', 'Preview command'); pl.setAttribute('for', 'preview-' + p.id);
@@ -170,7 +176,8 @@ function show(d) {
     };
     pv.append(pl, pi, pb, el('span', 'On a card in Running or Review, Start preview runs this in the card\'s own folder. It gets a free port in $PORT, and the card links to that port. It stops with the card, or after 2 hours.', 'sub'));
     pv.append(el('span', 'It writes into the card\'s folder. Unless the project ignores those files, the next automatic commit can include them.', 'sub'));
-    chk.append(autoBtn, el('span', 'When a CLI agent that reports its turn end stops, hi.ai commits its work and runs the check. New files that look like secrets stay out of that commit. A failure goes back to the agent, up to 3 rounds. A pass moves the card to Review. Other CLI agents get no automatic run: use Run check on their cards.', 'sub'));
+    chk.append(autoBtn, el('span', 'When on, hi.ai commits the work and runs the check after a CLI agent that reports its turn end stops. New files that look like secrets stay out of that commit. A failure goes back to the agent, up to 3 rounds. A pass moves the card to Review. Other CLI agents get no automatic run: use Run check on their cards.', 'sub'));
+    chk.append(onceBtn, el('span', 'The builder gets the brief as one prompt and ends when it is done. With automatic rounds on, hi.ai then commits its work, runs the check and starts it again with the failing lines. It works with every agent that has a one-shot form, not only those with hooks.', 'sub'));
     const roles = el('div', null, 'roles');
     const savedLead = (p.roles && p.roles.lead) || '';
     const savedBuilder = (p.roles && p.roles.builder) || '';

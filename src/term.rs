@@ -374,6 +374,39 @@ mod tests {
         }
     }
 
+    /// S75: the app window lays a page out before it has a size of its own. A Cockpit terminal fitted and connected
+    /// then was 2 columns by 1 row, and the old output its link replayed stayed in two letter rows (14 Nov, the stage)
+    #[test]
+    fn a_terminal_opened_before_the_window_has_a_size_waits_for_one_before_it_fits_and_connects() {
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let text = |f: &str| std::fs::read_to_string(web.join(f)).unwrap_or_default();
+        assert!(text("menu.html").contains("window.hiaiTermSized = (box, go) => { const ok = () => innerWidth > 0 && box.clientWidth > 0;"));
+        let idea = text("idea.html");
+        let show = idea.split("function paneShow(").nth(1).and_then(|s| s.split("\nfunction ").next()).unwrap_or_default();
+        let (before, after) = show.split_once("hiaiTermSized(p.box, ").expect("paneShow waits for a size");
+        assert!(!before.contains("fit.fit()") && !before.contains("paneConnect("), "paneShow fits or connects before the window has a size");
+        assert!(after.contains("p.fit.fit(); paneConnect(p, id, mine)"));
+    }
+
+    /// S85: the GPU renderer left rows of a second Cockpit terminal empty (opencode beside opencode, 15 Nov clip) and a
+    /// whole pane in the app window on the build machine, while the terminal itself held the text
+    #[test]
+    fn a_second_terminal_in_the_cockpit_is_drawn_by_the_plain_renderer_like_the_board_and_the_drawer() {
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        for f in ["idea.html", "board.html", "drawer.js"] {
+            let t = std::fs::read_to_string(web.join(f)).unwrap_or_default();
+            assert!(t.contains("new Terminal(") && !t.contains("Webgl") && !t.contains("addon-webgl"), "{f} loads the GPU renderer");
+        }
+    }
+
+    /// S85: at 1440 two Cockpit terminals stacked and three never fit; with two or more the terminals take the whole width
+    #[test]
+    fn two_cockpit_terminals_stand_side_by_side_and_three_fit_at_1440() {
+        let idea = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/idea.html")).unwrap_or_default();
+        assert!(idea.contains(".ws:has(.pane + .pane){grid-template-columns:minmax(0,1fr)}"));
+        assert!(idea.contains(".panes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))"));
+    }
+
     /// S76: every terminal page gets the Copy and Export icons and the Ctrl+Shift+C key from the one shared helper
     #[test]
     fn every_terminal_has_copy_and_export_and_keeps_ctrl_c_for_the_program() {
@@ -388,6 +421,50 @@ mod tests {
             assert!(t.contains("hiaiTermTools(") && t.contains("hiaiTermKeys("), "{f} lacks the icons or the keys");
         }
         assert!(text("drawer.js").contains("{ id, agent: 'shell', folder }"));
+        for k in [
+            "registerLinkProvider",
+            "term.selectAll()",
+            "term.clear()",
+            "scrollToBottom()",
+            "scrollToTop()",
+            "e.code === 'KeyA'",
+            "e.code === 'KeyK'",
+            "hiaiTermFind",
+            "e.code === 'KeyF'",
+            "btn('Find'",
+            "hiaiTermFont",
+            "Digit0",
+            "hi.ai.termfont",
+        ] {
+            assert!(menu.contains(k), "menu.html lacks terminal key {k}");
+        }
+        assert!(text("ui.css").contains(".termfind{") && !menu.contains("font:inherit"), "the find box wears the design colours, not the browser grey");
+    }
+
+    /// S76 rest: wrapped links, the right click menu, the bell (no sound) and find across a buffer switch come from the one shared helper
+    #[test]
+    fn every_terminal_has_wrapped_links_a_context_menu_a_silent_bell_and_find_on_the_alternate_screen() {
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let text = |f: &str| std::fs::read_to_string(web.join(f)).unwrap_or_default();
+        let menu = text("menu.html");
+        for k in [
+            "isWrapped",
+            "window.hiaiTermMenu =",
+            "role', 'menuitem'",
+            "'ContextMenu'",
+            "e.key === 'Escape'",
+            "term.paste(",
+            "window.hiaiTermBell =",
+            "term.onBell(",
+            "hiai-bell",
+            "term.buffer.onBufferChange(",
+        ] {
+            assert!(menu.contains(k), "menu.html lacks {k}");
+        }
+        assert!(!menu.contains("new Audio") && !menu.contains("AudioContext"), "the bell makes no sound");
+        let css = text("ui.css");
+        assert!(css.contains(".termmenu{") && css.contains(".termbell{"));
+        assert!(text("idea.html").contains("addEventListener('hiai-bell'"), "the Cockpit marks the tab of a terminal that rang out of view");
     }
 
     /// S76: on a phone, the board terminal fills the visual viewport above a thumb bar with keys, mic gating, and read-only enforcement

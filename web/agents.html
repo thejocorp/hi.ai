@@ -42,6 +42,10 @@ input{color:var(--ink);background:var(--ground);border:1px solid var(--ink);padd
 .macts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .mform{display:grid;grid-template-columns:minmax(110px,1fr) minmax(160px,2fr) auto auto;gap:8px;align-items:end;width:100%;margin-top:8px}
 .mform label,.cform label{display:flex;flex-direction:column;gap:4px;font:12px/1.3 var(--mono);color:var(--ink);min-width:0}
+.mhelp{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.mhelp button{max-width:100%}
+.mhelp .sub,.mnone{margin:0;overflow-wrap:anywhere}
+.mnone{margin-top:8px}
 .addbox{margin-top:16px;padding-top:14px}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 details summary{cursor:pointer;font:13px/1.4 var(--mono);color:var(--ink);margin-top:10px}
@@ -134,15 +138,56 @@ async function sendChange(body, okText) {
   }
 }
 
-function modelForm(agentName, oldModel, curName, curId, onCancel) {
+let dlSeq = 0;
+const noneBy = new Map();
+
+async function askModels(bin, dl, btn, status) {
+  btn.disabled = true;
+  status.className = 'sub';
+  status.textContent = 'Asking ' + bin + '.';
+  try {
+    const r = await fetch('/agents/models.json?bin=' + encodeURIComponent(bin));
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      status.className = 'sub err';
+      status.textContent = d.error || ('Could not ask ' + bin + ' for its models.');
+    } else if (Array.isArray(d.ids)) {
+      dl.replaceChildren(...d.ids.map(x => { const o = el('option'); o.value = x; return o; }));
+      status.replaceChildren('From ', el('code', '', d.command || bin), ' on this computer: ' + d.count + ' ' + (d.count === 1 ? 'model' : 'models') + '.');
+    } else if (d.error) {
+      status.className = 'sub err';
+      status.textContent = d.command ? (bin + ': ' + d.error) : d.error;
+    } else if (d.none) {
+      status.textContent = d.none;
+    } else {
+      status.className = 'sub err';
+      status.textContent = 'Could not ask ' + bin + ' for its models.';
+    }
+  } catch {
+    status.className = 'sub err';
+    status.textContent = 'hi.ai is not reachable. Is the server running?';
+  }
+  btn.disabled = false;
+}
+
+function modelForm(agentName, oldModel, curName, curId, onCancel, askInfo) {
   const f = el('form', 'mform');
   const n = inp(curName, 'short name', 'Model short name', 40);
   const id = inp(curId, "blank = agent's own default", 'Real model id', 200);
+  if (askInfo) id.setAttribute('list', askInfo.listId);
   const save = el('button', 'go', oldModel ? 'Save' : 'Add model'); save.type = 'submit';
   f.append(field('Short name', n), field('Real model id', id), save);
   if (onCancel) {
     const cancel = el('button', '', 'Cancel'); cancel.type = 'button'; cancel.onclick = onCancel;
     f.append(cancel);
+  }
+  if (askInfo) {
+    const help = el('div', 'mhelp');
+    const ask = el('button', '', 'Ask ' + askInfo.bin + ' for its models'); ask.type = 'button';
+    const status = el('span', 'sub'); status.setAttribute('role', 'status');
+    ask.onclick = () => askModels(askInfo.bin, askInfo.dl, ask, status);
+    help.append(ask, status);
+    f.append(help);
   }
   f.onsubmit = async ev => {
     ev.preventDefault();
@@ -156,6 +201,8 @@ function modelForm(agentName, oldModel, curName, curId, onCancel) {
 
 function renderEntry(e) {
   const box = el('div', 'entry');
+  const askInfo = e.lists_models && e.program ? { bin: e.program, listId: 'models-' + (++dlSeq), dl: el('datalist') } : null;
+  if (askInfo) { askInfo.dl.id = askInfo.listId; box.append(askInfo.dl); }
   const head = el('div', 'ehead');
   const title = el('div', 'etitle');
   title.append(el('b', '', e.real || e.name));
@@ -217,7 +264,7 @@ function renderEntry(e) {
     let editor = null;
     editBtn.onclick = () => {
       if (editor) { editor.remove(); editor = null; return; }
-      editor = modelForm(e.name, m.name, m.name, m.id || '', () => { editor.remove(); editor = null; });
+      editor = modelForm(e.name, m.name, m.name, m.id || '', () => { editor.remove(); editor = null; }, askInfo);
       li.append(editor);
     };
     delBtn.onclick = async () => {
@@ -227,7 +274,19 @@ function renderEntry(e) {
     };
     ul.append(li);
   }
-  box.append(ul, modelForm(e.name, '', '', '', null));
+  box.append(ul, modelForm(e.name, '', '', '', null, askInfo));
+  if (!askInfo) {
+    const none = el('p', 'sub mnone');
+    if (e.real && e.program) {
+      if (noneBy.has(e.program)) none.textContent = noneBy.get(e.program);
+      else fetch('/agents/models.json?bin=' + encodeURIComponent(e.program)).then(r => r.json()).then(d => {
+        if (d && d.none) { noneBy.set(e.program, d.none); none.textContent = d.none; }
+      }).catch(() => {});
+    } else {
+      none.textContent = 'hi.ai knows no command that lists the models of ' + (e.program || e.name) + '. Leave the id blank for its own default; other ids are in its docs.';
+    }
+    box.append(none);
+  }
   return box;
 }
 

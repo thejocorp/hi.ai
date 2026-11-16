@@ -494,7 +494,9 @@ pub async fn route(axum::extract::State(app): axum::extract::State<std::sync::Ar
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::tests::{fake, tmp};
+    #[cfg(unix)]
+    use crate::agent::tests::fake;
+    use crate::agent::tests::tmp;
 
     const NOW: u64 = 2_000_000_000;
 

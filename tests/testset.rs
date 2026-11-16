@@ -64,6 +64,7 @@ case "$last" in
     TR=',"transcript_path":"'"$HI_AI_CLAUDE_HOME"'/projects/p/s.jsonl"'
     echo ok > done.txt; stop ;;
   twice) stop; round; stop; round; echo ok > done.txt; stop ;;
+  exits) echo ok > done.txt; exit 0 ;;
   never) stop; round; stop; round; stop; round; stop ;;
 esac
 sleep 60
@@ -222,4 +223,29 @@ async fn a_run_can_be_stopped_and_the_task_in_hand_is_recorded_as_stopped() {
     assert_eq!(git(&r, &["worktree", "list"]).lines().count(), 1);
     // a new run may start once the first has ended
     assert_eq!(s.post("/testset/run/stop", json!({})).await.0, 409);
+}
+
+#[tokio::test]
+async fn an_agent_that_just_exits_is_still_checked_once() {
+    let (s, _r) = server("exits", false).await;
+    s.add("one shot", "exits").await;
+    assert_eq!(s.post("/testset/run", json!({"project": "p1", "label": "one shot"})).await.0, 200);
+    let run = s.finished().await;
+    let t = &run["tasks"][0];
+    assert_eq!((t["status"].as_str(), t["rounds"].as_u64()), (Some("passed"), Some(0)), "{run}");
+    assert_eq!(t["commit"].as_str().map(str::len), Some(40), "{run}");
+}
+
+#[tokio::test]
+async fn work_that_cannot_be_committed_is_an_error_not_a_pass_on_the_start_commit() {
+    let (s, r) = server("nogit", false).await;
+    for a in [["config", "--unset", "user.name"], ["config", "--unset", "user.email"], ["config", "user.useConfigOnly", "true"]] {
+        git(&r, &a);
+    }
+    s.add("one shot", "exits").await;
+    assert_eq!(s.post("/testset/run", json!({"project": "p1", "label": "no name"})).await.0, 200);
+    let run = s.finished().await;
+    let t = &run["tasks"][0];
+    assert_eq!(t["status"], "error", "{run}");
+    assert!(t["note"].as_str().unwrap().contains("could not be saved"), "{run}");
 }

@@ -26,7 +26,7 @@ dl{margin:10px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
 dt{color:var(--ink);font-size:14px}dd{margin:0;overflow-wrap:anywhere}
 pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:10px 12px;max-height:240px;overflow:auto}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
-body.first main > :not(#first):not(.keep), body.first #start > :not(.steps), body.first #cards > :not(#fix-agents), body.first [data-for="local"] > ol{display:none}
+body.first main > :not(#first):not(.keep), body.first #start > :not(.steps), body.first #cards > :not(#fix-agents), body.first [data-for="local"] > .needs{display:none}
 body.first #small{border:0;margin-top:0;padding-top:0}
 .small{margin-top:14px;padding-top:12px}
 .small h3{margin:0;font-size:15px}
@@ -48,7 +48,12 @@ button{font:inherit;border-radius:10px;padding:8px 18px;min-height:40px;display:
 .path .facts span{font:12px/1.45 var(--mono)}
 .pickrow[hidden]{display:none}
 .pickrow{display:flex;align-items:center;gap:10px;margin-top:12px;font:13px var(--mono);color:var(--ink)}
-#voice progress{width:100%;margin-top:10px}
+#voice progress,#brainopts progress{width:100%;margin-top:10px}
+.embed-box{display:flex;flex-direction:column;align-items:flex-start;gap:6px;width:100%;margin-top:6px}
+.embed-box .facts{margin-top:0;padding-top:0}
+.embed-box [hidden]{display:none}
+.embed-box .pickrow{flex-wrap:wrap}
+.embed-box .pickrow select{max-width:100%}
 .wizbar{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 14px;padding:0;list-style:none;font:13px/1.4 var(--mono);color:var(--ink);counter-reset:s}
 .wizbar li{counter-increment:s}.wizbar li::before{content:counter(s) " "}
 .wizbar li[aria-current]{border-bottom:2px solid var(--mark);font-weight:500}
@@ -87,7 +92,9 @@ details.needs a{color:var(--ink)}
 .srv-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0;overflow-wrap:anywhere}
 .srv-head code{font:500 13px/1.4 var(--mono);color:var(--ink)}
 .srv-head .chip,.mdl .chip{margin-left:0}
-.srvlist .models{display:flex;flex-wrap:wrap;gap:6px}
+.srvlist .models{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+#localfound:not(:empty){margin-top:14px}
+#localfound > p{margin:0}
 .mdl{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 8px;max-width:100%;padding:4px 8px;border:1px solid var(--ink);border-radius:8px;background:var(--ground)}
 .mdl code{font:13px/1.3 var(--mono);color:var(--ink);min-width:0;overflow-wrap:anywhere}
 .srvlist .models button,.presets button{min-height:32px;padding:4px 12px;font-size:13px}
@@ -97,7 +104,7 @@ form.srv.one{grid-template-columns:minmax(0,1fr) auto}
 form.srv.three{grid-template-columns:2fr 1.5fr 1.5fr;margin-bottom:12px}
 form.srv label{min-width:0;display:flex;flex-direction:column;gap:4px;font:12px/1.4 var(--mono);color:var(--ink)}
 form.srv input{font:14px/1.3 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0}
-@media (max-width:900px){.paths{grid-template-columns:1fr}form.srv{grid-template-columns:1fr 1fr}.srvlist li,.srvlist li.found-row{grid-template-columns:1fr}}
+@media (max-width:900px){.paths{grid-template-columns:1fr}form.srv{grid-template-columns:1fr 1fr}.srvlist li,.srvlist li.found-row{grid-template-columns:minmax(0,1fr)}}
 .role{display:grid;grid-template-columns:1fr minmax(200px,300px);gap:6px 18px;align-items:center;padding:12px 0}
 .role b{display:block;font:500 14px/20px var(--mono);color:var(--ink)}
 .role .what{display:block;color:var(--ink);font-size:14px}
@@ -182,7 +189,7 @@ ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
       <ol class="wizbar" id="wizbar" aria-label="Steps"></ol>
       <h3 id="wizhead" tabindex="-1"></h3>
       <div id="wizbrain" hidden>
-        <p class="sub">The brain is the folder of notes your agents read; it works without anything more. <a href="https://github.com/volcengine/OpenViking" target="_blank" rel="noopener noreferrer">OpenViking</a> adds a one line summary of each note and search by meaning. It is optional, open source under AGPL-3.0, and installs with uv. hi.ai's README, section Brain server, has the five steps; this step shows them only, it installs nothing.</p>
+        <p class="sub">The brain is the folder of notes your agents read; it works without anything more. <a href="https://github.com/volcengine/OpenViking" target="_blank" rel="noopener noreferrer">OpenViking</a> adds a one line summary of each note and search by meaning. It is optional and open source under AGPL-3.0. The Brain card installs it with one click into hi.ai's own folder, after the embedding model, and one click removes it again.</p>
       </div>
     </div>
     <div id="answerbox" hidden>
@@ -218,7 +225,7 @@ ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
     <div class="paths" role="group" aria-label="How hi.ai thinks">
       <button type="button" class="path" data-path="sub" aria-pressed="false"><b>Subscription agents</b><span>AI coding agents you already pay for and sign into.</span><i>Any computer · a monthly plan</i></button>
       <button type="button" class="path" data-path="api" aria-pressed="false"><b>API keys</b><span>Pay per use through any OpenAI compatible API.</span><i>Any computer · cents per task</i></button>
-      <button type="button" class="path" data-path="local" aria-pressed="false"><b>Local models</b><span>Everything runs on this computer. Private, no account, no running cost.</span><i>A graphics card helps · see Models</i></button>
+      <button type="button" class="path" data-path="local" aria-pressed="false"><b>Local models</b><span>Everything runs on this computer. Private, no account, no running cost.</span><i>Sized for this computer</i></button>
     </div>
     <div class="steps" data-for="sub" hidden><ol>
       <li>Install one agent from the list under <a href="#checks">Agents</a> below, with its install button.</li>
@@ -230,14 +237,12 @@ ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
       <li>Under <a href="#models">Models</a>, pick the preset or type the address, then the model and the key. The key is kept in its own file that only you can read.</li>
       <li>Pick the model for each job under <a href="#conn">Connections</a>.</li>
     </ol></div>
-    <div class="steps" data-for="local" hidden><ol>
-      <li>Install a model server: Ollama is the easiest start, llama.cpp gives the most control; LM Studio and vLLM work too.</li>
-      <li>Download a model that fits your memory: the advice under <a href="#models">Models</a> shows the size for this computer.</li>
-      <li>Open <a href="#models">Found on this computer</a>, add the model, and pick it under <a href="#conn">Connections</a>. For research, run SearXNG on this computer as the web search.</li>
-    </ol>
+    <div class="steps" data-for="local" hidden>
+    <div class="small" id="localfound"></div>
     <div class="small" id="small">
       <h3>One click, nothing to install first</h3>
-      <div class="sub">hi.ai downloads llama.cpp and an open model, checks both against the checksums their publishers list, and runs it on this computer's processor. No account, no graphics card. Three models fit this computer; pick one.</div>
+      <div class="sub">hi.ai downloads llama.cpp and an open model, checks both against the checksums their publishers list, and runs it on this computer's processor. No account, no graphics card.</div>
+      <p class="sub" id="smallcount" hidden></p>
       <p class="sub" id="smallfree" hidden></p>
       <div class="paths" id="smallpicks" role="group" aria-label="Which model"></div>
       <p class="sub" id="smallsrc"></p>
@@ -256,7 +261,12 @@ ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
       <div class="btns"><button type="button" class="go" id="codego" hidden style="display:none">Set up the coding model</button></div>
       <progress id="codebar" max="1" value="0" hidden></progress>
       <div class="sub" id="codemsg" role="status"></div>
-    </div></div>
+    </div>
+    <details class="needs"><summary>Run your own model server instead</summary><ol>
+      <li>Install a model server: Ollama is the easiest start, llama.cpp gives the most control; LM Studio and vLLM work too.</li>
+      <li>Download a model that fits your memory: the picks below are sized for this computer's free memory.</li>
+      <li>Open <a href="#models">Found on this computer</a>, add the model, and pick it under <a href="#conn">Connections</a>. For research, run SearXNG on this computer as the web search.</li>
+    </ol></details></div>
     <details class="needs"><summary>What each feature needs</summary>
       <table>
         <thead><tr><th scope="col">Feature</th><th scope="col">Needs</th><th scope="col">Fully local</th></tr></thead>
@@ -317,13 +327,6 @@ ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
     <h2>Models</h2>
     <p class="lead">Use a model from a server on this computer or from a paid API as an agent. Once added, it can do any job under Connections.</p>
     <p class="hw" id="hw">Reading this computer's memory.</p>
-    <details class="needs" id="fit"><summary>Which local model fits</summary>
-      <table>
-        <thead><tr><th scope="col">Memory for the model</th><th scope="col">Fits at 4-bit</th><th scope="col">Good for</th></tr></thead>
-        <tbody id="fitrows"></tbody>
-      </table>
-      <p class="sub">At 4-bit a model needs about 0.6 GB per billion parameters, plus 1 to 4 GB for its context. The memory is the graphics card's, or the shared memory of a Mac. Without a graphics card the model runs from RAM, several times slower.</p>
-    </details>
     <details class="needs" id="found">
       <summary>Found on this computer</summary>
       <div id="servers"><p class="sub">Open this part to check 127.0.0.1 for running model servers.</p></div>
@@ -363,6 +366,13 @@ ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
     <div class="paths" id="brainopts" role="group" aria-label="How agents read your notes"></div>
     <div class="btns"><button type="button" class="go" id="braingo" disabled>Pick one above</button></div>
     <p class="sub" id="brainmsg" role="status"></p>
+  </section>
+  <section class="card" id="checkerjudge">
+    <h2>Checker judge</h2>
+    <p class="lead">The Checker checks your agents in code, free, and you judge each finding. A judge model is an option for what code cannot tell. It is off until you pick one. Its claims show only with a quote of a fact from the finding's proof, and it is never the agent whose work is checked. <a href="/checker">Open the Checker</a>.</p>
+    <div id="jopts"></div>
+    <div class="btns"><button type="button" id="jsave">Save</button></div>
+    <p class="sub" id="jnote" role="status"></p>
   </section>
   <section class="card" id="git">
     <h2>Git and hosts</h2>
@@ -580,13 +590,17 @@ async function followJob(url, go, bar, msg, readyMsg, onState) {
 function followSmall() { return followJob('/setup/small-model.json', smallGo, smallBar, smallMsg, 'The small model runs on this computer.', exFollow); }
 function followCode() { return followJob('/setup/local/code.json', codeGo, codeBar, codeMsg, 'The coding model runs on this computer.', j => { codeRunning = !!j.running; }); }
 smallGo.onclick = async () => {
+  const picked = smallData && (smallData.picks || []).find(x => x.id === smallSel && canPick(x, smallData.in_use));
+  if (!picked) return;
   smallGo.disabled = true;
-  try { await post('/setup/small-model', { id: smallSel }); followSmall(); }
+  try { await post('/setup/small-model', { id: picked.id }); followSmall(); }
   catch (x) { smallMsg.textContent = x.message; smallMsg.className = 'sub err'; smallGo.disabled = false; }
 };
 codeGo.onclick = async () => {
+  const picked = smallData && ((smallData.code && smallData.code.models) || []).find(x => x.id === codeSel && canPick(x, smallData.code && smallData.code.in_use));
+  if (!picked) return;
   codeRunning = true; codeGo.disabled = true;
-  try { await post('/setup/local/code/begin', { id: codeSel }); followCode(); }
+  try { await post('/setup/local/code/begin', { id: picked.id }); followCode(); }
   catch (x) { codeRunning = false; codeMsg.textContent = x.message; codeMsg.className = 'sub err'; codeGo.disabled = false; }
 };
 followSmall();
@@ -613,6 +627,8 @@ function appendModelStatus(card, m, recId, inUseId) {
   if (inUse) card.append(el('em', 'In use now', 'rec now'));
   return { inUse, over };
 }
+const canPick = (m, inUseId) => m.runs_on === 'processor' || m.id === inUseId;
+const cantPickReason = over => over ? 'Does not fit in free RAM' : "This computer's free memory cannot be read here.";
 function memorySentence(m, d) {
   if (m.need_gb == null) return null;
   if (d.free_ram_gb == null) return 'This model needs about ' + gb(m.need_gb) + ' of RAM (estimate).';
@@ -628,6 +644,10 @@ function showPicks(d) {
   const freeLine = freeMemoryLine(d);
   $('smallfree').textContent = freeLine;
   $('smallfree').hidden = !freeLine;
+  const fitCount = (d.picks || []).filter(m => m.runs_on === 'processor').length;
+  const fitText = fitCount === 1 ? 'One model fits this computer.' : fitCount > 1 ? fitCount + ' models fit this computer; pick one.' : '';
+  $('smallcount').textContent = fitText;
+  $('smallcount').hidden = !fitText;
   if (!d.picks.length) {
     $('smallpicks').replaceChildren();
     $('smalldisk').hidden = true;
@@ -637,12 +657,16 @@ function showPicks(d) {
       : 'No model fits in free RAM on this computer. A cloud offer works instead.';
     return;
   }
-  if (!d.picks.some(m => m.id === smallSel)) smallSel = d.picks.some(m => m.id === d.in_use) ? d.in_use : (d.recommended || null);
+  if (!d.picks.some(m => m.id === smallSel && canPick(m, d.in_use))) {
+    const rec = d.picks.find(m => m.id === d.recommended && canPick(m, d.in_use));
+    smallSel = d.picks.some(m => m.id === d.in_use) ? d.in_use : (rec ? rec.id : null);
+  }
   $('smallpicks').replaceChildren(...d.picks.map(m => {
     const b = el('button', null, 'path'); b.type = 'button';
     b.setAttribute('aria-pressed', String(m.id === smallSel));
     b.append(el('b', m.name));
-    appendModelStatus(b, m, d.recommended, d.in_use);
+    const { over } = appendModelStatus(b, m, d.recommended, d.in_use);
+    const pickable = canPick(m, d.in_use);
     const roleText = m.roles.map(r => ROLE[r]).filter(Boolean).join(' ');
     b.append(el('span', (roleText ? roleText + ' ' : '') + m.about));
     const memNote = memorySentence(m, d);
@@ -651,11 +675,16 @@ function showPicks(d) {
     if (m.here) facts.push('On this computer: ' + m.here.tok_s + ' tokens a second' + (m.here.ram_gb ? ', ' + gb(m.here.ram_gb) + ' at most' : ''));
     facts.push('Licence: ' + m.licence + '. Free. Nothing leaves this computer.');
     const f = el('span', null, 'facts'); f.append(...facts.map(t => el('span', t))); b.append(f);
-    b.onclick = () => { smallSel = m.id; showPicks(smallData); };
+    if (!pickable) {
+      b.disabled = true;
+      b.setAttribute('aria-label', m.name + ': ' + cantPickReason(over));
+    } else {
+      b.onclick = () => { smallSel = m.id; showPicks(smallData); };
+    }
     return b;
   }));
   $('smallsrc').replaceChildren('Picked from ', link('https://github.com/AtomicBot-ai/atomic-agent', 'Atomic Agent\'s list'), ' (MIT). Sizes, licences and checksums from Hugging Face, checked ' + day(d.checked) + '.' + (stale(d.checked) ? ' That is more than 30 days ago; the sources have the current facts.' : '') + ' The memory figures are estimates and do not follow the download size: a smaller file can need more memory. The cards go from least to most memory.');
-  const m = d.picks.find(x => x.id === smallSel);
+  const m = d.picks.find(x => x.id === smallSel && canPick(x, d.in_use));
   const dl = diskLine(m, d);
   $('smalldisk').textContent = dl; $('smalldisk').hidden = !dl;
   smallShow(!!m);
@@ -674,17 +703,24 @@ function showCode(d) {
     return;
   }
   const noFit = d.free_ram_gb != null && !c.recommended;
-  $('codefree').textContent = noFit ? freeLine + ' No coding model fits in free RAM here unless you pick one below.' : freeLine;
+  const minNeed = models.reduce((min, x) => (x.need_gb != null && (min == null || x.need_gb < min) ? x.need_gb : min), null);
+  $('codefree').textContent = noFit
+    ? (minNeed != null
+      ? 'No coding model fits here: the smallest needs about ' + gb(minNeed) + ' of free RAM; ' + gb(d.free_ram_gb) + ' is free now.'
+      : 'No coding model fits here.')
+    : freeLine;
   $('codefree').hidden = !$('codefree').textContent;
-  if (!models.some(m => m.id === codeSel)) {
-    codeSel = models.some(m => m.id === c.in_use) ? c.in_use : (c.recommended || null);
+  if (!models.some(m => m.id === codeSel && canPick(m, c.in_use))) {
+    const rec = models.find(m => m.id === c.recommended && canPick(m, c.in_use));
+    codeSel = models.some(m => m.id === c.in_use) ? c.in_use : (rec ? rec.id : null);
   }
   $('codepicks').replaceChildren(...models.map(m => {
     const selected = m.id === codeSel;
     const card = el('div', null, 'offer path');
     card.setAttribute('aria-pressed', String(selected));
     card.append(el('b', m.name));
-    appendModelStatus(card, m, c.recommended, c.in_use);
+    const { over } = appendModelStatus(card, m, c.recommended, c.in_use);
+    const pickable = canPick(m, c.in_use);
     card.append(el('span', m.about));
     const memNote = memorySentence(m, d);
     if (memNote) card.append(el('span', memNote));
@@ -699,13 +735,18 @@ function showCode(d) {
     if (m.source) card.append(link(m.source, 'Source on Hugging Face'));
     const pickBtn = el('button', selected ? 'Picked' : 'Pick'); pickBtn.type = 'button';
     pickBtn.setAttribute('aria-pressed', String(selected));
-    pickBtn.onclick = e => { e.stopPropagation(); codeSel = m.id; showCode(smallData); };
+    if (!pickable) {
+      pickBtn.disabled = true;
+      pickBtn.setAttribute('aria-label', cantPickReason(over));
+    } else {
+      pickBtn.onclick = e => { e.stopPropagation(); codeSel = m.id; showCode(smallData); };
+    }
     card.append(pickBtn);
-    card.onclick = e => { if (e.target.closest('a,button')) return; codeSel = m.id; showCode(smallData); };
+    card.onclick = e => { if (!pickable || e.target.closest('a,button')) return; codeSel = m.id; showCode(smallData); };
     return card;
   }));
   $('codesrc').textContent = [c.picked_from, c.memory, 'Checked ' + day(d.checked) + '.' + (stale(d.checked) ? ' That is more than 30 days ago; the sources have the current facts.' : '')].filter(Boolean).join(' ');
-  const m = models.find(x => x.id === codeSel);
+  const m = models.find(x => x.id === codeSel && canPick(x, c.in_use));
   const dl = diskLine(m, d);
   $('codedisk').textContent = dl; $('codedisk').hidden = !dl;
   codeShow(!!m);
@@ -750,7 +791,7 @@ function showCloud(mode) {
 document.querySelectorAll('[data-cloud]').forEach(b => { b.onclick = () => showCloud(b.dataset.cloud); });
 fetch('/setup/cloud.json').then(r => r.json()).then(d => { cloud = d; if (cloudWanted) showCloud(cloudWanted); }).catch(x => { $('cloudmsg').textContent = x.message; });
 
-function loadPicks() { fetch('/setup/local-picks.json').then(r => r.json()).then(d => { showPicks(d); showCode(d); }).catch(x => { $('smallsrc').textContent = x.message; $('codesrc').textContent = x.message; }); }
+function loadPicks() { fetch('/setup/local-picks.json').then(r => r.json()).then(d => { showPicks(d); showCode(d); if (typeof updateEmbedBox === 'function') updateEmbedBox(); }).catch(x => { $('smallsrc').textContent = x.message; $('codesrc').textContent = x.message; }); }
 loadPicks();
 
 // one install block: the fixed command, a confirm that shows it, then the terminal
@@ -958,18 +999,24 @@ async function conn(d) {
 }
 conn();
 
-// get started: the chosen way shows its three steps; the choice stays in this browser
+// get started: the chosen way shows its steps; the choice stays in this browser
+let lastServers = null, lastAgents = [], scanning = false;
+function showLocalScanButton() {
+  const b = el('button', 'Look for a model server on this computer'); b.type = 'button';
+  b.onclick = () => models(true);
+  $('localfound').replaceChildren(b);
+}
 const paths = document.querySelectorAll('.path[data-path]');
 const pick = p => {
   paths.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.path === p)));
   document.querySelectorAll('.steps').forEach(d => { d.hidden = d.dataset.for !== p; });
+  if (p === 'local' && lastServers === null && !scanning) showLocalScanButton();
   try { localStorage.setItem('hi.ai.path', p); } catch (x) { /* private window */ }
 };
-paths.forEach(b => { b.onclick = () => pick(b.dataset.path); });
+paths.forEach(b => { b.onclick = () => { pick(b.dataset.path); if (b.dataset.path === 'local') models(true); }; });
 try { const p = localStorage.getItem('hi.ai.path'); if (p) pick(p); } catch (x) { /* private window */ }
 
-// models: this computer's memory, the advice row that fits, the servers found, and adding a model as an agent
-const FIT = [[8, '7 to 8B', 'The idea box and simple graph steps.'], [16, '12 to 14B, or a 20 to 30B mixture of experts partly in RAM', 'Most jobs; research on simple questions.'], [24, '30 to 35B', 'Every job, including the research judge.'], [48, '70B', 'Close to the large paid models.']];
+// models: this computer's memory, the servers found, and adding a model as an agent
 const PRESETS = [['Ollama', 'ollama', 'http://127.0.0.1:11434/v1'], ['llama.cpp', 'llamacpp', 'http://127.0.0.1:8080/v1'], ['LM Studio', 'lmstudio', 'http://127.0.0.1:1234/v1'], ['vLLM', 'vllm', 'http://127.0.0.1:8000/v1'], ['OpenRouter', 'openrouter', 'https://openrouter.ai/api/v1']];
 $('presets').replaceChildren(...PRESETS.map(([t, n, b]) => {
   const x = el('button', t); x.type = 'button';
@@ -991,20 +1038,11 @@ async function addModel(name, base, model, key, fileOk) {
     return true;
   } catch (x) { $('srvmsg').textContent = x.message; return false; }
 }
-let lastServers = null, lastAgents = [], scanning = false;
 const normBase = u => (u || '').replace(/\/+$/, '');
 const shortId = m => m.split('/').pop().toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 function renderLocalInfo(d) {
   const hw = d.hardware || {}, gpus = hw.gpus || [];
-  const vram = Math.max(0, ...gpus.map(g => g.vram_gb || 0));
   $('hw').textContent = 'This computer: ' + (hw.ram_gb ? hw.ram_gb + ' GB RAM' : 'RAM unknown') + (gpus.length ? ', ' + gpus.map(g => g.name + (g.vram_gb ? ' ' + g.vram_gb + ' GB' : ' (memory not readable)')).join(', ') : ', no graphics card found') + '.';
-  // a card sold as 24 GB reports about 22.7 binary GB, so a tenth of room
-  const here = FIT.reduce((a, f, i) => (vram >= f[0] * 0.9 ? i : a), -1);
-  $('fitrows').replaceChildren(...FIT.map((f, i) => {
-    const tr = el('tr'); if (i === here) tr.className = 'here';
-    tr.append(el('td', f[0] + ' GB' + (i === FIT.length - 1 ? ' and more' : '')), el('td', f[1]), el('td', f[2] + (i === here ? ' The largest card found here fits this.' : '')));
-    return tr;
-  }));
   const agents = d.agents || [];
   if (!agents.length) { $('added-servers').replaceChildren(); return; }
   // added servers, with where each key is; a key in a file can move into the system keyring (S64)
@@ -1026,13 +1064,15 @@ function renderLocalInfo(d) {
   }
   $('added-servers').replaceChildren(el('p', 'Added already:', 'sub'), done);
 }
-function renderFound(servers, agents) {
+function renderFound(target, servers, agents) {
   if (servers === null) return;
   if (!servers.length) {
-    const empty = el('p', 'No model server answered on 127.0.0.1. Start one, or download a model under ', 'sub');
-    const toLocal = el('a', 'Local AI'); toLocal.href = '#small'; toLocal.onclick = () => pick('local');
-    empty.append(toLocal, '.');
-    $('servers').replaceChildren(empty);
+    const empty = el('p', 'No model server answers on this computer.', 'sub');
+    if (target === $('servers')) {
+      const toLocal = el('a', 'Local AI'); toLocal.href = '#small'; toLocal.onclick = () => pick('local');
+      empty.append(' Start one, or download a model under ', toLocal, '.');
+    }
+    target.replaceChildren(empty);
     return;
   }
   const list = el('ul', null, 'srvlist');
@@ -1052,7 +1092,7 @@ function renderFound(servers, agents) {
         if (modelAdded) {
           item.append(el('span', 'Added', 'chip ok'));
         } else {
-          const b = el('button', 'Add'); b.type = 'button'; b.setAttribute('aria-label', 'Add ' + m);
+          const b = el('button', 'Use it'); b.type = 'button'; b.setAttribute('aria-label', 'Use ' + m);
           b.onclick = async () => {
             const agentName = existing ? existing.name : 'local-' + s.port;
             $('srvname').value = agentName; $('srvbase').value = s.base; $('srvmodel').value = m; $('srvkey').value = '';
@@ -1066,11 +1106,16 @@ function renderFound(servers, agents) {
     }
     list.append(li);
   }
-  $('servers').replaceChildren(list);
+  target.replaceChildren(list);
 }
 async function models(scan) {
   if (scan && scanning) return;
-  if (scan) { scanning = true; $('scan').disabled = true; $('servers').replaceChildren(el('p', 'Checking 127.0.0.1 ports.', 'sub')); }
+  if (scan) {
+    scanning = true;
+    $('scan').disabled = true;
+    $('servers').replaceChildren(el('p', 'Checking 127.0.0.1 ports.', 'sub'));
+    $('localfound').replaceChildren(el('p', 'Looking for a model server on this computer.', 'sub'));
+  }
   try {
     const r = await fetch(scan ? '/setup/local.json?scan=1' : '/setup/local.json');
     const d = await r.json();
@@ -1078,9 +1123,15 @@ async function models(scan) {
     lastAgents = d.agents || [];
     renderLocalInfo(d);
     if (scan) lastServers = d.servers || [];
-    renderFound(lastServers, lastAgents);
+    renderFound($('servers'), lastServers, lastAgents);
+    renderFound($('localfound'), lastServers, lastAgents);
+    if (lastServers && lastServers.length) $('localfound').prepend(el('h3', 'Runs on this computer now'));
   } catch (x) {
-    if (scan) $('servers').replaceChildren(el('p', x.message || 'Could not check this computer.', 'sub err'));
+    if (scan) {
+      const msg = x.message || 'Could not check this computer.';
+      $('servers').replaceChildren(el('p', msg, 'sub err'));
+      $('localfound').replaceChildren(el('p', msg, 'sub err'));
+    }
   } finally {
     if (scan) { scanning = false; $('scan').disabled = false; }
   }
@@ -1204,7 +1255,147 @@ async function voicePick(fileOk) {
   } catch (x) { msg.textContent = x.message; msg.className = 'sub err'; $('voicebar').hidden = true; voiceBtn(); }
 }
 $('voicego').onclick = () => voicePick(false);
-// Brain (S88): how agents read the notes. Picking saves the choice and downloads nothing.
+// Brain (S88, S73): how agents read the notes, and one-click setup for the local embedding model.
+let embedRunning = false, embedState = null;
+const embedBox = el('div', null, 'embed-box');
+const embedFacts = el('div', null, 'facts');
+const embedGo = el('button', 'Set up embedding model', 'go'); embedGo.type = 'button'; embedGo.hidden = true;
+const embedBar = el('progress'); embedBar.max = 1; embedBar.value = 0; embedBar.hidden = true;
+const embedMsg = el('div', null, 'sub'); embedMsg.setAttribute('role', 'status');
+embedBox.append(embedFacts, embedGo, embedBar, embedMsg);
+
+function embedModel() {
+  const e = smallData && smallData.embed;
+  if (!e || !e.models || !e.models.length) return null;
+  return e.models.find(x => x.id === e.in_use) || e.models.find(x => x.id === e.recommended) || e.models[0];
+}
+function updateEmbedBox() {
+  const m = embedModel(), e = smallData && smallData.embed, j = embedState;
+  if (!m) { embedGo.hidden = true; return; }
+  const inUseId = e && e.in_use;
+  const fits = canPick(m, inUseId);
+  const over = m.runs_on === 'over' && m.id !== inUseId;
+  const running = !!(j && j.running);
+  const hasErr = !!(j && j.error);
+  const foreign = !!(j && j.answers && j.foreign);
+  const setUp = !!(j && j.set_up) || m.id === inUseId;
+  const dim = (m.here && m.here.dim) || m.dim;
+
+  embedGo.hidden = false;
+  if (running) {
+    embedGo.disabled = true;
+    const lines = [diskLine(m, smallData), memorySentence(m, smallData)].filter(Boolean);
+    embedFacts.replaceChildren(...lines.map(t => el('span', t)));
+    return;
+  }
+  if (hasErr || foreign) {
+    const lines = setUp ? [] : [diskLine(m, smallData), memorySentence(m, smallData)].filter(Boolean);
+    if (!setUp && !fits) lines.push(cantPickReason(over));
+    embedFacts.replaceChildren(...lines.map(t => el('span', t)));
+    if (!fits) embedGo.disabled = true;
+    return;
+  }
+  if (setUp) {
+    embedFacts.replaceChildren();
+    embedGo.textContent = 'Check it again';
+    embedGo.disabled = false;
+    embedGo.removeAttribute('aria-label');
+    embedMsg.className = 'sub';
+    embedMsg.textContent = 'Runs at http://127.0.0.1:8095/v1 when hi.ai needs it, ' + dim + ' numbers per text. For OpenViking: ov.conf embedding.dense, provider openai, this address, dimension ' + dim + '.';
+    return;
+  }
+  const lines = [diskLine(m, smallData), memorySentence(m, smallData)].filter(Boolean);
+  if (!fits) lines.push(cantPickReason(over));
+  embedFacts.replaceChildren(...lines.map(t => el('span', t)));
+  embedGo.textContent = 'Set up ' + m.name;
+  embedGo.disabled = !fits;
+  if (!fits) embedGo.setAttribute('aria-label', 'Set up ' + m.name + ': ' + cantPickReason(over));
+  else embedGo.removeAttribute('aria-label');
+  embedMsg.className = 'sub';
+  embedMsg.textContent = (j && j.said && j.said.slice(-1)[0]) || '';
+}
+function followEmbed() {
+  return followJob('/setup/local/embed.json', embedGo, embedBar, embedMsg, 'The embedding model runs on this computer.', j => {
+    const wasRunning = embedRunning;
+    embedRunning = !!j.running;
+    embedState = j;
+    updateEmbedBox();
+    if (wasRunning && !embedRunning && !j.error) {
+      fetch('/brain/options.json').then(r => r.json()).then(showBrain).catch(() => {});
+      fetch('/brain/viking.json').then(r => r.json()).then(showVik).catch(() => {});
+    }
+  });
+}
+embedGo.onclick = async ev => {
+  ev.stopPropagation();
+  const m = embedModel(), inUseId = smallData && smallData.embed && smallData.embed.in_use;
+  if (!m || !canPick(m, inUseId)) return;
+  embedRunning = true; embedGo.disabled = true;
+  try { await post('/setup/local/embed/begin', { id: m.id }); followEmbed(); }
+  catch (x) { embedRunning = false; embedMsg.textContent = x.message; embedMsg.className = 'sub err'; embedGo.disabled = !canPick(m, inUseId); }
+};
+followEmbed();
+
+// OpenViking (S73): one click installs it into hi.ai's own folder and one removes it; the writer of its short lines.
+const vikBox = el('div', null, 'embed-box');
+const vikFacts = el('div', null, 'facts');
+const vikGo = el('button', 'Install OpenViking', 'go'); vikGo.type = 'button'; vikGo.hidden = true;
+const vikBar = el('progress'); vikBar.max = 1; vikBar.value = 0; vikBar.hidden = true;
+const vikMsg = el('div', null, 'sub'); vikMsg.setAttribute('role', 'status');
+const vikWriter = el('label', null, 'pickrow'); vikWriter.hidden = true;
+const vikSel = el('select'); vikSel.id = 'vikwriter';
+const vikWhy = el('div', null, 'sub');
+const vikOff = el('button', 'Uninstall OpenViking'); vikOff.type = 'button'; vikOff.hidden = true;
+vikWriter.append('Short lines written by', vikSel);
+vikBox.append(vikFacts, vikGo, vikBar, vikMsg, vikWriter, vikWhy, vikOff);
+embedBox.append(vikBox);
+let vikData = null;
+function showVik(j) {
+  vikData = j;
+  const mine = j.state === 'managed', own = j.state === 'own';
+  vikGo.hidden = mine || own; vikOff.hidden = !mine || j.running; vikWriter.hidden = !mine; vikWhy.hidden = !mine;
+  if (own) { vikFacts.replaceChildren(el('span', 'OpenViking is set up by hand on this computer (viking.json). hi.ai uses it and leaves it as it is.')); return; }
+  if (mine) {
+    vikFacts.replaceChildren(el('span', 'OpenViking ' + j.version + (j.up ? ' runs at ' + j.url + ' while hi.ai runs.' : ' is installed; it runs while hi.ai runs and does not answer now.')));
+    const w = j.writer;
+    vikSel.replaceChildren(...w.options.map(o => { const x = el('option', o.name + (o.id === w.recommended ? ' (recommended)' : '') + (o.fits ? '' : ': does not fit now')); x.value = o.id; x.disabled = !o.fits; return x; }));
+    vikSel.value = w.choice || w.recommended;
+    const o = w.options.find(x => x.id === vikSel.value);
+    vikWhy.textContent = o ? o.about : '';
+    return;
+  }
+  const lines = ['OpenViking ' + j.version + ', open source under ' + j.licence + ', run unmodified.',
+    'Download about ' + j.download_mb + ' MB; it takes about ' + gb(j.disk_mb / 1000) + ' on disk' + (j.free_disk_gb != null ? ', ' + gb(j.free_disk_gb) + ' is free here.' : '.'),
+    'Needs about ' + gb(j.ram_gb) + ' of memory while hi.ai runs.'];
+  const why = !j.embed_ready ? 'Set up the embedding model above first.' : (j.disk || j.fits);
+  if (why) lines.push(why);
+  vikFacts.replaceChildren(...lines.map(t => el('span', t)));
+  vikGo.disabled = !!j.running || !!why;
+  if (why) vikGo.setAttribute('aria-label', 'Install OpenViking: ' + why); else vikGo.removeAttribute('aria-label');
+}
+function followVik() { return followJob('/brain/viking.json', vikGo, vikBar, vikMsg, 'OpenViking runs on this computer.', showVik); }
+vikGo.onclick = async ev => {
+  ev.stopPropagation();
+  vikGo.disabled = true;
+  try { await post('/brain/viking/install'); followVik(); }
+  catch (x) { vikMsg.textContent = x.message; vikMsg.className = 'sub err'; vikGo.disabled = false; }
+};
+vikSel.onchange = async () => {
+  vikSel.disabled = true; vikMsg.className = 'sub'; vikMsg.textContent = 'Saving, and starting OpenViking again with it.';
+  try { showVik(await post('/brain/viking/writer', { writer: vikSel.value })); vikMsg.textContent = 'Saved.'; }
+  catch (x) { vikMsg.textContent = x.message; vikMsg.className = 'sub err'; if (vikData) showVik(vikData); }
+  vikSel.disabled = false;
+};
+vikOff.onclick = async ev => {
+  ev.stopPropagation();
+  if (!await hiaiAsk('Remove OpenViking, its index and its folder? Your notes stay in the vault.', { yes: 'Remove', no: 'Keep', danger: true })) return;
+  vikOff.disabled = true;
+  try { const j = await post('/brain/viking/uninstall'); showVik(j); vikMsg.className = 'sub'; vikMsg.textContent = j.message; fetch('/brain/options.json').then(r => r.json()).then(showBrain).catch(() => {}); }
+  catch (x) { vikMsg.textContent = x.message; vikMsg.className = 'sub err'; }
+  vikOff.disabled = false;
+};
+followVik();
+
 function brainBtn() {
   const d = brainData, go = $('braingo'), o = d.options.find(x => x.id === brainSel);
   go.disabled = !o || o.id === d.choice;
@@ -1216,8 +1407,9 @@ function showBrain(d) {
   $('brainhw').textContent = 'hi.ai may use ' + (d.ram_gb ? gb(d.ram_gb) : 'an unknown amount') + ' of memory here.' + (d.meaning_needs ? ' ' + d.meaning_needs : '');
   if (!d.options.some(o => o.id === brainSel && o.offered)) brainSel = d.choice || d.recommended;
   $('brainopts').replaceChildren(...d.options.map(o => {
-    const b = el(o.offered ? 'button' : 'div', null, 'path');
-    if (o.offered) { b.type = 'button'; b.setAttribute('aria-pressed', String(o.id === brainSel)); b.onclick = () => { brainSel = o.id; showBrain(brainData); }; }
+    const selected = o.offered && o.id === brainSel;
+    const b = el('div', null, 'offer path');
+    if (o.offered) b.setAttribute('aria-pressed', String(selected));
     b.append(el('b', o.name));
     if (o.id === d.recommended) b.append(el('em', 'Recommended for this computer', 'rec'));
     if (o.id === d.choice) b.append(el('em', 'In use now', 'rec now'));
@@ -1228,8 +1420,18 @@ function showBrain(d) {
     for (const t of o.tools || []) f.append(el('span', t.name + ': ' + t.why));
     if (o.tools) f.append(el('span', 'Taken from a research report of 15 Nov 2026. hi.ai has not tested these.'));
     b.append(f);
+    if (o.id === 'meaning') b.append(embedBox);
+    if (o.offered) {
+      const pickBtn = el('button', selected ? 'Picked' : 'Pick');
+      pickBtn.type = 'button';
+      pickBtn.setAttribute('aria-pressed', String(selected));
+      pickBtn.onclick = ev => { ev.stopPropagation(); brainSel = o.id; showBrain(brainData); };
+      b.append(pickBtn);
+      b.onclick = ev => { if (ev.target.closest('a,button')) return; brainSel = o.id; showBrain(brainData); };
+    }
     return b;
   }));
+  updateEmbedBox();
   brainBtn();
 }
 $('braingo').onclick = async () => {
@@ -1427,6 +1629,21 @@ async function loadGit() {
   } catch (x) { $('gitmsg').textContent = x.message; $('gitmsg').className = 'sub err'; }
 }
 loadGit();
+(async () => {
+  const jx = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  let r; try { r = await (await fetch('/checker/judge')).json(); } catch { return; }
+  const c = r.choice, box = document.getElementById('jopts');
+  box.innerHTML = '<label style="display:block;margin:6px 0"><input type="radio" name="j" value="off"' + (c.mode === 'off' ? ' checked' : '') + '> Off. You judge each finding.</label>' +
+    r.options.map((o, i) => '<label style="display:block;margin:6px 0"><input type="radio" name="j" value="' + i + '"' + (c.mode === o.mode && (o.mode !== 'agent' || c.agent === o.agent) ? ' checked' : '') + '> ' + jx(o.label) + '</label>').join('') +
+    '<div id="jep" hidden><input id="jurl" placeholder="https://host/v1" aria-label="Endpoint address" value="' + jx(c.url || '') + '"> <input id="jmodel" placeholder="model name" aria-label="Model" value="' + jx(c.model || '') + '"></div>';
+  const show = () => { const v = box.querySelector('input[name=j]:checked'); document.getElementById('jep').hidden = !(v && v.value !== 'off' && r.options[v.value].mode === 'endpoint'); };
+  box.querySelectorAll('input[name=j]').forEach(x => x.onchange = show); show();
+  document.getElementById('jsave').onclick = async () => {
+    const v = box.querySelector('input[name=j]:checked'), o = !v || v.value === 'off' ? {mode: 'off'} : {...r.options[v.value], url: document.getElementById('jurl').value.trim(), model: document.getElementById('jmodel').value.trim()};
+    const res = await fetch('/checker/judge', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(o)}), d = await res.json();
+    document.getElementById('jnote').textContent = res.ok ? 'Saved. Press "Ask the judge" on a finding in the Checker.' : d.error;
+  };
+})();
 </script>
 <script src="/ui.js" defer></script>
 </body>

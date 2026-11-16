@@ -28,6 +28,10 @@ textarea{min-height:84px;resize:vertical}
 .seg{display:inline-flex;flex-wrap:wrap;max-width:100%;border:1px solid var(--ink);border-radius:8px;overflow:hidden}
 .seg button{border:0;border-radius:0;font:12px/1 var(--mono);padding:7px 10px}
 .modechip{display:inline-block;font:12px/1.3 var(--mono);color:var(--ink);border:1px solid var(--ink);border-radius:999px;padding:1px 8px;margin-top:6px}
+.flow{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:8px 0 0;padding:0;min-width:0}
+.flow li{font:12px/1.3 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:8px;padding:1px 7px;max-width:100%;overflow-wrap:anywhere}
+.flow li.done{border-color:transparent}
+.flow li[aria-current=step]{background:var(--ink);color:var(--ground);border-color:var(--mark);font-weight:600}
 #termidea{font-size:13px;white-space:nowrap}
 button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 .bar{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}
@@ -39,6 +43,7 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 .col.running h2 span.n{margin-left:auto}
 .k{background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:10px;margin-top:10px;min-width:0}
 .k.open{border-width:2px}
+.k:target{border-color:var(--mark);border-width:2px}
 .k p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .meta{color:var(--ink);font:13px/1.4 var(--mono);margin-top:4px;overflow-wrap:anywhere}
 .why{color:var(--ink);padding-left:8px;border-left:2px solid var(--mark);font-size:13px;margin-top:6px;overflow-wrap:anywhere}
@@ -48,6 +53,11 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 .chk{margin-top:8px;padding-top:8px;font-size:13px;min-width:0}
 .chk .ok{color:var(--ink);margin-top:4px;overflow-wrap:anywhere}
 .chk code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
+.pics{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;margin-top:8px}
+.pics a{display:block;max-width:100%}
+.pics img{display:block;max-width:100%;height:auto;border:1px solid var(--ink);border-radius:8px}
+.pics img.w1440{width:160px}
+.pics img.w390{width:78px}
 .k ul{margin:8px 0 0;padding-left:18px;font-size:14px}
 .k .bar{margin-top:8px;gap:6px}
 .k button{font-size:13px;padding:4px 9px}
@@ -125,7 +135,7 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 /* the diff in three solid colours: Monaco draws its + and - see-through and boxes every changed line and word; here a
    changed line gets its sign and a 2px bar, ink for added and mark for removed, and scroll bars do not fade */
 #sbsbody .insert-sign{color:var(--ink);opacity:1!important}
-#sbsbody .delete-sign{color:var(--mark);opacity:1!important}
+#sbsbody .delete-sign{color:var(--ink);text-decoration:underline;text-decoration-color:var(--signal);text-decoration-thickness:2px;text-underline-offset:3px;opacity:1!important}
 #sbsbody .line-insert{border:0;box-shadow:inset 2px 0 var(--ink)}
 #sbsbody .line-delete{border:0;box-shadow:inset 2px 0 var(--mark)}
 #sbsbody .char-insert,#sbsbody .char-delete{border:0;background:none}
@@ -231,7 +241,7 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 const $ = id => document.getElementById(id);
 const NAMES = {backlog: 'Backlog', context_ready: 'Context ready', running: 'Running', review: 'Review', done: 'Done'};
 const ORDER = Object.keys(NAMES);
-let last = '', open = null, data = null, project = null;
+let last = '', open = null, data = null, project = null, boardAt = Date.now();
 
 async function post(path, body) {
   const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
@@ -243,19 +253,38 @@ const act = (label, fn, cls) => { const b = el('button', cls, label); b.type = '
 
 const openChecks = new Set(), openCosts = new Set(), openLinks = new Set(), linkResults = {};
 const LOOK = {opens: 'Opens', does_not_open: 'Does not open', not_checked: 'Not checked', preview: 'This card\'s preview'};
+const PIC_ALT = {1440: 'The preview at 1440 wide', 390: 'The preview at 390 wide'};
 // the preview of a card: a link while it runs; the address is the one hi.ai itself chose, and it is checked once more here
 function previewView(c) {
-  const v = c.preview;
-  if (!v) return null;
+  const v = c.preview, pics = c.pictures || [];
+  if (!v && !pics.length) return null;
   const box = el('div', 'chk');
-  if (v.state === 'ended') {
-    box.append(el('div', 'meta', v.reason));
-    if (v.output) { const d = el('details', 'diff'); d.append(el('summary', '', 'Preview output'), el('pre', '', v.output)); box.append(d); }
-    return box;
+  if (v) {
+    if (v.state === 'ended') {
+      box.append(el('div', 'meta', v.reason));
+      if (v.output) { const d = el('details', 'diff'); d.append(el('summary', '', 'Preview output'), el('pre', '', v.output)); box.append(d); }
+    } else if (v.state === 'starting' || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(v.url || '')) {
+      box.append(el('div', 'meta', 'Preview starting. The link shows when it answers.'));
+    } else {
+      const a = el('a', '', 'Open preview ' + v.url); a.href = v.url; a.target = '_blank'; a.rel = 'noopener';
+      const bar = el('div', 'bar');
+      bar.append(a, act('Take pictures', () => post('/board/' + c.id + '/pictures')));
+      box.append(bar);
+    }
   }
-  if (v.state === 'starting' || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(v.url || '')) { box.append(el('div', 'meta', 'Preview starting. The link shows when it answers.')); return box; }
-  const a = el('a', '', 'Open preview ' + v.url); a.href = v.url; a.target = '_blank'; a.rel = 'noopener';
-  box.append(a);
+  if (pics.length) {
+    const row = el('div', 'pics');
+    for (const w of pics) {
+      const src = '/board/' + c.id + '/picture/' + w + '?t=' + boardAt;
+      const a = el('a'); a.href = src; a.target = '_blank'; a.rel = 'noopener';
+      const img = el('img', 'w' + w);
+      img.src = src;
+      img.alt = PIC_ALT[w] || ('The preview at ' + w + ' wide');
+      a.append(img);
+      row.append(a);
+    }
+    box.append(row);
+  }
   return box;
 }
 function linksView(c) {
@@ -432,11 +461,56 @@ function diffView(c) {
   return d;
 }
 
+let focusedCard = false;
+
+function flowView(c) {
+  const brief = c.brief_writing ? 'being written'
+    : (c.brief && c.brief.trim()) ? 'written'
+    : (c.column !== 'backlog' && c.column !== 'context_ready') ? 'none, the builder got the task'
+    : 'not yet';
+  const build = c.column === 'running' && !c.check_running ? (c.once_builders ? 'runs once' : 'now')
+    : (c.column === 'review' || c.column === 'done') ? 'done'
+    : 'not yet';
+  const ck = c.check;
+  const check = !(c.check_command && c.check_command.trim()) ? 'no check command'
+    : c.check_running ? 'running'
+    : ck && ck.ok ? 'passed'
+    : ck && ck.stopped ? 'stopped'
+    : ck ? 'failed'
+    : 'not yet';
+  const rounds = c.rounds || 0, limit = c.round_limit || 3;
+  const round = rounds > 0 ? rounds + ' of ' + limit
+    : (!c.check_running && ck && ck.ok) ? 'none needed'
+    : (!c.check_running && ck && !ck.ok && !ck.stopped && !c.auto_rounds) ? 'by hand'
+    : 'not yet';
+  const look = c.column === 'review' ? 'now'
+    : c.column === 'done' ? 'done'
+    : 'not yet';
+  const merge = c.column === 'review' ? 'your click'
+    : c.column === 'done' ? 'done'
+    : 'not yet';
+  const ol = el('ol', 'flow');
+  ol.setAttribute('aria-label', 'Way of working');
+  const active = new Set(['being written', 'now', 'runs once', 'running', 'failed', 'your click']);
+  const done = new Set(['written', 'done', 'passed', 'none needed']);
+  let picked = false;
+  for (const [step, state] of [['Brief', brief], ['Build', build], ['Check', check], ['Round', round], ['Look', look], ['Merge', merge]]) {
+    const isCurrent = !picked && active.has(state);
+    if (isCurrent) picked = true;
+    const li = el('li', done.has(state) ? 'done' : '', step + ': ' + state);
+    if (isCurrent) li.setAttribute('aria-current', 'step');
+    ol.append(li);
+  }
+  return ol;
+}
+
 function card(c) {
   const k = el('div', 'k' + (open === c.id ? ' open' : ''));
+  k.id = 'card-' + c.id;
   k.append(el('p', '', c.task || 'Terminal session (' + c.agent + ')'));
   k.append(el('div', 'meta', c.agent + (c.folder ? ' in ' + c.folder : '')));
   if (c.mode) k.append(el('span', 'modechip', c.mode + ' mode'));
+  if (!c.session) k.append(flowView(c));
   if (!c.session && (c.column === 'backlog' || c.column === 'context_ready')) {
     const saved = c.brief || '';
     if (briefDrafts[c.id] === saved) delete briefDrafts[c.id];
@@ -640,6 +714,13 @@ function render() {
   if (!data.terminals) say('Terminals are off: hi.ai listens on more than this computer, and there is no login yet.', true);
   syncTermMode();
   renderCost();
+  if (!focusedCard && location.hash.startsWith('#card-')) {
+    const target = document.getElementById(location.hash.slice(1));
+    if (target) {
+      focusedCard = true;
+      target.scrollIntoView({ block: 'center' });
+    }
+  }
 }
 
 let view = 'board', tasksData = null, lastTasks = '', tasksErr = '';
@@ -874,7 +955,7 @@ async function load(force) {
     if (t === last && !force && !moved) return;
     // do not rebuild the cards under a person who is typing a finding
     if (!force && document.activeElement && document.activeElement.matches('input,textarea') && document.activeElement.closest('.k')) return;
-    last = t; data = JSON.parse(t);
+    last = t; data = JSON.parse(t); boardAt = Date.now();
     if (data.error) { say(data.error, true); return; }
     render();
   } catch { say('hi.ai is not reachable. Is the server running?', true); }

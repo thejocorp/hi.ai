@@ -51,12 +51,14 @@ const IDLE_STOP: Duration = if cfg!(test) { Duration::from_millis(150) } else { 
 const CHAT_CTX_GB: f64 = 2.0;
 // a dense 24B model at 32k needs about 5.4 GB for the window by one estimate, plus buffers: 7.0 fails safe
 const CODE_CTX_GB: f64 = 7.0;
+/// shortcut: flat allowance for the embedding server and runtime until measured
+const EMBED_CTX_GB: f64 = 0.5;
 const RAM_HEADROOM_GB: f64 = 1.0;
 const DISK_HEADROOM_BYTES: u64 = 1_073_741_824;
 
 #[derive(Default, Clone, Serialize)]
 pub(crate) struct Progress {
-    running: bool,
+    pub(crate) running: bool,
     pub(crate) step: String,
     pub(crate) done: u64,
     pub(crate) total: u64,
@@ -148,6 +150,7 @@ pub(crate) fn lease_for_endpoint(base: &str) -> Option<Lease> {
 
 static SMALL: Job = Job::new();
 static CODE: Job = Job::new();
+static EMBED: Job = Job::new();
 static REGISTRY: OnceLock<Arc<Mutex<Registry>>> = OnceLock::new();
 static ENSURE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static SETUP_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
@@ -173,6 +176,7 @@ fn job_state(job: &str) -> Result<&'static Job, String> {
     match job {
         "chat" => Ok(&SMALL),
         "code" => Ok(&CODE),
+        "embed" => Ok(&EMBED),
         _ => Err(format!("Unknown local model job '{job}'.")),
     }
 }
@@ -286,8 +290,7 @@ fn verified(body: &[u8], sig_hex: &str, key_hex: &str) -> bool {
 
 const CATALOG_MAX_BYTES: u64 = 1 << 20;
 
-/// HI_AI_CATALOG_URL serves catalog.json and catalog.json.sig; HI_AI_CATALOG_KEY is the public key. Both unset
-/// (the default until hi.ai is public), nothing is fetched. A copy is kept only when it verifies and is newer.
+/// HI_AI_CATALOG_URL serves catalog.json and catalog.json.sig; HI_AI_CATALOG_KEY is the public key. A copy is kept only when it verifies and is newer.
 async fn fetch_catalog(url: &str, key: &str, path: &Path) -> Result<(), String> {
     let http = http()?;
     let get = |u: String| {
@@ -318,9 +321,19 @@ async fn fetch_catalog(url: &str, key: &str, path: &Path) -> Result<(), String> 
     fs::write(&tmp, &body).and_then(|_| fs::rename(&tmp, path)).map_err(|e| e.to_string())
 }
 
-/// once a day while hi.ai runs, and only when both variables are set
+const CATALOG_URL: &str = "https://raw.githubusercontent.com/thejocorp/hi-ai-models/main/catalog.json";
+const CATALOG_KEY: &str = "3b244186654a352e7bfbc2559a47752dd93b11bcb582c87e6ec7dbe52118d7b4";
+
+/// the address and key to fetch with: the variables win, the public list and its key are the defaults;
+/// an empty address turns fetching off
+fn catalog_source(url: Option<String>, key: Option<String>) -> Option<(String, String)> {
+    let url = url.unwrap_or_else(|| CATALOG_URL.into());
+    (!url.trim().is_empty()).then(|| (url, key.unwrap_or_else(|| CATALOG_KEY.into())))
+}
+
+/// once a day while hi.ai runs
 pub async fn refresh_catalog_daily() {
-    let (Ok(url), Ok(key)) = (std::env::var("HI_AI_CATALOG_URL"), std::env::var("HI_AI_CATALOG_KEY")) else { return };
+    let Some((url, key)) = catalog_source(std::env::var("HI_AI_CATALOG_URL").ok(), std::env::var("HI_AI_CATALOG_KEY").ok()) else { return };
     loop {
         match fetch_catalog(&url, &key, &fetched_catalog()).await {
             Ok(()) => eprintln!("hi.ai: catalog from {url} verified and kept"),
@@ -333,6 +346,7 @@ pub async fn refresh_catalog_daily() {
 fn catalog_models(cat: &Value, job: &str) -> Vec<Value> {
     let key = match job {
         "code" => "local_code",
+        "embed" => "brain_embed",
         _ => "local_chat",
     };
     cat[key]["models"].as_array().cloned().unwrap_or_default()
@@ -508,7 +522,7 @@ fn parse_df_avail_bytes(out: &str) -> Option<u64> {
 }
 
 #[cfg(unix)]
-fn free_disk_bytes(dir: &Path) -> Option<u64> {
+pub(crate) fn free_disk_bytes(dir: &Path) -> Option<u64> {
     let mut probe = dir.to_path_buf();
     while !probe.exists() {
         if !probe.pop() {
@@ -522,11 +536,11 @@ fn free_disk_bytes(dir: &Path) -> Option<u64> {
 }
 
 #[cfg(not(unix))]
-fn free_disk_bytes(_dir: &Path) -> Option<u64> {
+pub(crate) fn free_disk_bytes(_dir: &Path) -> Option<u64> {
     None
 }
 
-fn check_disk_fit(bytes: u64, free: Option<u64>, what: &str) -> Result<Option<String>, String> {
+pub(crate) fn check_disk_fit(bytes: u64, free: Option<u64>, what: &str) -> Result<Option<String>, String> {
     let Some(avail) = free else {
         return Ok(Some(format!("Free disk space cannot be read here; continuing to download {what}.")));
     };
@@ -536,6 +550,31 @@ fn check_disk_fit(bytes: u64, free: Option<u64>, what: &str) -> Result<Option<St
         return Err(format!("Not enough free disk space for {what}: needs about {} GB ({} GB with 1 GB left free), {} GB is free here.", to_gb(bytes), to_gb(need), to_gb(avail)));
     }
     Ok(None)
+}
+
+fn fit_models(models: &[Value], ctx_gb: f64, free_ram_gb: Option<f64>, s: &Value) -> Vec<Value> {
+    models
+        .iter()
+        .cloned()
+        .map(|mut m| {
+            let need = m["size_gb"].as_f64().map(|sz| sz + ctx_gb).unwrap_or(f64::MAX);
+            let runs = free_ram_gb.map(|fr| runs_on(need, fr));
+            m["fit"] = match runs {
+                Some(Runs::Processor) => json!("fits"),
+                Some(Runs::Over) => json!("over"),
+                None => json!("unknown"),
+            };
+            m["need_gb"] = json!(round1(need));
+            m["runs_on"] = match runs {
+                Some(r) => json!(r.as_str()),
+                None => Value::Null,
+            };
+            if let Some(id) = m["id"].as_str() {
+                m["here"] = s["here"][id].clone();
+            }
+            m
+        })
+        .collect()
 }
 
 /// Setup's model cards: the three picks for this computer with their sources, which one runs, what was measured here
@@ -583,29 +622,11 @@ pub fn local_picks() -> Value {
     cards.sort_by(|a, b| sort_key(a).partial_cmp(&sort_key(b)).unwrap_or(std::cmp::Ordering::Equal));
     let code_in_use = s["jobs"]["code"]["id"].as_str();
     let code = catalog_models(&cat, "code");
-    let code_fit: Vec<Value> = code
-        .iter()
-        .cloned()
-        .map(|mut m| {
-            let need = m["size_gb"].as_f64().map(|s| s + CODE_CTX_GB).unwrap_or(f64::MAX);
-            let runs = free_ram_gb.map(|fr| runs_on(need, fr));
-            m["fit"] = match runs {
-                Some(Runs::Processor) => json!("fits"),
-                Some(Runs::Over) => json!("over"),
-                None => json!("unknown"),
-            };
-            m["need_gb"] = json!(round1(need));
-            m["runs_on"] = match runs {
-                Some(r) => json!(r.as_str()),
-                None => Value::Null,
-            };
-            if let Some(id) = m["id"].as_str() {
-                m["here"] = s["here"][id].clone();
-            }
-            m
-        })
-        .collect();
+    let code_fit = fit_models(&code, CODE_CTX_GB, free_ram_gb, &s);
     let code_rec = code_fit_pick(&code, free_ram_gb);
+    let embed_in_use = s["jobs"]["embed"]["id"].as_str();
+    let embed = catalog_models(&cat, "embed");
+    let embed_fit = fit_models(&embed, EMBED_CTX_GB, free_ram_gb, &s);
     json!({
         "ram_gb": ram,
         "free_ram_gb": free_ram_gb,
@@ -619,7 +640,7 @@ pub fn local_picks() -> Value {
         "in_use": in_use,
         "picks": cards,
         "code": {"picked_from": cat["local_code"]["picked_from"], "memory": cat["local_code"]["memory"], "recommended": code_rec, "in_use": code_in_use, "models": code_fit},
-        "embed": {"picked_from": cat["brain_embed"]["picked_from"], "recommended": embed_pick(ram), "models": cat["brain_embed"]["models"]}
+        "embed": {"picked_from": cat["brain_embed"]["picked_from"], "memory": cat["brain_embed"]["memory"], "recommended": embed_pick(ram), "in_use": embed_in_use, "models": embed_fit}
     })
 }
 
@@ -758,28 +779,45 @@ struct CmdSpec {
     args: Vec<String>,
     ld_path: Option<PathBuf>,
     log_path: PathBuf,
+    /// memory the server needs: its model file plus the job's window allowance
+    need_gb: f64,
 }
 
-fn server_args(job: &str, model: &str, name: &str) -> Result<Vec<String>, String> {
+fn server_args(job: &str, model: &str, name: &str, embed: Option<(&str, u64)>) -> Result<Vec<String>, String> {
     let port = job_port(job)?;
-    let ctx = if job == "code" { CODE_WINDOW } else { CHAT_WINDOW };
+    let ctx = match job {
+        "code" => CODE_WINDOW,
+        "embed" => embed.map(|(_, c)| c).filter(|&c| c > 0).ok_or_else(|| "Embedding pooling and context window are required.".to_string())?,
+        _ => CHAT_WINDOW,
+    };
     let mut args = vec!["-m".into(), model.to_string(), "--alias".into(), name.to_string(), "--host".into(), "127.0.0.1".into(), "--port".into(), port.to_string(), "-c".into(), ctx.to_string()];
-    if job == "code" {
-        args.extend(["-np".into(), "1".into(), "--jinja".into()]);
-    } else {
-        // thinking off: on a processor Qwen 3.5 4B thought 400 tokens (22 s) without an answer, and Atomic Agent measured
-        // up to 7,152 thinking tokens a step; without it the first answer took 0.7 s (14 Nov 2026)
-        // shortcut: off for chat models hi.ai runs itself; a budget per model is the upgrade once a graphics card runs them
-        args.extend(["--reasoning-budget".into(), "0".into()]);
+    match job {
+        "code" => args.extend(["-np".into(), "1".into(), "--jinja".into()]),
+        "embed" => {
+            let (pooling, ctx) = embed.filter(|(p, c)| !p.is_empty() && *c > 0).ok_or_else(|| "Embedding pooling and context window are required.".to_string())?;
+            args.extend(["--embedding".into(), "--pooling".into(), pooling.to_string(), "-b".into(), ctx.to_string(), "-ub".into(), ctx.to_string()]);
+        }
+        _ => {
+            // thinking off: on a processor Qwen 3.5 4B thought 400 tokens (22 s) without an answer, and Atomic Agent measured
+            // up to 7,152 thinking tokens a step; without it the first answer took 0.7 s (14 Nov 2026)
+            // shortcut: off for chat models hi.ai runs itself; a budget per model is the upgrade once a graphics card runs them
+            args.extend(["--reasoning-budget".into(), "0".into()]);
+        }
     }
     Ok(args)
 }
 
-fn cmd_spec_for(dir: &Path, job: &str, server: &Path, model: &Path, id: &str) -> Result<CmdSpec, String> {
+fn cmd_spec_for(dir: &Path, job: &str, server: &Path, model: &Path, id: &str, embed: Option<(&str, u64)>) -> Result<CmdSpec, String> {
     let libs = server.parent().unwrap_or(Path::new(".")).to_path_buf();
     let log_name = if job == "chat" { "server.log".to_string() } else { format!("server-{job}.log") };
-    let args = server_args(job, &model.to_string_lossy(), id)?;
-    Ok(CmdSpec { program: server.to_path_buf(), args, ld_path: Some(libs), log_path: dir.join(log_name) })
+    let args = server_args(job, &model.to_string_lossy(), id, embed)?;
+    let ctx = match job {
+        "code" => CODE_CTX_GB,
+        "embed" => EMBED_CTX_GB,
+        _ => CHAT_CTX_GB,
+    };
+    let need_gb = fs::metadata(model).map_or(0.0, |m| m.len() as f64 / 1_073_741_824.0) + ctx;
+    Ok(CmdSpec { program: server.to_path_buf(), args, ld_path: Some(libs), log_path: dir.join(log_name), need_gb })
 }
 
 fn job_cmd_at(dir: &Path, job: &str) -> Result<CmdSpec, String> {
@@ -788,7 +826,85 @@ fn job_cmd_at(dir: &Path, job: &str) -> Result<CmdSpec, String> {
     let server = entry["server"].as_str().filter(|v| !v.is_empty()).ok_or_else(|| format!("No local model server is set up for {job}."))?;
     let model = entry["model"].as_str().filter(|v| !v.is_empty()).ok_or_else(|| format!("No local model file is set up for {job}."))?;
     let id = entry["id"].as_str().unwrap_or(OLD_NAME);
-    cmd_spec_for(dir, job, Path::new(server), Path::new(model), id)
+    let embed = if job == "embed" {
+        let pooling = entry["pooling"].as_str().filter(|v| !v.is_empty()).ok_or_else(|| "No pooling is saved for embed.".to_string())?;
+        let ctx = entry["ctx"].as_u64().filter(|&c| c > 0).ok_or_else(|| "No context window is saved for embed.".to_string())?;
+        Some((pooling, ctx))
+    } else {
+        None
+    };
+    cmd_spec_for(dir, job, Path::new(server), Path::new(model), id, embed)
+}
+
+pub(crate) fn has_job(job: &str) -> bool {
+    saved()["jobs"][job].is_object()
+}
+
+/// the embedding job as set up: its model id and how many numbers it gives per text
+pub(crate) fn embed_job() -> Option<(String, u64)> {
+    let s = saved();
+    let id = s["jobs"]["embed"]["id"].as_str()?.to_string();
+    let dim = s["here"][id.as_str()]["dim"].as_u64().or_else(|| catalog_models(&catalog(), "embed").iter().find(|m| m["id"] == id.as_str()).and_then(|m| m["dim"].as_u64()))?;
+    Some((id, dim))
+}
+
+pub(crate) fn embed_base() -> String {
+    base_for(EMBED_PORT)
+}
+
+/// the memory a set up job needs to start
+pub(crate) fn job_need_gb(job: &str) -> Option<f64> {
+    job_cmd(job).ok().map(|c| c.need_gb)
+}
+
+pub(crate) fn job_runs(job: &str) -> bool {
+    has_live_child(registry(), job)
+}
+
+/// what hi.ai's running jobs hold now, in GB: the model servers it started and its OpenViking; (job, all of it, the
+/// part that is mapped files such as a model's weights)
+fn held() -> Vec<(String, f64, f64)> {
+    let mut pids: Vec<(String, u32)> = {
+        let mut g = registry().lock().unwrap();
+        g.servers.retain(|_, r| matches!(r.child.try_wait(), Ok(None)));
+        g.servers.iter().map(|(k, r)| (k.clone(), r.child.id())).collect()
+    };
+    pids.extend(crate::vikingsetup::pid().map(|p| ("OpenViking".to_string(), p)));
+    pids.sort();
+    let file_kb = |s: &str| s.lines().find_map(|l| l.strip_prefix("RssFile:"))?.split_whitespace().next()?.parse::<f64>().ok();
+    pids.into_iter()
+        .filter_map(|(k, p)| {
+            let s = fs::read_to_string(format!("/proc/{p}/status")).ok()?;
+            Some((k, rss_kb(&s)? as f64 / 1_048_576.0, file_kb(&s).unwrap_or(0.0) / 1_048_576.0))
+        })
+        .collect()
+}
+
+/// the plain reason a job of `need` GB cannot start beside what hi.ai runs, or None when it fits
+fn fit_reason(what: &str, need: f64, free: f64, held: &[(String, f64)]) -> Option<String> {
+    if need <= (free - RAM_HEADROOM_GB).max(0.0) {
+        return None;
+    }
+    let mut s = format!("{what} needs about {} GB of free memory, and {RAM_HEADROOM_GB} GB stays free for the rest of the computer; {} GB is free now", round1(need), round1(free));
+    if held.is_empty() {
+        s += ". Close another program first.";
+    } else {
+        let list: Vec<String> = held.iter().map(|(k, g)| format!("{k} {} GB", round1(*g))).collect();
+        s += &format!(", and hi.ai's running jobs hold {} GB ({}). Stop one of them or close another program first.", round1(held.iter().map(|(_, g)| g).sum()), list.join(", "));
+    }
+    Some(s)
+}
+
+/// Before hi.ai starts a model job (a local model, the embedding job, OpenViking, speech to text): refused with a
+/// plain reason when it does not fit in the free memory beside what hi.ai's running jobs hold.
+// shortcut: free memory is read from /proc/meminfo; where it cannot be read (macOS, Windows) the job starts unchecked
+pub(crate) fn fits_now(what: &str, need_gb: f64) -> Result<(), String> {
+    let Some(free) = setup::free_memory_bytes() else { return Ok(()) };
+    let held = held();
+    // MemAvailable counts a running model's mapped weights as free cache; under a cgroup limit they count as held already
+    let mapped: f64 = if setup::cgroup_limited() { 0.0 } else { held.iter().map(|h| h.2).sum() };
+    let list: Vec<(String, f64)> = held.into_iter().map(|(k, g, _)| (k, g)).collect();
+    fit_reason(what, need_gb, (free / 1_073_741_824.0 - mapped).max(0.0), &list).map_or(Ok(()), Err)
 }
 
 fn job_cmd(job: &str) -> Result<CmdSpec, String> {
@@ -894,6 +1010,10 @@ async fn watch_idle() {
     tick.tick().await;
     loop {
         tick.tick().await;
+        // work OpenViking still does in the background keeps the jobs it uses, or starts them again
+        for job in crate::vikingsetup::busy_jobs().await {
+            let _ = ensure(job).await;
+        }
         idle_tick_in(registry(), &http, IDLE_STOP, Instant::now()).await;
     }
 }
@@ -936,6 +1056,13 @@ async fn ensure_in(
             return Err(format!("A model server is already running on port {port}. hi.ai did not start it and does not use it."));
         }
         let spec = tokio::task::spawn_blocking(load_cmd).await.map_err(|e| e.to_string())??;
+        let what = match job {
+            "code" => "The local coding model",
+            "embed" => "The embedding model",
+            _ => "The local model",
+        };
+        let need = spec.need_gb;
+        tokio::task::spawn_blocking(move || fits_now(what, need)).await.map_err(|e| e.to_string())??;
         log_path = Some(spec.log_path.clone());
         let child = tokio::task::spawn_blocking(move || -> Result<Child, String> {
             if let Some(p) = spec.log_path.parent() {
@@ -1042,6 +1169,12 @@ pub async fn stop() {
     stop_in(registry(), None).await;
 }
 
+struct EmbedTarget {
+    dim: u64,
+    pooling: String,
+    ctx: u64,
+}
+
 struct SetUpTarget {
     dir: PathBuf,
     config: PathBuf,
@@ -1050,6 +1183,8 @@ struct SetUpTarget {
     job_name: &'static str,
     port: u16,
     id: String,
+    name: String,
+    embed: Option<EmbedTarget>,
 }
 
 async fn edit_local_json(path: &Path, f: impl FnOnce(&mut Value) + Send + 'static) -> Result<(), String> {
@@ -1073,6 +1208,23 @@ async fn read_server_window(port: u16) -> Result<u64, String> {
     v["default_generation_settings"]["n_ctx"].as_u64().ok_or_else(|| "The server did not report its window from /props.".into())
 }
 
+/// Checks the embedding server with one POST /embeddings call and compares the vector length to `dim`.
+async fn check_embed_in(port: u16, id: &str, name: &str, dim: u64) -> Result<Value, String> {
+    let http = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(60)).build().map_err(|e| e.to_string())?;
+    let started = Instant::now();
+    let r = http.post(format!("{}/embeddings", base_for(port))).json(&json!({"input": "hello", "model": id})).send().await.map_err(|e| format!("The embedding server did not answer: {e}"))?;
+    if !r.status().is_success() {
+        return Err(format!("The embedding server answered {}.", r.status()));
+    }
+    let v: Value = r.json().await.map_err(|e| format!("The embedding server gave invalid JSON: {e}"))?;
+    let got = v["data"][0]["embedding"].as_array().ok_or_else(|| "The embedding server gave no embedding vector.".to_string())?.len() as u64;
+    let ms = started.elapsed().as_millis() as u64;
+    if got != dim {
+        return Err(format!("The embedding server answered with {got} numbers; {name} gives {dim}."));
+    }
+    Ok(json!({"dim": got, "ms": ms}))
+}
+
 async fn finish_set_up(
     reg: Arc<Mutex<Registry>>,
     lock: &tokio::sync::Mutex<()>,
@@ -1080,7 +1232,14 @@ async fn finish_set_up(
     t: SetUpTarget,
     load_cmd: impl FnOnce() -> Result<CmdSpec, String> + Send + 'static,
 ) -> Result<(), String> {
-    let agent_name = job_agent(t.job_name)?;
+    let agent_name = if t.job_name == "embed" {
+        if t.embed.is_none() {
+            return Err("Embedding model details are missing.".into());
+        }
+        None
+    } else {
+        Some(job_agent(t.job_name)?)
+    };
     let local_json = t.dir.join("local.json");
     let changed = tokio::task::spawn_blocking({
         let local_json = local_json.clone();
@@ -1115,6 +1274,26 @@ async fn finish_set_up(
         let _ = n_ctx;
     }
 
+    if let Some(embed) = &t.embed {
+        job.update(|p| p.step = "Checking the embedding size".into());
+        let here = match check_embed_in(t.port, &t.id, &t.name, embed.dim).await {
+            Ok(h) => h,
+            Err(e) => {
+                stop_in(&reg, Some(t.job_name)).await;
+                return Err(e);
+            }
+        };
+        let (server, model, port, id, job_name, pooling, ctx) = (t.server.clone(), t.model.clone(), t.port, t.id.clone(), t.job_name, embed.pooling.clone(), embed.ctx);
+        let id_here = id.clone();
+        edit_local_json(&local_json, move |s| {
+            s["jobs"][job_name] = json!({"server": server, "model": model, "port": port, "id": id, "pooling": pooling, "ctx": ctx});
+            s["here"][id_here.as_str()] = here;
+        })
+        .await?;
+        job.say(format!("Ready: {} runs on this computer at {} when hi.ai needs it, {} numbers per text.", t.name, base_for(t.port), embed.dim));
+        return Ok(());
+    }
+
     let (server, model, port, id, job_name) = (t.server.clone(), t.model.clone(), t.port, t.id.clone(), t.job_name);
     edit_local_json(&local_json, move |s| {
         s["jobs"][job_name] = json!({"server": server, "model": model, "port": port, "id": id});
@@ -1138,6 +1317,7 @@ async fn finish_set_up(
     let id2 = t.id.clone();
     let port = t.port;
     let config = t.config;
+    let agent_name = agent_name.expect("agent name checked above");
     let (added, writer) = tokio::task::spawn_blocking(move || setup::add_model_server(&config, agent_name, &base_for(port), &id2, &id2, None)).await.map_err(|e| e.to_string())??;
     job.say(format!("Ready: {added} runs on this computer{}.", if writer { " and writes your prompts" } else { "" }));
     Ok(())
@@ -1150,6 +1330,14 @@ async fn set_up(config: PathBuf, job_name: &'static str, models: Vec<Value>, id:
     let m = models.into_iter().find(|m| m["id"] == id.as_str()).ok_or("That model is not in hi.ai's list.")?;
     let txt = |k: &str| m[k].as_str().unwrap_or_default().to_string();
     let (repo, file, label) = (txt("repo"), txt("file"), txt("name"));
+    let embed_info = if job_name == "embed" {
+        let dim = m["dim"].as_u64().filter(|&d| d > 0).ok_or("That embedding model has no dimension in hi.ai's list.")?;
+        let pooling = m["pooling"].as_str().filter(|s| !s.is_empty()).ok_or("That embedding model has no pooling in hi.ai's list.")?.to_string();
+        let ctx = m["ctx"].as_u64().filter(|&c| c > 0).ok_or("That embedding model has no context window in hi.ai's list.")?;
+        Some((dim, pooling, ctx))
+    } else {
+        None
+    };
     let suffix = build_suffix(std::env::consts::OS, std::env::consts::ARCH).ok_or("There is no ready build of the model server for this system yet.")?;
     let http = http()?;
     let dir = tokio::task::spawn_blocking(|| -> Result<PathBuf, String> {
@@ -1184,28 +1372,69 @@ async fn set_up(config: PathBuf, job_name: &'static str, models: Vec<Value>, id:
     job.update(|p| (p.step, p.done, p.total) = ("Starting the model".into(), 0, 0));
     start_watcher();
     let (dir_cmd, server_cmd, model_cmd, id_cmd) = (dir.clone(), server.clone(), model.clone(), id.clone());
-    finish_set_up(registry().clone(), ensure_lock(), job, SetUpTarget { dir, config, server, model, job_name, port, id }, move || cmd_spec_for(&dir_cmd, job_name, &server_cmd, &model_cmd, &id_cmd))
-        .await
+    let embed_cmd = embed_info.as_ref().map(|(_, p, c)| (p.clone(), *c));
+    let embed_target = embed_info.map(|(dim, pooling, ctx)| EmbedTarget { dim, pooling, ctx });
+    finish_set_up(registry().clone(), ensure_lock(), job, SetUpTarget { dir, config, server, model, job_name, port, id, name: label, embed: embed_target }, move || {
+        cmd_spec_for(&dir_cmd, job_name, &server_cmd, &model_cmd, &id_cmd, embed_cmd.as_ref().map(|(p, c)| (p.as_str(), *c)))
+    })
+    .await
 }
 
-fn resolve_begin_id(job_name: &str, asked: Option<String>, picks: &Value) -> Result<String, &'static str> {
+fn check_begin_id(job_name: &str, id: &str, picks: &Value) -> Result<String, String> {
+    let (list, in_use) = match job_name {
+        "code" => (picks["code"]["models"].as_array(), picks["code"]["in_use"].as_str()),
+        "embed" => (picks["embed"]["models"].as_array(), picks["embed"]["in_use"].as_str()),
+        _ => (picks["picks"].as_array(), picks["in_use"].as_str()),
+    };
+    if in_use == Some(id) {
+        return Ok(id.to_string());
+    }
+    if picks["free_ram_gb"].is_null() {
+        return Err("This computer's free memory cannot be read here.".into());
+    }
+    let Some(model) = list.and_then(|a| a.iter().find(|m| m["id"].as_str() == Some(id))) else {
+        return Err("That model is not in hi.ai's list.".into());
+    };
+    if model["runs_on"].as_str() == Some("processor") {
+        return Ok(id.to_string());
+    }
+    if model["runs_on"].is_null() {
+        return Err("This computer's free memory cannot be read here.".into());
+    }
+    let name = model["name"].as_str().unwrap_or(id);
+    let need = model["need_gb"].as_f64().map(|n| n.to_string()).unwrap_or_else(|| "?".into());
+    let free = picks["free_ram_gb"].as_f64().map(|n| n.to_string()).unwrap_or_else(|| "?".into());
+    Err(format!("{name} needs about {need} GB of free RAM; {free} GB is free here."))
+}
+
+fn resolve_begin_id(job_name: &str, asked: Option<String>, picks: &Value) -> Result<String, String> {
     if let Some(id) = asked.filter(|s| !s.is_empty()) {
-        return Ok(id);
+        return check_begin_id(job_name, &id, picks);
     }
     if job_name == "code" {
         return picks["code"]["recommended"].as_str().map(String::from).ok_or_else(|| {
             if picks["free_ram_gb"].is_null() {
-                "This computer's free memory cannot be read here."
+                "This computer's free memory cannot be read here.".into()
             } else {
-                "This computer does not have enough free RAM for a local coding model."
+                "This computer does not have enough free RAM for a local coding model.".into()
             }
         });
     }
+    if job_name == "embed" {
+        let rec = picks["embed"]["recommended"].as_str().ok_or_else(|| {
+            if picks["free_ram_gb"].is_null() {
+                "This computer's free memory cannot be read here.".to_string()
+            } else {
+                "This computer does not have enough free RAM for a local embedding model.".to_string()
+            }
+        })?;
+        return check_begin_id("embed", rec, picks);
+    }
     picks["recommended"].as_str().map(String::from).ok_or_else(|| {
         if picks["free_ram_gb"].is_null() {
-            "This computer's free memory cannot be read here."
+            "This computer's free memory cannot be read here.".into()
         } else {
-            "This computer does not have enough free RAM for a local model. A cloud offer works instead."
+            "This computer does not have enough free RAM for a local model. A cloud offer works instead.".into()
         }
     })
 }
@@ -1214,19 +1443,14 @@ async fn begin_job_with(app: Arc<App>, headers: HeaderMap, body: axum::body::Byt
     if let Err(r) = board::guard(&app, &headers) {
         return r.into_response();
     }
-    let asked = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["id"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from));
-    let id = match asked {
-        Some(id) => id,
-        None => {
-            let picks = tokio::task::spawn_blocking(get_picks).await.unwrap_or_default();
-            match resolve_begin_id(job_name, None, &picks) {
-                Ok(rec) => rec,
-                Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({"error": msg}))).into_response(),
-            }
-        }
-    };
     let Ok(job) = job_state(job_name) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "Unknown local model job."}))).into_response();
+    };
+    let asked = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["id"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from));
+    let picks = tokio::task::spawn_blocking(get_picks).await.unwrap_or_default();
+    let id = match resolve_begin_id(job_name, asked, &picks) {
+        Ok(id) => id,
+        Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({"error": msg}))).into_response(),
     };
     let cat = tokio::task::spawn_blocking(catalog).await.unwrap_or_default();
     let models = catalog_models(&cat, job_name);
@@ -1242,6 +1466,11 @@ pub async fn begin(State(app): State<Arc<App>>, headers: HeaderMap, body: axum::
 /// Starts the download and setup for the coding model; without {"id"}, uses the code recommended pick.
 pub async fn begin_code(State(app): State<Arc<App>>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
     begin_job_with(app, headers, body, "code", local_picks).await
+}
+
+/// Starts the download and setup for the embedding model; without {"id"}, uses the recommended pick.
+pub async fn begin_embed(State(app): State<Arc<App>>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+    begin_job_with(app, headers, body, "embed", local_picks).await
 }
 
 /// Guarded POST route for a pane or Setup to ensure a local model server is running.
@@ -1360,7 +1589,7 @@ pub async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response 
     state_for(app, headers, "chat").await
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 fn free_port() -> u16 {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     l.local_addr().unwrap().port()
@@ -1439,7 +1668,7 @@ impl StandinLocal {
                 "/v1/chat/completions" => ("200 OK", r#"{"choices":[{"message":{"content":"relay ok"}}]}"#),
                 _ => ("404 Not Found", "{}"),
             });
-            Ok(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: tmp_log })
+            Ok(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: tmp_log, need_gb: 0.0 })
         })
         .await
     }
@@ -1460,9 +1689,22 @@ pub async fn code_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Resp
     state_for(app, headers, "code").await
 }
 
+pub async fn embed_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    state_for(app, headers, "embed").await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_source_defaults_overrides_and_off() {
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(catalog_source(None, None), Some((CATALOG_URL.into(), CATALOG_KEY.into())));
+        assert_eq!(catalog_source(some("http://x/c.json"), some("ab")), Some(("http://x/c.json".into(), "ab".into())));
+        assert_eq!(catalog_source(some(""), None), None, "an empty address turns fetching off");
+        assert_eq!(unhex(CATALOG_KEY).map(|k| k.len()), Some(32));
+    }
 
     #[test]
     fn the_cpu_build_and_the_model_sum_are_picked_from_real_listings() {
@@ -1524,12 +1766,20 @@ mod tests {
     fn the_brain_gets_an_embedding_model_its_server_can_run() {
         let cat: Value = serde_json::from_str(CATALOG).unwrap();
         let models = cat["brain_embed"]["models"].as_array().unwrap();
-        // a server needs the dimension and the pooling, and the pick must be in the list
-        assert!(models.iter().all(|m| m["dim"].as_u64().is_some_and(|d| d > 0) && m["pooling"].is_string() && m["file"].as_str().is_some_and(|f| f.ends_with(".gguf"))));
+        // a server needs the dimension, pooling and ctx, and the pick must be in the list
+        assert!(models
+            .iter()
+            .all(|m| m["dim"].as_u64().is_some_and(|d| d > 0) && m["pooling"].is_string() && m["ctx"].as_u64().is_some_and(|c| c > 0) && m["file"].as_str().is_some_and(|f| f.ends_with(".gguf"))));
         for ram in [Some(2.0), Some(16.0), None] {
             assert!(models.iter().any(|m| m["id"] == embed_pick(ram)));
         }
         assert_eq!((embed_pick(Some(2.0)), embed_pick(Some(16.0))), ("bge-small-en-v1.5", "bge-base-en-v1.5"));
+        let fitted = fit_models(models, EMBED_CTX_GB, Some(2.0), &json!({}));
+        assert_eq!(fitted[0]["need_gb"], 0.5);
+        assert_eq!(fitted[0]["runs_on"], "processor");
+        assert_eq!(fitted[2]["need_gb"], 1.1);
+        assert_eq!(fitted[2]["runs_on"], "over");
+        assert!(cat["brain_embed"]["memory"].as_str().is_some_and(|s| s.contains("0.5 GB")));
     }
 
     #[test]
@@ -1750,7 +2000,7 @@ mod tests {
                     "/slots" => ("200 OK", r#"[{"id":0,"is_processing":false}]"#),
                     _ => ("404 Not Found", "{}"),
                 });
-                Ok::<CmdSpec, String>(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: dir.join("server.log") })
+                Ok::<CmdSpec, String>(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: dir.join("server.log"), need_gb: 0.0 })
             }
         };
         let base = ensure_in(reg.clone(), &lock, "chat", port, START_WAIT, make_spec(d.clone(), reg.clone(), closed.clone(), busy.clone(), fail_slots.clone(), answer_models.clone())).await.unwrap();
@@ -1850,21 +2100,31 @@ mod tests {
     }
 
     #[test]
-    fn server_args_builds_chat_and_code_flags() {
-        let code = server_args("code", "/m/coder.gguf", "qwen-3-coder-30b-a3b").unwrap();
+    fn server_args_builds_chat_code_and_embed_flags() {
+        let code = server_args("code", "/m/coder.gguf", "qwen-3-coder-30b-a3b", None).unwrap();
         assert!(code.windows(2).any(|w| w == ["-c", "32768"]), "{code:?}");
         assert!(code.windows(2).any(|w| w == ["-np", "1"]), "{code:?}");
         assert!(code.windows(2).any(|w| w == ["--port", "8094"]), "{code:?}");
         assert!(code.iter().any(|a| a == "--jinja"), "{code:?}");
         assert!(!code.iter().any(|a| a == "--reasoning-budget"), "{code:?}");
 
-        let chat = server_args("chat", "/m/chat.gguf", "qwen-3.5-4b").unwrap();
+        let chat = server_args("chat", "/m/chat.gguf", "qwen-3.5-4b", None).unwrap();
         assert!(chat.windows(2).any(|w| w == ["-c", "8192"]), "{chat:?}");
         assert!(chat.windows(2).any(|w| w == ["--port", "8093"]), "{chat:?}");
         assert!(chat.windows(2).any(|w| w == ["--reasoning-budget", "0"]), "{chat:?}");
         assert!(!chat.iter().any(|a| a == "--jinja"), "{chat:?}");
 
-        assert!(server_args("unknown", "/m/x.gguf", "x").is_err());
+        let embed = server_args("embed", "/m/bge.gguf", "bge-base-en-v1.5", Some(("cls", 512))).unwrap();
+        assert!(embed.windows(2).any(|w| w == ["--port", "8095"]), "{embed:?}");
+        assert!(embed.iter().any(|a| a == "--embedding"), "{embed:?}");
+        assert!(embed.windows(2).any(|w| w == ["--pooling", "cls"]), "{embed:?}");
+        assert!(embed.windows(2).any(|w| w == ["-c", "512"]), "{embed:?}");
+        assert!(embed.windows(2).any(|w| w == ["-b", "512"]), "{embed:?}");
+        assert!(embed.windows(2).any(|w| w == ["-ub", "512"]), "{embed:?}");
+        assert!(!embed.iter().any(|a| a == "--reasoning-budget"), "{embed:?}");
+        assert!(server_args("embed", "/m/bge.gguf", "bge-base-en-v1.5", None).is_err());
+
+        assert!(server_args("unknown", "/m/x.gguf", "x", None).is_err());
     }
 
     #[test]
@@ -1904,7 +2164,17 @@ mod tests {
             reg.clone(),
             &lock,
             job_ref,
-            SetUpTarget { dir: d.clone(), config: cfg_path.clone(), server: server_bin, model: model_path, job_name: "code", port, id: "qwen-3-coder-30b-a3b".into() },
+            SetUpTarget {
+                dir: d.clone(),
+                config: cfg_path.clone(),
+                server: server_bin,
+                model: model_path,
+                job_name: "code",
+                port,
+                id: "qwen-3-coder-30b-a3b".into(),
+                name: "Qwen3 Coder 30B A3B".into(),
+                embed: None,
+            },
             move || {
                 spawn_standin_http(port, reg_srv, "code", closed, |path| match path {
                     "/v1/models" => ("200 OK", r#"{"data":[{"id":"qwen-3-coder-30b-a3b"}]}"#),
@@ -1912,7 +2182,7 @@ mod tests {
                     "/v1/chat/completions" => ("200 OK", r#"{"choices":[{"message":{"content":"ok"}}],"timings":{"predicted_per_second":18.4}}"#),
                     _ => ("404 Not Found", "{}"),
                 });
-                Ok(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: log_dir.join("server-code.log") })
+                Ok(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: log_dir.join("server-code.log"), need_gb: 0.0 })
             },
         )
         .await
@@ -1962,14 +2232,24 @@ mod tests {
             reg.clone(),
             &lock,
             job_ref,
-            SetUpTarget { dir: d.clone(), config: cfg_path.clone(), server: PathBuf::from("/opt/llama/llama-server"), model: d.join("m.gguf"), job_name: "code", port, id: "qwen".into() },
+            SetUpTarget {
+                dir: d.clone(),
+                config: cfg_path.clone(),
+                server: PathBuf::from("/opt/llama/llama-server"),
+                model: d.join("m.gguf"),
+                job_name: "code",
+                port,
+                id: "qwen".into(),
+                name: "Qwen".into(),
+                embed: None,
+            },
             move || {
                 spawn_standin_http(port, reg_srv, "code", closed, |path| match path {
                     "/v1/models" => ("200 OK", r#"{"data":[{"id":"qwen"}]}"#),
                     "/props" => ("200 OK", r#"{"default_generation_settings":{"n_ctx":16384}}"#),
                     _ => ("503 Service Unavailable", "{}"),
                 });
-                Ok(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: log_dir.join("server-code.log") })
+                Ok(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: log_dir.join("server-code.log"), need_gb: 0.0 })
             },
         )
         .await
@@ -2007,7 +2287,17 @@ mod tests {
             reg.clone(),
             &lock,
             job_ref,
-            SetUpTarget { dir: d.clone(), config: cfg_path.clone(), server: PathBuf::from("/x/llama-server"), model: d.join("m.gguf"), job_name: "code", port, id: "qwen".into() },
+            SetUpTarget {
+                dir: d.clone(),
+                config: cfg_path.clone(),
+                server: PathBuf::from("/x/llama-server"),
+                model: d.join("m.gguf"),
+                job_name: "code",
+                port,
+                id: "qwen".into(),
+                name: "Qwen".into(),
+                embed: None,
+            },
             || panic!("must not start child when port is already in use"),
         )
         .await
@@ -2033,18 +2323,23 @@ mod tests {
             phone: Default::default(),
         });
 
-        // Write and read guards on /setup/local/ensure, /setup/local/code/begin, and /setup/local/code.json
+        // Write and read guards on /setup/local/ensure, code, and embed routes
         assert_eq!(ensure_route(State(app.clone()), HeaderMap::new(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
         assert_eq!(begin_code(State(app.clone()), HeaderMap::new(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
         assert_eq!(code_state(State(app.clone()), HeaderMap::new()).await.status(), StatusCode::OK);
+        assert_eq!(begin_embed(State(app.clone()), HeaderMap::new(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(embed_state(State(app.clone()), HeaderMap::new()).await.status(), StatusCode::OK);
         let mut foreign = HeaderMap::new();
         foreign.insert(axum::http::header::ORIGIN, "http://evil.example".parse().unwrap());
         assert_eq!(ensure_route(State(app.clone()), foreign.clone(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
         assert_eq!(begin_code(State(app.clone()), foreign.clone(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(code_state(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(code_state(State(app.clone()), foreign.clone()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(begin_embed(State(app.clone()), foreign.clone(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(embed_state(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
         let mut cross_site = HeaderMap::new();
         cross_site.insert(axum::http::HeaderName::from_static("sec-fetch-site"), axum::http::HeaderValue::from_static("cross-site"));
-        assert_eq!(code_state(State(app.clone()), cross_site).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(code_state(State(app.clone()), cross_site.clone()).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(embed_state(State(app.clone()), cross_site).await.status(), StatusCode::FORBIDDEN);
 
         // No pick returns 400 with a plain sentence
         let mut own = HeaderMap::new();
@@ -2061,10 +2356,22 @@ mod tests {
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(no_fit.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert!(body["error"].as_str().is_some_and(|e| e.contains("enough free RAM")), "{body}");
 
-        let unknown_mem = begin_job_with(app, own, axum::body::Bytes::new(), "code", || json!({"free_ram_gb": null, "code": {"recommended": null, "models": []}})).await;
+        let unknown_mem = begin_job_with(app.clone(), own.clone(), axum::body::Bytes::new(), "code", || json!({"free_ram_gb": null, "code": {"recommended": null, "models": []}})).await;
         assert_eq!(unknown_mem.status(), StatusCode::BAD_REQUEST);
         let body_unk: Value = serde_json::from_slice(&axum::body::to_bytes(unknown_mem.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert_eq!(body_unk["error"], "This computer's free memory cannot be read here.");
+
+        let named_over = begin_job_with(
+            app,
+            own,
+            axum::body::Bytes::from_static(br#"{"id":"devstral-small-2-24b"}"#),
+            "code",
+            || json!({"free_ram_gb": 12.0, "code": {"recommended": null, "in_use": null, "models": [{"id": "devstral-small-2-24b", "name": "Devstral Small 2 24B", "need_gb": 21.3, "runs_on": "over"}]}}),
+        )
+        .await;
+        assert_eq!(named_over.status(), StatusCode::BAD_REQUEST);
+        let body_over: Value = serde_json::from_slice(&axum::body::to_bytes(named_over.into_body(), 1 << 16).await.unwrap()).unwrap();
+        assert_eq!(body_over["error"], "Devstral Small 2 24B needs about 21.3 GB of free RAM; 12 GB is free here.");
 
         // Default follows code_fit_pick and free-memory fit
         let cat = catalog();
@@ -2076,8 +2383,235 @@ mod tests {
             let resolved = resolve_begin_id("code", None, &picks);
             assert_eq!(resolved.ok().as_deref(), expected);
         }
-        assert_eq!(resolve_begin_id("code", Some("devstral-small-2-24b".into()), &json!({"free_ram_gb": null, "code": {"recommended": null}})).as_deref(), Ok("devstral-small-2-24b"));
+        assert_eq!(
+            resolve_begin_id("code", Some("devstral-small-2-24b".into()), &json!({"free_ram_gb": null, "code": {"recommended": null}})),
+            Err("This computer's free memory cannot be read here.".into())
+        );
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn check_begin_id_enforces_fit_in_use_unknown_memory_and_known_list() {
+        let code_picks = json!({
+            "free_ram_gb": 24.0,
+            "code": {
+                "in_use": "qwen-3-coder-30b-a3b",
+                "models": [
+                    {"id": "devstral-small-2-24b", "name": "Devstral Small 2 24B", "need_gb": 21.3, "runs_on": "processor"},
+                    {"id": "qwen-3-coder-30b-a3b", "name": "Qwen3 Coder 30B A3B", "need_gb": 25.6, "runs_on": "over"},
+                    {"id": "qwen-3-coder-next", "name": "Qwen3 Coder Next", "need_gb": 55.5, "runs_on": "over"}
+                ]
+            }
+        });
+        assert_eq!(check_begin_id("code", "devstral-small-2-24b", &code_picks), Ok("devstral-small-2-24b".into()));
+        assert_eq!(check_begin_id("code", "qwen-3-coder-30b-a3b", &code_picks), Ok("qwen-3-coder-30b-a3b".into()));
+        assert_eq!(check_begin_id("code", "qwen-3-coder-next", &code_picks), Err("Qwen3 Coder Next needs about 55.5 GB of free RAM; 24 GB is free here.".into()));
+        assert_eq!(check_begin_id("code", "not-in-list", &code_picks), Err("That model is not in hi.ai's list.".into()));
+
+        let unknown_mem = json!({
+            "free_ram_gb": null,
+            "in_use": "qwen-3.5-2b",
+            "picks": [],
+            "code": {"in_use": null, "models": [{"id": "devstral-small-2-24b", "name": "Devstral Small 2 24B", "need_gb": 21.3, "runs_on": null}]}
+        });
+        assert_eq!(check_begin_id("code", "devstral-small-2-24b", &unknown_mem), Err("This computer's free memory cannot be read here.".into()));
+        assert_eq!(check_begin_id("chat", "qwen-3.5-4b", &unknown_mem), Err("This computer's free memory cannot be read here.".into()));
+        assert_eq!(check_begin_id("chat", "qwen-3.5-2b", &unknown_mem), Ok("qwen-3.5-2b".into()));
+
+        let chat_picks = json!({
+            "free_ram_gb": 10.0,
+            "in_use": null,
+            "picks": [
+                {"id": "qwen-3.5-4b", "name": "Qwen 3.5 4B", "need_gb": 4.7, "runs_on": "processor"},
+                {"id": "qwen-3.5-9b", "name": "Qwen 3.5 9B", "need_gb": 12.0, "runs_on": "over"}
+            ]
+        });
+        assert_eq!(check_begin_id("chat", "qwen-3.5-4b", &chat_picks), Ok("qwen-3.5-4b".into()));
+        assert_eq!(check_begin_id("chat", "qwen-3.5-9b", &chat_picks), Err("Qwen 3.5 9B needs about 12 GB of free RAM; 10 GB is free here.".into()));
+        assert_eq!(check_begin_id("chat", "unknown-chat", &chat_picks), Err("That model is not in hi.ai's list.".into()));
+
+        let embed_picks = json!({
+            "free_ram_gb": 0.8,
+            "embed": {
+                "in_use": "bge-m3",
+                "models": [
+                    {"id": "bge-small-en-v1.5", "name": "BGE Small English v1.5", "need_gb": 0.5, "runs_on": "processor"},
+                    {"id": "bge-base-en-v1.5", "name": "BGE Base English v1.5", "need_gb": 0.6, "runs_on": "processor"},
+                    {"id": "bge-m3", "name": "BGE-M3", "need_gb": 1.1, "runs_on": "over"}
+                ]
+            }
+        });
+        assert_eq!(check_begin_id("embed", "bge-base-en-v1.5", &embed_picks), Ok("bge-base-en-v1.5".into()));
+        assert_eq!(check_begin_id("embed", "bge-m3", &embed_picks), Ok("bge-m3".into()));
+        let embed_over = json!({
+            "free_ram_gb": 0.8,
+            "embed": {
+                "in_use": null,
+                "models": [
+                    {"id": "bge-small-en-v1.5", "name": "BGE Small English v1.5", "need_gb": 0.5, "runs_on": "processor"},
+                    {"id": "bge-m3", "name": "BGE-M3", "need_gb": 1.1, "runs_on": "over"}
+                ]
+            }
+        });
+        assert_eq!(check_begin_id("embed", "bge-m3", &embed_over), Err("BGE-M3 needs about 1.1 GB of free RAM; 0.8 GB is free here.".into()));
+        assert_eq!(check_begin_id("embed", "missing", &embed_over), Err("That model is not in hi.ai's list.".into()));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn embed_setup_checks_vector_length_saves_state_and_stops_on_mismatch() {
+        let reg = Arc::new(Mutex::new(Registry::default()));
+        let lock = tokio::sync::Mutex::new(());
+        let port = free_port();
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+
+        let d = crate::agent::tests::tmp("local-embed-ok");
+        let cfg_path = d.join("agents.json");
+        let job_ref: &'static Job = Box::leak(Box::new(Job::new()));
+        let log_dir = d.clone();
+        let reg_srv = reg.clone();
+        finish_set_up(
+            reg.clone(),
+            &lock,
+            job_ref,
+            SetUpTarget {
+                dir: d.clone(),
+                config: cfg_path.clone(),
+                server: PathBuf::from("/opt/llama/llama-server"),
+                model: d.join("bge-small-en-v1.5-q8_0.gguf"),
+                job_name: "embed",
+                port,
+                id: "bge-small-en-v1.5".into(),
+                name: "BGE Small English v1.5".into(),
+                embed: Some(EmbedTarget { dim: 3, pooling: "cls".into(), ctx: 512 }),
+            },
+            move || {
+                spawn_standin_http(port, reg_srv, "embed", closed, |path| match path {
+                    "/v1/models" => ("200 OK", r#"{"data":[{"id":"bge-small-en-v1.5"}]}"#),
+                    "/v1/embeddings" => ("200 OK", r#"{"data":[{"embedding":[0.1,0.2,0.3]}]}"#),
+                    _ => ("404 Not Found", "{}"),
+                });
+                Ok(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: log_dir.join("server-embed.log"), need_gb: 0.0 })
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(reg.lock().unwrap().servers.contains_key("embed"), "embed server child must be running");
+        assert!(!cfg_path.exists(), "embed must not touch agents.json");
+        let args = job_cmd_at(&d, "embed").unwrap().args;
+        assert!(args.iter().any(|a| a == "--embedding"), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["--pooling", "cls"]), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["-c", "512"]), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["-b", "512"]), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["-ub", "512"]), "{args:?}");
+        assert!(!args.iter().any(|a| a == "--reasoning-budget"), "{args:?}");
+
+        let s = saved_at(&d.join("local.json"));
+        assert_eq!(s["jobs"]["embed"]["id"], "bge-small-en-v1.5");
+        assert_eq!(s["jobs"]["embed"]["pooling"], "cls");
+        assert_eq!(s["jobs"]["embed"]["ctx"], 512);
+        assert_eq!(s["here"]["bge-small-en-v1.5"]["dim"], 3);
+        assert!(s["here"]["bge-small-en-v1.5"]["ms"].is_number());
+        let want = format!("Ready: BGE Small English v1.5 runs on this computer at {} when hi.ai needs it, 3 numbers per text.", base_for(port));
+        assert_eq!(job_ref.snapshot().said.last().map(String::as_str), Some(want.as_str()));
+
+        stop_in(&reg, None).await;
+        let _ = fs::remove_dir_all(d);
+
+        // Wrong vector length stops the server and fails without writing local.json.
+        let port2 = free_port();
+        let closed2 = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let d2 = crate::agent::tests::tmp("local-embed-bad");
+        let cfg2 = d2.join("agents.json");
+        let job2: &'static Job = Box::leak(Box::new(Job::new()));
+        let log_dir2 = d2.clone();
+        let reg_srv2 = reg.clone();
+        let err = finish_set_up(
+            reg.clone(),
+            &lock,
+            job2,
+            SetUpTarget {
+                dir: d2.clone(),
+                config: cfg2.clone(),
+                server: PathBuf::from("/opt/llama/llama-server"),
+                model: d2.join("bge.gguf"),
+                job_name: "embed",
+                port: port2,
+                id: "bge-small-en-v1.5".into(),
+                name: "BGE Small English v1.5".into(),
+                embed: Some(EmbedTarget { dim: 384, pooling: "cls".into(), ctx: 512 }),
+            },
+            move || {
+                spawn_standin_http(port2, reg_srv2, "embed", closed2, |path| match path {
+                    "/v1/models" => ("200 OK", r#"{"data":[{"id":"bge-small-en-v1.5"}]}"#),
+                    "/v1/embeddings" => ("200 OK", r#"{"data":[{"embedding":[0.1,0.2]}]}"#),
+                    _ => ("404 Not Found", "{}"),
+                });
+                Ok(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: log_dir2.join("server-embed.log"), need_gb: 0.0 })
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "The embedding server answered with 2 numbers; BGE Small English v1.5 gives 384.");
+        assert!(!reg.lock().unwrap().servers.contains_key("embed"), "mismatching embed server must be stopped");
+        assert!(!cfg2.exists() && !d2.join("local.json").exists(), "agents.json and local.json must stay untouched");
+        let _ = fs::remove_dir_all(d2);
+    }
+
+    #[test]
+    fn setup_html_has_embed_route_and_brainchoice_has_no_old_notice() {
+        let html = include_str!("../web/setup.html");
+        assert!(html.contains("/setup/local/embed/begin"), "setup.html missing /setup/local/embed/begin");
+        assert!(html.contains("/setup/local/embed.json"), "setup.html missing /setup/local/embed.json");
+        let bc = include_str!("brainchoice.rs");
+        assert!(!bc.contains("This card downloads nothing"), "brainchoice.rs must not contain old notice");
+    }
+
+    #[test]
+    fn setup_html_offers_only_what_fits_and_has_no_fit_table() {
+        let html = include_str!("../web/setup.html");
+        for forbid in ["const FIT", "Which local model fits", "fitrows", "Three models", "A graphics card helps · see Models", "unless you pick one below", "the advice under"] {
+            assert!(!html.contains(forbid), "setup.html must not contain {forbid}");
+        }
+        for want in [
+            "Sized for this computer",
+            "id=\"smallcount\"",
+            "One model fits this computer.",
+            " models fit this computer; pick one.",
+            "No coding model fits here: the smallest needs about ",
+            "const canPick = (m, inUseId) => m.runs_on === 'processor' || m.id === inUseId;",
+            "b.disabled = true;",
+            "pickBtn.disabled = true;",
+            "cantPickReason(over)",
+            "filter(m => m.runs_on === 'processor').length",
+        ] {
+            assert!(html.contains(want), "setup.html missing {want}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_model_job_that_does_not_fit_beside_the_running_jobs_is_refused_before_it_starts() {
+        let r = fit_reason("OpenViking", 0.5, 1.2, &[("chat".into(), 3.9), ("embed".into(), 0.3)]).unwrap();
+        assert_eq!(
+            r,
+            "OpenViking needs about 0.5 GB of free memory, and 1 GB stays free for the rest of the computer; 1.2 GB is free now, and hi.ai's running jobs hold 4.2 GB (chat 3.9 GB, embed 0.3 GB). Stop one of them or close another program first."
+        );
+        assert_eq!(fit_reason("OpenViking", 0.5, 8.0, &[]), None);
+        assert!(fit_reason("Speech to text", 0.9, 1.5, &[]).unwrap().ends_with("1.5 GB is free now. Close another program first."));
+        if setup::free_memory_bytes().is_none() {
+            return; // no /proc/meminfo here: jobs start unchecked
+        }
+        let reg = Arc::new(Mutex::new(Registry::default()));
+        let lock = tokio::sync::Mutex::new(());
+        let d = crate::agent::tests::tmp("local-nofit");
+        let log = d.join("server.log");
+        let log2 = log.clone();
+        let spec = move || Ok(CmdSpec { program: PathBuf::from("sleep"), args: vec!["600".into()], ld_path: None, log_path: log2, need_gb: 1e6 });
+        let err = ensure_in(reg.clone(), &lock, "chat", free_port(), START_WAIT, spec).await.unwrap_err();
+        assert!(err.starts_with("The local model needs about 1000000 GB of free memory,"), "{err}");
+        assert!(reg.lock().unwrap().servers.is_empty() && !log.exists(), "nothing started, no log written");
+        let _ = fs::remove_dir_all(&d);
     }
 }

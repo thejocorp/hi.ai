@@ -26,10 +26,13 @@ pub struct Check {
     pub lines: usize,
     /// what to fix, in plain words; empty when it is fine
     pub problems: Vec<String>,
+    /// a skill's description, for the overlap check
+    #[serde(skip)]
+    pub desc: String,
 }
 
 /// a description says when to load the skill, not only what it is
-fn is_trigger(desc: &str) -> bool {
+pub(crate) fn is_trigger(desc: &str) -> bool {
     let d = desc.to_lowercase();
     ["use when", "use this", "use for", "use before", "use after", "use whenever", "use if", "when the user", "when you", "trigger", "invoke when"].iter().any(|w| d.contains(w))
 }
@@ -58,7 +61,7 @@ pub fn check_skill(path: &Path, owner: &str) -> Check {
         ));
     }
     let name = name.unwrap_or_else(|| path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    Check { kind: "skill", name, owner: owner.into(), path: path.display().to_string(), lines, problems }
+    Check { kind: "skill", name, owner: owner.into(), path: path.display().to_string(), lines, problems, desc: desc.unwrap_or_default() }
 }
 
 pub fn check_rules(path: &Path, owner: &str) -> Option<Check> {
@@ -73,7 +76,7 @@ pub fn check_rules(path: &Path, owner: &str) -> Option<Check> {
         problems.push(format!("Line {} bans .env files, but a rules file is only advice the agent may skip. The rule Block reading .env files under Skills & Hooks enforces it.", n + 1));
     }
     let name = path.file_name()?.to_string_lossy().into_owned();
-    Some(Check { kind: "rules", name, owner: owner.into(), path: path.display().to_string(), lines, problems })
+    Some(Check { kind: "rules", name, owner: owner.into(), path: path.display().to_string(), lines, problems, desc: String::new() })
 }
 
 /// a line such as "Never read .env files": a ban word and a .env file name (not .env.example)

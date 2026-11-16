@@ -52,6 +52,12 @@ fn file() -> Option<Value> {
 
 /// starts the local server named in viking.json when it does not answer; hi.ai does not wait for it
 pub async fn start_if_down() {
+    if crate::vikingsetup::managed() && from_env().is_some() {
+        if let Err(e) = crate::vikingsetup::start().await {
+            eprintln!("hi.ai: OpenViking did not start: {e}");
+        }
+        return;
+    }
     let (Some(v), Some(cmd)) = (from_env(), file().and_then(|f| f["start"].as_array().cloned())) else { return };
     let cmd: Vec<String> = cmd.iter().filter_map(|c| c.as_str().map(|c| crate::projects::expand(c).display().to_string())).collect();
     if cmd.is_empty() || v.healthy().await {
@@ -97,7 +103,17 @@ impl Viking {
         Some(Viking { url: url.trim().trim_end_matches('/').to_string(), key: key.trim().to_string(), http })
     }
 
+    /// a call that may need hi.ai's own model servers: the embedding job, and the summary writer when it is hi.ai's
+    /// local model. Work OpenViking queues after the call is kept alive by the idle watcher (vikingsetup::busy_jobs).
     async fn call(&self, method: Method, path: &str, query: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
+        for job in tokio::task::spawn_blocking(crate::vikingsetup::jobs_used).await.unwrap_or_default() {
+            let _ = crate::local::ensure(job).await;
+        }
+        self.request(method, path, query, body).await
+    }
+
+    /// a call that starts no model server
+    pub(crate) async fn request(&self, method: Method, path: &str, query: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
         let url = reqwest::Url::parse_with_params(&format!("{}{path}", self.url), query).map_err(|_| "HI_AI_VIKING is not a valid address.".to_string())?;
         let mut req = self.http.request(method, url).bearer_auth(&self.key);
         if let Some(b) = body {
@@ -273,9 +289,18 @@ pub async fn sync(v: &Viking, root: &Path) -> Result<String, String> {
             same += 1;
             continue;
         }
-        v.call(Method::POST, "/api/v1/content/write", &[], Some(json!({"uri": uri(p), "content": text, "mode": "replace", "tags": [format!("{TAG}={h}")], "tag_mode": "replace", "wait": true})))
-            .await
-            .map_err(|e| format!("{p}: {e}"))?;
+        // The tag means "indexed", not "sent": the write waits for the summary and the embedding and answers an error when either fails, so the tag
+        // is set only after it answered well, and a failed note loses its old tag, or the next sync would take it for done.
+        let target = uri(p);
+        let tag = |mode: &str, tags: Vec<String>| json!({"uri": target, "tags": tags, "mode": mode});
+        let done = match v.call(Method::POST, "/api/v1/content/write", &[], Some(json!({"uri": target, "content": text, "mode": "replace", "wait": true}))).await {
+            Ok(_) => v.call(Method::POST, "/api/v1/content/set_tags", &[], Some(tag("replace", vec![format!("{TAG}={h}")]))).await,
+            Err(e) => {
+                let _ = v.request(Method::POST, "/api/v1/content/set_tags", &[], Some(tag("clear", vec![]))).await;
+                Err(e)
+            }
+        };
+        done.map_err(|e| format!("{p}: {e}"))?;
         sent += 1;
     }
     for p in remote.keys().filter(|p| !local.notes.contains_key(*p)) {
@@ -289,6 +314,11 @@ pub async fn sync(v: &Viking, root: &Path) -> Result<String, String> {
 pub async fn cli(args: &[String]) -> i32 {
     let cmd = args.first().map_or("", String::as_str);
     let v = match from_env() {
+        // the OpenViking hi.ai installed runs while hi.ai runs; without it the vault folder answers
+        Some(v) if cmd != "sync" && crate::vikingsetup::managed() && !v.healthy().await => {
+            eprintln!("(OpenViking runs while hi.ai runs and does not answer now: read from the vault folder)");
+            return brain::cli(args);
+        }
         Some(v) if ["ls", "find", "overview", "read", "sync"].contains(&cmd) => v,
         _ if cmd == "sync" && configured().is_some() && !crate::brainchoice::allows_viking(crate::brainchoice::pick().as_deref()) => {
             eprintln!("Search by meaning is switched off: the Brain card in Setup has notes only picked. Pick search by meaning there to turn it on.");
@@ -349,7 +379,10 @@ mod tests {
                 let mut first = head.split_whitespace();
                 let (m, p) = (first.next().unwrap_or("").to_string(), first.next().unwrap_or("").to_string());
                 s2.lock().unwrap().push(format!("{head}\n\n{body}"));
-                let out = json!({"status": "ok", "result": answer(&m, &p, &serde_json::from_str(&body).unwrap_or(Value::Null))}).to_string();
+                let a = answer(&m, &p, &serde_json::from_str(&body).unwrap_or(Value::Null));
+                // an answer {"fail": "<message>"} is OpenViking's error envelope
+                let out =
+                    if a["fail"].is_string() { json!({"status": "error", "error": {"code": "PROCESSING_ERROR", "message": a["fail"]}}) } else { json!({"status": "ok", "result": a}) }.to_string();
                 let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
             }
         });
@@ -409,6 +442,10 @@ mod tests {
             match (m, p.split('?').next().unwrap_or("")) {
                 ("GET", "/api/v1/fs/ls") => json!(s.iter().map(|(u, t)| json!({"uri": u, "isDir": false, "size": 1, "tags": [t]})).collect::<Vec<_>>()),
                 ("POST", "/api/v1/content/write") => {
+                    s.insert(b["uri"].as_str().unwrap().to_string(), String::new());
+                    json!({})
+                }
+                ("POST", "/api/v1/content/set_tags") => {
                     s.insert(b["uri"].as_str().unwrap().to_string(), b["tags"][0].as_str().unwrap().to_string());
                     json!({})
                 }
@@ -430,9 +467,48 @@ mod tests {
         assert!(sync(&v, &root).await.unwrap().starts_with("1 sent, 1 unchanged, 0 removed"));
         let keys: Vec<String> = store.lock().unwrap().keys().cloned().collect();
         assert_eq!(keys, [format!("{ROOT}/a.md"), format!("{ROOT}/ops/b.md")]);
-        let writes: Vec<String> = seen.lock().unwrap().iter().filter(|r| r.starts_with("POST")).cloned().collect();
-        assert_eq!(writes.len(), 3);
-        assert!(writes[2].contains("# A changed") && writes[2].contains(&format!("vault={}", hash(b"# A changed\n"))));
+        let posts = |what: &str| -> Vec<String> { seen.lock().unwrap().iter().filter(|r| r.starts_with(&format!("POST /api/v1/content/{what}"))).cloned().collect() };
+        let (writes, tags) = (posts("write"), posts("set_tags"));
+        assert_eq!((writes.len(), tags.len()), (3, 3));
+        assert!(writes[2].contains("# A changed") && !writes[2].contains("vault="), "the write carries no tag");
+        assert!(tags[2].contains(&format!("vault={}", hash(b"# A changed\n"))));
+    }
+
+    #[tokio::test]
+    async fn a_note_that_openviking_stores_but_fails_to_index_is_sent_again_at_the_next_sync() {
+        // the server keeps the file and its tag as the write persisted them, and answers an error when the embedding job is down
+        let store: Arc<Mutex<BTreeMap<String, String>>> = Arc::default();
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (s2, d2) = (store.clone(), down.clone());
+        let (url, _seen) = fake(move |m, p, b| {
+            let mut s = s2.lock().unwrap();
+            match (m, p.split('?').next().unwrap_or("")) {
+                ("GET", "/api/v1/fs/ls") => json!(s.iter().map(|(u, t)| json!({"uri": u, "isDir": false, "size": 1, "tags": [t]})).collect::<Vec<_>>()),
+                ("POST", "/api/v1/content/write") => {
+                    s.insert(b["uri"].as_str().unwrap().to_string(), b["tags"][0].as_str().unwrap_or("").to_string());
+                    if d2.load(std::sync::atomic::Ordering::SeqCst) {
+                        json!({"fail": "embedding job is not running"})
+                    } else {
+                        json!({})
+                    }
+                }
+                ("POST", "/api/v1/content/set_tags") => {
+                    s.insert(b["uri"].as_str().unwrap().to_string(), if b["mode"] == "clear" { String::new() } else { b["tags"][0].as_str().unwrap().to_string() });
+                    json!({})
+                }
+                _ => Value::Null,
+            }
+        });
+        let root = tmp("unindexed");
+        fs::write(root.join("a.md"), "# A\n").unwrap();
+        let v = Viking::new(&url, "k").unwrap();
+        let err = sync(&v, &root).await.unwrap_err();
+        assert!(err.starts_with("a.md: OpenViking: PROCESSING_ERROR"), "{err}");
+        assert!(store.lock().unwrap().values().all(|t| !t.starts_with("vault=")), "a note that was not indexed carries no sync tag: {store:?}");
+        down.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(sync(&v, &root).await.unwrap().starts_with("1 sent, 0 unchanged"));
+        assert!(store.lock().unwrap().values().all(|t| *t == format!("vault={}", hash(b"# A\n"))), "{store:?}");
+        assert!(sync(&v, &root).await.unwrap().starts_with("0 sent, 1 unchanged"));
     }
 
     #[tokio::test]

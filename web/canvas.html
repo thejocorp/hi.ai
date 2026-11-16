@@ -81,6 +81,13 @@ svg{display:block;width:100%;height:auto}
 .sk .c{display:inline-flex;gap:6px;align-items:center}.sk .a{color:var(--ink)}
 .sk textarea{width:100%;font:13px var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:8px;padding:6px 8px;margin-top:6px}
 .sk .tt{margin-top:6px}.sk .tt ol{margin:6px 0 0;padding-left:20px;font-size:13px}.sk .tt li{padding:3px 0;border:0}
+.gl .gcard{margin-top:8px}.gl summary{cursor:pointer;font-size:13px;line-height:1.45}
+.gl .gsec{margin-top:10px}.gl .gsec h3{font:500 12px var(--mono);margin:0 0 2px;text-transform:uppercase;letter-spacing:.04em}
+.gl blockquote{margin:4px 0;padding:2px 0 2px 10px;border-left:2px solid var(--ink);font-size:13px;line-height:1.45}
+.gl .gfault{font-weight:500}
+.gchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.gchip{font:12px var(--mono);border:1px solid var(--ink);border-radius:999px;padding:2px 10px}
+.gplaces{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:10px;font:13px var(--mono)}
+.gh3{font:500 12px var(--mono);margin:14px 0 0;text-transform:uppercase;letter-spacing:.04em}.gsrc{margin-top:14px}.gsrc summary{cursor:pointer;font:13px var(--mono)}
 .sk button,.ts button{font:12px var(--mono);padding:2px 8px}
 #amtext{width:100%;min-height:16em;resize:vertical;margin-top:10px;font:13px/1.5 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:8px;padding:8px 10px}
 .ambar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
@@ -129,16 +136,16 @@ button.cp{font:12px var(--mono);padding:3px 9px}
     <h2>The next terminal starts with</h2>
     <div class="hero" id="hero">…</div>
     <div class="sub" id="sub"></div>
-    <div class="bar">
+    <div class="bar" id="startbar">
       <button id="reset" type="button">Switch everything on</button>
       <button id="save" type="button">Save as a recipe</button>
       <label class="btn">Load a recipe<input id="load" type="file" accept=".canvas,application/json"></label>
       <span class="sub" id="msg" role="status"></span>
     </div>
-    <p class="more">Adjust with the switches in the graph below; applies when hi.ai starts a Claude Code terminal.</p>
+    <p class="more" id="startnote">Adjust with the switches in the graph below; applies when hi.ai starts a Claude Code terminal.</p>
   </section>
 
-  <div class="cv">
+  <div class="cv" id="cv">
     <section class="card">
       <h2>Parts, measured in your last session</h2>
       <div id="stage"></div>
@@ -190,6 +197,26 @@ button.cp{font:12px var(--mono);padding:3px 9px}
     <p class="more" id="amadjust">Edit in this box and click Save to update the file on disk.</p>
   </section>
 
+  <section class="card" id="gold" aria-live="polite">
+    <h2>Skill gold</h2>
+    <p class="sub" id="gsub">The skills that fit this project, picked from every skill on this computer. hi.ai reads the project's files, ranks in plain code and says why. Nothing is added until you click.</p>
+    <div class="gchips" id="gprofile"></div>
+    <div class="sub" id="gcount">Reading the skills of this computer …</div>
+    <input class="find" id="gfind" type="search" placeholder="Narrow the picks" aria-label="Narrow the picks">
+    <div class="gplaces" id="gplaces" role="group" aria-label="Agents to add a skill for"></div>
+    <ul class="hy sk gl" id="glist"></ul>
+    <p class="more" id="gmore"></p>
+    <p class="sub" id="gmsg" role="status"></p>
+    <details class="gsrc"><summary>Where the skills come from</summary>
+      <ul class="hy" id="gsources"></ul>
+      <div class="ambar"><input class="find" id="gnew" type="text" placeholder="/path/to/a/git/folder with skills" aria-label="A folder to read skills from"><button id="gaddsrc" type="button">Add folder</button></div>
+      <p class="more">hi.ai only reads these folders. Adding one copies nothing.</p>
+      <h3 class="gh3">Public sources</h3>
+      <p class="more">Each is a git repository with its own list of skills. A click gets a read only copy into hi.ai's own folder. Nothing goes into your projects until you add a skill.</p>
+      <ul class="hy" id="gpublic"></ul>
+    </details>
+  </section>
+
   <section class="card" id="skills" aria-live="polite">
     <h2>Skills of every agent</h2>
     <p class="sub" id="sksub">Every skill your agents can load and which agent has it. A link gives an agent a skill without a copy, so each skill keeps one folder to change.</p>
@@ -215,7 +242,7 @@ const $ = id => document.getElementById(id);
 const num = n => Number(n).toLocaleString('en-US');
 const NS = 'http://www.w3.org/2000/svg';
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-let data = null, off = new Set(), sel = null, picked = null, agentsList = [];
+let data = null, off = new Set(), sel = null, picked = null, agentsList = [], partsErr = false;
 const PICK_KEY = 'hi.ai.canvas.agent';
 const agentParam = () => picked ? '?agent=' + encodeURIComponent(picked.bin) : '';
 const copyText = text => window.hiaiCopy ? hiaiCopy(text) : navigator.clipboard?.writeText(text);
@@ -237,12 +264,26 @@ const about = i => i.name === 'Core tools' ? ABOUT['Core tools'] : i.kind === 'a
 const savedIn = i => i.switch && off.has(i.switch) ? i.tokens : i.list.filter(e => e.switch && off.has(e.switch)).reduce((n, e) => n + e.tokens, 0);
 
 function summary() {
-  if (!data) return [0, 0];
+  const nonClaude = Boolean(picked && picked.bin !== 'claude');
+  $('cv').hidden = nonClaude;
+  $('startbar').hidden = nonClaude;
+  $('startnote').hidden = nonClaude;
+  if (nonClaude) {
+    $('hero').replaceChildren('Not measured ', h('small', '', 'start load'));
+    $('sub').textContent = 'hi.ai measures the start load only from Claude Code\'s session log. ' + picked.name + ' has no such log in hi.ai yet, so its start load is not shown. Its rules file, skills folder and hooks file are listed above.';
+    return [0, 0];
+  }
+  if (!data) {
+    if (partsErr) {
+      $('hero').replaceChildren(h('span', 'empty', 'No start load found yet. Start one agent session, then reload.'));
+      $('sub').textContent = '';
+    }
+    return [0, 0];
+  }
   const saved = data.items.reduce((n, i) => n + savedIn(i), 0);
   $('hero').replaceChildren(num(data.total - saved) + ' ', h('small', '', 'tokens before you type'));
-  const other = picked && picked.bin !== 'claude' ? picked.name + ' starts with its own settings.' : 'Other agents start as they are.';
   $('sub').textContent = off.size
-    ? num(saved) + ' less than the ' + num(data.total) + ' your last session loaded, with ' + off.size + ' switch' + (off.size === 1 ? '' : 'es') + ' off. This applies to Claude Code terminals hi.ai opens; ' + other
+    ? num(saved) + ' less than the ' + num(data.total) + ' your last session loaded, with ' + off.size + ' switch' + (off.size === 1 ? '' : 'es') + ' off. This applies to Claude Code terminals hi.ai opens; Other agents start as they are.'
     : 'Nothing is switched off: ' + num(data.total) + ' tokens, as your last session measured.';
   return [data.total - saved, saved];
 }
@@ -257,6 +298,7 @@ function flip(key) { off.has(key) ? off.delete(key) : off.add(key); draw(); deta
 
 function draw() {
   const [now, saved] = summary();
+  if (!data || (picked && picked.bin !== 'claude')) return;
   // mid-resize the stage can measure a few pixels: never draw boxes narrower than a phone; the SVG scales anyway
   const W = Math.max($('stage').clientWidth || 700, 300), wide = W >= 640, gap = 12, pad = 8;
   const max = Math.max(...data.items.map(i => i.tokens), 1);
@@ -410,9 +452,14 @@ Promise.all([fetch('/canvas-parts.json').then(r => r.json()), fetch('/switches.j
     if (!d || !d.items.length) throw 0;
     data = d; off = new Set(s.off || []);
     sel = (new URLSearchParams(location.search).get('part')) || d.items[0].id;
-    draw(); detail();
+    draw();
+    if (!(picked && picked.bin !== 'claude')) detail();
   })
-  .catch(() => { $('hero').replaceChildren(h('span', 'empty', 'No start load found yet. Start one agent session, then reload.')); });
+  .catch(() => {
+    partsErr = true;
+    if (picked && picked.bin !== 'claude') summary();
+    else $('hero').replaceChildren(h('span', 'empty', 'No start load found yet. Start one agent session, then reload.'));
+  });
 
 // rules for the project the menu points at (S62): the exact change shows first, the file is written after a yes
 const RULES = {pending: null};
@@ -522,6 +569,91 @@ function fillSkills() {
   $('skmore').textContent = list.length > 120 ? 'Showing 120 of ' + num(list.length) + '. Type to find the rest.' : list.length ? '' : 'No skill found.';
 }
 $('skfind').oninput = () => sk && fillSkills();
+
+// S100: the skills that fit this project, each with a card to judge it by; an add is a link and only on a click
+let gd = null, gTimer = 0;
+const gChosen = new Set();
+const gDate = t => t ? new Date(t * 1000).toISOString().slice(0, 10) : 'not known';
+const gKb = b => b < 10240 ? num(b) + ' bytes' : num(Math.round(b / 1024)) + ' KB';
+async function loadGold() {
+  try { const r = await fetch('/gold.json?q=' + encodeURIComponent($('gfind').value.trim())); gd = await r.json(); if (!r.ok) throw 0; }
+  catch (x) { $('gcount').textContent = 'The picks could not be read.'; return; }
+  if (gd.indexing) { $('gcount').textContent = 'Reading the skills of this computer …'; clearTimeout(gTimer); gTimer = setTimeout(loadGold, 1500); return; }
+  const ix = gd.index;
+  $('gprofile').replaceChildren(...(gd.profile.length ? gd.profile.map(t => { const s = h('span', 'gchip', t.word); s.title = 'From ' + t.from; return s; }) : [h('span', 'more', 'hi.ai found no stack files in this project, so it cannot rank by fit.')]));
+  $('gcount').textContent = num(gd.matching) + ' of ' + num(ix.unique) + ' skills fit this project. Read ' + num(ix.found) + ' skill folders in ' + num(ix.took_ms) + ' ms; ' + num(ix.folded) + ' were copies of another and are folded into the best one.';
+  for (const p of gd.places) if (!gChosen.has(p.key) && !gd.chosen_seen) gChosen.add(p.key);
+  gd.chosen_seen = true;
+  $('gplaces').replaceChildren(h('span', 'more', 'Add for:'), ...gd.places.map(p => {
+    const l = h('label', 'gpl'), c = h('input'); c.type = 'checkbox'; c.checked = gChosen.has(p.key);
+    c.onchange = () => { c.checked ? gChosen.add(p.key) : gChosen.delete(p.key); };
+    l.append(c, document.createTextNode(' ' + p.label)); if (p.note) l.title = p.note; return l;
+  }));
+  $('gsources').replaceChildren(...ix.sources.map(s => { const li = h('li'); li.append(h('span', 'n', s.label), h('span', 'o', num(s.skills) + ' skills'), h('div', 'f', s.path)); if (s.kind === 'repo') { const b = h('button', '', 'Remove'); b.type = 'button'; b.onclick = () => gSource(s.path, true); li.append(b); } return li; }));
+  $('gpublic').replaceChildren(...gd.public.map(p => { const li = h('li'), b = h('button', '', p.added ? 'Added' : 'Get and read'); b.type = 'button'; b.disabled = p.added; b.onclick = async () => { b.disabled = true; $('gmsg').textContent = 'Getting ' + p.repo + ' …'; try { await rpost('/gold/public', {repo: p.repo}); $('gmsg').textContent = p.repo + ' added to the sources.'; await loadGold(); } catch (x) { $('gmsg').textContent = x.message; b.disabled = false; } }; li.append(h('span', 'n', p.repo), h('span', 'o', p.terms), b); return li; }));
+  fillGold();
+}
+async function gSource(folder, remove) {
+  try { await rpost('/gold/sources', {folder, remove}); $('gnew').value = ''; $('gmsg').textContent = remove ? 'Folder taken out of the sources.' : 'Folder added to the sources.'; await loadGold(); }
+  catch (x) { $('gmsg').textContent = x.message; }
+}
+function gLine(parent, label, text) { const p = h('p', 'p'); p.append(h('b', '', label + ' '), document.createTextNode(text)); parent.append(p); return p; }
+function gCard(c) {
+  const li = h('li'), top = h('div'), d = h('details', 'gcard'), sum = h('summary');
+  const fitTxt = c.fit ? 'fit ' + c.fit.score + ', quality ' + c.fit.quality : '';
+  top.append(h('span', 'n', c.name), h('span', 'o', c.source + (c.trust.copies ? ' (' + c.trust.copies + (c.trust.copies === 1 ? ' copy' : ' copies') + ' folded)' : '') + (fitTxt ? ' · ' + fitTxt : '')));
+  sum.textContent = c.for.when || 'This skill does not say when to use it.';
+  d.append(sum);
+  // what it is for and when it is needed, in its own words
+  const f = h('div', 'gsec'); f.append(h('h3', '', 'What it is for'));
+  if (c.for.when) { const q = h('blockquote', '', c.for.when); f.append(q); } else f.append(h('p', 'p gfault', c.for.fault));
+  if (c.for.intro) f.append(h('blockquote', '', c.for.intro));
+  f.append(h('p', 'f', 'Quoted from the skill, not rewritten.'));
+  // what it brings
+  const b = h('div', 'gsec'); b.append(h('h3', '', 'What it brings'));
+  gLine(b, 'Scripts:', c.brings.scripts.length ? c.brings.scripts.join(', ') : 'none');
+  gLine(b, 'Tools it names:', c.brings.tools.length ? c.brings.tools.join(', ') : 'none');
+  for (const m of c.brings.may_change) b.append(h('p', 'p', m));
+  // what it costs
+  const k = h('div', 'gsec'); k.append(h('h3', '', 'What it costs'));
+  gLine(k, 'Start load:', '~' + num(c.cost.start_tokens) + ' tokens in every session (its name and description line).');
+  gLine(k, 'When loaded:', '~' + num(c.cost.body_tokens) + ' tokens, ' + num(c.cost.lines) + ' lines, ' + gKb(c.cost.bytes) + ' with its files.');
+  // how far to trust it
+  const t = h('div', 'gsec'); t.append(h('h3', '', 'How far to trust it'));
+  const tr = c.trust, sf = tr.safety;
+  gLine(t, 'Source:', tr.source + '.');
+  gLine(t, 'Licence:', tr.licence ? tr.licence + '.' : 'no licence found. It may be linked here, never copied into a repo.');
+  gLine(t, 'Last change:', gDate(tr.changed) + (tr.changed_from === 'commit' ? ' (newest commit of its repo).' : ' (date of the file).'));
+  gLine(t, 'Safety scan of its scripts:', sf.state === 'none' ? 'no scripts to scan.' : sf.state === 'safe' ? 'nothing found.' : sf.found + ' finding(s), ' + (sf.state === 'danger' ? 'at least one dangerous.' : 'to read before use.'));
+  for (const x of sf.findings) t.append(h('p', 'f', x.file + ' line ' + x.line + ': ' + x.kind + ': ' + x.text));
+  if (tr.copies) gLine(t, 'Copies:', (tr.copies === 1 ? 'One other folder holds' : tr.copies + ' other folders hold') + ' this skill: ' + (tr.copy_sources.join(', ') || 'the same source') + '. This is the best copy.');
+  for (const x of c.problems) t.append(h('p', 'p', 'Check: ' + x));
+  // why it fits
+  const w = h('div', 'gsec'); w.append(h('h3', '', 'Why it fits this project'));
+  for (const x of (c.fit ? c.fit.why : [])) w.append(h('p', 'p', x));
+  d.append(f, b, k, t, w);
+  // one click: a link for the chosen agents, one click to take it out
+  const at = h('div', 'at');
+  const chosen = gd.places.filter(p => gChosen.has(p.key) && c.held[p.key] === 'none');
+  if (chosen.length) { const a = h('button', '', 'Add for ' + chosen.map(p => p.label).join(', ')); a.type = 'button'; a.onclick = () => gChange('/gold/add', c, chosen.map(p => p.key), a); at.append(a); }
+  for (const p of gd.places) {
+    if (c.held[p.key] === 'link') { const cell = h('span', 'c'); cell.append(h('span', 'a', p.label + ': added')); const r = h('button', '', 'Remove'); r.type = 'button'; r.onclick = () => gChange('/gold/remove', c, [p.key], r); cell.append(r); at.append(cell); }
+    else if (c.held[p.key] === 'other') at.append(h('span', 'a', p.label + ': a skill of this name is already there'));
+  }
+  li.append(top, d, at);
+  return li;
+}
+async function gChange(url, c, places, btn) {
+  btn.disabled = true;
+  try { const d = await rpost(url, {real: c.dir, places}); $('gmsg').textContent = (url.endsWith('/add') ? 'Linked: ' : 'Link taken out: ') + d.done.join(', ') + (d.errors.length ? '. ' + d.errors.join(' ') : ''); await loadGold(); }
+  catch (x) { $('gmsg').textContent = x.message; btn.disabled = false; }
+}
+function fillGold() {
+  $('glist').replaceChildren(...gd.picks.map(gCard));
+  $('gmore').textContent = gd.matching > gd.picks.length ? 'Showing the best ' + gd.picks.length + ' of ' + num(gd.matching) + '. Type above to narrow them.' : gd.picks.length ? '' : 'No skill fits yet. Add a folder of skills under Where the skills come from, or change the words above.';
+}
+$('gfind').oninput = () => { clearTimeout(gTimer); gTimer = setTimeout(loadGold, 300); };
+$('gaddsrc').onclick = () => gSource($('gnew').value.trim(), false);
 
 // S63: the Toolshed's plugins, cost first; an install only after a yes
 async function loadToolshed() {
@@ -651,8 +783,10 @@ async function selectAgent(bin, savePick) {
   if (savePick && picked) { try { localStorage.setItem(PICK_KEY, picked.bin); } catch {} }
   RULES.pending = null; $('rulechange').hidden = true; $('rulemsg').textContent = ''; $('ammsg').textContent = '';
   renderPlaces(picked);
-  if (data) summary();
+  if (data && !(picked && picked.bin !== 'claude')) { draw(); detail(); }
+  else summary();
   await Promise.all([loadRules(), loadAgentsMd(), loadSkills(), loadToolshed()]);
+  loadGold();
 }
 async function loadAgents() {
   try {
