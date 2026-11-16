@@ -14,6 +14,8 @@ Releases are built and published in the public [hi.ai-releases](https://github.c
 
 A step that fails leaves a test release that no app and no install line sees. Delete it and its tag (`gh release delete v0.1.1 -R thejocorp/hi.ai-releases --cleanup-tag -y`), fix the cause and start it again.
 
+A Mac job that ends with "The job was not acquired by Runner" found no free GitHub Mac in time; nothing is wrong with the release. Run the failed jobs again (`gh run rerun <run id> -R thejocorp/hi.ai-releases --failed`); the finished jobs and the test release stay.
+
 Started without a tag (`gh workflow run packages -R thejocorp/hi.ai-releases`) the workflow builds main without a release, so a broken bundle shows before a tag. After a change to the updater, run the update check before a release: `gh workflow run update-check -R thejocorp/hi.ai-releases` builds main twice on Linux, Windows and macOS, as 0.0.1 and 0.0.2 with a throwaway key, and lets an installed 0.0.1 update itself to 0.0.2. The Mac app is signed ad hoc, without an Apple account, which Apple silicon needs to open it at all.
 
 ## The update key, once
