@@ -574,11 +574,14 @@ function card(c) {
   if (c.has_term) { const b = el('button', '', open === c.id ? 'Terminal is open' : 'Open terminal'); b.type = 'button'; b.onclick = () => showTerm(c); bar.append(b); }
   // a second agent that runs another program reads the change; its findings join the list, Merge stays a click of yours
   if (c.column === 'review' || (c.session && c.live && c.folder)) { const b = act('Review session', () => post('/board/' + c.id + '/review', {agent: ''})); b.title = 'Sends the change to an agent that runs another program. Its findings show below; nothing is merged.'; bar.append(b); }
+  // the yes carries the reasons it answers; a reason that appeared since comes back as a new question
   if (c.column === 'review' && c.branch) bar.append(act('Merge', async () => {
-    try { await post('/board/' + c.id + '/merge'); } catch (e) {
-      if (!e.needs_confirm) throw e;
-      if (!await hiaiAsk(e.message + ' Merge anyway?', {yes: 'Merge anyway', no: 'Keep in review', danger: true})) return;
-      await post('/board/' + c.id + '/merge', {confirm: true});
+    for (let body; ;) {
+      try { return await post('/board/' + c.id + '/merge', body); } catch (e) {
+        if (!e.needs_confirm) throw e;
+        if (!await hiaiAsk(e.message + ' Merge anyway?', {yes: 'Merge anyway', no: 'Keep in review', danger: true})) return;
+        body = {confirm: true, seen: e.message};
+      }
     }
   }));
   if (c.column === 'review') bar.append(act('Done', () => post('/board/' + c.id + '/move', {column: 'done'})), act('Run again', go));

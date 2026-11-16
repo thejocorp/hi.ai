@@ -221,6 +221,8 @@ main .guide.short{padding-top:12px;padding-bottom:12px}
 .guide dt{font:500 13px/1.55 var(--mono);color:var(--ink)}
 .guide dd{margin:0;color:var(--ink)}
 @media (max-width:720px){.guide .g-grid,.guide dl{grid-template-columns:1fr}.guide dd{margin-bottom:6px}}
+/* Pro Mode (data-guide=off, set by guide.js): every other guide surface goes too. The first run welcome on Setup is handled in setup.html. */
+:root[data-guide=off] :is(.git-guide,p.firstrun,#later,#smallcount,.rec,.dep,.tip){display:none}
 
 /* a new install with no model yet */
 main .firstrun{flex:none;margin:0 0 18px;padding:10px 14px;border:1px solid var(--mark);border-radius:10px;color:var(--ink);font-size:15px}

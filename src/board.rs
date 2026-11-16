@@ -1473,6 +1473,9 @@ pub async fn diff(State(app): State<Arc<App>>, Path(id): Path<String>) -> Respon
 struct MergeReq {
     #[serde(default)]
     confirm: bool,
+    /// the reasons the person was shown when they said yes; the yes holds only for exactly these
+    #[serde(default)]
+    seen: String,
 }
 
 enum MergeOutcome {
@@ -1507,13 +1510,15 @@ pub async fn merge_card(State(app): State<Arc<App>>, Path(id): Path<String>, hea
     if let Err(r) = guard(&app, &headers) {
         return r.into_response();
     }
-    let confirm = !body.is_empty() && serde_json::from_slice::<MergeReq>(&body).is_ok_and(|r| r.confirm);
-    merge_card_with(&app, &id, &projects::path(), confirm).await
+    let req = if body.is_empty() { MergeReq::default() } else { serde_json::from_slice::<MergeReq>(&body).unwrap_or_default() };
+    merge_card_with(&app, &id, &projects::path(), req.confirm.then_some(req.seen.as_str())).await
 }
 
 const POISONED_GIT_LOCK: &str = "The board's lock was damaged by an earlier failure. Restart hi.ai, then try again.";
 
-pub(crate) async fn merge_card_with(app: &Arc<App>, id: &str, projects_path: &FsPath, confirm: bool) -> Response {
+/// `yes`: the reasons the person agreed to merge despite; a reason that is new since that question is asked again
+pub(crate) async fn merge_card_with(app: &Arc<App>, id: &str, projects_path: &FsPath, yes: Option<&str>) -> Response {
+    let yes = yes.map(str::to_string);
     let b = app.board.clone();
     let card_id = id.to_string();
     let projects_path = projects_path.to_path_buf();
@@ -1539,26 +1544,24 @@ pub(crate) async fn merge_card_with(app: &Arc<App>, id: &str, projects_path: &Fs
         if work::tracked_dirty(&path) {
             return MergeOutcome::Failed(StatusCode::CONFLICT, "The agent's work is not saved as a commit yet, so it cannot be merged.".into());
         }
-        // every reason in one question, since one yes skips them all
-        // shortcut: the yes is not tied to the reasons shown, so a check that ends between the question and the yes is not asked about again; send a hash of the reasons back if that happens
-        if !confirm {
-            let mut why = Vec::new();
-            let loose = work::untracked_files(&path);
-            if !loose.is_empty() {
-                why.push(format!("These files are in no commit: {}. They are removed with the card's folder when it is merged, unless you copy them first.", loose_list(&loose)));
+        // every reason in one question; the yes names the reasons it was given for, so one that appeared since is asked again
+        let mut why = Vec::new();
+        let loose = work::untracked_files(&path);
+        if !loose.is_empty() {
+            why.push(format!("These files are in no commit: {}. They are removed with the card's folder when it is merged, unless you copy them first.", loose_list(&loose)));
+        }
+        if let Some(ck) = &c.check {
+            let head_now = work::head(FsPath::new(&path));
+            why.extend(merge_confirm_reason(ck, head_now.as_deref()));
+        } else {
+            let store = projects::load(&projects_path);
+            if card_project(&store, &c).is_some_and(|p| !p.check_command.trim().is_empty()) {
+                why.push("No check ran on this card.".into());
             }
-            if let Some(ck) = &c.check {
-                let head_now = work::head(FsPath::new(&path));
-                why.extend(merge_confirm_reason(ck, head_now.as_deref()));
-            } else {
-                let store = projects::load(&projects_path);
-                if card_project(&store, &c).is_some_and(|p| !p.check_command.trim().is_empty()) {
-                    why.push("No check ran on this card.".into());
-                }
-            }
-            if !why.is_empty() {
-                return MergeOutcome::NeedConfirm(why.join(" "));
-            }
+        }
+        let why = why.join(" ");
+        if !why.is_empty() && yes.as_deref() != Some(why.as_str()) {
+            return MergeOutcome::NeedConfirm(why);
         }
         match work::merge(&repo, &branch) {
             Ok(()) => match work::drop_tree(&repo, &path, &branch, false) {
@@ -4314,7 +4317,13 @@ async fn pump(mut s: WebSocket, app: Arc<App>, t: Arc<Term>, from_phone: bool, i
             },
             out = rx.recv() => match out {
                 Ok(Some(bytes)) => {
+                    // None: too slow to follow, as below
+                    let Some((bytes, ended)) = crate::term::coalesce(&mut rx, bytes).await else { return };
                     if s.send(Message::Binary(bytes.into())).await.is_err() {
+                        return;
+                    }
+                    if ended {
+                        let _ = s.send(Message::Text(json!({"exit": t.exit_code()}).to_string().into())).await;
                         return;
                     }
                 }
@@ -5625,7 +5634,8 @@ mod tests {
             assert_eq!(app.board.cards()[0].column, Column::Review);
             assert!(app.board.cards()[0].note.is_none());
 
-            let res = merge_card(State(app.clone()), Path(id), own_origin(), axum::body::Bytes::from_static(br#"{"confirm":true}"#)).await;
+            let yes = json!({"confirm": true, "seen": body["error"]}).to_string();
+            let res = merge_card(State(app.clone()), Path(id), own_origin(), axum::body::Bytes::from(yes)).await;
             assert_eq!(res.status(), StatusCode::NO_CONTENT);
             assert_eq!(app.board.cards()[0].column, Column::Done);
             assert!(r.join("later.txt").exists());
@@ -5648,7 +5658,11 @@ mod tests {
             assert_eq!(no.status(), StatusCode::CONFLICT);
             assert_eq!(app.board.cards()[0].column, Column::Review);
 
-            let yes = merge_card(State(app.clone()), Path(id), own_origin(), axum::body::Bytes::from_static(br#"{"confirm":true}"#)).await;
+            // a yes without the reasons it was given for is a question again
+            let blind = merge_card(State(app.clone()), Path(id.clone()), own_origin(), axum::body::Bytes::from_static(br#"{"confirm":true}"#)).await;
+            assert_eq!(blind.status(), StatusCode::CONFLICT);
+            let yes = json!({"confirm": true, "seen": body["error"]}).to_string();
+            let yes = merge_card(State(app.clone()), Path(id), own_origin(), axum::body::Bytes::from(yes)).await;
             assert_eq!(yes.status(), StatusCode::NO_CONTENT);
             assert_eq!(app.board.cards()[0].column, Column::Done);
             assert!(r.join("work.txt").exists());
@@ -5660,7 +5674,7 @@ mod tests {
             let (r, _, _, board, id, _, _) = review_card_repo("merge-outside", "true");
             let empty_pfile = r.join(".hi-ai/empty-projects.json");
             let app = test_app(board);
-            let res = merge_card_with(&app, &id, &empty_pfile, false).await;
+            let res = merge_card_with(&app, &id, &empty_pfile, None).await;
             assert_eq!(res.status(), StatusCode::NO_CONTENT);
             assert_eq!(app.board.cards()[0].column, Column::Done);
             assert!(r.join("work.txt").exists());
@@ -5671,7 +5685,7 @@ mod tests {
         {
             let (r, pfile, _, board, id, _, _) = review_card_repo("merge-empty-cmd", "");
             let app = test_app(board);
-            let res = merge_card_with(&app, &id, &pfile, false).await;
+            let res = merge_card_with(&app, &id, &pfile, None).await;
             assert_eq!(res.status(), StatusCode::NO_CONTENT);
             assert_eq!(app.board.cards()[0].column, Column::Done);
             assert!(r.join("work.txt").exists());
@@ -5682,7 +5696,7 @@ mod tests {
         {
             let (r, pfile, _, board, id, _, _) = review_card_repo("merge-missing-check", "true");
             let app = test_app(board);
-            let res = merge_card_with(&app, &id, &pfile, false).await;
+            let res = merge_card_with(&app, &id, &pfile, None).await;
             assert_eq!(res.status(), StatusCode::CONFLICT);
             let body = resp_json(res).await;
             assert_eq!(body["needs_confirm"].as_bool(), Some(true));
@@ -5690,11 +5704,20 @@ mod tests {
             assert_eq!(app.board.cards()[0].column, Column::Review);
             assert!(app.board.cards()[0].note.is_none());
 
-            let no = merge_card_with(&app, &id, &pfile, false).await;
+            let no = merge_card_with(&app, &id, &pfile, None).await;
             assert_eq!(no.status(), StatusCode::CONFLICT);
             assert_eq!(app.board.cards()[0].column, Column::Review);
 
-            let yes = merge_card_with(&app, &id, &pfile, true).await;
+            // a reason that appears between the question and the yes is asked again, with every reason
+            let (wt, asked) = (app.board.cards()[0].worktree.clone().unwrap(), "No check ran on this card.");
+            fs::write(FsPath::new(&wt).join("late.txt"), "late\n").unwrap();
+            let again = merge_card_with(&app, &id, &pfile, Some(asked)).await;
+            assert_eq!(again.status(), StatusCode::CONFLICT);
+            let now = resp_json(again).await["error"].as_str().unwrap().to_string();
+            assert!(now.contains("late.txt") && now.contains(asked), "{now}");
+            assert_eq!(app.board.cards()[0].column, Column::Review);
+
+            let yes = merge_card_with(&app, &id, &pfile, Some(&now)).await;
             assert_eq!(yes.status(), StatusCode::NO_CONTENT);
             assert_eq!(app.board.cards()[0].column, Column::Done);
             assert!(r.join("work.txt").exists());
@@ -5707,7 +5730,7 @@ mod tests {
             let app = test_app(board);
             let wt = app.board.cards()[0].worktree.clone().unwrap();
             fs::write(FsPath::new(&wt).join("notes.txt"), "draft").unwrap();
-            let body = resp_json(merge_card_with(&app, &id, &pfile, false).await).await;
+            let body = resp_json(merge_card_with(&app, &id, &pfile, None).await).await;
             let e = body["error"].as_str().unwrap();
             assert!(e.contains("notes.txt") && e.ends_with("No check ran on this card."), "{e}");
             let _ = fs::remove_dir_all(r);
@@ -5729,7 +5752,7 @@ mod tests {
                 let app = app.clone();
                 let id = id.clone();
                 let pfile = pfile.clone();
-                async move { merge_card_with(&app, &id, &pfile, false).await }
+                async move { merge_card_with(&app, &id, &pfile, None).await }
             });
 
             let (code, Json(body)) = board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap_err();
@@ -5753,7 +5776,7 @@ mod tests {
                 let app = app.clone();
                 let id = id.clone();
                 let pfile = pfile.clone();
-                async move { merge_card_with(&app, &id, &pfile, true).await }
+                async move { merge_card_with(&app, &id, &pfile, Some("")).await }
             });
             let (stop_tx, _stop_rx) = tokio::sync::watch::channel(false);
             let (_done_tx, done_rx) = tokio::sync::watch::channel(false);
@@ -6198,7 +6221,7 @@ mod tests {
         assert!(!msg.contains("A merge is running"));
         assert!(board.git_lock.is_poisoned(), "poison must not be cleared silently");
 
-        let res = merge_card_with(&app, &id, &pfile, true).await;
+        let res = merge_card_with(&app, &id, &pfile, Some("")).await;
         assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let mbody = resp_json(res).await;
         let mmsg = mbody["error"].as_str().unwrap_or("");
@@ -7244,7 +7267,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
             // merge: it asks, names the files without control characters, and loses nothing yet
-            let res = merge_card_with(&app, &id, &pfile, false).await;
+            let res = merge_card_with(&app, &id, &pfile, None).await;
             assert_eq!(res.status(), StatusCode::CONFLICT);
             let j = resp_json(res).await;
             let msg = j["error"].as_str().unwrap();
@@ -7257,7 +7280,7 @@ mod tests {
             let msg = resp_json(res).await["error"].as_str().unwrap().to_string();
             assert!(msg.contains(".env") && msg.contains("copy them first"), "{msg}");
             // a confirmed merge goes through
-            assert_eq!(merge_card_with(&app, &id, &pfile, true).await.status(), StatusCode::NO_CONTENT);
+            assert_eq!(merge_card_with(&app, &id, &pfile, j["error"].as_str()).await.status(), StatusCode::NO_CONTENT);
         });
         let _ = fs::remove_dir_all(r);
     }

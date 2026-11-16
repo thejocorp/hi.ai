@@ -222,6 +222,8 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     }
     let w = b.build()?;
     let _ = w.restore_state(FLAGS);
+    #[cfg(target_os = "linux")]
+    warm_icons();
     wear(&w, &id);
     let shown = w.clone();
     // a page that never finishes still gets its window
@@ -451,6 +453,36 @@ thread_local! {
     static GTK_CSS: std::cell::OnceCell<gtk::CssProvider> = const { std::cell::OnceCell::new() };
 }
 
+// The window icon of each design as a pixbuf, drawn from its SVG once and kept (main thread only: a pixbuf is not Send).
+// `warm_icons` fills all six at start, so a design switch only clones a handle: no parsing, no disk, well under 5 ms.
+#[cfg(target_os = "linux")]
+thread_local! {
+    static PIXBUFS: std::cell::RefCell<std::collections::HashMap<&'static str, gtk::gdk_pixbuf::Pixbuf>> = Default::default();
+}
+
+#[cfg(target_os = "linux")]
+fn icon_pixbuf(id: &str) -> Option<gtk::gdk_pixbuf::Pixbuf> {
+    use gtk::gdk_pixbuf::{Pixbuf, PixbufLoader};
+    use gtk::prelude::PixbufLoaderExt;
+    let (key, svg) = ICONS.iter().find(|(k, _)| *k == id)?;
+    PIXBUFS.with(|c| {
+        if let Some(p) = c.borrow().get(key) {
+            return Some(p.clone());
+        }
+        let loader = PixbufLoader::new();
+        loader.set_size(128, 128);
+        loader.write(svg.as_bytes()).and_then(|_| loader.close()).ok()?;
+        let px: Pixbuf = loader.pixbuf()?;
+        c.borrow_mut().insert(key, px.clone());
+        Some(px)
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn warm_icons() {
+    ICONS.iter().for_each(|(k, _)| drop(icon_pixbuf(k)));
+}
+
 /// The GTK parts, the KDE title bar and the window icon in design `id`.
 ///
 /// KDE on X11 draws the title bar and its buttons from the colour scheme file named in the window property
@@ -459,7 +491,7 @@ thread_local! {
 /// The desktop's own scheme stays as it is. Wayland has no such property; there GTK draws the title bar from the CSS above.
 #[cfg(target_os = "linux")]
 fn gtk_colours(w: &WebviewWindow, id: &str, [ground, ink, _]: &[String; 3]) {
-    use gtk::prelude::{Cast, CssProviderExt, GtkWindowExt, PixbufLoaderExt, WidgetExt};
+    use gtk::prelude::{Cast, CssProviderExt, GtkWindowExt, WidgetExt};
     GTK_CSS.with(|cell| {
         let p = cell.get_or_init(|| {
             let p = gtk::CssProvider::new();
@@ -471,15 +503,9 @@ fn gtk_colours(w: &WebviewWindow, id: &str, [ground, ink, _]: &[String; 3]) {
         let _ = p.load_from_data(gtk_css(ground, ink).as_bytes());
     });
     let Ok(gtk_window) = w.gtk_window() else { return };
-    // the app icon in the design, where GTK can read SVG; else the icon of the build stays
-    if let Some(svg) = ICONS.iter().find(|(k, _)| *k == id).map(|(_, s)| s) {
-        let loader = gtk::gdk_pixbuf::PixbufLoader::new();
-        loader.set_size(128, 128);
-        if loader.write(svg.as_bytes()).and_then(|_| loader.close()).is_ok() {
-            if let Some(px) = loader.pixbuf() {
-                gtk_window.set_icon(Some(&px));
-            }
-        }
+    // the app icon in the design, from the cache (no parsing on a switch); else the icon of the build stays
+    if let Some(px) = icon_pixbuf(id) {
+        gtk_window.set_icon(Some(&px));
     }
     let data = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
     let Some((dir, text)) = data.map(|d| d.join("hi.ai")).zip(SCHEMES.iter().find(|(k, _)| *k == id).map(|(_, t)| t)) else { return };
@@ -550,6 +576,20 @@ mod tests {
             assert_eq!(picked(&f), want, "{text}");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_cached_icon_switch_takes_under_5_ms() {
+        warm_icons();
+        for (id, _) in ICONS {
+            assert!(icon_pixbuf(id).is_some(), "{id} has an icon pixbuf");
+        }
+        let t = Instant::now();
+        for _ in 0..10 {
+            ICONS.iter().for_each(|(id, _)| drop(icon_pixbuf(id)));
+        }
+        assert!(t.elapsed() / 10 < Duration::from_millis(5), "six switches took {:?} per round", t.elapsed() / 10);
     }
 
     #[test]

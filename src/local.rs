@@ -268,10 +268,41 @@ fn fetched_catalog() -> PathBuf {
     crate::desktop::data_home().join("hi.ai/catalog.json")
 }
 
-/// the same shape and a later check date than `than`
+/// the one catalog format this build reads; a copy that names another number (or none) is not used
+const CATALOG_SCHEMA: u64 = 1;
+
+/// letters, digits and `extra`, starting with a letter or digit: nothing a shell, a path or an option flag could use
+fn plain_word(s: &str, extra: &str, max: usize) -> bool {
+    s.len() <= max && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c)) && !s.contains("..")
+}
+
+/// The trust boundary for strings from a fetched catalog: ids, repo, file, pooling, versions and agent model names end up
+/// in download addresses, file paths and process arguments, so each must match a strict list. The built-in catalog passes it too (tested).
+fn catalog_strings_safe(f: &Value) -> bool {
+    let models = |k: &str| f[k]["models"].as_array().cloned().unwrap_or_default();
+    let local = ["local_chat", "local_code", "brain_embed"].iter().flat_map(|k| models(k)).all(|m| {
+        let (id, repo, file) = (m["id"].as_str().unwrap_or(""), m["repo"].as_str().unwrap_or(""), m["file"].as_str().unwrap_or(""));
+        let repo_ok = repo.split_once('/').is_some_and(|(a, b)| plain_word(a, "-_.", 96) && plain_word(b, "-_.", 96));
+        plain_word(id, "-_.", 64) && repo_ok && plain_word(file, "-_.", 160) && file.ends_with(".gguf") && m["pooling"].as_str().is_none_or(|p| ["cls", "mean", "last", "none", "rank"].contains(&p))
+    });
+    let agents = models("agent_models").iter().all(|m| m["ids"].as_array().is_some_and(|a| a.iter().all(|i| i.as_str().is_some_and(|i| plain_word(i, "-_./", 64)))));
+    let b = &f["brain_server"];
+    let server = b.is_null()
+        || (b["version"].as_str().is_some_and(|v| plain_word(v, ".+", 32))
+            && b["python"].as_str().is_none_or(|p| plain_word(p, ".", 8))
+            && b["package"].as_str().is_none_or(|p| plain_word(p, "-_", 64)));
+    local && agents && server
+}
+
+/// the same shape, this build's schema_version, safe strings and a later check date than `than`
 fn newer(f: &Value, than: &Value) -> bool {
     let day = |v: &Value| v["checked"].as_str().unwrap_or_default().to_string();
-    f["local_chat"]["models"].is_array() && f["cloud"]["subscriptions"].is_array() && f["cloud"]["pay_as_you_go"].is_array() && day(f) > day(than)
+    f["schema_version"] == CATALOG_SCHEMA
+        && f["local_chat"]["models"].is_array()
+        && f["cloud"]["subscriptions"].is_array()
+        && f["cloud"]["pay_as_you_go"].is_array()
+        && catalog_strings_safe(f)
+        && day(f) > day(than)
 }
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
@@ -313,6 +344,12 @@ async fn fetch_catalog(url: &str, key: &str, path: &Path) -> Result<(), String> 
         return Err("the signature does not match the key".into());
     }
     let v: Value = serde_json::from_slice(&body).map_err(|e| format!("not JSON: {e}"))?;
+    if v["schema_version"] != CATALOG_SCHEMA {
+        return Err(format!("its schema_version is {}, this hi.ai reads {CATALOG_SCHEMA}", v["schema_version"]));
+    }
+    if !catalog_strings_safe(&v) {
+        return Err("it holds a name that is not on the allowed list".into());
+    }
     if !newer(&v, &serde_json::from_str(CATALOG).unwrap_or_default()) {
         return Err("it is not newer than the catalog built into hi.ai".into());
     }
@@ -1862,6 +1899,45 @@ mod tests {
         assert!(newer(&f, &built_in) && !newer(&built_in, &built_in));
         f["cloud"] = json!(null);
         assert!(!newer(&f, &built_in), "a catalog without offers is not taken");
+    }
+
+    /// S73e hardening: a fetch that fails, a file that is not JSON and a file with another schema_version all leave the built-in catalog
+    #[test]
+    fn a_bad_or_foreign_catalog_falls_back_to_the_built_in_one() {
+        let built_in: Value = serde_json::from_str(CATALOG).unwrap();
+        assert_eq!(built_in["schema_version"], CATALOG_SCHEMA);
+        assert!(catalog_strings_safe(&built_in), "the built-in catalog passes its own list");
+        let d = crate::agent::tests::tmp("catalog-fallback");
+        let path = d.join("c.json");
+        let mut good = built_in.clone();
+        good["checked"] = json!("2099-01-01");
+        let with = |f: &dyn Fn(&mut Value)| {
+            let mut v = good.clone();
+            f(&mut v);
+            fs::write(&path, v.to_string()).unwrap();
+            catalog_at(&path)["checked"].clone()
+        };
+        assert_eq!(catalog_at(&d.join("missing.json"))["checked"], built_in["checked"], "no copy: fetch never succeeded");
+        fs::write(&path, b"{ not json").unwrap();
+        assert_eq!(catalog_at(&path)["checked"], built_in["checked"], "parse failure");
+        assert_eq!(with(&|_| {}), "2099-01-01", "a good copy is used");
+        assert_eq!(with(&|v| v["schema_version"] = json!(2)), built_in["checked"], "newer schema");
+        assert_eq!(
+            with(&|v| {
+                v.as_object_mut().unwrap().remove("schema_version");
+            }),
+            built_in["checked"],
+            "no schema_version"
+        );
+        for bad in [json!("../../etc/x.gguf"), json!("-x.gguf"), json!("a;b.gguf"), json!("a b.gguf")] {
+            assert_eq!(with(&|v| v["local_chat"]["models"][0]["file"] = bad.clone()), built_in["checked"], "file {bad}");
+        }
+        assert_eq!(with(&|v| v["local_chat"]["models"][0]["repo"] = json!("a/b/../c")), built_in["checked"], "repo");
+        assert_eq!(with(&|v| v["local_chat"]["models"][0]["id"] = json!("$(id)")), built_in["checked"], "id");
+        assert_eq!(with(&|v| v["brain_server"]["python"] = json!("--index-url")), built_in["checked"], "python");
+        assert_eq!(with(&|v| v["brain_server"]["version"] = json!("1.0 @ http://x")), built_in["checked"], "version");
+        assert_eq!(with(&|v| v["agent_models"]["models"][0]["ids"][0] = json!("--yolo")), built_in["checked"], "agent model name");
+        let _ = fs::remove_dir_all(d);
     }
 
     /// S73e end to end: a loopback server serves catalog.json and its .sig, signed with a key made here; only a copy that

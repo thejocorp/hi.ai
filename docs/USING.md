@@ -281,9 +281,11 @@ hi-ai ask --endpoint https://openrouter.ai/api/v1 --key-in keyring:hi-ai-openrou
 
 The whole app runs on local models: the idea box, graphs, reports, the brain server, the code map and dictation. Board tasks need an agent that edits files in a terminal; opencode or aider pointed at a local model server do that. For research reports of good quality, use a model of the 30B class or larger as the judge.
 
-## Guide
+## Guide and Pro Mode
 
-Every page has a guide under its title: what the page is, why it matters, how it works in three steps, one thing to try, and the terms it uses (agent, context, start load, skill, graph prompting, RAG, embedding, OpenViking and more), each explained in a sentence or two. The Guide switch in the title bar turns it off and on for every page; the choice stays in the browser.
+By default hi.ai is guided. Every page has a guide under its title: what the page is, why it matters, how it works, one thing to try, and the terms it uses. Setup opens with Express, Manual or Skip, and shows notes for what is not set up yet, which model fits your memory and what each missing tool is needed for.
+
+The Pro Mode switch in the title bar is on every page. Press it and all of that goes at once, with no reload: the guide cards, the Setup welcome and wizard, the not-set-up notes, the git guide, the model and tool tips, and the first-run line. The terminals, the board, the worktrees, the checks and the token counts stay as they are. Press it again and the guided path is back. The choice is kept in this browser, and the first visit is always guided.
 
 ## Projects
 

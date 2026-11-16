@@ -65,6 +65,35 @@
   }
 })();
 
+// The switch effect: 0 and 1 sweep down the page in the new design's signal colour, 420 ms, one canvas, drawn in solid
+// colour only (no tint). It never touches the terminals; pointer-events none. The setting is kept in this browser.
+const rainOn = () => { try { return localStorage.getItem('hi.ai.rain') !== 'off'; } catch (e) { return true; } };
+const rainSet = on => { try { localStorage.setItem('hi.ai.rain', on ? 'on' : 'off'); } catch (e) { /* private window: holds for this page only */ } };
+function hiaiRain(color, swap) {
+  return new Promise(done => {
+    const cv = Object.assign(document.createElement('canvas'), { width: innerWidth, height: innerHeight }), cx = cv.getContext('2d');
+    cv.setAttribute('aria-hidden', 'true');
+    cv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:40;pointer-events:none';
+    document.body.append(cv);
+    const cell = 16, cols = Math.ceil(cv.width / cell), rows = Math.ceil(cv.height / cell), trail = 9, D = 420;
+    const lag = Array.from({ length: cols }, () => Math.random() * .3), t0 = performance.now();
+    let swapped = null;
+    cx.font = '14px monospace'; cx.fillStyle = color; cx.textBaseline = 'top';
+    const frame = now => {
+      const p = (now - t0) / D;
+      if (p >= 1) { cv.remove(); done(swapped || swap()); return; }
+      if (!swapped && p >= .45) swapped = swap();
+      cx.clearRect(0, 0, cv.width, cv.height);
+      for (let c = 0; c < cols; c++) {
+        const head = Math.floor(Math.max(0, p - lag[c]) / .7 * (rows + trail));
+        for (let r = Math.max(0, head - trail); r < Math.min(rows, head); r++) cx.fillText(Math.random() < .5 ? '0' : '1', c * cell, r * cell);
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+}
+
 // The design (S89): one icon in the status bar opens the six designs. A pick changes the page at once, without a reload:
 // the colours, the logo, the code line and the module heads, the page icon, the phone's browser bar, and through the
 // event 'hiai-design' the open terminals and the diff view. Where the browser can, the new design is wiped in from the
@@ -112,7 +141,11 @@ function hiaiDesigns(bar) {
     const [d, l, logo] = await Promise.all([data(), lineData(), logoText(id)]);
     if (!l[id] || id === root.dataset.design) return;
     // the window says "still" where its engine would stop on a view transition (desktop/window/src/main.rs page_js)
-    if (document.startViewTransition && !(window.hiaiStart || {}).still && !matchMedia('(prefers-reduced-motion: reduce)').matches) await document.startViewTransition(() => apply(id, d, l, logo)).updateCallbackDone;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const accent = (d.palettes[d.languages.find(x => x.id === id).palette] || {}).signal;
+    // the rain is the wipe: one canvas of 0 and 1 in the new design's signal colour, the design lands under it half way
+    if (rainOn() && !calm && !document.hidden && accent) await hiaiRain(accent.hex, () => apply(id, d, l, logo));
+    else if (document.startViewTransition && !(window.hiaiStart || {}).still && !calm) await document.startViewTransition(() => apply(id, d, l, logo)).updateCallbackDone;
     else await apply(id, d, l, logo);
     const ok = await fetch('/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ design: id }) }).then(r => r.status, () => 0);
     // 403 on a phone that only watches: the pick shows here but is not kept (the computer's "Phone may type" switch)
@@ -137,6 +170,9 @@ function hiaiDesigns(bar) {
       row.append(sw, l.name);
       return row;
     });
+    const rb = Object.assign(document.createElement('div'), { tabIndex: -1, textContent: 'Binary rain on a switch', onclick: () => { rainSet(!rainOn()); rb.setAttribute('aria-checked', String(rainOn())); } });
+    rb.setAttribute('role', 'menuitemcheckbox'); rb.setAttribute('aria-checked', String(rainOn()));
+    rows.push(rb);
     menu.append(...rows);
     menu.onkeydown = e => {
       const i = rows.indexOf(document.activeElement), go = n => rows[(n + rows.length) % rows.length].focus();
@@ -144,7 +180,7 @@ function hiaiDesigns(bar) {
       if (keys[e.key]) { e.preventDefault(); e.stopPropagation(); keys[e.key](); }
     };
     document.body.append(menu); btn.setAttribute('aria-expanded', 'true');
-    (rows.find(r => r.getAttribute('aria-checked') === 'true') || rows[0]).focus();
+    (rows.find(r => r.getAttribute('role') === 'menuitemradio' && r.getAttribute('aria-checked') === 'true') || rows[0]).focus();
   };
   btn.onclick = () => { if (menu) close(true); else open(); };
   document.addEventListener('pointerdown', e => { if (menu && !menu.contains(e.target) && !btn.contains(e.target)) close(false); });

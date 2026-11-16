@@ -14,6 +14,34 @@ use tokio::sync::broadcast;
 // shortcut: 2 MB of output per terminal, older bytes fall off; a log file per terminal when someone needs more
 pub const RING_CAP: usize = 2 * 1024 * 1024;
 const KILL_AFTER: Duration = Duration::from_secs(3);
+/// one page message holds at most this much; the rest of a flood goes in the next one
+const BATCH_MAX: usize = 256 * 1024;
+/// a chunk this big means output is pouring: wait one frame so more of it joins the message
+const BUSY_CHUNK: usize = 4096;
+const BATCH_WAIT: Duration = Duration::from_millis(16);
+
+/// a panic elsewhere must not leave a terminal's reader thread dead on a poisoned lock
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `first` plus every chunk already waiting (a busy terminal waits one frame first), up to BATCH_MAX bytes, so a flood
+/// reaches the page in a few big messages, not thousands of small ones. The bool is true when the output ended.
+/// None: this viewer fell behind and bytes are gone, so it must be closed; the page reconnects and gets the whole buffer.
+pub async fn coalesce(rx: &mut broadcast::Receiver<Chunk>, mut out: Vec<u8>) -> Option<(Vec<u8>, bool)> {
+    if out.len() >= BUSY_CHUNK {
+        tokio::time::sleep(BATCH_WAIT).await;
+    }
+    while out.len() < BATCH_MAX {
+        match rx.try_recv() {
+            Ok(Some(b)) => out.extend_from_slice(&b),
+            Ok(None) | Err(broadcast::error::TryRecvError::Closed) => return Some((out, true)),
+            Err(broadcast::error::TryRecvError::Lagged(_)) => return None,
+            Err(broadcast::error::TryRecvError::Empty) => break,
+        }
+    }
+    Some((out, false))
+}
 
 /// the newest `cap` bytes, in order
 pub struct Ring {
@@ -242,7 +270,7 @@ impl Term {
                     if let Some(i) = data.windows(4).position(|w| w == b"\x1b[6n") {
                         asked = true;
                         data.drain(i..i + 4);
-                        let mut w = r.writer.lock().unwrap();
+                        let mut w = lock(&r.writer);
                         let _ = w.write_all(b"\x1b[1;1R").and_then(|_| w.flush());
                         if data.is_empty() {
                             continue;
@@ -250,10 +278,10 @@ impl Term {
                     }
                 }
                 // push and send under one lock, so a viewer never misses or repeats a byte
-                let mut ring = r.ring.lock().unwrap();
+                let mut ring = lock(&r.ring);
                 ring.push(&data);
                 let _ = r.tx.send(Some(data));
-                r.activity.lock().unwrap().output(Instant::now());
+                lock(&r.activity).output(Instant::now());
             }
         });
         let w = t.clone();
@@ -262,7 +290,7 @@ impl Term {
             let code = child.wait().map_or(-1, |s| s.exit_code() as i32);
             // let the reader drain what the process wrote last
             std::thread::sleep(Duration::from_millis(200));
-            *w.exit.lock().unwrap() = Some(code);
+            *lock(&w.exit) = Some(code);
             let _ = w.tx.send(None);
             on_exit(code);
         });
@@ -271,7 +299,7 @@ impl Term {
 
     /// the whole buffer so far, and the live output after it
     pub fn attach(&self) -> (Vec<u8>, broadcast::Receiver<Chunk>) {
-        let ring = self.ring.lock().unwrap();
+        let ring = lock(&self.ring);
         (ring.bytes(), self.tx.subscribe())
     }
 
@@ -279,7 +307,7 @@ impl Term {
     // shortcut: unix only; on Windows Hermes keys it by WT_SESSION, add that when hi.ai runs Hermes there
     pub fn tty(&self) -> Option<std::path::PathBuf> {
         #[cfg(unix)]
-        return self.master.lock().unwrap().tty_name();
+        return lock(&self.master).tty_name();
         #[cfg(not(unix))]
         None
     }
@@ -288,34 +316,34 @@ impl Term {
     // shortcut: unix only; on Windows a shell always counts as idle, add a process check when Close must ask there
     pub fn foreground_busy(&self) -> bool {
         #[cfg(unix)]
-        return self.master.lock().unwrap().process_group_leader().is_some_and(|g| g as u32 != self.pid);
+        return lock(&self.master).process_group_leader().is_some_and(|g| g as u32 != self.pid);
         #[cfg(not(unix))]
         false
     }
 
     pub fn exit_code(&self) -> Option<i32> {
-        *self.exit.lock().unwrap()
+        *lock(&self.exit)
     }
 
     /// the agent got a task at start, so its first turn counts as work
     pub fn arm(&self) {
-        self.activity.lock().unwrap().arm();
+        lock(&self.activity).arm();
     }
 
     /// see Activity::tick
     pub fn waits(&self) -> Option<bool> {
-        self.activity.lock().unwrap().tick(Instant::now())
+        lock(&self.activity).tick(Instant::now())
     }
 
     pub fn input(&self, bytes: &[u8]) {
-        self.activity.lock().unwrap().typed(Instant::now());
-        let mut w = self.writer.lock().unwrap();
+        lock(&self.activity).typed(Instant::now());
+        let mut w = lock(&self.writer);
         let _ = w.write_all(bytes).and_then(|_| w.flush());
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
         if (2..=500).contains(&cols) && (2..=300).contains(&rows) {
-            let _ = self.master.lock().unwrap().resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+            let _ = lock(&self.master).resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
         }
     }
 
@@ -540,6 +568,61 @@ mod tests {
             idea.contains("s.window") && idea.contains("tokens of ") && idea.contains("agy own count adds its skills and subagents") && idea.contains("window unknown"),
             "idea.html lacks E20 context bar and window titles"
         );
+    }
+
+    /// a flood of 50 000 lines in small chunks reaches the page in a few bounded messages, in order and whole
+    #[tokio::test]
+    async fn a_flood_is_coalesced_into_bounded_messages() {
+        let (tx, mut rx) = broadcast::channel::<Chunk>(1024);
+        let want: Vec<u8> = (0..50_000).flat_map(|i| format!("line {i}\n").into_bytes()).collect();
+        let sender = tokio::spawn(async move {
+            for i in 0..50_000 {
+                let _ = tx.send(Some(format!("line {i}\n").into_bytes()));
+                if i % 500 == 0 {
+                    tokio::task::yield_now().await;
+                }
+            }
+            let _ = tx.send(None);
+        });
+        let (mut got, mut messages) = (Vec::new(), 0);
+        loop {
+            match rx.recv().await {
+                Ok(Some(b)) => {
+                    let (m, ended) = coalesce(&mut rx, b).await.expect("no lag in this test");
+                    assert!(m.len() < BATCH_MAX + 64, "a message stays bounded");
+                    got.extend(m);
+                    messages += 1;
+                    if ended {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        sender.await.unwrap();
+        assert!(messages < 500, "{messages} messages for 50 000 chunks");
+        assert!(got == want, "every byte, in order");
+    }
+
+    /// a viewer that fell behind while a message was gathered is closed (it reconnects and replays the buffer), never
+    /// handed a message with a hole in it
+    #[tokio::test]
+    async fn a_lagging_viewer_is_closed_not_given_a_gap() {
+        let (tx, mut rx) = broadcast::channel::<Chunk>(4);
+        for i in 0..10u8 {
+            let _ = tx.send(Some(vec![i; BUSY_CHUNK]));
+        }
+        let first = match rx.recv().await {
+            Err(broadcast::error::RecvError::Lagged(_)) => rx.recv().await.unwrap().unwrap(),
+            other => panic!("{other:?}"),
+        };
+        assert!(coalesce(&mut rx, first).await.is_some(), "what is still held arrives whole");
+        let first = vec![0; BUSY_CHUNK];
+        for i in 0..10u8 {
+            let _ = tx.send(Some(vec![i; 8]));
+        }
+        assert!(coalesce(&mut rx, first).await.is_none(), "a gap closes the viewer");
     }
 
     #[test]

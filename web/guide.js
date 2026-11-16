@@ -1,5 +1,6 @@
 // The guide: one card under each page's title with three parts, What, Why and How, then one thing to try, a few tips
-// about working with agents, and the terms the page uses. The switch in the title bar turns it on and off for every page; the choice stays in this browser.
+// about working with agents, and the terms the page uses. The Pro Mode switch in the title bar turns every guide off at once (the guide cards, the first run welcome, the calm cards, the model and dependency tips) and back on, on every page; the choice stays in this browser.
+// Storage is the old Guide key: 'off' means Pro Mode is on, so a choice made with the old switch still holds.
 (() => {
   const TERMS = {
     'agent': ['Agent', 'A program that takes a task and works on it in a loop: a language model decides the next step, then uses tools such as reading files, running commands or searching the web, until the task is done. hi.ai drives the CLI agents installed on this computer.'],
@@ -299,8 +300,8 @@
 
   const sw = el('button', 'guide-switch');
   sw.type = 'button'; sw.setAttribute('role', 'switch');
-  sw.title = 'Show or hide the guide on every page';
-  sw.append(el('span', 'track'), el('span', 'label', 'Guide'));
+  sw.title = 'Pro Mode: hide every guide and hint on every page. The terminals and worktrees stay as they are.';
+  sw.append(el('span', 'track'), el('span', 'label', 'Pro Mode'));
   title.append(sw);
 
   let card = null;
@@ -362,13 +363,14 @@
     after ? after.after(card) : main.prepend(card);
   };
   const set = on => {
-    sw.setAttribute('aria-checked', String(on));
+    sw.setAttribute('aria-checked', String(!on));
     write(on);
     document.documentElement.dataset.guide = on ? 'on' : 'off';
+    window.dispatchEvent(new Event('hiai-guide')); // pages with their own guided path (Setup) follow without a reload
     if (!page) return;
     if (on && !card) build();
     if (card) card.hidden = !on;
   };
-  sw.onclick = () => set(sw.getAttribute('aria-checked') !== 'true');
+  sw.onclick = () => set(sw.getAttribute('aria-checked') === 'true');
   set(read());
 })();

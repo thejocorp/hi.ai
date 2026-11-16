@@ -430,7 +430,9 @@ let wasFirst = false, wizMode = null, wizAt = 0, lastSetup = null;
 const skipped = new Set();
 function looked() { try { return sessionStorage.getItem('hi.ai.look') === '1'; } catch { return false; } }
 function firstMode(first) {
-  const on = (first && !looked()) || wizMode !== null, done = wasFirst && !first && wizMode === null;
+  const pro = document.documentElement.dataset.guide === 'off'; // Pro Mode: no welcome, no wizard, the whole page
+  if (pro) { wizMode = null; ['express', 'wiz', 'answerbox', 'wiznav'].forEach(id => { $(id).hidden = true; }); }
+  const on = !pro && ((first && !looked()) || wizMode !== null), done = !pro && wasFirst && !first && wizMode === null;
   $('first').hidden = !(on || done); $('firstq').hidden = done || wizMode !== null; $('firstdone').hidden = !done;
   document.body.classList.toggle('first', on);
   wasFirst = wasFirst || on;
@@ -836,7 +838,7 @@ function card(it) {
   const h = el('h3', it.name); h.append(el('span', isExtra(it) ? 'optional' : WORD[it.status], 'chip ' + st));
   if (it.required) h.append(el('span', 'required', 'chip'));
   c.append(h, el('div', it.line));
-  const dl = el('dl'); field(dl, 'Needed for', it.feature); field(dl, 'Without it', it.without); if (dl.children.length) c.append(dl);
+  const dl = el('dl', null, 'dep'); field(dl, 'Needed for', it.feature); field(dl, 'Without it', it.without); if (dl.children.length) c.append(dl);
   const opts = it.options || [];
   if (opts.length) {
     for (const o of opts) {
@@ -1439,8 +1441,10 @@ fetch('/voice/options.json').then(r => r.json()).then(d => {
 }).catch(x => { $('voicemsg').textContent = x.message; $('voicemsg').className = 'sub err'; });
 
 // Git and hosts: compact read-only status + copyable commands, open project remotes with self-hosted kind picker,
-// and the plain-language guide (shown only when the Guide switch is on).
+// and the plain-language guide (hidden by Pro Mode).
 try { document.documentElement.dataset.guide = localStorage.getItem('hi.ai.guide') === 'off' ? 'off' : 'on'; } catch {}
+// Pro Mode flips the welcome at once; before /setup has answered there is nothing to flip (an early call would mark a returning person as first)
+addEventListener('hiai-guide', () => { if (lastSetup) firstMode(lastSetup.first); });
 let gitData = null, gitHostTab = null;
 const HOST_GUIDE = {
   github: {

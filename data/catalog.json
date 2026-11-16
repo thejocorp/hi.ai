@@ -1,4 +1,5 @@
 {
+  "schema_version": 1,
   "about": "Facts that change: which models hi.ai offers, with their sizes, the memory they need and where each fact comes from. hi.ai carries this file, so it works offline. Every entry names its source and the day it was checked.",
   "checked": "2026-11-16",
   "local_chat": {
