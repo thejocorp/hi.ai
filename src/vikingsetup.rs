@@ -183,6 +183,9 @@ pub async fn start() -> Result<(), String> {
 }
 
 async fn run_server(config: &Path, writer: &str) -> Result<(), String> {
+    // two starts at once (hi.ai's own start and a new writer) would both spawn, and the first child would be lost
+    static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = STARTING.lock().await;
     if running() {
         return Ok(());
     }
@@ -448,7 +451,10 @@ pub async fn install_route(State(app): State<Arc<App>>, headers: HeaderMap) -> R
     if let Err(r) = board::guard(&app, &headers) {
         return r.into_response();
     }
-    (StatusCode::ACCEPTED, Json(JOB.begin(install(app.files.config.clone())))).into_response()
+    let config = app.files.config.clone();
+    // a failed install leaves no OpenViking running: a retry starts its own with a new key
+    let run = async move { install(config).await.inspect_err(|_| stop()) };
+    (StatusCode::ACCEPTED, Json(JOB.begin(run))).into_response()
 }
 
 pub async fn uninstall_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {

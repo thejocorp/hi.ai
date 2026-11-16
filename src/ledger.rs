@@ -103,7 +103,29 @@ pub async fn get_rows(State(app): State<Arc<App>>, headers: HeaderMap, Query(q):
     if let Err(e) = board::guard_read(&app, &headers) {
         return e.into_response();
     }
+    settle(&app.board, &load(&path()).remove(&q.folder).unwrap_or_default()).await;
     Json(json!({"rows": load(&path()).remove(&q.folder).unwrap_or_default(), "strikes": STRIKES})).into_response()
+}
+
+/// a check's end reaches the page before its result is written (the terminal reports the exit first), so a read waits for that write
+async fn settle(board: &board::Board, rows: &[Row]) {
+    for r in rows.iter().filter(|r| r.status == "running") {
+        if let Some(t) = board.term(&format!("check-{}", r.id)).filter(|t| t.exit_code().is_some()) {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), t.wait_done()).await;
+        }
+    }
+}
+
+/// the server owns a slice's check state, since a check can end while the page holds an older copy; a changed check command starts it over
+fn keep_check_state(old: &[Row], mut r: Row) -> Row {
+    if let Some(o) = old.iter().find(|o| o.id == r.id) {
+        if o.verify == r.verify {
+            (r.status, r.fails) = (o.status.clone(), o.fails);
+        } else if o.status == "running" {
+            r.status = o.status.clone();
+        }
+    }
+    r
 }
 
 #[derive(Deserialize)]
@@ -122,18 +144,8 @@ pub async fn save(State(app): State<Arc<App>>, headers: HeaderMap, Json(s): Json
     }
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut b = load(&path());
-    // a check that is still running keeps its state: the page's copy is older than the check's end
     let old = b.remove(&s.folder).unwrap_or_default();
-    let rows: Vec<Row> = s
-        .rows
-        .into_iter()
-        .map(|mut r| {
-            if let Some(o) = old.iter().find(|o| o.id == r.id && o.status == "running") {
-                r.status = o.status.clone();
-            }
-            r
-        })
-        .collect();
+    let rows: Vec<Row> = s.rows.into_iter().map(|r| keep_check_state(&old, r)).collect();
     if !rows.is_empty() {
         b.insert(s.folder.clone(), rows.clone());
     }
@@ -211,5 +223,35 @@ mod tests {
         assert!(check(&[row(1, "a"), row(1, "b")]).is_err());
         assert!(check(&[Row { goal: "x".repeat(MAX_FIELD + 1), ..row(3, "") }]).is_err());
         fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_page_copy_from_before_the_check_ended_keeps_the_result_and_a_new_command_starts_over() {
+        let row = |status: &str, fails, verify: &str| Row { id: 1, goal: "a".into(), verify: verify.into(), status: status.into(), fails, ..Default::default() };
+        let old = [row("failed", 2, "make test")];
+        let kept = keep_check_state(&old, Row { goal: "a, renamed".into(), ..row("running", 0, "make test") });
+        assert_eq!((kept.status.as_str(), kept.fails, kept.goal.as_str()), ("failed", 2, "a, renamed"));
+        let fresh = keep_check_state(&old, row("open", 0, "make check"));
+        assert_eq!((fresh.status.as_str(), fresh.fails), ("open", 0));
+        assert_eq!(keep_check_state(&[row("running", 1, "make test")], row("open", 0, "make check")).status, "running");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_read_after_a_check_ended_waits_until_its_result_is_written() {
+        let b = board::Board::load(std::env::temp_dir().join(format!("hiai-ledger-settle-{}/board.json", std::process::id())), "127.0.0.1:1");
+        let written = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let w = written.clone();
+        let t = term::Term::spawn_env(&["true".into()], None, &[], term::RING_CAP, move |_| {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            w.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
+        .unwrap();
+        b.put_term("check-9", t.clone());
+        while t.exit_code().is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        settle(&b, &[Row { id: 9, status: "running".into(), ..Default::default() }]).await;
+        assert!(written.load(std::sync::atomic::Ordering::SeqCst), "the read went ahead before the check's result was written");
     }
 }

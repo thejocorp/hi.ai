@@ -30,7 +30,9 @@ pub struct Digest {
 
 pub fn digest(stdout: &str) -> Digest {
     let t = stdout.trim();
-    if let Ok(v) = serde_json::from_str::<Value>(t) {
+    let one = serde_json::from_str::<Value>(t).ok();
+    // a single result event (claude --output-format json, or a run that printed one line) is read as an event, so its failure counts
+    if let Some(v) = one.filter(|v| !(v["type"].is_string() || v["event"].is_string())) {
         let text = v["result"].as_str().or(v["response"].as_str()).map_or_else(|| plain(t), |s| s.trim().to_string());
         let (tokens_in, tokens_out) = usage(&v["usage"]);
         let error = v["error"].as_str().filter(|e| !e.is_empty()).map(String::from);
@@ -115,6 +117,17 @@ fn plain(t: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_printed_as_one_line_is_a_failure() {
+        let claude = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"usage":{"input_tokens":5,"output_tokens":2}}"#;
+        let d = digest(claude);
+        assert_eq!((d.error.as_deref(), d.used.tokens_in, d.text.as_str()), (Some("error_max_turns"), Some(5), ""));
+        assert_eq!(digest(r#"{"type":"result","exit_code":2,"text":""}"#).error.as_deref(), Some("exit code 2"));
+        assert_eq!(digest(r#"{"event":"result","result":{"status":"FAILED","response":"quota"}}"#).error.as_deref(), Some("FAILED quota"));
+        // agy's one object answer keeps its own reading
+        assert_eq!(digest(r#"{"status":"SUCCESS","response":"PONG"}"#), Digest { text: "PONG".into(), ..Default::default() });
+    }
 
     // cut from real runs of "Run the shell command: echo hi. Then reply with only the word PONG." (14 Nov 2026)
     const CLAUDE: &str = r#"{"type":"system","subtype":"init","session_id":"s1"}

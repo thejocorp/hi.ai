@@ -330,6 +330,13 @@ fn cfg() -> Cfg {
     read_cfg(&fs::read_to_string(home().join("voice.json")).unwrap_or_default())
 }
 
+/// read, change and save at once, so a long download does not write back settings from before it
+fn update(change: impl FnOnce(&mut Cfg)) -> Result<(), String> {
+    let mut c = cfg();
+    change(&mut c);
+    save(&c)
+}
+
 fn save(c: &Cfg) -> Result<(), String> {
     fs::create_dir_all(home()).and_then(|_| fs::write(home().join("voice.json"), serde_json::to_vec_pretty(c).unwrap_or_default())).map_err(|e| format!("Cannot save the voice choice: {e}"))
 }
@@ -488,7 +495,8 @@ fn pcm16(w: &[u8]) -> Option<(u32, &[u8])> {
                 rate = u32::from_le_bytes(body[4..8].try_into().ok()?);
                 ok = body[..4] == [1, 0, 1, 0] && body[14..16] == [16, 0];
             }
-            b"data" => return (ok && rate > 0).then_some((rate, body)),
+            // a real recording is at most 192 kHz; a made up rate would size the silence pad in gigabytes
+            b"data" => return (ok && (1..=192_000).contains(&rate)).then_some((rate, body)),
             _ => {}
         }
         i += 8 + n + (n & 1);
@@ -572,8 +580,14 @@ async fn set_up(id: &'static str) -> Result<(), String> {
             return Err(format!("The speech model archive did not hold {}.", l.check));
         }
     }
-    c.choice = Some(id.into());
-    save(&c)?;
+    // the person may pick another option or language while this downloads: their newer settings stay
+    let (bin, card_bin, models, started_with) = (c.bin.clone(), c.card_bin.clone(), c.models.clone(), c.choice.clone());
+    update(|n| {
+        (n.bin, n.card_bin, n.models) = (bin, card_bin, models);
+        if n.choice == started_with {
+            n.choice = Some(id.into());
+        }
+    })?;
     JOB.update(|p| (p.step, p.done, p.total) = ("Measuring it on this computer".into(), 0, 0));
     if let Some((bin, model)) = ready_for(&c, id) {
         let lang = c.language.clone();
@@ -592,8 +606,9 @@ async fn set_up(id: &'static str) -> Result<(), String> {
                         here["cpu_secs"] = json!((s * 10.0).round() / 10.0);
                     }
                 }
-                c.here.insert(id.into(), here);
-                save(&c)?;
+                update(|n| {
+                    n.here.insert(id.into(), here);
+                })?;
             }
             Err(e) => JOB.say(format!("Measuring did not work: {e}")),
         }
@@ -669,16 +684,23 @@ pub async fn transcribe(wav: &[u8]) -> Result<String, String> {
     let samples: Vec<i16> = data.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     static N: AtomicU64 = AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let files: Vec<PathBuf> = (0..pieces(&samples, rate as usize).len()).map(|k| home().join(format!("rec-{}-{n}-{k}.wav", std::process::id()))).collect();
+    let files = Pieces((0..pieces(&samples, rate as usize).len()).map(|k| home().join(format!("rec-{}-{n}-{k}.wav", std::process::id()))).collect());
     // half a second of silence around each piece: Parakeet returned nothing for a clip that ended mid-word (14 Nov)
     let pad = vec![0i16; rate as usize / 2];
-    let wrote = pieces(&samples, rate as usize).iter().zip(&files).try_for_each(|(p, f)| fs::write(f, wav16(rate, &[&pad[..], p, &pad[..]].concat())));
+    let wrote = pieces(&samples, rate as usize).iter().zip(&files.0).try_for_each(|(p, f)| fs::write(f, wav16(rate, &[&pad[..], p, &pad[..]].concat())));
     let r = match wrote {
-        Ok(()) => run_picked(l, &bin, &model, lang.as_deref(), &files).await,
+        Ok(()) => run_picked(l, &bin, &model, lang.as_deref(), &files.0).await,
         Err(e) => Err(e.to_string()),
     };
-    files.iter().for_each(|f| drop(fs::remove_file(f)));
     r
+}
+
+/// a recording's pieces go when the request ends, also when the page closed before the answer
+struct Pieces(Vec<PathBuf>);
+impl Drop for Pieces {
+    fn drop(&mut self) {
+        self.0.iter().for_each(|f| drop(fs::remove_file(f)));
+    }
 }
 
 /// on the card when it is picked and has room for the job now, else on the processor with the same build and model
@@ -812,14 +834,15 @@ pub async fn choose(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Js
         ("hex", _) if !available() => bad("Hex is not installed here."),
         ("cloud", _) => {
             let (base, model, key) = (r.base.trim().trim_end_matches('/').to_string(), r.model.trim().to_string(), r.key.trim().to_string());
-            let local = ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|p| base.starts_with(p));
+            let local = crate::term::is_local_http(&base);
             if model.is_empty() || !(base.starts_with("https://") || base.starts_with("http://")) {
                 return bad("Give the service's address (it starts with https://) and its model.");
             }
             if !local && base.starts_with("http://") {
                 return bad("A recording and a key go only over https, or to a service on this computer.");
             }
-            let mut key_at = None;
+            // the page empties the key field after a save: an empty key keeps the one kept for this same address
+            let mut key_at = c.cloud.as_ref().filter(|o| o.base == base).and_then(|o| o.key_at.clone());
             if !key.is_empty() {
                 match crate::keys::keep("voice-cloud", &key, r.file_ok) {
                     Ok(k) => key_at = Some(k.at()),
@@ -841,6 +864,7 @@ pub async fn choose(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Js
                 Err(e) => bad(&e),
             }
         }
+        (_, Some(_)) if JOB.snapshot().running => bad("A speech engine is being set up; wait until it ends."),
         (_, Some(l)) => match save(&c) {
             Ok(()) => (StatusCode::ACCEPTED, Json(JOB.begin(set_up(l.id)))).into_response(),
             Err(e) => bad(&e),
@@ -1057,6 +1081,7 @@ mod tests {
         assert_eq!(p.iter().map(|x| x.iter().filter(|&&v| v == 8000).count()).sum::<usize>(), c.iter().filter(|&&v| v == 8000).count());
         let w = wav16(16000, &[1, -2, 3]);
         assert_eq!(pcm16(&w), Some((16000, &[1u8, 0, 254, 255, 3, 0][..])));
+        assert_eq!(pcm16(&wav16(400_000, &[1])), None, "a made up rate is no recording");
     }
 
     #[tokio::test]

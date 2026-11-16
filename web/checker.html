@@ -106,7 +106,7 @@ async function judge() {
   $('judge').querySelector('h2').textContent = 'Judge model (' + c.mode + ')';
   $('jnote').textContent = judgeOn ? 'On. Press "Ask the judge" on a finding.' : 'Off. The person judges.';
 }
-(async () => { try { answers = await (await fetch('/checker/answers')).json(); } catch {} await judge(); run(); })();
+(async () => { try { answers = await (await fetch('/checker/answers')).json(); } catch {} await judge().catch(() => { $('jnote').textContent = 'The judge setting could not be read.'; }); run(); })();
 
 </script>
 <script src="/ui.js" defer></script>

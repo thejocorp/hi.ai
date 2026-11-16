@@ -233,8 +233,8 @@ pub fn parse_iso(s: &str) -> Option<u64> {
     }
     let off = match rest {
         "" | "Z" => 0,
-        r if r.len() == 6 && (r.starts_with('+') || r.starts_with('-')) && &r[3..4] == ":" => {
-            let secs = r[1..3].parse::<i64>().ok()? * 3600 + r[4..6].parse::<i64>().ok()? * 60;
+        r if r.len() == 6 && (r.starts_with('+') || r.starts_with('-')) && r.get(3..4) == Some(":") => {
+            let secs = r.get(1..3)?.parse::<i64>().ok()? * 3600 + r.get(4..6)?.parse::<i64>().ok()? * 60;
             if r.starts_with('-') {
                 -secs
             } else {
@@ -494,6 +494,12 @@ pub async fn route(axum::extract::State(app): axum::extract::State<std::sync::Ar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_zone_with_letters_outside_ascii_is_no_time_and_no_panic() {
+        assert_eq!(parse_iso("2026-11-15T12:00:00+1\u{20ac}0"), None);
+        assert!(parse_iso("2026-11-15T12:00:00+01:00").is_some());
+    }
     #[cfg(unix)]
     use crate::agent::tests::fake;
     use crate::agent::tests::tmp;

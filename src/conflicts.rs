@@ -239,12 +239,11 @@ fn always_never(lines: &[Line], files: &[File], out: &mut Vec<Conflict>) {
 }
 
 /// the first Capitalised word before `at` in `s` that can name a thing (not a month, not short)
-fn subject(s: &str, at: usize) -> Option<String> {
+fn subject(s: &str, at: usize) -> Option<&str> {
     s[..at]
         .split(|c: char| !c.is_alphanumeric())
         .rev()
-        .find(|w| w.len() >= 4 && w.starts_with(char::is_uppercase) && !MONTHS.contains(&&w[..3.min(w.len())]) && !TIERS.contains(&w.to_lowercase().as_str()))
-        .map(str::to_lowercase)
+        .find(|w| w.len() >= 4 && w.starts_with(char::is_uppercase) && !w.get(..3).is_some_and(|m| MONTHS.contains(&m)) && !TIERS.contains(&w.to_lowercase().as_str()))
 }
 
 /// "Name ... 27B" sizes: (family, size) pairs of a line
@@ -265,11 +264,12 @@ fn numbers(lines: &[Line], files: &[File], env: &Env, out: &mut Vec<Conflict>) {
     let mut by: BTreeMap<String, Vec<(&Line, String)>> = BTreeMap::new();
     // a dated log line tells what was true that day, not what holds now
     for l in lines.iter().filter(|l| !is_dated(&l.text)) {
-        let low = l.text.to_lowercase();
+        // ASCII only, so a position in `low` is the same position in the line (a full lowercase changes byte lengths)
+        let low = l.text.to_ascii_lowercase();
         for t in TIERS {
             if let Some(at) = low.find(t).filter(|_| !low.contains("history")) {
-                if let Some(s) = subject(&l.text, at).filter(|s| l.text[..at].len() - l.text[..at].to_lowercase().rfind(s.as_str()).unwrap_or(0) < 100) {
-                    by.entry(s).or_default().push((l, (*t).to_string()));
+                if let Some(s) = subject(&l.text, at).filter(|s| at - l.text[..at].rfind(*s).unwrap_or(0) < 100) {
+                    by.entry(s.to_lowercase()).or_default().push((l, (*t).to_string()));
                 }
                 break;
             }
@@ -277,13 +277,15 @@ fn numbers(lines: &[Line], files: &[File], env: &Env, out: &mut Vec<Conflict>) {
     }
     for (name, v) in &by {
         let first = &v[0];
+        let mut letters = name.chars();
+        let shown: String = letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
         if let Some((l2, t2)) = v.iter().find(|(l, t)| *t != first.1 && l.file != first.0.file) {
             out.push(Conflict {
                 kind: "numbers",
                 strength: 70,
                 a: place(files, first.0),
                 b: Some(place(files, l2)),
-                question: format!("{}{} is tied to {} here and {t2} there. Which is the one in use?{}", name[..1].to_uppercase(), &name[1..], first.1, newer(files, first.0, l2)),
+                question: format!("{shown} is tied to {} here and {t2} there. Which is the one in use?{}", first.1, newer(files, first.0, l2)),
             });
         }
     }
@@ -647,6 +649,19 @@ mod tests {
         let n = |k: &str| r.conflicts.iter().filter(|c| c.kind == k).count();
         let dump = format!("{:#?}", r.conflicts);
         assert_eq!((n("always_never"), n("numbers"), n("dead_name"), n("drift"), n("reality")), (1, 1, 1, 1, 1), "{dump}");
+    }
+
+    #[test]
+    fn letters_outside_ascii_never_panic_the_tier_scan() {
+        let files: Vec<File> = (1..3).map(|secs| File { shown: format!("{secs}.md"), date: String::new(), secs }).collect();
+        let line = |file, text: &str| Line { file, no: 1, text: text.into() };
+        // Ă and ă take two bytes, so byte 3 falls inside a letter; İ grows by a byte when lowercased
+        let lines = [line(0, "- Ăăxx uses opus"), line(0, "- İİİİİ Zeta opus"), line(0, "- Ștefan uses opus"), line(1, "- Ștefan uses sonnet")];
+        let env = Env { home: PathBuf::new(), src: PathBuf::new(), bins: vec![], units: vec![] };
+        let mut out = vec![];
+        numbers(&lines, &files, &env, &mut out);
+        let questions: Vec<&str> = out.iter().map(|c| c.question.as_str()).collect();
+        assert!(questions.iter().any(|q| q.starts_with("Ștefan is tied to opus here and sonnet there")), "{questions:#?}");
     }
 
     #[test]

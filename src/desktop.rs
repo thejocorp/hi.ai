@@ -670,8 +670,6 @@ fn refresh(data: &Path) {
     refresh_icons(data);
 }
 
-/// What a running desktop needs to show a changed icon, as Council does it: the GTK icon cache, KDE's service cache, and
-/// KIconLoader's change signal (Plasma keeps icons in memory until it hears it). Missing tools are skipped.
 fn refresh_icons(data: &Path) {
     let hicolor = data.join("icons/hicolor");
     // a theme folder whose time changed is read again

@@ -346,6 +346,15 @@ fn judge_read(path: &std::path::Path) -> Value {
         .unwrap_or_else(|| json!({"mode": "off"}))
 }
 
+/// the checks read Claude Code's logs, so Claude Code did the work being checked
+const WORKER: &str = "claude";
+
+/// an agents.json entry may judge unless its name or its program is the worker (a renamed entry still runs it)
+fn may_judge(a: &agent::AgentCfg, worker: &str) -> bool {
+    let program = a.command.first().and_then(|p| std::path::Path::new(p).file_name()).map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+    !a.name.to_lowercase().contains(&worker.to_lowercase()) && !program.contains(&worker.to_lowercase())
+}
+
 /// the checker is never the agent that did the work
 pub fn judge_allowed(choice: &Value, worker: &str) -> bool {
     // "claude" is the worker when the judge is "Claude Code" or "claude"
@@ -366,7 +375,7 @@ pub async fn judge_get(State(app): State<Arc<App>>, headers: HeaderMap) -> Respo
         return e.into_response();
     }
     let fits = tokio::task::spawn_blocking(crate::local::local_picks).await.is_ok_and(|p| p["picks"].as_array().is_some_and(|a| a.iter().any(|m| m["fit"] == "fits")));
-    let agents: Vec<String> = crate::agent::Config::load(&app.files.config).map(|c| c.agents.iter().map(|a| a.name.clone()).collect()).unwrap_or_default();
+    let agents: Vec<String> = crate::agent::Config::load(&app.files.config).map(|c| c.agents.iter().filter(|a| may_judge(a, WORKER)).map(|a| a.name.clone()).collect()).unwrap_or_default();
     Json(json!({"choice": judge_load(), "options": judge_options(fits, &agents), "judge_runs": true})).into_response()
 }
 
@@ -446,9 +455,9 @@ pub async fn ask_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(v):
     if choice["mode"] == "off" {
         return bad(StatusCode::CONFLICT, "No judge is chosen. Pick one in Setup, under Checker judge.");
     }
-    // the checks read Claude Code's logs, so Claude Code did the work being checked
-    let worker = v["worker"].as_str().unwrap_or("claude");
-    if !judge_allowed(&choice, worker) {
+    let worker = v["worker"].as_str().unwrap_or(WORKER);
+    let runs_worker = choice["agent"].as_str().and_then(|n| agent::Config::load(&app.files.config).ok()?.agent(n).map(|a| !may_judge(a, worker)));
+    if !judge_allowed(&choice, worker) || runs_worker == Some(true) {
         return bad(StatusCode::CONFLICT, "The judge is the agent whose work is checked. Pick another judge in Setup.");
     }
     let (title, proof) = (v["title"].as_str().unwrap_or_default(), v["proof"].as_str().unwrap_or_default());
@@ -488,6 +497,9 @@ pub async fn answers_set(State(app): State<Arc<App>>, headers: HeaderMap, Json(v
     if id.is_empty() || id.len() > 80 {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "No finding id."}))).into_response();
     }
+    // two quick clicks run at once; without the lock one read-modify-write drops the other's answer
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _saving = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = answers_file();
     let mut all = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     match v["answer"].as_str() {
@@ -669,6 +681,9 @@ mod tests {
         assert!(!o.iter().any(|x| x.to_string().to_lowercase().contains("minimax")));
         assert!(!judge_allowed(&json!({"mode": "agent", "agent": "pi"}), "pi") && judge_allowed(&json!({"mode": "agent", "agent": "pi"}), "claude") && judge_allowed(&json!({"mode": "local"}), "pi"));
         assert_eq!(judge_read(std::path::Path::new("/nonexistent/judge.json"))["mode"], "off");
+        let entry = |name: &str, program: &str| serde_json::from_value::<agent::AgentCfg>(json!({"name": name, "command": [program, "-p"], "models": []})).unwrap();
+        assert!(!may_judge(&entry("claude", "claude"), WORKER) && !may_judge(&entry("coder", "/usr/local/bin/claude"), WORKER), "a renamed entry that runs the worker is no judge");
+        assert!(may_judge(&entry("pi", "pi"), WORKER));
     }
 
     #[test]

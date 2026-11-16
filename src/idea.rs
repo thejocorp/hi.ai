@@ -426,6 +426,8 @@ pub fn writer(files: &Files) -> Option<agent::Spec> {
 /// a model server from Setup answers with hi.ai's own instructions as its system message, one more try when the answer
 /// holds no JSON as for an agent; None when the writer is an agent
 async fn server_json(spec: &agent::Spec, system: &str, prompt: &str, who: &str, log: &Path) -> Option<Result<Value, String>> {
+    // an agent is asked elsewhere and recorded there; a request record here would show as a failed extra request
+    crate::server_base(spec)?;
     let once = || async {
         let rec = crate::record::begin(&crate::record::file_of(log), who, &spec.agent, &spec.model, spec.cwd.as_deref(), prompt, "running");
         let r = crate::server_chat(spec, system, prompt).await;
@@ -543,6 +545,16 @@ pub async fn run(idea: &str, folder: Option<&str>, files: &Files) -> Result<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_agent_writer_leaves_no_failed_model_server_request() {
+        let log = std::env::temp_dir().join(format!("hiai-idea-agent-writer-{}/calls.jsonl", std::process::id()));
+        let spec = agent::Spec { agent: "claude".into(), model: "m".into(), command: vec!["claude".into(), "-p".into()], cwd: None, task_arg: true, hooks: None };
+        assert!(server_json(&spec, "s", "p", "idea", &log).await.is_none());
+        assert!(!crate::record::file_of(&log).exists(), "an agent writer wrote a model server request");
+        let server = agent::Spec { command: ["hi-ai", "ask", "--endpoint", "http://127.0.0.1:9"].map(String::from).into(), ..spec };
+        assert_eq!(crate::server_base(&server), Some("http://127.0.0.1:9"));
+    }
 
     /// the writer the person set up improves the text; with none set the answer is None, and the text is not kept anywhere
     #[cfg(unix)]

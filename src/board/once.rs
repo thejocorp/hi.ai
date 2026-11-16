@@ -45,7 +45,8 @@ pub(super) fn after_exit_boxed(app: Arc<App>, id: String, projects_path: PathBuf
 
 pub(super) async fn after_exit_in(app: Arc<App>, id: String, projects_path: PathBuf, timeout: Duration) {
     let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else { return };
-    if card.column != Column::Review || card.worktree.is_none() || card.head.is_none() {
+    // a test set card's check and score belong to its run (testset::run_task); a check or round from here would race it
+    if card.column != Column::Review || card.worktree.is_none() || card.head.is_none() || card.test.is_some() {
         return;
     }
     let proj = card_project(&projects::load(&projects_path), &card);
@@ -284,6 +285,23 @@ esac
         assert_eq!(fs::read_to_string(&count_file).unwrap().lines().count(), ROUND_LIMIT as usize + 1);
         b.stop_all().await;
         let _ = fs::remove_file(&count_file);
+        let _ = fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_test_set_card_leaves_its_check_to_the_test_set_run() {
+        let marker = std::env::temp_dir().join(format!("hiai-once-test-card-{}", std::process::id()));
+        let _ = fs::remove_file(&marker);
+        let check = format!("touch {}; exit 1", marker.display());
+        let (r, pfile, app, b, id) = setup_once_repo("once-test-card", &check, true, true, "echo done > work.txt\n");
+        b.edit(|cards| cards[0].test = Some("r1".into()));
+        start_at(&app, &id, &pfile, crate::usage::now()).await.unwrap();
+        super::super::tests::wait_board(&b, "test card leaves Running", || b.cards()[0].column == Column::Review && b.cards()[0].exit.is_some()).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let c = b.cards().remove(0);
+        assert!(!b.check_running(&id) && c.check.is_none() && c.rounds == 0 && !marker.exists(), "the exit of a test card started a check or a round");
+        b.stop_all().await;
         let _ = fs::remove_dir_all(r);
     }
 

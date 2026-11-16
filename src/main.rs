@@ -306,9 +306,15 @@ fn extra_of(arg: Option<&str>) -> Result<Value, String> {
 
 /// One call to a model server from Setup (an agent whose command is `hi-ai ask --endpoint`) with hi.ai's own instructions
 /// as the system message; None when the agent is not one. The key comes from where its --key-in names, as for `hi-ai ask`.
+/// the address of a model server from Setup (`hi-ai ask --endpoint <url>`); None for an agent
+pub(crate) fn server_base(spec: &agent::Spec) -> Option<&str> {
+    let i = spec.command.iter().position(|a| a == "--endpoint")?;
+    spec.command.get(1).is_some_and(|a| a == "ask").then(|| spec.command.get(i + 1).map(String::as_str)).flatten()
+}
+
 pub(crate) async fn server_chat(spec: &agent::Spec, system: &str, prompt: &str) -> Option<Result<String, String>> {
     let arg = |f: &str| spec.command.iter().position(|a| a == f).and_then(|i| spec.command.get(i + 1)).map(String::as_str);
-    let base = arg("--endpoint").filter(|_| spec.command.get(1).is_some_and(|a| a == "ask"))?;
+    let base = server_base(spec)?;
     Some(
         async {
             let limit = Duration::from_secs(90);

@@ -224,16 +224,17 @@ pub fn brain_rows(pl: &[Place], apply: bool) -> Vec<Value> {
         }
     }
     let same = |at: &Path| fs::canonicalize(at).ok().is_some_and(|a| fs::canonicalize(&real).ok() == Some(a));
-    pl.iter()
-        .filter(|p| p.agent != "shared" && p.scope == "you")
-        .map(|p| {
+    // codex, agy, pi and opencode read the shared folder itself, so it is a row of its own even when no other agent is here
+    let shared_row = json!({"agent": "shared", "label": label_of("shared"), "state": if real.join("SKILL.md").is_file() { "linked" } else { "not linked" }, "why": null});
+    std::iter::once(shared_row)
+        .chain(pl.iter().filter(|p| p.agent != "shared" && p.scope == "you").map(|p| {
             let at = p.dir.join("hi-ai-brain");
             let mut why = None;
             if apply && !same(&at) {
                 why = link(&real, p).err();
             }
             json!({"agent": p.agent, "label": label_of(p.agent), "state": if same(&at) { "linked" } else { "not linked" }, "why": why})
-        })
+        }))
         .collect()
 }
 
@@ -364,7 +365,7 @@ mod tests {
         let before = brain_rows(&pl, false);
         assert!(before.iter().all(|r| r["state"] == "not linked") && !home.join(".agents").exists(), "{before:?}");
         let rows = brain_rows(&pl, true);
-        assert_eq!(rows.iter().map(|r| r["agent"].as_str().unwrap()).collect::<Vec<_>>(), ["claude", "hermes"]);
+        assert_eq!(rows.iter().map(|r| r["agent"].as_str().unwrap()).collect::<Vec<_>>(), ["shared", "claude", "hermes"]);
         assert!(rows.iter().all(|r| r["state"] == "linked"), "{rows:?}");
         let text = fs::read_to_string(home.join(".claude/skills/hi-ai-brain/SKILL.md")).unwrap();
         assert!(text.contains("hi-ai brain find") && text.lines().nth(2).unwrap().len() < 200, "short description");
@@ -374,7 +375,17 @@ mod tests {
         fs::remove_file(home.join(".hermes/skills/hi-ai-brain")).unwrap();
         fs::create_dir_all(home.join(".hermes/skills/hi-ai-brain")).unwrap();
         let rows = brain_rows(&pl, true);
-        assert!(rows[1]["state"] == "not linked" && rows[1]["why"].as_str().unwrap().contains("leaves it"), "{rows:?}");
+        assert!(rows[2]["state"] == "not linked" && rows[2]["why"].as_str().unwrap().contains("leaves it"), "{rows:?}");
+    }
+
+    /// codex, agy, pi and opencode read ~/.agents/skills itself: with none of claude or hermes here the page still offers Connect
+    #[test]
+    fn the_brain_skill_can_be_connected_when_only_shared_folder_agents_are_here() {
+        let home = crate::agent::tests::tmp("brainshared").join("home");
+        let pl = vec![Place { agent: "shared", scope: "you", dir: home.join(".agents/skills") }];
+        assert_eq!(brain_rows(&pl, false)[0]["state"], "not linked");
+        assert_eq!(brain_rows(&pl, true)[0]["state"], "linked");
+        assert!(home.join(".agents/skills/hi-ai-brain/SKILL.md").is_file());
     }
 
     #[test]

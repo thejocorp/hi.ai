@@ -1517,7 +1517,7 @@ async fn models_at_with(http: &reqwest::Client, base: &str, key: Option<&str>) -
 
 pub(crate) async fn models_at(base: &str, key: Option<&str>) -> Result<Vec<String>, String> {
     let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(4));
-    if ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|p| base.starts_with(p)) {
+    if crate::term::is_local_http(base) {
         builder = builder.no_proxy();
     }
     let http = builder.build().map_err(|e| e.to_string())?;
@@ -1613,7 +1613,7 @@ pub async fn add_server(State(app): State<Arc<App>>, headers: HeaderMap, Json(r)
     }
     let base = r.base.trim().trim_end_matches('/').to_string();
     let (name, model, key) = (short_name(&r.name, 24), r.model.trim().to_string(), r.key.trim().to_string());
-    let local = ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|p| base.starts_with(p));
+    let local = crate::term::is_local_http(&base);
     if name.is_empty() || model.is_empty() || model.len() > 200 || !(base.starts_with("https://") || base.starts_with("http://")) {
         return fail(StatusCode::BAD_REQUEST, "Give a name, the server address (it starts with http:// or https://) and a model.");
     }

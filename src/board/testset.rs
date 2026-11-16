@@ -494,8 +494,12 @@ async fn run_task(app: &Arc<App>, plan: &Plan, run: &Run, t: &Task, stop: &mut t
             }
         },
     }
-    // an agent that simply exits (one that runs a task and ends) sends no end of turn, so no check ran: run it once here
-    if why.is_none() && o.note.is_none() && b.cards().iter().any(|c| c.id == id && c.check.is_none()) && b.start_check_with(&id, &projects::path(), plan.check_timeout, None).is_ok() {
+    // an agent that simply exits (one that runs a task and ends) sends no end of turn, so no check ran: run it once here;
+    // a check its last turn started may still run, and is waited for the same way
+    if why.is_none()
+        && o.note.is_none()
+        && (b.check_running(&id) || b.cards().iter().any(|c| c.id == id && c.check.is_none()) && b.start_check_with(&id, &projects::path(), plan.check_timeout, None).is_ok())
+    {
         while b.check_running(&id) && t0.elapsed() < plan.task_limit + plan.check_timeout && !*stop.borrow() {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }

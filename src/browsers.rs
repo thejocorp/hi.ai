@@ -79,9 +79,9 @@ fn system_default() -> Option<Browser> {
     {
         let d = crate::setup::on_path("defaults", OsStr::new("/usr/bin"))?;
         let (out, _) = crate::setup::run_capture(&d, &["read", "com.apple.LaunchServices/com.apple.launchservices.secure", "LSHandlers"], Duration::from_secs(3))?;
-        // no entry means the system's own browser, which the seat cannot drive
+        // no entry means the system's own browser; -W waits for the new copy to quit, so a headless picture is written before `open` returns
         let id = mac_bundle(&out).unwrap_or_else(|| "com.apple.safari".into());
-        return Some(Browser { name: id.clone(), argv: ["open", "-n", "-b", &id, "--args"].map(String::from).into() });
+        return Some(Browser { name: id.clone(), argv: ["open", "-W", "-n", "-b", &id, "--args"].map(String::from).into() });
     }
     #[cfg(windows)]
     {

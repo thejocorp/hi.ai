@@ -161,6 +161,7 @@ async fn run_shot(argv: &[String], width: u32, out: &FsPath, limit: Duration) ->
         term::kill_leftovers(p);
     }
     if timed_out {
+        let _ = fs::remove_file(&err_file);
         let secs = limit.as_secs();
         let span = match secs {
             0 => format!("{} ms", limit.as_millis()),
@@ -227,7 +228,15 @@ async fn take_with(app: &Arc<App>, id: &str, browser: Option<&FsPath>, limit: Du
 }
 
 pub(super) async fn take(app: &Arc<App>, id: &str) -> Result<Vec<PathBuf>, Reply> {
-    take_with(app, id, None, SHOT_TIMEOUT).await
+    take_detached(app, id, None, SHOT_TIMEOUT).await
+}
+
+/// a closed page drops its request; the pictures run on in their own task, so the time limit and the clean up still happen
+async fn take_detached(app: &Arc<App>, id: &str, browser: Option<PathBuf>, limit: Duration) -> Result<Vec<PathBuf>, Reply> {
+    let (app, id) = (Arc::clone(app), id.to_string());
+    tokio::spawn(async move { take_with(&app, &id, browser.as_deref(), limit).await })
+        .await
+        .unwrap_or_else(|e| Err(fail(StatusCode::INTERNAL_SERVER_ERROR, format!("Taking the pictures stopped: {e}"))))
 }
 
 fn reply_json(id: &str) -> Value {
@@ -483,12 +492,33 @@ mod tests {
         assert!(widths(&app, &id).is_empty(), "card must get no picture when a width times out");
         assert!(!pictures_dir(&app).join(format!(".tmp-{id}-1440.png")).exists());
         assert!(!pictures_dir(&app).join(format!(".tmp-{id}-390.png")).exists());
+        let left: Vec<_> = fs::read_dir(pictures_dir(&app)).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(left.is_empty(), "a stopped picture leaves no error file or profile: {left:?}");
         #[cfg(target_os = "linux")]
         {
             let pid = fs::read_to_string(&pid_file).unwrap().trim().to_string();
             assert!(gone(&pid), "browser pid {pid} must be killed after timeout");
         }
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_closed_page_still_finishes_the_pictures_and_leaves_no_temporary_files() {
+        let dir = agent::tests::tmp("pics-closed");
+        let (app, b, id) = test_app_in(&dir);
+        set_live_preview(&b, &id, 8127);
+        let script = dir.join("slow-browser.sh");
+        write_script(&script, "#!/bin/sh\nout=\"\"\nfor a in \"$@\"; do\n  case \"$a\" in\n    --screenshot=*) out=\"${a#--screenshot=}\" ;;\n  esac\ndone\nsleep 1\nprintf 'PNG' > \"$out\"\n");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), take_detached(&app, &id, Some(script.clone()), Duration::from_secs(10))).await.is_err(),
+            "the page closes before the pictures are done"
+        );
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(widths(&app, &id).len(), SHOTS.len(), "the pictures are finished after the page closed");
+        let left: Vec<_> = fs::read_dir(pictures_dir(&app)).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with('.')).collect();
+        assert!(left.is_empty(), "no temporary file is left: {left:?}");
         let _ = fs::remove_dir_all(dir);
     }
 

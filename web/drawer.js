@@ -62,7 +62,9 @@
     try { sessionStorage.setItem('hi.ai.drawer', JSON.stringify({ id: j.id, name })); } catch { /* private window */ }
     attach(name, j.id);
   }
-  function toggle() { if (!el.hidden) show(false); else if (id && !ended) show(true); else shell(); }
+  // a second press while the first shell still starts would start another one
+  let starting = null;
+  function toggle() { if (!el.hidden) show(false); else if (id && !ended) show(true); else if (!starting) starting = shell().finally(() => { starting = null; }); }
   const closeIt = () => id && !ended ? hiaiTermClose(id, () => { ended = true; show(false); }) : show(false);
   el.querySelector('.dclose').onclick = closeIt;
   if (btn) btn.onclick = toggle;

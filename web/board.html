@@ -429,6 +429,8 @@ async function sideBySide(c, path) {
     const [m, r] = await Promise.all([loadMonaco(), fetch('/board/' + c.id + '/diff/file?path=' + encodeURIComponent(path))]);
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'The file could not be read.');
+    // closed while it was reading: no editor is made for a closed dialog
+    if (!$('sbs').open) return;
     box.replaceChildren();
     diffTheme(m);
     const ed = m.editor.createDiffEditor(box, {readOnly: true, automaticLayout: true, theme: 'hiai', renderSideBySide: innerWidth > 760, fontSize: 13, renderOverviewRuler: false, overviewRulerLanes: 0, hideCursorInOverviewRuler: true, scrollBeyondLastLine: false, renderFinalNewline: 'on'});

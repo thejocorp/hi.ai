@@ -88,7 +88,8 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const WORD = { supported: 'Supported', partly: 'Partly', contradicted: 'Contradicted', not_checked: 'Not checked' };
 const FAIL = { http_error: 'could not be read', too_big: 'too big', refused: 'refused', timeout: 'timed out', error: 'could not be read', not_text: 'not a text page' };
 let timer = null, current = null;
-const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : null;
+// a source on the web, or a kept copy on this server; never `//other.host` or a script address
+const safeUrl = u => /^(https?:\/\/|\/(?![\/\\]))/i.test(u || '') ? u : null;
 function link(href, text, cls) { const u = safeUrl(href); if (!u) return el('span', text, cls); const a = el('a', text, cls); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
 function render(r) {
   $('res').hidden = false;

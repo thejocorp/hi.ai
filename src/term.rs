@@ -402,6 +402,11 @@ pub fn is_loopback(addr: &str) -> bool {
     addr.parse::<std::net::SocketAddr>().is_ok_and(|a| a.ip().is_loopback())
 }
 
+/// a plain http address of a service on this computer; `http://localhost.example.com` is someone else's
+pub fn is_local_http(base: &str) -> bool {
+    reqwest::Url::parse(base).is_ok_and(|u| u.scheme() == "http" && matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -787,6 +792,8 @@ mod tests {
         assert!(!origin_ok(&h(Some("http://localhost:8650")), "0.0.0.0:8650"));
         assert!(origin_ok(&h(Some("http://192.168.1.5:8650")), "192.168.1.5:8650"));
         assert!(is_loopback(a) && !is_loopback("0.0.0.0:8650") && !is_loopback("192.168.1.5:8650"));
+        assert!(["http://localhost:8080/v1", "http://127.0.0.1:9", "http://[::1]:1/v1"].iter().all(|b| is_local_http(b)));
+        assert!(!["http://localhost.example.com/v1", "http://127.0.0.1.example.com", "https://localhost", "localhost:80"].iter().any(|b| is_local_http(b)));
     }
 
     #[test]

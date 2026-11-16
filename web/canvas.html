@@ -409,7 +409,7 @@ $('save').onclick = async () => {
 // a recipe holds its switches; parts that are not in this setup are named and skipped
 $('load').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
-  if (!f) return;
+  if (!f || !data) return;
   let doc;
   try { doc = JSON.parse(await f.text()); if (!Array.isArray(doc.nodes)) throw 0; }
   catch { $('msg').className = 'sub err'; $('msg').textContent = 'That file is not a recipe.'; return; }
@@ -420,7 +420,7 @@ $('load').onchange = async e => {
   draw(); detail(); await save();
   $('msg').textContent += ' Loaded ' + f.name + '.' + (missing.length ? ' Not in your setup: ' + missing.join(', ') + '.' : '');
 };
-$('reset').onclick = () => { off = new Set(); draw(); detail(); save(); };
+$('reset').onclick = () => { if (!data) return; off = new Set(); draw(); detail(); save(); };
 addEventListener('resize', () => data && draw());
 
 // the find box: starting points fill it; skills come from the S100 gold index, one line each: what it is for, when you need it
@@ -646,7 +646,8 @@ $('skfind').oninput = () => sk && fillSkills();
 
 // S100: the skills that fit this project, each with a card to judge it by; an add is a link and only on a click
 let gd = null, gTimer = 0;
-const gChosen = new Set();
+// each place is ticked the first time it shows; the person's unticks stay through every refresh
+const gChosen = new Set(), gSeen = new Set();
 const gDate = t => t ? new Date(t * 1000).toISOString().slice(0, 10) : 'not known';
 const gKb = b => b < 10240 ? num(b) + ' bytes' : num(Math.round(b / 1024)) + ' KB';
 async function loadGold() {
@@ -656,11 +657,10 @@ async function loadGold() {
   const ix = gd.index;
   $('gprofile').replaceChildren(...(gd.profile.length ? gd.profile.map(t => { const s = h('span', 'gchip', t.word); s.title = 'From ' + t.from; return s; }) : [h('span', 'more', 'hi.ai found no stack files in this project, so it cannot rank by fit.')]));
   $('gcount').textContent = num(gd.matching) + ' of ' + num(ix.unique) + ' skills fit this project. Read ' + num(ix.found) + ' skill folders in ' + num(ix.took_ms) + ' ms; ' + num(ix.folded) + ' were copies of another and are folded into the best one.';
-  for (const p of gd.places) if (!gChosen.has(p.key) && !gd.chosen_seen) gChosen.add(p.key);
-  gd.chosen_seen = true;
+  for (const p of gd.places) if (!gSeen.has(p.key)) { gSeen.add(p.key); gChosen.add(p.key); }
   $('gplaces').replaceChildren(h('span', 'more', 'Add for:'), ...gd.places.map(p => {
     const l = h('label', 'gpl'), c = h('input'); c.type = 'checkbox'; c.checked = gChosen.has(p.key);
-    c.onchange = () => { c.checked ? gChosen.add(p.key) : gChosen.delete(p.key); };
+    c.onchange = () => { c.checked ? gChosen.add(p.key) : gChosen.delete(p.key); fillGold(); };
     l.append(c, document.createTextNode(' ' + p.label)); if (p.note) l.title = p.note; return l;
   }));
   $('gsources').replaceChildren(...ix.sources.map(s => { const li = h('li'); li.append(h('span', 'n', s.label), h('span', 'o', num(s.skills) + ' skills'), h('div', 'f', s.path)); if (s.kind === 'repo') { const b = h('button', '', 'Remove'); b.type = 'button'; b.onclick = () => gSource(s.path, true); li.append(b); } return li; }));
@@ -887,7 +887,9 @@ async function loadAgents() {
           own_skills: c ? !!c.own_skills : false,
           own_hooks: c ? !!c.own_hooks : false,
         };
-      });
+      })
+      // one agent with several models is one agent here
+      .filter((a, i, all) => all.findIndex(o => o.bin === a.bin) === i);
   } catch (x) { agentsList = []; }
   const selEl = $('agpick');
   if (!agentsList.length) {

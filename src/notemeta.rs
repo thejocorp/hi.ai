@@ -35,6 +35,18 @@ pub fn run_limited(cmd: &mut std::process::Command, secs: u64) -> Option<(bool, 
     use std::io::Read;
     use std::process::Stdio;
     let mut c = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    // both pipes are read while the command runs: one that writes more than a pipe holds would otherwise wait for the limit
+    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            if let Some(mut p) = pipe {
+                let _ = p.by_ref().take(1 << 20).read_to_end(&mut b);
+                let _ = std::io::copy(&mut p, &mut std::io::sink());
+            }
+            String::from_utf8_lossy(&b).into_owned()
+        })
+    }
+    let (out, err) = (drain(c.stdout.take()), drain(c.stderr.take()));
     let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
     let status = loop {
         if let Some(s) = c.try_wait().ok()? {
@@ -47,18 +59,7 @@ pub fn run_limited(cmd: &mut std::process::Command, secs: u64) -> Option<(bool, 
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
-    let read = |p: Option<&mut dyn Read>| {
-        let mut s = String::new();
-        if let Some(p) = p {
-            let mut b = vec![];
-            let _ = p.take(1 << 20).read_to_end(&mut b);
-            s = String::from_utf8_lossy(&b).into_owned();
-        }
-        s
-    };
-    let out = read(c.stdout.as_mut().map(|p| p as &mut dyn Read));
-    let err = read(c.stderr.as_mut().map(|p| p as &mut dyn Read));
-    Some((status.success(), out, err))
+    Some((status.success(), out.join().unwrap_or_default(), err.join().unwrap_or_default()))
 }
 
 /// seconds east of UTC from the text of `date +%z` ("+0200", "-0530")
@@ -311,5 +312,12 @@ mod tests {
         assert!(run_limited(std::process::Command::new("sh").args(["-c", "sleep 30"]), 1).is_none());
         assert!(t.elapsed().as_secs() < 10);
         assert_eq!(run_limited(std::process::Command::new("sh").args(["-c", "echo hi"]), 5).unwrap(), (true, "hi\n".to_string(), String::new()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_writes_more_than_a_pipe_holds_still_finishes() {
+        let big = run_limited(std::process::Command::new("sh").args(["-c", "head -c 300000 /dev/zero | tr '\\0' a; head -c 300000 /dev/zero | tr '\\0' b >&2"]), 5);
+        assert_eq!(big.map(|(ok, out, err)| (ok, out.len(), err.len())), Some((true, 300_000, 300_000)));
     }
 }
