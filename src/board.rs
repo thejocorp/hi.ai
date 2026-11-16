@@ -4928,11 +4928,10 @@ mod tests {
         let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
         let card = board.add("Timeout task", "tool/small", Some(repo.display().to_string()), false);
 
-        board.start_check_with(&card.id, &pfile, Duration::from_secs(2), Some(vec![])).unwrap();
-        for _ in 0..40 {
-            if pidfile.is_file() {
-                break;
-            }
+        // the limit also covers the shell writing its pid file, so it must hold on a loaded machine; the wait is on wall time, not on a count of sleeps
+        board.start_check_with(&card.id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !pidfile.is_file() && Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         let child_pid = fs::read_to_string(&pidfile).unwrap_or_default().trim().to_string();
@@ -5189,7 +5188,9 @@ mod tests {
     #[tokio::test]
     async fn a_check_that_fails_twice_and_then_passes_lands_in_review_on_its_head() {
         let tag = "auto-rounds-pass";
-        let cnt = std::env::temp_dir().join(format!("hiai-{tag}-{}", std::process::id()));
+        // the check command is in the round message and a line with one of the person's private words is dropped, so the path has no digits (a pid can hold "54" or "100")
+        let letters: String = std::process::id().to_string().bytes().map(|d| (b'a' + d - b'0') as char).collect();
+        let cnt = std::env::temp_dir().join(format!("hiai-{tag}-{letters}"));
         let cmd = format!("n=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}; if [ $n -ge 3 ]; then echo fine; else echo \"broken line $n\"; exit 1; fi", c = cnt.display());
         let (r, pfile, b, id, wt, t) = running_card(tag, &cmd, true);
         for turn in 1u32..=3 {
