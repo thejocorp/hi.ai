@@ -1,6 +1,6 @@
 [package]
 name = "hi-ai-window"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "The hi.ai app window: a Tauri window around the pages the hi-ai server serves"
 license = "MIT OR Apache-2.0"

@@ -3,7 +3,7 @@
 #   curl -fsSL https://github.com/thejocorp/hi.ai-releases/releases/latest/download/install.sh | sh
 # Debian, Ubuntu and their relatives get the deb package (sudo asks for your password once), other Linux desktops the
 # AppImage in ~/.local/bin, a Linux without a desktop the server alone, a Mac the app in Applications.
-# HIAI_VERSION=v0.1.0 installs that release instead of the newest. Run the line again to reinstall.
+# HIAI_VERSION=v0.1.1 installs that release instead of the newest. Run the line again to reinstall.
 set -eu
 releases=https://github.com/thejocorp/hi.ai-releases/releases
 if [ -n "${HIAI_VERSION:-}" ]; then from=$releases/download/$HIAI_VERSION; else from=$releases/latest/download; fi

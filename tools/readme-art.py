@@ -182,7 +182,7 @@ def hero(p):
     out.append(f'<g opacity="0">{p.animate("opacity", [(0, 0), (A0, 1), (B0, 0)])}{p.text(38, SY, "1 running", 12, T)}</g>')
     out.append(f'<g opacity="0">{p.animate("opacity", [(0, 0), (B0, 1), (DONE, 0)])}{p.text(38, SY, "2 running", 12, T)}</g>')
     ver = W - 20 - 12 * 12 * CELL
-    out.append(p.text(150, SY, "brain: vault", 12, T) + p.text(ver, SY, "hi.ai v0.1.0", 12, T))
+    out.append(p.text(150, SY, "brain: vault", 12, T) + p.text(ver, SY, "hi.ai v0.1.1", 12, T))
     px = ver - 28  # a palette: a round board with a dot for each colour
     out.append(f'<circle cx="{num(px + 8)}" cy="{SY - 4}" r="7.5" fill="none" stroke="{T}" stroke-width="1.4"/>'
                + "".join(f'<circle cx="{num(px + dx)}" cy="{SY - 4 + dy}" r="1.7" fill="{col}"/>' for dx, dy, col in [(4.5, -1.5, A), (8, -3.7, T), (11.5, -1.5, A)]))
