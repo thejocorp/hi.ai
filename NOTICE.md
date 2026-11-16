@@ -9,7 +9,7 @@ hi.ai serves these files itself, with their licence texts beside them.
 - [xterm.js](https://github.com/xtermjs/xterm.js) 6.0.0, MIT: the terminals in the pages (`web/vendor/xterm.js`, `xterm.css`, `LICENSE-xterm`).
 - [xterm.js fit addon](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-fit) 0.11.0, MIT: a terminal fills its pane (`addon-fit.js`, `LICENSE-addon-fit`).
 - [xterm.js search addon](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-search) 0.16.0, MIT: find in a terminal (`addon-search.js`, `LICENSE-addon-search`).
-- [Monaco Editor](https://github.com/microsoft/monaco-editor), MIT: the side by side diff on the board (`web/vendor/monaco`, with `LICENSE` and the notices of the code inside it in `ThirdPartyNotices.txt`).
+- [Monaco Editor](https://github.com/microsoft/monaco-editor) 0.57.0, MIT: the side by side diff on the board (`web/vendor/monaco`, with `LICENSE` and the notices of the code inside it in `ThirdPartyNotices.txt`).
 
 The repo ships no fonts and no icon sets: the pages use the fonts of your system, and the icons and logos in `web/` are drawn for hi.ai.
 

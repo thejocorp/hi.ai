@@ -4,7 +4,7 @@
 (() => {
   const el = document.createElement('section');
   el.id = 'drawer'; el.className = 'drawer'; el.hidden = true; el.setAttribute('aria-label', 'Terminal');
-  el.innerHTML = '<div class="dhead"><b>Terminal</b><span class="state" role="status"></span><span class="dtools"></span><button type="button" class="dclose">Close</button></div><div class="dterm"></div>';
+  el.innerHTML = '<div class="dhead"><b>Terminal</b><span class="state" role="status"></span><span class="dtools"></span><button type="button" class="dclose tbtn" aria-label="Close terminal" title="Close terminal"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button></div><div class="dterm"></div>';
   document.body.append(el);
   const btn = document.querySelector('header.top .termbtn'), title = el.querySelector('b'), state = el.querySelector('.state'), box = el.querySelector('.dterm');
   let term = null, fit = null, sock = null, id = null, seq = 0, ended = false, onEnd = null, folder = '';

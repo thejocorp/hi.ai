@@ -376,8 +376,7 @@ pub(crate) fn start_run(app: &Arc<App>, plan: Plan, req: Start) -> Result<Run, R
     let first = run.clone();
     let app = app.clone();
     tokio::spawn(async move {
-        let _slot = slot;
-        execute(app, plan, run, rx).await;
+        execute(app, plan, run, rx, slot).await;
     });
     Ok(first)
 }
@@ -386,7 +385,7 @@ fn reason(r: &Reply) -> String {
     r.1 .0["error"].as_str().unwrap_or("it failed").to_string()
 }
 
-async fn execute(app: Arc<App>, plan: Plan, mut run: Run, mut stop: tokio::sync::watch::Receiver<bool>) {
+async fn execute(app: Arc<App>, plan: Plan, mut run: Run, mut stop: tokio::sync::watch::Receiver<bool>, slot: Slot) {
     let b = app.board.clone();
     let base = baseline(&b, &plan, &run, &stop).await;
     let stopped = |s: &tokio::sync::watch::Receiver<bool>| *s.borrow();
@@ -422,6 +421,8 @@ async fn execute(app: Arc<App>, plan: Plan, mut run: Run, mut stop: tokio::sync:
             }
         }
     }
+    // free the slot before the record says the run ended, so a stop or a new run never finds an ended run still going
+    drop(slot);
     run.ended = Some(now_secs());
     b.save_run(&run);
     b.prune_runs(&run.project);
@@ -1057,7 +1058,7 @@ mod tests {
         run.from = from;
         run.state = "running".into();
         let (_tx, rx) = tokio::sync::watch::channel(false);
-        execute(app, plan, run, rx).await;
+        execute(app, plan, run, rx, Slot(b.clone())).await;
         let r = b.runs_of("p").remove(0);
         assert!(r.baseline.as_ref().is_some_and(|x| x.timed_out));
         assert_eq!(r.state, "failed");
