@@ -6,7 +6,7 @@
 
 **Go from Prompt Engineering to Harness Engineering, all within a single app.**
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/hero-still.svg"><img src="docs/hero.svg" width="880" alt="The hi.ai picture in six designs in turn, html first. The line fn main() {println!(&quot;hello world&quot;);} is printed as hi ai, then two agents work side by side in their own terminals: one builds a change, the other reviews it, the tests pass and the change is merged."></picture>
+<img src="docs/hero.svg" width="880" alt="The hi.ai picture in six designs in turn, html first. The line fn main() {println!(&quot;hello world&quot;);} is printed as hi ai, then two agents work side by side in their own terminals: one builds a change, the other reviews it, the tests pass and the change is merged.">
 
 ## Why hi.ai?
 
@@ -20,15 +20,16 @@ Whether you are just starting your AI journey or running several agents every da
 
 | Name | Function | Benefit |
 | --- | --- | --- |
-| Cockpit (parallel sessions) | Runs up to four AI agents side by side, each in its own terminal with its own folder and model. One row of buttons (plan, compact, context, side question, stop) types the right command for the agent in that terminal. | Compare answers, split a job between agents and stop switching windows. A terminal lights up when its agent waits for you. |
+| Cockpit (parallel sessions) | Runs up to four AI agents side by side, each in its own terminal with its own folder and model. One row of buttons (plan, compact, context, side question, stop) types the right command for the agent in that terminal. Each terminal has find, a right click menu, links that run over several rows, and a silent bell that flashes the terminal's head. | Compare answers, split a job between agents and stop switching windows. A terminal lights up when its agent waits for you. |
 | Plan & Board (git worktree isolation) | Gives each task its own git worktree and branch. A worktree is a second working copy of your project folder. You read the diff, let another agent review it, and merge. | Each agent edits its own copy, so agents do not overwrite each other's files. |
-| Brain & Context (shared memory) | Markdown notes in git that every agent can read in three sizes: one line, an overview, or the full text. An agent proposes a change and your yes writes it. A code graph answers "where is this used" from its index. | Agents share context and decisions without you repeating prompts. |
+| Brain & Context (shared memory) | Markdown notes in git that every agent can read in three sizes: one line, an overview, or the full text. An agent proposes a change and your yes writes it. A code graph answers "where is this used" from its index. Search by meaning is optional: the Brain card in Setup installs OpenViking beside hi.ai after your yes and shows the download size first. | Agents share context and decisions without you repeating prompts. |
 | Tokens (per-turn token telemetry) | Under each terminal: the tokens the session loaded at the start and the tokens each turn added, cached ones included, read from the agent's own session records. A token is the unit a model reads and is billed by. An estimate is marked "about". | You see cost and context use before a session grows past your budget. |
 | Start load (token cost at startup) | Every skill, tool server and rules file a session loads, with its token count. Keep what a job needs and switch off the rest. On my setup this took a new session from 73,732 tokens to 50,515. | A smaller start for every session. |
 | Skills & Hooks (lifecycle hooks) | A hook is a command that runs at a set moment of an agent's work. Rules built on hooks: block reading `.env` files, require passing tests before an agent stops, format after each edit, check commits for keys. hi.ai shows the change to your settings first and puts the old file back when you switch the rule off. | Mistakes are caught before your review. |
-| Graph Canvas (prompt graphs) | A prompt graph of builder, critic and gate that you watch while it runs. On the canvas the parts of a session are nodes: switch them off and on, and save the result as a recipe. | You see what each step of a prompt does. |
-| Research (cited reports) | A question becomes a report with sources. Each claim is checked against the page it cites. | Every claim comes with its source. |
-| Voice (speech to text) | Speak instead of typing. A small speech model runs on your computer, and the text lands in the box for you to edit. | Long prompts without the typing. |
+| Graph Canvas (prompt graphs) | A prompt graph of builder, critic and gate that you watch while it runs. On the canvas the parts of a session are nodes: switch them off and on, and save the result as a recipe. Skill gold lists every skill this computer can reach, with its size, scripts, licence and a safety scan of its scripts, so you can find the good ones. | You see what each step of a prompt does. |
+| Research (a space for your research, being built now) | Add deep research you made elsewhere, with any research tool. hi.ai files it under the project it belongs to and shares it with the coding agents that project uses. | Your research sits with the project, and your agents read it. |
+| Checker (does it work as it should) | Code checks with the proof of each finding: what each agent loads at start and what that costs, rules and skills that overlap or run too long, missing tools and keys. You answer yes or no. An optional judge model can explain a finding once you pick one; it is off until then. | You see what is wrong with your setup and why, without a model. |
+| Voice (speech to text) | Speak instead of typing. A small speech model runs on your computer, on an NVIDIA graphics card when one is found (Setup names the card, the download and the memory first), else on the processor. The text lands in the box for you to edit. | Long prompts without the typing. |
 | Enhance (prompt rewriting) | A button at the text fields rewrites what you typed for the job at hand. Undo gives your own words back. | A better prompt from your own draft. |
 | Setup (guided first run) | A wizard reads your computer, advises which local model fits its hardware best. Keys go to the system keyring. | You start without writing configuration. |
 
@@ -62,7 +63,7 @@ The first start asks one question.
 
 ## Quick start
 
-hi.ai runs on Linux. Windows and macOS follow after the first release. Download the Linux package from the [releases page](../../releases) and start hi.ai. The setup wizard takes it from there.
+There is no release yet, so nothing to download yet; for now you build hi.ai yourself, as below. The [packages workflow](.github/workflows/packages.yml) builds the app for Linux (AppImage and deb), Windows (installer) and macOS (dmg) on every push, and the first release will put them on the [releases page](../../releases). I develop and use hi.ai on Linux. [GitHub's workflows](.github/workflows/ci.yml) build and test it on Linux, Windows and macOS on every push. Start hi.ai and the setup wizard takes it from there.
 
 To build it yourself you need git, Rust 1.89 or newer and a C compiler:
 
@@ -77,6 +78,8 @@ cargo build --release
 | --- | --- |
 | `hi-ai` | Starts the server on 127.0.0.1 and opens the app: in its own window from a package, in your browser from a source build. On a computer without a screen it serves and prints the address. |
 | `hi-ai serve` | Runs the server alone. |
+| `hi-ai desktop install` | Adds the menu entry and icons, and the name `hi.ai` next to `hi-ai`, so `hi.ai` starts the app too. `hi-ai desktop remove` takes them away. |
+| `hi-ai --version` | Prints the version. |
 | `hi-ai doctor` | Lists what this computer has and what it still needs. It only reads. |
 
 The manual is [docs/USING.md](docs/USING.md).
@@ -139,7 +142,7 @@ hi.ai starts any CLI agent you name. For seven of them its row of buttons knows 
 - hi.ai is a harness. It starts your agents, and the thinking stays with the models you choose.
 - An agent in a hi.ai terminal has the same rights as in your own terminal. The rules act on the agent's own tools, and a program the agent starts runs with your rights, as in any terminal.
 - Everything stays on your computer: your notes, your settings and your usage.
-- It is young. I develop it on Linux, and every change is built and tested there. Windows and macOS follow after the first release.
+- It is young and has no release yet. I develop it on Linux. Every push is built and tested on Linux, Windows and macOS by GitHub's workflows.
 
 ## Built on
 

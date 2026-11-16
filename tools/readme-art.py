@@ -8,7 +8,6 @@ Built for every place that shows a picture through an img tag, a phone among the
     path or a text length, which some phone browsers do not redraw.
 The only colours in the file are the three given. No script, no font file, no outside address.
 usage: python3 -I tools/readme-art.py cycle > docs/hero.svg       the six designs in turn, html first (the README picture)
-       python3 -I tools/readme-art.py still > docs/hero-still.svg  the html design, finished, no animation (reduced motion)
        python3 -I tools/readme-art.py hero|how [DESIGN] > docs/hero.svg
        DESIGN is a language id from web/designs.json (default: the default design of that file, html).
        The three colours are read from that file, so a change there and one run redraws both pictures.

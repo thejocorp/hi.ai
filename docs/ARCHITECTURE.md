@@ -54,7 +54,7 @@ Build (from `desktop/window/`, `cargo build --release`), after the system packag
 - Debian or Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`
 - Fedora: `sudo dnf install webkit2gtk4.1-devel openssl-devel curl wget file libappindicator-gtk3-devel librsvg2-devel libxdo-devel` and `sudo dnf group install "c-development"`
 - Arch: `sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool`
-Windows and macOS build steps come with their first release.
+Windows and macOS: `.github/workflows/packages.yml` builds the window there (NSIS installer, dmg) on every push; steps for building by hand are not written yet.
 
 The icons in `desktop/window/icons/` are made from `web/icon-ai-html.svg` and stay as built; on Linux the running window takes the picked design's icon.
 
