@@ -68,7 +68,7 @@ window.hiaiTermBell = term => term.onBell(() => {
   window.dispatchEvent(new CustomEvent('hiai-bell', { detail: { term } }));
   if (document.hidden && !document.title.startsWith('* ')) { document.title = '* ' + document.title; const back = () => { if (!document.hidden && document.title.startsWith('* ')) { document.title = document.title.slice(2); document.removeEventListener('visibilitychange', back); } }; document.addEventListener('visibilitychange', back); }
 });
-/* Real terminal keys: Ctrl+Shift+F find, Ctrl+Shift+Plus, Minus and 0 font size, Ctrl+Shift+A select all, Ctrl+Shift+K clear, Shift+Home and Shift+End scroll to the top and the bottom
+/* Terminal keys: Ctrl+Shift+F find, Ctrl+Shift+Plus, Minus and 0 font size, Ctrl+Shift+A select all, Ctrl+Shift+K clear, Shift+Home and Shift+End scroll to the top and the bottom
    (not on an alternate screen, where the program owns the keys). */
 /* Find in a terminal (Ctrl+Shift+F): a small box at the top right of the terminal, Enter next, Shift+Enter before, Esc closes.
    The search addon loads on first use, so a page does not need its script tag.

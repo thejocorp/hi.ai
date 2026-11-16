@@ -70,6 +70,6 @@ against the sha256 the publisher lists before it is used. They run as separate p
 | Meng To's Skills | design rules | MIT | guidance for building, not shipped |
 | Vibe Kanban, agentapi, the parallel agents desktop app by stravu | ideas for the board and terminals | Apache-2.0, MIT (archived), MIT | ideas only for now |
 | Skill vetting checks (agenticskills.io), Anthropic's note on shell commands in skills | ideas for the safety scan of a skill | not checked, web pages | ideas only, no code taken |
-| Skill gold sources (anthropics/skills, obra/superpowers, mattpocock/skills, addyosmani/agent-skills, pbakaus/impeccable, vercel-labs/agent-skills, trailofbits/skills) | public skill repositories hi.ai can read on a click | none, MIT, MIT, MIT, Apache-2.0, none, CC-BY-SA-4.0 (GitHub records, 16 Nov 2026) | read only copy in hi.ai's own folder, linked into a project, never copied into a repo |
+| Recommended skills sources (anthropics/skills, obra/superpowers, mattpocock/skills, addyosmani/agent-skills, pbakaus/impeccable, vercel-labs/agent-skills, trailofbits/skills) | public skill repositories hi.ai can read on a click | none, MIT, MIT, MIT, Apache-2.0, none, CC-BY-SA-4.0 (GitHub records, 16 Nov 2026) | read only copy in hi.ai's own folder, linked into a project, never copied into a repo |
 
 "Check when added" means: read the licence file of the exact version before it goes into Cargo.toml or the page.

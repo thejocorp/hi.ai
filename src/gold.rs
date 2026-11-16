@@ -1,4 +1,4 @@
-//! S100 Skill gold: one index of every skill this computer can reach, so the good ones can be found and judged.
+//! S100 Recommended skills: one index of every skill this computer can reach, so the good ones can be found and judged.
 //! Sources: the skill places of every agent (also the project's own), Claude Code's plugin cache (switched-off plugins
 //! included, as `skill-find` reads it), its plugin marketplaces, and git folders the person adds. hi.ai only reads and
 //! links; it never copies a skill's code anywhere. Each skill gets its facts (size, scripts, tools, licence of its

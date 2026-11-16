@@ -10,7 +10,7 @@ TREES = [("server", "Cargo.toml"), ("window", "desktop/window/Cargo.toml")]
 PURPOSE = {
     "axum": "the HTTP server and the WebSocket link between a page and its terminal",
     "tokio": "the async runtime for tasks, processes, timers and files",
-    "portable-pty": "a real terminal for every agent",
+    "portable-pty": "a terminal for every agent",
     "futures-util": "streams a model server's answer back through the relay",
     "reqwest": "downloads and calls to model servers",
     "serde": "settings and state as JSON",

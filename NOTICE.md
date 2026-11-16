@@ -51,7 +51,7 @@ Generated from the lock files by `tools/notice.py`. Some licences ask that their
 - [gtk](https://github.com/gtk-rs/gtk3-rs) 0.18.2, MIT: the window's title bar colours on Linux (window).
 - [keyring](https://github.com/open-source-cooperative/keyring-rs) 4.2.0, MIT OR Apache-2.0: your keys in the system keyring (server).
 - [ksni](https://github.com/iovxw/ksni) 0.3.7, Unlicense: the tray icon on Linux (server).
-- [portable-pty](https://github.com/wezterm/wezterm) 0.9.0, MIT: a real terminal for every agent (server).
+- [portable-pty](https://github.com/wezterm/wezterm) 0.9.0, MIT: a terminal for every agent (server).
 - [qrcode](https://github.com/kennytm/qrcode-rust) 0.14.1, MIT OR Apache-2.0: the code that pairs a phone (server).
 - [reqwest](https://github.com/seanmonstar/reqwest) 0.12.28, MIT OR Apache-2.0: downloads and calls to model servers (server).
 - [ring](https://github.com/briansmith/ring) 0.17.14, Apache-2.0 AND ISC: sha256 checks of downloads and the signature of the model list (server).

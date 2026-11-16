@@ -230,7 +230,7 @@
         'Rules for this project: switch a rule on or off. You see the exact change first. Yes, write it applies it and Cancel drops it. Agents without hooks still get the git leak-guard hook.',
         'Rules and skills check: type in Find a skill, plugin or problem to filter. Leave it empty to see everything that needs a look, such as rules files that are too long.',
         'Project rules: edit the rules file in the box and press Save. Keep one short line per rule.',
-        'Skill gold: skills that fit this project, picked from every skill on this computer. Nothing is added until you click.',
+        'Recommended skills: skills that fit this project, picked from every skill on this computer. Nothing is added until you click.',
         'Skills of every agent: which agent has which skill. A link gives an agent a skill without a copy.',
       ],
       try: 'Pick an agent at the top, then switch to another one to see how its files differ.',
