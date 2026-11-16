@@ -163,6 +163,7 @@ mod tests {
         (d.join("usage.json"), home, proj, sample)
     }
 
+    #[cfg(unix)]
     fn line(cmd: &str) -> String {
         json!({"statusLine": {"type": "command", "command": cmd}}).to_string()
     }

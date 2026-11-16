@@ -2325,7 +2325,7 @@ fn mark_starting(board: &Board, id: &str, over: &std::sync::atomic::AtomicBool) 
 
 const START_CUT_OFF: &str = "The start stopped unexpectedly. Start the card again.";
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 async fn start_hooked(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result<PathBuf, String> + Send + 'static) -> Result<(), Reply> {
     start_hooked_in(app, id, &projects::path(), hooks_dir).await
 }
@@ -2375,7 +2375,7 @@ fn with_mode(command: &mut Vec<String>, bin: &str, mode: Option<&str>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 async fn start_with(app: &Arc<App>, id: &str, hooks_dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), Reply> {
     start_with_in(app, id, &projects::path(), hooks_dir).await
 }
@@ -5070,7 +5070,6 @@ mod tests {
         })
     }
 
-    #[cfg(unix)]
     async fn resp_json(res: Response) -> Value {
         serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap()
     }

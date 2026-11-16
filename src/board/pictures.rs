@@ -134,6 +134,8 @@ async fn run_shot(argv: &[String], width: u32, out: &FsPath, limit: Duration) ->
     }
     let mut child = c.spawn().map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("Cannot start the browser for the {width} picture: {e}")))?;
     let pid = child.id();
+    #[cfg(not(unix))]
+    let _ = pid;
     let timed_out;
     let status = tokio::select! {
         st = child.wait() => {
@@ -284,6 +286,7 @@ mod tests {
         (app, b, c.id)
     }
 
+    #[cfg(unix)]
     fn set_live_preview(b: &Board, id: &str, port: u16) {
         let (stop, _) = tokio::sync::watch::channel(false);
         let (_, done) = tokio::sync::watch::channel(true);
