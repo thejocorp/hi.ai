@@ -10,11 +10,11 @@ Releases are built and published in the public [hi.ai-releases](https://github.c
    gh workflow run packages -R thejocorp/hi.ai-releases -f tag=v0.1.1
    ```
 
-3. The packages workflow builds the app for Linux, Windows and macOS, signs the update files, checks every signature and makes a test release on the [releases page](https://github.com/thejocorp/hi.ai-releases/releases) with the install scripts of that tag. It then installs that release with the lines from the README on Linux (deb package and server alone), Windows and macOS, starts the server and asks it for a page. Only when all of that passed does it make the release the newest one, which the install lines download and running apps update to. Running apps check every six hours and at each start, so they offer it within six hours.
+3. The packages workflow builds the app for Linux, Windows and macOS, signs the update files, checks every signature and makes a test release on the [releases page](https://github.com/thejocorp/hi.ai-releases/releases) with the install scripts of that tag. It then installs that release with the lines from the README on Linux (deb package and server alone), Windows and macOS, starts the server and asks it for a page. It also installs the last release on each of them and lets it update itself to this one (`tools/update-test`). Only when all of that passed does it make the release the newest one, which the install lines download and running apps update to. Running apps look at each start and every hour, so they offer it within the hour: in a question and as "update to" in the status line.
 
 A step that fails leaves a test release that no app and no install line sees. Delete it and its tag (`gh release delete v0.1.1 -R thejocorp/hi.ai-releases --cleanup-tag -y`), fix the cause and start it again.
 
-Started without a tag (`gh workflow run packages -R thejocorp/hi.ai-releases`) the workflow builds main without a release, so a broken bundle shows before a tag. The Mac app is signed ad hoc, without an Apple account, which Apple silicon needs to open it at all.
+Started without a tag (`gh workflow run packages -R thejocorp/hi.ai-releases`) the workflow builds main without a release, so a broken bundle shows before a tag. After a change to the updater, run the update check before a release: `gh workflow run update-check -R thejocorp/hi.ai-releases` builds main twice on Linux, Windows and macOS, as 0.0.1 and 0.0.2 with a throwaway key, and lets an installed 0.0.1 update itself to 0.0.2. The Mac app is signed ad hoc, without an Apple account, which Apple silicon needs to open it at all.
 
 ## The update key, once
 

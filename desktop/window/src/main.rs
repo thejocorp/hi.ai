@@ -6,6 +6,7 @@
 //! and on KDE with X11 the title bar.
 //!
 //!     hi-ai-window [URL]
+//!     hi-ai-window --update [ADDRESS]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::{
@@ -30,6 +31,8 @@ use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
 /// the Cockpit, the page `hi-ai open` and the tray open too
 const DEFAULT_URL: &str = "http://127.0.0.1:8650/idea";
+/// how often the window looks for a newer release after the first look, a little after it starts
+const CHECK_EVERY: Duration = Duration::from_secs(3600);
 const FLAGS: StateFlags = StateFlags::SIZE.union(StateFlags::POSITION).union(StateFlags::MAXIMIZED);
 /// the six designs, the same file the server and the pages read
 const DESIGNS: &str = include_str!("../../../web/designs.json");
@@ -62,9 +65,17 @@ struct State {
     quitting: AtomicBool,
     /// an update installs: the server is gone on purpose, so the window stays
     updating: AtomicBool,
+    /// the newer release the page offers (web/ui.js hiaiUpdate)
+    ready: Mutex<Option<String>>,
+    /// the update question is open, so a second one waits for it
+    asking: AtomicBool,
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    if std::env::args().nth(1).as_deref() == Some("--update") {
+        return update_alone(context, std::env::args().nth(2));
+    }
     // the close dialog and a select's list are GTK's own: dark, unless the person picked a theme
     #[cfg(target_os = "linux")]
     if std::env::var_os("GTK_THEME").is_none() {
@@ -77,7 +88,7 @@ fn main() {
     });
     gpu_workaround();
     let design = Mutex::new(picked(&config_dir().join("look.json")));
-    let state = State { url, design, server: Mutex::new(None), shown_at: Mutex::new(Instant::now()), quitting: AtomicBool::new(false), updating: AtomicBool::new(false) };
+    let state = State { url, design, server: Mutex::new(None), shown_at: Mutex::new(Instant::now()), quitting: AtomicBool::new(false), updating: AtomicBool::new(false), ready: Mutex::new(None), asking: AtomicBool::new(false) };
     tauri::Builder::default()
         // first, so a second start hands over and exits before it opens anything; the open window shows itself
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -97,7 +108,7 @@ fn main() {
             open(app.handle())?;
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("the window could not start")
         .run(|app, event| {
             // the window hides instead of closing, so the last window closing never ends the program; only a quit does
@@ -195,11 +206,17 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
         .theme(Some(Theme::Dark))
         // hi.ai's own pages stay in the window; every other address opens in the person's default browser
         .on_navigation(move |u| {
-            let own = stays(u, &home);
-            if !own {
+            if !stays(u, &home) {
                 let _ = nav_app.opener().open_url(u.to_string(), None::<&str>);
+                return false;
             }
-            own
+            // the page's "update to" link (web/ui.js): the window installs, the page stays as it is
+            if u.path() == "/app-update" {
+                let app = nav_app.clone();
+                std::thread::spawn(move || ask_update(&app));
+                return false;
+            }
+            true
         })
         // target=_blank and window.open: nothing opens in a new window, the address goes to the browser
         .on_new_window({
@@ -217,6 +234,9 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
                 let id = w.state::<State>().design.lock().map(|d| d.clone()).unwrap_or_default();
                 if let Some(cols) = colours(&id) {
                     let _ = w.eval(page_js(&id, &cols));
+                }
+                if let Some(version) = w.state::<State>().ready.lock().ok().and_then(|r| r.clone()) {
+                    let _ = w.eval(update_js(&version));
                 }
                 let _ = w.show();
             }
@@ -251,29 +271,74 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Looks for a newer release a little after the start and then every six hours (latest.json on the GitHub releases page; the
-/// address and the public key come in with packages.yml on a version tag). A new one is offered in a question and installs only after a yes;
-/// "Later" keeps that version quiet until the next start. The updater installs only what the release key signed.
+/// Looks for a newer release a little after the start and then every hour (latest.json on the GitHub releases page; the
+/// address and the public key come in with packages.yml on a version tag). A new one is offered in a question and in the
+/// page's status line, and installs only after a yes; "Later" keeps the question quiet for that version until the next
+/// start, the status line keeps offering it. The updater installs only what the release key signed.
 fn updates(app: &AppHandle) {
     let mut wait = Duration::from_secs(20);
     let mut declined = String::new();
     loop {
         std::thread::sleep(wait);
-        wait = Duration::from_secs(6 * 3600);
-        match tauri::async_runtime::block_on(async { app.updater()?.check().await }) {
-            Ok(Some(update)) if update.version != declined => {
-                if !offer(app, &update) {
+        wait = CHECK_EVERY;
+        match newest(app, None) {
+            Ok(Some(update)) => {
+                offer_in_page(app, &update.version);
+                if update.version != declined && !offer(app, &update) {
                     declined = update.version;
                 }
             }
-            Ok(_) => {}
+            Ok(None) => {}
             Err(e) => eprintln!("hi-ai-window: the update check failed: {e}"),
         }
     }
 }
 
-/// The question, then on a yes: download (the updater checks the signature), install, open again.
+/// the newer release than this one, from the configured update list or from `address`
+fn newest(app: &AppHandle, address: Option<&str>) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    let mut list = app.updater_builder();
+    if let Some(a) = address {
+        list = list.endpoints(vec![Url::parse(a).map_err(|e| format!("{a} is not an address: {e}"))?]).map_err(|e| e.to_string())?;
+    }
+    let updater = list.build().map_err(|e| e.to_string())?;
+    tauri::async_runtime::block_on(updater.check()).map_err(|e| e.to_string())
+}
+
+/// what the page runs to offer `version` in its status line (web/ui.js); a page without the status line ignores it
+fn update_js(version: &str) -> String {
+    format!("if (window.hiaiUpdate) hiaiUpdate({});", serde_json::Value::String(version.into()))
+}
+
+fn offer_in_page(app: &AppHandle, version: &str) {
+    if let Ok(mut ready) = app.state::<State>().ready.lock() {
+        *ready = Some(version.into());
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval(update_js(version));
+    }
+}
+
+/// The page's "update to" link: the newest release once more (a newer one may have come out since), then the same question.
+fn ask_update(app: &AppHandle) {
+    let text = match newest(app, None) {
+        Ok(Some(update)) => {
+            offer_in_page(app, &update.version);
+            offer(app, &update);
+            return;
+        }
+        Ok(None) => format!("hi.ai {} is the newest release.", app.package_info().version),
+        Err(e) => format!("hi.ai could not look for a newer release: {e}"),
+    };
+    let _ = app.dialog().message(text).title("hi.ai").blocking_show();
+}
+
+/// The question, then on a yes: download (the updater checks the signature), install, open again. False after "Later";
+/// while another question is open this one is not asked.
 fn offer(app: &AppHandle, update: &tauri_plugin_updater::Update) -> bool {
+    let st = app.state::<State>();
+    if st.asking.swap(true, SeqCst) {
+        return true;
+    }
     let notes = update.body.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(|n| format!("\n\n{n}")).unwrap_or_default();
     let text = format!(
         "hi.ai {} is ready. You have {}.{notes}\n\nUpdate now downloads it, closes hi.ai, installs it and opens it again. Tasks that run on the board stop; their work so far stays in their worktrees.",
@@ -283,7 +348,33 @@ fn offer(app: &AppHandle, update: &tauri_plugin_updater::Update) -> bool {
     if yes {
         install(app, update);
     }
+    st.asking.store(false, SeqCst);
     yes
+}
+
+/// `hi-ai-window --update [ADDRESS]`: installs the newest release with no window and no question, while hi.ai is closed, and
+/// ends with 0 (installed, or this is the newest) or 1. ADDRESS replaces the update list's address: the release check points
+/// it at the release it tests. Windows finishes the install a moment after this program ends.
+fn update_alone(context: tauri::Context<tauri::Wry>, address: Option<String>) {
+    let app = tauri::Builder::default().build(context).expect("hi.ai could not start");
+    if !app.config().plugins.0.contains_key("updater") {
+        eprintln!("hi-ai-window: only a release build updates itself");
+        std::process::exit(1);
+    }
+    let found = app.handle().plugin(tauri_plugin_updater::Builder::new().build()).map_err(|e| e.to_string()).and_then(|()| newest(app.handle(), address.as_deref()));
+    let done = found.and_then(|found| {
+        let Some(update) = found else { return Ok(format!("hi.ai {} is the newest release", app.package_info().version)) };
+        println!("installing hi.ai {} over {}", update.version, update.current_version);
+        let installed = format!("installed hi.ai {}", update.version);
+        tauri::async_runtime::block_on(update.restart_after_install(false).download_and_install(|_, _| {}, || {})).map(|()| installed).map_err(|e| e.to_string())
+    });
+    match done {
+        Ok(text) => println!("{text}"),
+        Err(e) => {
+            eprintln!("hi-ai-window: the update failed: {e}");
+            std::process::exit(1);
+        }
+    }
 }
 
 fn install(app: &AppHandle, update: &tauri_plugin_updater::Update) {

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# usage: tools/update-test deb|appimage|windows|macos <old package> <update list address>
+# Installs the old package as a person would, lets its window update itself from the list (`hi-ai-window --update`), and
+# checks that what is installed now is the release the list offers. The release workflows run it on their runners:
+# packages.yml from the last release to the one it makes, update-check.yml between two builds of one commit.
+set -euo pipefail
+kind=$1 old=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") list=$3
+want=$(curl -fsSL "$list" | jq -r .version)
+echo "updating the $kind install to hi.ai $want"
+case $kind in
+  deb)
+    sudo apt-get install -y -q "$old" > /dev/null
+    # pkexec and the password dialogs need a person; a runner's sudo needs no password, which the updater tries last
+    stubs=$(mktemp -d)
+    for c in pkexec zenity kdialog; do printf '#!/bin/sh\nexit 1\n' > "$stubs/$c"; chmod +x "$stubs/$c"; done
+    PATH=$stubs:$PATH xvfb-run -a hi-ai-window --update "$list"
+    got=$(dpkg-query -W -f='${Version}' "$(dpkg-deb -f "$old" Package)")
+    hi=/usr/bin/hi-ai ;;
+  appimage)
+    # where install.sh puts it, run as install.sh runs it on a system without FUSE
+    app=$HOME/.local/bin/hi.ai.AppImage
+    install -D -m 755 "$old" "$app"
+    APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a "$app" --update "$list"
+    curl -fsSL "$(curl -fsSL "$list" | jq -r '.platforms["linux-x86_64"].url')" | cmp - "$app"
+    got=$want
+    work=$(mktemp -d)
+    (cd "$work" && "$app" --appimage-extract usr/bin/hi-ai > /dev/null)
+    hi=$work/squashfs-root/usr/bin/hi-ai ;;
+  windows)
+    pwsh -NoProfile -Command "exit (Start-Process '$(cygpath -w "$old")' -ArgumentList '/S' -Wait -PassThru).ExitCode"
+    exe="$(cygpath "$LOCALAPPDATA")/hi.ai/hi-ai-window.exe"
+    before=$(sha256sum "$exe")
+    pwsh -NoProfile -Command "\$p = Start-Process '$(cygpath -w "$exe")' -ArgumentList '--update','$list' -Wait -PassThru -RedirectStandardOutput update.out -RedirectStandardError update.err; Get-Content update.out, update.err; exit \$p.ExitCode"
+    # the window starts the installer and ends; the installer replaces it a moment later
+    version() { pwsh -NoProfile -Command "Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq 'hi.ai' | ForEach-Object DisplayVersion" | tr -d '\r'; }
+    for _ in $(seq 120); do got=$(version); [ "$got" = "$want" ] && [ "$(sha256sum "$exe")" != "$before" ] && break; sleep 2; done
+    [ "$(sha256sum "$exe")" != "$before" ] || { echo "the installer left $exe as it was" >&2; exit 1; }
+    hi="$(dirname "$exe")/hi-ai.exe" ;;
+  macos)
+    dir=/Applications; [ -w "$dir" ] || { dir=$HOME/Applications; mkdir -p "$dir"; }
+    tar -xzf "$old" -C "$dir"
+    app=$dir/hi.ai.app
+    "$app/Contents/MacOS/hi-ai-window" --update "$list"
+    got=$(defaults read "$app/Contents/Info.plist" CFBundleShortVersionString)
+    codesign -v "$app"
+    hi=$app/Contents/MacOS/hi-ai ;;
+  *) echo "unknown kind $kind" >&2; exit 2 ;;
+esac
+[ "$got" = "$want" ] || { echo "after the update hi.ai $got is installed, not $want" >&2; exit 1; }
+"$hi" --version
+echo "the $kind install updated itself to hi.ai $want"

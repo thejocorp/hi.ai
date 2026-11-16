@@ -18,6 +18,17 @@
   };
   show();
   hiaiDesigns(bar);
+  // the app window calls this when a newer release is ready (desktop/window); a click asks there to install it, the page stays
+  window.hiaiUpdate = version => {
+    let link = bar.querySelector('.update');
+    if (!link) {
+      link = document.createElement('a');
+      link.className = 'update';
+      link.href = '/app-update';
+      bar.querySelector('.ver').before(link);
+    }
+    link.textContent = 'update to v' + version;
+  };
   fetch('/graph').then(r => r.json()).then(r => { brain.textContent = 'brain: ' + r.brain; }).catch(() => {});
   const tick = () => fetch('/board.json').then(r => r.json()).then(b => {
     menuTerms(b.cards || [], b.agents || []);

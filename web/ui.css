@@ -160,6 +160,11 @@ footer.status button.design{all:unset;margin-left:auto;display:flex;align-items:
 footer.status .designnote:not([hidden])+button.design,footer.status button.design+.ver{margin-left:0}
 footer.status button.design:hover,footer.status button.design[aria-expanded=true]{outline:1px solid var(--ink);outline-offset:0}
 footer.status button.design:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+/* a newer release, offered by the app window (desktop/window), which installs it on a click */
+footer.status .update{flex-shrink:0;white-space:nowrap;color:var(--ink);text-underline-offset:3px}
+footer.status .update:hover{outline:1px solid var(--ink);outline-offset:2px}
+footer.status .update:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+footer.status .update+.ver{margin-left:0}
 footer.status button.design circle{fill:var(--signal);stroke:none}
 /* the six designs, above the status line in the look of the question dialog */
 .designs{position:fixed;z-index:31;right:12px;bottom:calc(var(--status) + 8px);min-width:200px;box-sizing:border-box;padding:6px 6px 6px 12px;color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:14px;font:13px/1 var(--mono)}
