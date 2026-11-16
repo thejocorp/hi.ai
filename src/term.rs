@@ -534,7 +534,8 @@ mod tests {
 
     #[cfg(unix)]
     async fn until(t: &Term, f: impl Fn(&str) -> bool) -> String {
-        for _ in 0..100 {
+        // 20 s: GitHub's macOS runner needed more than 5 s to echo 40 lines (16 Nov)
+        for _ in 0..400 {
             let s = String::from_utf8_lossy(&t.attach().0).into_owned();
             if f(&s) {
                 return s;

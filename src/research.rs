@@ -554,6 +554,8 @@ mod tests {
         assert!(t.contains("scope: all\n") && !t.contains("elsewhere") && t.contains("The text."), "{t}");
     }
 
+    // skill links exist only on Unix (skills.rs), so the research skill reaches no agent on Windows
+    #[cfg(unix)]
     #[test]
     fn an_agent_of_one_project_sees_only_its_own_and_the_all_projects_research() {
         let r = rig("scope");
