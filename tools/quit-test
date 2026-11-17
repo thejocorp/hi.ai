@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# usage: tools/quit-test tray|close|sigterm
+# Quits an installed hi.ai window app that has two terminals, one with a foreground job and one with a background job, and
+# prints how long the window took to disappear and how long until the app, its server and both jobs were all gone.
+#   tray: the server's POST /quit, which the tray's Quit item sends   close: the window's close button   sigterm: kill -TERM
+# Needs hi-ai-window and hi-ai installed, and xvfb, openbox, wmctrl, xdotool, curl, jq, dbus-launch. It starts its own
+# display and its own data folder and uses HI_AI_ADDR (default 127.0.0.1:8661). It expects no other sleep, hi-ai or
+# hi-ai-window on the computer, so run it in a container or on a runner.
+set -euo pipefail
+way=${1:?tray, close or sigterm}
+addr=${HI_AI_ADDR:-127.0.0.1:8661}
+home=$(mktemp -d)
+export DISPLAY=:77
+Xvfb :77 -screen 0 1280x800x24 > /dev/null 2>&1 &
+x=$!
+trap 'kill $x ${wm:-} 2>/dev/null || true; pkill -x hi-ai-window || true; pkill -x hi-ai || true; pkill -f "^sleep 30[12]" || true; rm -rf "$home"' EXIT
+until xdpyinfo > /dev/null 2>&1; do sleep 0.1; done
+openbox > /dev/null 2>&1 &
+wm=$!
+eval "$(dbus-launch --sh-syntax)"
+env -i HOME="$home" PATH=/usr/bin:/bin DISPLAY=$DISPLAY HI_AI_ADDR=$addr DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$home" hi-ai-window "http://$addr/idea" > "$home/window.log" 2>&1 &
+app=$!
+now() { date +%s%N; }
+visible() { xdotool search --onlyvisible --name '^hi\.ai$' 2> /dev/null | grep -q .; }
+for _ in $(seq 300); do curl -fsS -o /dev/null "http://$addr/board.json" 2> /dev/null && visible && break; sleep 0.1; done
+visible || { echo "the window did not open"; cat "$home/window.log"; exit 1; }
+# the server hands its page's own cookie to a page it serves; every write needs it
+curl -fsS -c "$home/jar" -o /dev/null "http://$addr/idea"
+post() { curl -fsS -b "$home/jar" -H "Origin: http://$addr" -H 'Content-Type: application/json' -d "${2:-\{\}}" "http://$addr$1"; }
+for cmd in 'sleep 301' 'sleep 302 &'; do
+  id=$(post /board/new '{"session":true,"agent":"shell/default"}' | jq -r .id)
+  for _ in $(seq 100); do curl -fsS "http://$addr/board.json" | jq -e --arg id "$id" '.cards[] | select(.id == $id and .has_term)' > /dev/null && break; sleep 0.1; done
+  post "/board/$id/send" "$(jq -n --arg t "$cmd" '{text: $t}')" > /dev/null
+done
+jobs='^sleep 30[12]( &)?$'
+for _ in $(seq 50); do [ "$(pgrep -cf "$jobs")" = 2 ] && break; sleep 0.1; done
+[ "$(pgrep -cf "$jobs")" = 2 ] || { echo "the two jobs did not start: $(pgrep -cf "$jobs") running"; exit 1; }
+t0=$(now)
+case $way in
+  tray) post /quit > /dev/null ;;
+  close)
+    # the close button asks first; the time is counted from the answer
+    wmctrl -c 'hi.ai'
+    for _ in $(seq 100); do ask=$(xdotool search --name "^Quit hi\\.ai\\?\$" 2> /dev/null | head -1 || true); [ -n "$ask" ] && break; sleep 0.1; done
+    [ -n "$ask" ] || { echo "the close button asked nothing"; exit 1; }
+    xdotool windowfocus "$ask"; sleep 0.3
+    t0=$(now); xdotool key Return ;;
+  sigterm) kill -TERM "$app" ;;
+  *) echo "unknown way $way"; exit 2 ;;
+esac
+unmapped= gone=
+while [ -z "$gone" ] && [ $(( ($(now) - t0) / 1000000 )) -lt 15000 ]; do
+  [ -n "$unmapped" ] || visible || unmapped=$(( ($(now) - t0) / 1000000 ))
+  pgrep -x hi-ai > /dev/null || pgrep -x hi-ai-window > /dev/null || pgrep -f "$jobs" > /dev/null || gone=$(( ($(now) - t0) / 1000000 ))
+  sleep 0.02
+done
+echo "quit by $way: window gone after ${unmapped:-never} ms, everything gone after ${gone:-never} ms"
+[ -n "$unmapped" ] && [ "$unmapped" -le 300 ] || { echo "the window stayed more than 300 ms"; exit 1; }
+[ -n "$gone" ] && [ "$gone" -le 2000 ] || { echo "something was still running after 2 s: $(pgrep -a -x hi-ai | tr '\n' ';')$(pgrep -a -x hi-ai-window | tr '\n' ';')$(pgrep -af "$jobs" | tr '\n' ';')"; exit 1; }

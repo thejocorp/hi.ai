@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai start load</title>
+<title data-deck="budget.title">hi.ai start load</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -45,46 +45,46 @@ a{color:var(--ink)}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="budget.home"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">How much your agent reads before you type a word, and where it comes from.</p>
+<p class="purpose" data-deck="budget.purpose">How much your agent reads before you type a word, and where it comes from.</p>
 
   <section class="card" aria-live="polite">
-    <h2>Start load of your last session</h2>
+    <h2 data-deck="budget.last.title">Start load of your last session</h2>
     <div class="hero" id="hero">…</div>
     <div class="sub" id="sub"></div>
     <div class="split" id="split"></div>
   </section>
 
   <section class="card">
-    <h2>What it is made of</h2>
+    <h2 data-deck="budget.parts.title">What it is made of</h2>
     <table>
-      <thead><tr><th>Part</th><th class="n">Items</th><th class="bar"></th><th class="n">Tokens</th><th class="n">Share</th></tr></thead>
+      <thead><tr><th data-deck="budget.col.part">Part</th><th class="n" data-deck="budget.col.items">Items</th><th class="bar"></th><th class="n" data-deck="budget.col.tokens">Tokens</th><th class="n" data-deck="budget.col.share">Share</th></tr></thead>
       <tbody id="parts"></tbody>
     </table>
     <p class="note" id="how"></p>
-    <p class="note" id="filenote">Your files are estimated at about 4 characters per token. Skills show a range: when the list is long, the agent keeps the description of only some skills and lists the rest by name, so the real cost lies between the two numbers. The total is measured: it is the real size of the first model call, read from the session log. The agent itself is what is left: its own instructions and tool definitions, plus anything hooks add at start.</p>
+    <p class="note" id="filenote" data-deck="budget.filenote">Your files are estimated at about 4 characters per token. Skills show a range: when the list is long, the agent keeps the description of only some skills and lists the rest by name, so the real cost lies between the two numbers. The total is measured: it is the real size of the first model call, read from the session log. The agent itself is what is left: its own instructions and tool definitions, plus anything hooks add at start.</p>
   </section>
 
   <section class="card">
-    <h2>How your sessions ran, last 30 days</h2>
+    <h2 data-deck="budget.calls.title">How your sessions ran, last 30 days</h2>
     <div class="split" id="calls">…</div>
     <p class="note" id="used"></p>
-    <p class="note">Every call sends the whole conversation again, so each step of a long session costs more than the one before. Helper sessions are not counted here.</p>
+    <p class="note" data-deck="budget.calls.note">Every call sends the whole conversation again, so each step of a long session costs more than the one before. Helper sessions are not counted here.</p>
   </section>
 
   <section class="card">
-    <h2>Start load of the last sessions <span id="hcount"></span></h2>
+    <h2><span data-deck="budget.hist.title">Start load of the last sessions</span> <span id="hcount"></span></h2>
     <div id="hist" role="list"></div>
-    <div class="axis"><span id="oldest"></span><span>filled: this project</span><span id="newest"></span></div>
+    <div class="axis"><span id="oldest"></span><span data-deck="budget.hist.filled">filled: this project</span><span id="newest"></span></div>
   </section>
   <section class="card">
-    <h2>Rules that disagree <span id="ccount"></span></h2>
+    <h2><span data-deck="budget.rules.title">Rules that disagree</span> <span id="ccount"></span></h2>
     <table>
-      <thead><tr><th>The two places</th><th>The question</th></tr></thead>
+      <thead><tr><th data-deck="budget.col.places">The two places</th><th data-deck="budget.col.question">The question</th></tr></thead>
       <tbody id="conflicts"></tbody>
     </table>
     <p class="note" id="cnote"></p>
@@ -96,62 +96,64 @@ const $ = id => document.getElementById(id);
 const num = n => Number(n).toLocaleString('en-US');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const day = t => t ? new Date(t).toLocaleString('en-GB', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}) : '';
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
+const fill = (key, guidedText, vars) => Object.entries(vars || {}).reduce((t, [k, v]) => t.replace('{' + k + '}', v), deckT(key, guidedText));
 
 function draw(r) {
   const s = r.latest, log = r.source === 'session log';
   if (!s) {
-    $('hero').innerHTML = '<span class="empty">No session log yet for this project.</span>';
-    $('sub').textContent = 'Start one session of ' + r.agent + ' in ' + r.project + ', then reload.';
+    $('hero').innerHTML = '<span class="empty">' + deckT('budget.empty', 'No session log yet for this project.') + '</span>';
+    $('sub').textContent = fill('budget.start', 'Start one session of {agent} in {project}, then reload.', { agent: r.agent, project: r.project });
   } else {
-    $('hero').innerHTML = num(s.start) + ' <small>tokens</small>';
+    $('hero').innerHTML = num(s.start) + ' <small>' + deckT('budget.tokens', 'tokens') + '</small>';
     const old = Date.now() - new Date(s.when) > 2 * 864e5;
-    $('sub').innerHTML = esc('Measured from the ' + r.agent + ' session of ' + day(s.when) + ' in ' + r.project + '.') +
-      (old ? ' <span class="warn">That session is older than your files now: start a new one there for a fresh number.</span>' : '');
-    const range = (a, b) => a === b ? num(a) : num(a) + ' to ' + num(b);
+    $('sub').innerHTML = esc(fill('budget.measured', 'Measured from the {agent} session of {when} in {project}.', { agent: r.agent, when: day(s.when), project: r.project })) +
+      (old ? ' <span class="warn">' + deckT('budget.old', 'That session is older than your files now: start a new one there for a fresh number.') + '</span>' : '');
+    const range = (a, b) => a === b ? num(a) : fill('budget.range', '{a} to {b}', { a: num(a), b: num(b) });
     const sum = (k, f) => r.parts.filter(f).reduce((n, p) => n + p[k], 0);
     const mine = p => p.kind !== 'agent', its = p => p.kind === 'agent';
     const listed = r.parts.filter(p => p.skills), skills = listed.reduce((n, p) => n + p.skills[0], 0), hidden = listed.reduce((n, p) => n + p.skills[1], 0);
     const left = Math.max(r.rest, 0), leftMax = Math.max(s.start - s.first_message - r.known_min, 0);
-    $('split').innerHTML = '<div><b>' + range(sum('min', mine), sum('tokens', mine)) + '</b>your setup' + (log ? '' : ' (estimated)') + '</div>' +
-      '<div><b>' + range(sum('tokens', its) + left, sum('tokens', its) + leftMax) + '</b>the agent itself</div>' +
-      '<div><b>' + num(s.first_message) + '</b>your first message</div>' +
-      (skills ? '<div><b>' + num(hidden) + ' of ' + num(skills) + '</b>skills listed by name only</div>' : '');
+    $('split').innerHTML = '<div><b>' + range(sum('min', mine), sum('tokens', mine)) + '</b>' + deckT('budget.split.mine', 'your setup') + (log ? '' : ' ' + deckT('budget.estimated', '(estimated)')) + '</div>' +
+      '<div><b>' + range(sum('tokens', its) + left, sum('tokens', its) + leftMax) + '</b>' + deckT('budget.split.agent', 'the agent itself') + '</div>' +
+      '<div><b>' + num(s.first_message) + '</b>' + deckT('budget.split.first', 'your first message') + '</div>' +
+      (skills ? '<div><b>' + fill('budget.split.of', '{hidden} of {skills}', { hidden: num(hidden), skills: num(skills) }) + '</b>' + deckT('budget.split.skills', 'skills listed by name only') + '</div>' : '');
   }
   $('filenote').hidden = log;
   const rate = r.chars_per_token;
   $('how').textContent = !log
-    ? 'This session log does not store the start prompt (older agent version), so the parts are estimated from your files.'
+    ? deckT('budget.how.estimated', 'This session log does not store the start prompt (older agent version), so the parts are estimated from your files.')
     : rate
-    ? 'Read from the session log: every part below is the text the agent really sent. The log also keeps the whole first call, so each part is counted at the rate this session really had: ' + rate.toFixed(2) + ' characters per token. Tool definitions may pack more characters per token than plain text, so the core tools row may be a little high and the others a little low.'
-    : 'Read from the session log: every part below is the text the agent really sent, counted at about 4 characters per token. Only the core tool definitions are not stored, so they are what is left of the measured total.';
+    ? fill('budget.how.rate', 'Read from the session log: every part below is the text the agent really sent. The log also keeps the whole first call, so each part is counted at the rate this session really had: {rate} characters per token. Tool definitions may pack more characters per token than plain text, so the core tools row may be a little high and the others a little low.', { rate: rate.toFixed(2) })
+    : deckT('budget.how.plain', 'Read from the session log: every part below is the text the agent really sent, counted at about 4 characters per token. Only the core tool definitions are not stored, so they are what is left of the measured total.');
   const total = s ? s.start : r.known;
   const rows = r.parts.map(p => ({...p}));
   if (s && r.rest > 0) rows.push(log
     ? (rate
-      ? {name: 'Built-in reminders and message wrapping', kind: 'agent', min: r.rest, tokens: r.rest, items: '', from: 'what the agent adds around the parts above: date, folder, model and mode notes'}
-      : {name: 'Core tools and the rest', kind: 'agent', min: r.rest, tokens: r.rest, items: '', from: 'the log does not store the core tool definitions: this is the measured total minus every part above'})
-    : {name: 'The agent itself', kind: 'agent', min: r.rest, tokens: s.start - s.first_message - r.known_min, items: '', from: 'its own instructions and tool definitions, plus hook output'});
+      ? {name: deckT('budget.row.reminders.name', 'Built-in reminders and message wrapping'), kind: 'agent', min: r.rest, tokens: r.rest, items: '', from: deckT('budget.row.reminders.from', 'what the agent adds around the parts above: date, folder, model and mode notes')}
+      : {name: deckT('budget.row.core.name', 'Core tools and the rest'), kind: 'agent', min: r.rest, tokens: r.rest, items: '', from: deckT('budget.row.core.from', 'the log does not store the core tool definitions: this is the measured total minus every part above')})
+    : {name: deckT('budget.row.agent.name', 'The agent itself'), kind: 'agent', min: r.rest, tokens: s.start - s.first_message - r.known_min, items: '', from: deckT('budget.row.agent.from', 'its own instructions and tool definitions, plus hook output')});
   const max = Math.max(...rows.map(p => p.tokens), 1);
   $('parts').innerHTML = rows.map(p => {
     const unknown = p.kind === 'servers';
     return '<tr class="' + p.kind + '"><td>' + esc(p.name) + '<span class="from">' + esc(p.from) + '</span></td>' +
       '<td class="n">' + esc(p.items) + '</td>' +
       '<td class="bar">' + (unknown ? '' : '<div class="track"><div class="fill" style="width:' + (100 * p.tokens / max) + '%"></div></div>') + '</td>' +
-      '<td class="n">' + (unknown ? 'unknown' : (p.min !== undefined && p.min !== p.tokens ? num(p.min) + ' to ' + num(p.tokens) : num(p.tokens))) + '</td>' +
+      '<td class="n">' + (unknown ? deckT('budget.unknown', 'unknown') : (p.min !== undefined && p.min !== p.tokens ? fill('budget.range', '{a} to {b}', { a: num(p.min), b: num(p.tokens) }) : num(p.tokens))) + '</td>' +
       '<td class="n">' + (unknown ? '' : Math.round(100 * p.tokens / total) + ' %') + '</td></tr>';
   }).join('');
 
   const list = r.sessions.slice().reverse(), top = Math.max(...list.map(x => x.start), 1);
   const here = r.latest ? r.latest.project : '';
-  $('hcount').textContent = '(' + list.length + ', highest ' + num(top) + ' tokens)';
+  $('hcount').textContent = fill('budget.hist.count', '({n}, highest {top} tokens)', { n: list.length, top: num(top) });
   $('hist').innerHTML = list.map((x, i) => '<div tabindex="0" role="listitem" data-i="' + i + '" class="' + (x.project === here ? 'here' : '') +
-    '" style="height:' + (100 * x.start / top) + '%" aria-label="' + esc(day(x.when) + ', ' + num(x.start) + ' tokens') + '"></div>').join('');
+    '" style="height:' + (100 * x.start / top) + '%" aria-label="' + esc(fill('budget.hist.aria', '{when}, {n} tokens', { when: day(x.when), n: num(x.start) })) + '"></div>').join('');
   $('oldest').textContent = list.length ? day(list[0].when) : '';
   $('newest').textContent = list.length ? day(list[list.length - 1].when) : '';
   const tip = $('tip');
   const show = (el, x, y) => {
     const v = list[el.dataset.i];
-    tip.innerHTML = '<b>' + num(v.start) + '</b> tokens<br>' + esc(day(v.when)) + '<br><span class="tag">' + esc(v.project) + '</span>';
+    tip.innerHTML = '<b>' + num(v.start) + '</b> ' + deckT('budget.tokens', 'tokens') + '<br>' + esc(day(v.when)) + '<br><span class="tag">' + esc(v.project) + '</span>';
     tip.style.display = 'block';
     tip.style.left = Math.min(x + 12, innerWidth - tip.offsetWidth - 8) + 'px';
     tip.style.top = (y - tip.offsetHeight - 12) + 'px';
@@ -162,29 +164,40 @@ function draw(r) {
   $('hist').onfocusout = () => tip.style.display = 'none';
 }
 
-fetch('/calls.json').then(r => r.json()).then(c => {
-  if (!c) return Promise.reject('no data');
+let budget = null, calls = null, conflicts = null;
+const showCalls = c => {
   const box = (n, label) => '<div><b>' + n + '</b>' + label + '</div>';
-  $('calls').innerHTML = box(num(c.sessions), 'sessions') + box(num(c.calls), 'model calls') +
-    box(num(c.median), 'tokens per call (median)') + box(c.above_150k + ' %', 'of calls above 150,000');
+  $('calls').innerHTML = box(num(c.sessions), deckT('budget.calls.sessions', 'sessions')) + box(num(c.calls), deckT('budget.calls.calls', 'model calls')) +
+    box(num(c.median), deckT('budget.calls.median', 'tokens per call (median)')) + box(c.above_150k + ' %', deckT('budget.calls.above', 'of calls above 150,000'));
   $('used').textContent = c.used.length
-    ? 'Skills the agent used: ' + c.used.map(([s, n]) => s + (n > 1 ? ' (' + n + ')' : '')).join(', ') + '. That is ' + c.used.length + ' of ' + num(c.listed) + ' listed skills.'
-    : 'The agent used none of its ' + num(c.listed) + ' listed skills.';
-}).catch(() => { $('calls').textContent = 'Could not read the session logs.'; });
-
-fetch('/conflicts.json').then(r => r.json()).then(c => {
-  if (!c) return Promise.reject();
+    ? fill('budget.used', 'Skills the agent used: {list}. That is {n} of {listed} listed skills.', { list: c.used.map(([s, n]) => s + (n > 1 ? ' (' + n + ')' : '')).join(', '), n: c.used.length, listed: num(c.listed) })
+    : fill('budget.used.none', 'The agent used none of its {listed} listed skills.', { listed: num(c.listed) });
+};
+const showConflicts = c => {
   const place = p => '<span class="from"><b>' + esc(p.file) + (p.line ? ':' + p.line : '') + '</b>' + (p.date ? ' (' + esc(p.date) + ')' : '') + '</span>' + esc(p.text);
   $('conflicts').innerHTML = c.conflicts.map(k =>
     '<tr><td>' + place(k.a) + (k.b ? '<br>' + place(k.b) : '') + '</td><td>' + esc(k.question) + '</td></tr>').join('');
   $('ccount').textContent = c.conflicts.length ? '(' + c.conflicts.length + ')' : '';
   $('cnote').textContent = c.conflicts.length
-    ? 'Read from ' + c.files + ' rule files. Strongest first' + (c.total > c.conflicts.length ? ', ' + c.total + ' found, the best ' + c.conflicts.length + ' shown' : '') + '. Nothing was changed.'
-    : 'No rules disagree in the ' + c.files + ' files read.';
-}).catch(() => { $('cnote').textContent = 'Could not read the rule files.'; });
+    ? fill('budget.cnote.found', 'Read from {files} rule files. Strongest first{more}. Nothing was changed.', { files: c.files, more: c.total > c.conflicts.length ? fill('budget.cnote.more', ', {total} found, the best {n} shown', { total: c.total, n: c.conflicts.length }) : '' })
+    : fill('budget.cnote.none', 'No rules disagree in the {files} files read.', { files: c.files });
+};
+// ui.js is deferred: hiaiDeck exists from DOMContentLoaded on. The three reads are drawn again when the deck changes.
+addEventListener('DOMContentLoaded', () => {
+  hiaiDeck.onChange(() => { if (budget) draw(budget); if (calls) showCalls(calls); if (conflicts) showConflicts(conflicts); });
+  fetch('/calls.json').then(r => r.json()).then(c => {
+    if (!c) return Promise.reject('no data');
+    calls = c; showCalls(c);
+  }).catch(() => { $('calls').textContent = deckT('budget.err.logs', 'Could not read the session logs.'); });
 
-fetch('/budget.json').then(r => r.json()).then(r => r ? draw(r) : Promise.reject('no data'))
-  .catch(e => { $('hero').innerHTML = '<span class="err">Could not read the setup: ' + esc(e) + '</span>'; });
+  fetch('/conflicts.json').then(r => r.json()).then(c => {
+    if (!c) return Promise.reject();
+    conflicts = c; showConflicts(c);
+  }).catch(() => { $('cnote').textContent = deckT('budget.err.rules', 'Could not read the rule files.'); });
+
+  fetch('/budget.json').then(r => r.json()).then(r => { if (!r) return Promise.reject('no data'); budget = r; draw(r); })
+    .catch(e => { $('hero').innerHTML = '<span class="err">' + fill('budget.err.setup', 'Could not read the setup: {e}', { e: esc(e) }) + '</span>'; });
+});
 </script>
 <script src="/ui.js" defer></script>
 </body>

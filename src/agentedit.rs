@@ -88,7 +88,7 @@ pub fn entries(cfg: &Config, path: &OsStr) -> Vec<Value> {
             json!({
                 "name": a.name, "program": exe, "real": catalog::find(&exe).map(|c| c.name),
                 "lists_models": catalog::models_cmd(&exe).is_some(),
-                "found": a.command.first().is_some_and(|c| setup::on_path(c, path).is_some()),
+                "found": a.command.first().is_some_and(|c| crate::verify::available(c, path)),
                 "command": a.command, "interactive": a.interactive,
                 "flag": a.model_flag, "terminal": a.interactive.as_ref().is_some_and(|c| !c.is_empty()),
                 "models": models, "jobs": jobs(&role, &a.name, None),
@@ -125,7 +125,7 @@ pub fn catalogue(cfg: &Config, path: &OsStr) -> Vec<Value> {
         .filter_map(|c| {
             let flag = entry_for(&c).ok()?["model_flag"].as_str().unwrap_or_default().to_string();
             let listed = cfg.agents.iter().find(|a| program(&a.command) == c.bin).map(|a| a.name.clone());
-            Some(json!({"bin": c.bin, "name": c.name, "installed": setup::on_path(c.bin, path).is_some(), "listed": listed, "flag": flag, "lists_models": catalog::models_cmd(c.bin).is_some()}))
+            Some(json!({"bin": c.bin, "name": c.name, "installed": crate::verify::installed(c.bin, path), "listed": listed, "flag": flag, "lists_models": catalog::models_cmd(c.bin).is_some()}))
         })
         .collect()
 }
@@ -426,8 +426,16 @@ pub async fn change_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(
             return fail(StatusCode::CONFLICT, format!("{what} is still used by {}. Pick another agent there first, or wait until the card is done.", used.join(", ")));
         }
     }
+    // its saved headers can be secrets: they go with the agent
+    let headers_at = (r.op == "remove_agent")
+        .then(|| Config::load(&app.files.config).ok())
+        .flatten()
+        .and_then(|c| c.agents.iter().find(|a| a.name == r.agent).and_then(|a| setup::flag_of(&json!(a.command), "--headers-in")));
     match change(&app.files.config, &r) {
-        Ok(()) => page(&app),
+        Ok(()) => {
+            headers_at.iter().for_each(|at| crate::keys::forget(at));
+            page(&app)
+        }
         Err(e) => fail(StatusCode::BAD_REQUEST, e),
     }
 }
@@ -459,7 +467,7 @@ fn models_for_in(bin: &str, path: &OsStr, limit: Duration) -> Result<Value, Stat
             "none": format!("{} has no command that lists its models. Leave the id blank for its own default; other ids are in its docs.", cli.name),
         }));
     };
-    let Some(exe) = setup::on_path(cli.bin, path) else {
+    let Some(exe) = crate::verify::installed(cli.bin, path).then(|| setup::on_path(cli.bin, path)).flatten() else {
         return Ok(json!({
             "bin": cli.bin,
             "error": format!("{} is not installed on this computer.", cli.bin),
@@ -785,11 +793,14 @@ mod tests {
         let d = crate::agent::tests::tmp("models-route");
         let bin_dir = d.join("bin");
         fs::create_dir_all(&bin_dir).unwrap();
-        crate::write_script(&bin_dir.join("opencode"), "#!/bin/sh\necho opencode/big-pickle\necho opencode/small\n");
-        crate::write_script(&bin_dir.join("pi"), "#!/bin/sh\necho 'provider   model   context'\necho 'local-arc  arc-qwen38  65.5K'\n");
-        crate::write_script(&bin_dir.join("agy"), "#!/bin/sh\necho 'Fetching available models...'\necho 'Error: Please sign in to view available models.' >&2\nexit 1\n");
-        crate::write_script(&bin_dir.join("crush"), "#!/bin/sh\nexit 1\n");
-        crate::write_script(&bin_dir.join("cursor-agent"), "#!/bin/sh\nsleep 1\n");
+        crate::write_script(&bin_dir.join("opencode"), "#!/bin/sh\n[ \"$1\" = --version ] && echo 'opencode 1.0.0' && exit 0\necho opencode/big-pickle\necho opencode/small\n");
+        crate::write_script(&bin_dir.join("pi"), "#!/bin/sh\n[ \"$1\" = --version ] && echo 'pi 1.0.0' && exit 0\necho 'provider   model   context'\necho 'local-arc  arc-qwen38  65.5K'\n");
+        crate::write_script(
+            &bin_dir.join("agy"),
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo 'agy 1.0.0' && exit 0\necho 'Fetching available models...'\necho 'Error: Please sign in to view available models.' >&2\nexit 1\n",
+        );
+        crate::write_script(&bin_dir.join("crush"), "#!/bin/sh\n[ \"$1\" = --version ] && echo 'crush 1.0.0' && exit 0\nexit 1\n");
+        crate::write_script(&bin_dir.join("cursor-agent"), "#!/bin/sh\n[ \"$1\" = --version ] && echo 'cursor-agent 1.0.0' && exit 0\nsleep 1\n");
         let fake_path = std::env::join_paths([&bin_dir]).unwrap();
 
         let oc = models_for("opencode", &fake_path).unwrap();

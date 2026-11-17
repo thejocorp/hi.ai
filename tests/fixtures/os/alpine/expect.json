@@ -1,0 +1,13 @@
+{
+  "pretty_name": "Alpine Linux v3.20",
+  "family_chain": [
+    "alpine"
+  ],
+  "family": "alpine",
+  "package_manager": "apk",
+  "package_managers": [
+    "apk"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

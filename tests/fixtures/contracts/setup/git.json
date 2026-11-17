@@ -1,0 +1,51 @@
+{
+  "git": {
+    "install": "sudo pacman -S git",
+    "installed": true,
+    "needs_root": true,
+    "path": "/usr/bin/git",
+    "version": "2.56.0"
+  },
+  "host_clis": [
+    {
+      "host": "GitHub",
+      "id": "gh",
+      "installed": false,
+      "name": "gh",
+      "page": "https://cli.github.com/",
+      "path": null,
+      "version": null
+    },
+    {
+      "host": "GitLab",
+      "id": "glab",
+      "installed": false,
+      "name": "glab",
+      "page": "https://gitlab.com/gitlab-org/cli",
+      "path": null,
+      "version": null
+    },
+    {
+      "host": "Gitea",
+      "id": "gt",
+      "installed": false,
+      "name": "gt",
+      "page": "https://gitea.com/gitea/cli",
+      "path": null,
+      "version": null
+    },
+    {
+      "host": "Forgejo",
+      "id": "fj",
+      "installed": false,
+      "name": "fj",
+      "page": "https://codeberg.org/forgejo-contrib/forgejo-cli",
+      "path": null,
+      "version": null
+    }
+  ],
+  "project": null,
+  "ssh_keys": [],
+  "user_email": null,
+  "user_name": null
+}

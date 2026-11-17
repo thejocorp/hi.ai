@@ -1,0 +1,17 @@
+{
+  "pretty_name": "AlmaLinux 9.9 (Chartreuse Bobcat)",
+  "family_chain": [
+    "almalinux",
+    "rhel",
+    "centos",
+    "fedora"
+  ],
+  "family": "rhel",
+  "package_manager": "dnf",
+  "package_managers": [
+    "dnf",
+    "yum"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

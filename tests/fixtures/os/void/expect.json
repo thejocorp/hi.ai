@@ -1,0 +1,13 @@
+{
+  "pretty_name": "void",
+  "family_chain": [
+    "void"
+  ],
+  "family": "void",
+  "package_manager": "xbps-install",
+  "package_managers": [
+    "xbps-install"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

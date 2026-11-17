@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 /// kind and the days until its check is due. These are estimates from a research report, not measured; change them here only.
-pub const KINDS: [(&str, i64); 6] = [("preference", 180), ("decision", 30), ("fact", 14), ("observation", 7), ("external", 3), ("guess", 0)];
+/// A handoff is a note of what was done, with proof, and what is open; its dates are not checked facts, so it has no check days.
+pub const KINDS: [(&str, i64); 7] = [("preference", 180), ("decision", 30), ("fact", 14), ("observation", 7), ("external", 3), ("guess", 0), ("handoff", 0)];
 
 pub type Fields = BTreeMap<String, String>;
 
@@ -121,34 +122,50 @@ pub fn add_days(date: &str, n: i64) -> Option<String> {
 }
 
 /// One plain line for an agent before a note, when it needs one: a guess, a claim from outside, a note past its check
-/// date, and "not checked yet" for a note with no fields or no check date (an agent must not state it as a fact).
+/// date or its valid_until date, and "not checked yet" for a note with no fields or no check date (an agent must not
+/// state it as a fact). `checks` are the parts the index found around the note (a changed source, a changed dependency).
 /// A verified date in the future counts as unreadable.
-pub fn warning(f: &Fields, today: &str) -> Option<String> {
-    line(f, today)
+pub fn warning(f: &Fields, today: &str, checks: &[String]) -> Option<String> {
+    line(f, today, checks)
 }
 
 /// the same line for the Brain page
-pub fn page_warning(f: &Fields, today: &str) -> Option<String> {
-    line(f, today)
+pub fn page_warning(f: &Fields, today: &str, checks: &[String]) -> Option<String> {
+    line(f, today, checks)
 }
 
-fn line(f: &Fields, today: &str) -> Option<String> {
-    let Some(kind) = kind_of(f) else { return Some("Warning: not checked yet.".into()) };
-    if kind == "guess" {
-        return Some("Warning: a guess, not a source.".into());
-    }
+fn line(f: &Fields, today: &str, checks: &[String]) -> Option<String> {
     let t = day_number(today);
-    let verified = f.get("verified").filter(|v| day_number(v).is_some_and(|d| t.is_none_or(|t| d <= t)));
-    let due = f.get("check_after").filter(|d| day_number(d).is_some());
-    let mut parts: Vec<String> = vec![];
-    match (verified, due) {
-        (Some(v), Some(d)) if day_number(d).zip(t).is_some_and(|(d, t)| d < t) => parts.push(format!("old: checked {v}, due again {d}")),
-        (Some(_), Some(_)) => {}
-        _ => parts.push("not checked yet".into()),
+    let mut parts: Vec<String> = match kind_of(f) {
+        None => vec!["not checked yet".into()],
+        Some("guess") => vec!["a guess, not a source".into()],
+        // a handoff is not a checked fact: its dates say nothing, its body is checked in brain.rs (handoff_checks)
+        Some("handoff") => {
+            if f.get("valid_until").is_none_or(|v| v.is_empty()) {
+                vec!["a handoff without valid_until".into()]
+            } else {
+                vec![]
+            }
+        }
+        Some(kind) => {
+            let verified = f.get("verified").filter(|v| day_number(v).is_some_and(|d| t.is_none_or(|t| d <= t)));
+            let due = f.get("check_after").filter(|d| day_number(d).is_some());
+            let mut parts = vec![];
+            match (verified, due) {
+                (Some(v), Some(d)) if day_number(d).zip(t).is_some_and(|(d, t)| d < t) => parts.push(format!("old: checked {v}, due again {d}")),
+                (Some(_), Some(_)) => {}
+                _ => parts.push("not checked yet".into()),
+            }
+            if kind == "external" {
+                parts.push("can change".into());
+            }
+            parts
+        }
+    };
+    if let Some(d) = f.get("valid_until").filter(|d| day_number(d).zip(t).is_some_and(|(d, t)| d < t)) {
+        parts.push(format!("past its valid_until date {d}"));
     }
-    if kind == "external" {
-        parts.push("can change".into());
-    }
+    parts.extend(checks.iter().cloned());
     (!parts.is_empty()).then(|| format!("Warning: {}.", parts.join("; ")))
 }
 
@@ -197,7 +214,7 @@ pub fn set_field(text: &str, key: &str, value: &str) -> Result<String, String> {
 /// verified = today and check_after from the kind, when the note carries a known kind; else the text as it is
 pub fn stamp(text: &str, today: &str) -> String {
     let (f, _) = crate::brain::front_matter_fields(text);
-    let Some(days) = kind_of(&f).and_then(days_for) else { return text.to_string() };
+    let Some(days) = kind_of(&f).filter(|k| *k != "handoff").and_then(days_for) else { return text.to_string() };
     let Some(due) = add_days(today, days) else { return text.to_string() };
     set_field(text, "verified", today).and_then(|t| set_field(&t, "check_after", &due)).unwrap_or_else(|_| text.to_string())
 }
@@ -220,28 +237,40 @@ mod tests {
 
     #[test]
     fn an_expired_note_warns_with_both_dates() {
-        let w = warning(&f(&[("kind", "preference"), ("verified", "2026-01-01"), ("check_after", "2026-06-30")]), "2026-11-15").unwrap();
+        let w = warning(&f(&[("kind", "preference"), ("verified", "2026-01-01"), ("check_after", "2026-06-30")]), "2026-11-15", &[]).unwrap();
         assert_eq!(w, "Warning: old: checked 2026-01-01, due again 2026-06-30.");
-        let w = warning(&f(&[("kind", "fact"), ("verified", "2026-01-01"), ("check_after", "2026-01-15")]), "2026-11-15").unwrap();
+        let w = warning(&f(&[("kind", "fact"), ("verified", "2026-01-01"), ("check_after", "2026-01-15")]), "2026-11-15", &[]).unwrap();
         assert!(!w.contains("can change"), "{w}");
     }
 
     #[test]
     fn a_fresh_note_gets_no_line_whatever_its_kind_except_external_and_guess() {
         for k in ["preference", "decision", "fact", "observation"] {
-            assert_eq!(warning(&f(&[("kind", k), ("verified", "2026-11-15"), ("check_after", "2026-12-30")]), "2026-11-15"), None, "{k}");
+            assert_eq!(warning(&f(&[("kind", k), ("verified", "2026-11-15"), ("check_after", "2026-12-30")]), "2026-11-15", &[]), None, "{k}");
         }
-        let w = warning(&f(&[("kind", "external"), ("verified", "2026-11-15"), ("check_after", "2026-11-18")]), "2026-11-15").unwrap();
+        let w = warning(&f(&[("kind", "external"), ("verified", "2026-11-15"), ("check_after", "2026-11-18")]), "2026-11-15", &[]).unwrap();
         assert_eq!(w, "Warning: can change.");
-        let w = warning(&f(&[("kind", "guess"), ("verified", "2026-11-15"), ("check_after", "2026-11-15")]), "2026-11-15").unwrap();
+        let w = warning(&f(&[("kind", "guess"), ("verified", "2026-11-15"), ("check_after", "2026-11-15")]), "2026-11-15", &[]).unwrap();
         assert_eq!(w, "Warning: a guess, not a source.");
+    }
+
+    #[test]
+    fn a_note_past_its_valid_until_date_is_marked_and_one_before_it_or_without_the_field_is_not() {
+        let base = [("kind", "decision"), ("verified", "2026-11-10"), ("check_after", "2026-12-30")];
+        assert_eq!(warning(&f(&base), "2026-11-15", &[]), None, "no field: unchanged");
+        let mut before = base.to_vec();
+        before.push(("valid_until", "2026-11-30"));
+        assert_eq!(warning(&f(&before), "2026-11-15", &[]), None, "before its date");
+        let mut past = base.to_vec();
+        past.push(("valid_until", "2026-11-14"));
+        assert_eq!(warning(&f(&past), "2026-11-15", &[]).unwrap(), "Warning: past its valid_until date 2026-11-14.");
     }
 
     #[test]
     fn a_note_with_no_fields_warns_as_not_checked_for_agents_and_the_page() {
         for c in [Fields::new(), f(&[("kind", "nonsense")])] {
-            assert_eq!(warning(&c, "2026-11-15").unwrap(), "Warning: not checked yet.");
-            assert_eq!(page_warning(&c, "2026-11-15"), warning(&c, "2026-11-15"));
+            assert_eq!(warning(&c, "2026-11-15", &[]).unwrap(), "Warning: not checked yet.");
+            assert_eq!(page_warning(&c, "2026-11-15", &[]), warning(&c, "2026-11-15", &[]));
         }
         assert!(unchecked(&Fields::new()) && !unchecked(&f(&[("kind", "fact")])));
     }
@@ -250,12 +279,12 @@ mod tests {
     fn a_kind_nobody_has_checked_or_a_date_in_the_future_warns_as_not_checked_yet() {
         let cases = [f(&[("kind", "observation")]), f(&[("kind", "fact"), ("check_after", "soon")]), f(&[("kind", "fact"), ("verified", "2099-01-01"), ("check_after", "2099-01-15")])];
         for c in &cases {
-            assert_eq!(warning(c, "2026-11-15").unwrap(), "Warning: not checked yet.", "{c:?}");
+            assert_eq!(warning(c, "2026-11-15", &[]).unwrap(), "Warning: not checked yet.", "{c:?}");
         }
         let ext = f(&[("kind", "external")]);
-        assert_eq!(warning(&ext, "2026-11-15").unwrap(), "Warning: not checked yet; can change.");
+        assert_eq!(warning(&ext, "2026-11-15", &[]).unwrap(), "Warning: not checked yet; can change.");
         let old = f(&[("kind", "fact"), ("verified", "2026-01-01"), ("check_after", "2026-01-15")]);
-        assert_eq!(warning(&old, "2026-11-15"), page_warning(&old, "2026-11-15"));
+        assert_eq!(warning(&old, "2026-11-15", &[]), page_warning(&old, "2026-11-15", &[]));
     }
 
     #[test]

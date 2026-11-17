@@ -1,0 +1,15 @@
+{
+  "pretty_name": "openSUSE Leap 15.6",
+  "family_chain": [
+    "opensuse-leap",
+    "suse",
+    "opensuse"
+  ],
+  "family": "suse",
+  "package_manager": "zypper",
+  "package_managers": [
+    "zypper"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

@@ -1,0 +1,15 @@
+{
+  "pretty_name": "SUSE Linux Enterprise Server 16.1",
+  "family_chain": [
+    "sles",
+    "suse",
+    "opensuse"
+  ],
+  "family": "suse",
+  "package_manager": "zypper",
+  "package_managers": [
+    "zypper"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

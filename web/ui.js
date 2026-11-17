@@ -1,3 +1,70 @@
+// The copy deck (S122): web/deck.json holds every shared word twice, one for Guided mode and one for Dragon mode, under
+// "<page>.<item>". An element takes its words with data-deck="menu.setup" (its text) or data-deck-title / -aria-label /
+// -placeholder (that attribute); text a script builds goes through hiaiDeck.t(key, guidedText) or hiaiDeck.mark(el, key,
+// attribute). The Guided words stay in the page, so a page without the deck still reads; Dragon mode hides the marked
+// words until the deck has loaded (the early line in menu.html and ui.css), so the wrong words never show. The mode is
+// kept in the old Guide key of this browser, where 'off' means Dragon mode. hiaiDragon plays the change: fire burns the
+// guides away and the words swap under cover; plain and instant when motion is reduced or the code sweep is off.
+// deck:begin
+const hiaiDeck = (() => {
+  const KEY = 'hi.ai.guide', ATTRS = ['title', 'aria-label', 'placeholder'], later = [];
+  const stored = () => { try { return localStorage.getItem(KEY) === 'off' ? 'dragon' : 'guided'; } catch (e) { return 'guided'; } };
+  let table = null, mode = stored();
+  const t = (key, guided) => { const e = table && table[key]; return e && e[mode] ? e[mode] : guided || ''; };
+  const apply = (root = document) => {
+    if (!table) return;
+    root.querySelectorAll('[data-deck]').forEach(e => { const s = t(e.getAttribute('data-deck')); if (s) e.textContent = s; });
+    for (const a of ATTRS) root.querySelectorAll('[data-deck-' + a + ']').forEach(e => { const s = t(e.getAttribute('data-deck-' + a)); if (s) e.setAttribute(a, s); });
+  };
+  const fire = () => { apply(); later.forEach(f => f()); };
+  const mark = (el, key, attr) => { el.setAttribute(attr ? 'data-deck-' + attr : 'data-deck', key); const s = t(key); if (s) { if (attr) el.setAttribute(attr, s); else el.textContent = s; } return el; };
+  const set = next => {
+    mode = next;
+    try { localStorage.setItem(KEY, mode === 'dragon' ? 'off' : 'on'); } catch (e) { /* private window: holds for this page only */ }
+    document.documentElement.dataset.deck = mode;
+    fire();
+  };
+  // The colours of the fire come from the pictures, not from the code (the colour rule keeps hex out of it): the warm pixels of
+  // the fire dragon, the slate of the sleeping one, in bands from the brightest down. No usable picture: the design's own colours.
+  const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+  const mean = px => px.length ? hex([0, 1, 2].map(i => Math.round(px.reduce((a, p) => a + p[i], 0) / px.length))) : hex([0, 0, 0]);
+  const heatFrom = px => {
+    const lum = p => p[0] * .3 + p[1] * .59 + p[2] * .11, up = px.slice().sort((a, b) => lum(a) - lum(b));
+    const warm = px.filter(p => p[0] > p[2] + 60 && lum(p) > 60).sort((a, b) => lum(b) - lum(a));
+    const src = warm.length > 30 ? warm : up.slice().reverse(), n = src.length;
+    const band = (from, to) => mean(src.slice(Math.floor(n * from), Math.max(Math.floor(n * from) + 1, Math.floor(n * to))));
+    const heat = [band(0, .1), band(.1, .45), band(.45, 1)];
+    return { ground: mean(up.slice(0, Math.ceil(up.length * .2))), ink: heat[1], signal: heat[0], heat };
+  };
+  const looks = {};
+  const palette = next => {
+    if (looks[next]) return looks[next];
+    try {
+      const img = document.querySelector('.guide-switch .d-' + (next === 'dragon' ? 'fire' : 'sleeping') + ' img');
+      if (img && img.complete && img.naturalWidth) {
+        const c = document.createElement('canvas'); c.width = c.height = 44;
+        const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 44, 44);
+        const d = x.getImageData(0, 0, 44, 44).data, px = [];
+        for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) px.push([d[i], d[i + 1], d[i + 2]]);
+        c.width = 0;
+        if (px.length > 100) return (looks[next] = heatFrom(px));
+      }
+    } catch (e) { /* a picture that cannot be read: the design's colours */ }
+    const css = getComputedStyle(document.documentElement), v = k => (css.getPropertyValue(k) || '').trim();
+    return { ground: v('--ground'), ink: v('--ink'), signal: v('--signal'), heat: [v('--signal')] };
+  };
+  // go: change to the other mode. The fire rises, the words swap under full cover, the cover breaks up.
+  const go = (next, swap) => {
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (calm || document.hidden || (typeof rainOn === 'function' && !rainOn())) return Promise.resolve(swap());
+    return hiaiSweep(palette(next), swap);
+  };
+  const ready = () => { document.documentElement.dataset.deckdone = ''; fire(); };
+  fetch('/deck.json').then(r => r.ok ? r.json() : null).then(d => { if (d) table = d; }).catch(() => {}).then(ready);
+  return { t, apply, mark, set, go, heatFrom, palette, onChange: f => later.push(f), mode: () => mode };
+})();
+// deck:end
+
 // The status bar on every page, like an editor's status line: running tasks, the brain, the version.
 (() => {
   const bar = document.createElement('footer');
@@ -5,6 +72,9 @@
   bar.innerHTML = '<span class="run"><i></i><b>idle</b><span class="vh" hidden>Nothing is running.</span></span><span class="brain"></span><span class="ver">hi.ai v__VERSION__</span>';
   document.body.append(bar);
   const run = bar.querySelector('.run'), brain = bar.querySelector('.brain');
+  // words with a value after them are written again when the mode changes
+  const showBrain = () => { if (brain.dataset.v) brain.textContent = hiaiDeck.t('ui.brain', 'brain: ') + brain.dataset.v; };
+  hiaiDeck.onChange(() => { showBrain(); const u = bar.querySelector('.update'); if (u) u.textContent = hiaiDeck.t('ui.update', 'update to v') + u.dataset.v; });
   // with nothing running the line says "idle" in the design's language (data-idle, from web/lines.json); the hover and a
   // screen reader say it in plain words
   let running = 0;
@@ -18,18 +88,74 @@
   };
   show();
   hiaiDesigns(bar);
-  // the app window calls this when a newer release is ready (desktop/window); a click asks there to install it, the page stays
-  window.hiaiUpdate = version => {
+  // The update sheet. The app window answers every click on "update to" through hiaiUpdateProgress({phase, percent, version,
+  // notes, error}) (src/updates.rs Progress); the page asks the window by going to /app-update, which the window catches and
+  // the page stays as it is. No answer in 8 seconds is an answer too: the sheet says so.
+  let sheet = null, silent = 0;
+  const fill = (t, v = {}) => t.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? '');
+  const closeSheet = () => { clearTimeout(silent); if (sheet) sheet.close(); };
+  const askApp = what => {
+    clearTimeout(silent);
+    silent = setTimeout(() => window.hiaiUpdateProgress({ phase: 'failed', error: hiaiDeck.t('ui.upd.silent', 'The app did not answer. Close hi.ai and open it again.') }), 8000);
+    location.href = '/app-update' + (what ? '?' + what : '');
+  };
+  window.hiaiUpdateProgress = p => {
+    clearTimeout(silent);
+    const v = { v: p.version || '', n: p.percent ?? 0 };
+    const text = {
+      checking: () => hiaiDeck.t('ui.upd.checking', 'Looking for a newer release.'),
+      offer: () => hiaiDeck.t('ui.upd.offer', 'hi.ai v{v} is ready.'),
+      downloading: () => hiaiDeck.t('ui.upd.downloading', 'Downloading hi.ai v{v}, {n} %.'),
+      installing: () => hiaiDeck.t('ui.upd.installing', 'Installing hi.ai v{v}.'),
+      restarting: () => hiaiDeck.t('ui.upd.restarting', 'hi.ai closes and opens again.'),
+      newest: () => hiaiDeck.t('ui.upd.newest', 'hi.ai v{v} is the newest release.'),
+      restart: () => p.version ? hiaiDeck.t('ui.upd.restart', 'hi.ai v{v} is installed. Restart to finish the update.') : hiaiDeck.t('ui.upd.restart.none', 'A newer hi.ai is installed. Restart to finish the update.'),
+      done: () => hiaiDeck.t('ui.upd.done', 'hi.ai v{v} is installed and running.'),
+      failed: null
+    }[p.phase];
+    const lines = [text ? fill(text(), v) : p.error || hiaiDeck.t('ui.upd.failed', 'The update did not work.')];
+    if (p.phase === 'offer') {
+      if (p.notes) lines.push(p.notes);
+      lines.push(hiaiDeck.t('ui.upd.offer.body', 'Update now closes hi.ai, installs it and opens it again. Tasks on the board stop; their work so far stays in their worktrees.'));
+    }
+    if (!sheet) {
+      sheet = document.createElement('dialog');
+      sheet.className = 'ask'; sheet.id = 'update-sheet';
+      sheet.addEventListener('cancel', e => { if (/^(downloading|installing|restarting)$/.test(sheet.dataset.phase)) e.preventDefault(); });
+      document.body.append(sheet);
+    }
+    const mk = (t, fn) => Object.assign(document.createElement('button'), { type: 'button', textContent: t, onclick: fn });
+    const bar2 = Object.assign(document.createElement('div'), { className: 'askbar' });
+    const close = mk(hiaiDeck.t('ui.upd.close', 'Close'), closeSheet);
+    if (p.phase === 'offer') bar2.append(mk(hiaiDeck.t('ui.upd.yes', 'Update now'), () => { hiaiUpdateProgress({ phase: 'checking' }); askApp('go'); }), mk(hiaiDeck.t('ui.upd.later', 'Later'), closeSheet));
+    else if (p.phase === 'restart') bar2.append(mk(hiaiDeck.t('ui.upd.restart.yes', 'Restart now'), () => { hiaiUpdateProgress({ phase: 'restarting' }); askApp('restart'); }), mk(hiaiDeck.t('ui.upd.later', 'Later'), closeSheet));
+    else if (p.phase === 'failed') bar2.append(mk(hiaiDeck.t('ui.upd.again', 'Try again'), () => { hiaiUpdateProgress({ phase: 'checking' }); askApp(''); }), close);
+    else if (/^(newest|done)$/.test(p.phase)) bar2.append(close);
+    sheet.dataset.phase = p.phase;
+    sheet.setAttribute('aria-label', lines[0]);
+    sheet.replaceChildren(...lines.map(t => Object.assign(document.createElement('p'), { textContent: t })), bar2);
+    if (!sheet.open) sheet.showModal();
+    (bar2.querySelector('button') || sheet).focus();
+  };
+  // the app window calls this when a newer release is ready, or, with restart, when a newer one is already installed
+  // (someone ran the update outside); a click opens the sheet, the page stays
+  window.hiaiUpdate = (version, restart) => {
     let link = bar.querySelector('.update');
     if (!link) {
       link = document.createElement('a');
       link.className = 'update';
       link.href = '/app-update';
+      link.addEventListener('click', e => {
+        e.preventDefault();
+        if (link.dataset.restart) hiaiUpdateProgress({ phase: 'restart', version: link.dataset.v });
+        else { hiaiUpdateProgress({ phase: 'checking' }); askApp(''); }
+      });
       bar.querySelector('.ver').before(link);
     }
-    link.textContent = 'update to v' + version;
+    link.dataset.v = version || ''; link.dataset.restart = restart ? '1' : '';
+    link.textContent = restart ? hiaiDeck.t('ui.restart', 'restart to finish the update') : hiaiDeck.t('ui.update', 'update to v') + version;
   };
-  fetch('/graph').then(r => r.json()).then(r => { brain.textContent = 'brain: ' + r.brain; }).catch(() => {});
+  fetch('/graph').then(r => r.json()).then(r => { brain.dataset.v = r.brain; showBrain(); }).catch(() => {});
   const tick = () => fetch('/board.json').then(r => r.json()).then(b => {
     menuTerms(b.cards || [], b.agents || []);
     running = (b.cards || []).filter(c => c.column === 'running').length;
@@ -51,19 +177,19 @@
     if (!d) return;
     sw.querySelectorAll('label').forEach(l => l.remove());
     const opt = (v, t) => Object.assign(document.createElement('option'), { value: v, textContent: t });
-    const pick = (label, sel) => { const l = document.createElement('label'); l.append(Object.assign(document.createElement('span'), { textContent: label }), sel); sw.insertBefore(l, sw.querySelector('.manage')); };
+    const pick = (label, key, sel) => { const l = document.createElement('label'); l.append(hiaiDeck.mark(Object.assign(document.createElement('span'), { textContent: label }), key), sel); sw.insertBefore(l, sw.querySelector('.manage')); };
     const set = body => fetch('/projects/current', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(() => location.reload());
     const ps = document.createElement('select');
-    ps.append(opt('', 'All projects'), ...d.projects.map(p => opt(p.id, p.name)));
+    ps.append(hiaiDeck.mark(opt('', 'All projects'), 'ui.all-projects'), ...d.projects.map(p => opt(p.id, p.name)));
     ps.value = d.current || '';
     ps.onchange = () => set({ id: ps.value });
-    pick('project', ps);
+    pick('project', 'ui.project', ps);
     if (d.here && d.worktrees.length > 1) {
       const ws = document.createElement('select');
       ws.append(...d.worktrees.map((w, i) => opt(i ? w.folder : '', w.branch || w.folder.split('/').pop())));
       ws.value = d.here.worktree || '';
       ws.onchange = () => set({ id: d.current, folder: ws.value });
-      pick('worktree', ws);
+      pick('worktree', 'ui.worktree', ws);
     }
   };
   if (sw) { window.hiaiSwitch = draw; fetch('/projects.json').then(r => r.ok ? r.json() : null).then(draw).catch(() => {}); }
@@ -76,39 +202,139 @@
   }
 })();
 
-// The switch effect: 0 and 1 sweep down the page in the new design's signal colour, 420 ms, one canvas, drawn in solid
-// colour only (no tint). It never touches the terminals; pointer-events none. The setting is kept in this browser.
+// The design change sweep (S121), about 1.5 s: code rises from the bottom in the new design's colours and covers the
+// window, the design lands under full cover, then the cover breaks up block by block. One canvas, drawn with plain blits
+// from a picture of the digit field made once; never touches the terminals; pointer-events none. The characters are
+// only 0 and 1, in the new design's own colours. A short crossfade when motion is reduced. The setting
+// is kept in this browser.
+// sweep:begin
 const rainOn = () => { try { return localStorage.getItem('hi.ai.rain') !== 'off'; } catch (e) { return true; } };
 const rainSet = on => { try { localStorage.setItem('hi.ai.rain', on ? 'on' : 'off'); } catch (e) { /* private window: holds for this page only */ } };
-function hiaiRain(color, swap) {
-  return new Promise(done => {
-    const cv = Object.assign(document.createElement('canvas'), { width: innerWidth, height: innerHeight }), cx = cv.getContext('2d');
-    cv.setAttribute('aria-hidden', 'true');
-    cv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:40;pointer-events:none';
-    document.body.append(cv);
-    const cell = 16, cols = Math.ceil(cv.width / cell), rows = Math.ceil(cv.height / cell), trail = 9, D = 420;
-    const lag = Array.from({ length: cols }, () => Math.random() * .3), t0 = performance.now();
-    let swapped = null;
-    cx.font = '14px monospace'; cx.fillStyle = color; cx.textBaseline = 'top';
-    const frame = now => {
-      const p = (now - t0) / D;
-      if (p >= 1) { cv.remove(); done(swapped || swap()); return; }
-      if (!swapped && p >= .45) swapped = swap();
-      cx.clearRect(0, 0, cv.width, cv.height);
-      for (let c = 0; c < cols; c++) {
-        const head = Math.floor(Math.max(0, p - lag[c]) / .7 * (rows + trail));
-        for (let r = Math.max(0, head - trail); r < Math.min(rows, head); r++) cx.fillText(Math.random() < .5 ? '0' : '1', c * cell, r * cell);
+const SWEEP_MS = { rise: 620, swap: 650, hold: 760, end: 1500 };
+// where the sweep is in time: how far the rise and the break up are, whether the design should land now, whether it is over
+const hiaiSweepPhase = t => ({ rise: Math.min(1, t / SWEEP_MS.rise), breakUp: Math.min(1, Math.max(0, (t - SWEEP_MS.hold) / (SWEEP_MS.end - SWEEP_MS.hold))), swap: t >= SWEEP_MS.swap, over: t >= SWEEP_MS.end });
+// the first 4 real frames of the sweep are timed; a slow machine (no GPU compositing) gets bigger cells and half the characters
+const hiaiSweepPlan = probeMs => probeMs > 24
+  ? { cell: 24, fill: .5, block: 6, scale: 1, light: true }
+  : { cell: 16, fill: .85, block: 4, scale: Math.min(globalThis.devicePixelRatio || 1, 2), light: false };
+// The cover is only the digits 0 and 1, in columns of three depths (many small dim ones, fewer large bright ones, a few outlined),
+// drawn in the new design's own colours. The two digits are drawn once per style into a small sheet, then copied.
+// [size, colour role, alpha, glow, outline]: far, middle and near, each dim, mid, bright
+const HIAI_DIGITS = [[11, 'signal', .35], [11, 'signal', .55], [11, 'signal', .8], [17, 'signal', .45], [17, 'signal', .7], [17, 'ink', .9],
+  [28, 'signal', .5, 1], [28, 'signal', .9, 1], [28, 'ink', 1, 1], [28, 'signal', .8, 0, 1]];
+const HIAI_SLOT = 48;
+function hiaiDigits(sheet, palette, mono, scale) {
+  const k = HIAI_SLOT * scale; sheet.width = 2 * k; sheet.height = HIAI_DIGITS.length * k;
+  const sx = sheet.getContext('2d'); if (!sx) return false; sx.textAlign = 'center'; sx.textBaseline = 'middle';
+  HIAI_DIGITS.forEach(([size, role, alpha, glow, line], i) => {
+    sx.font = size * scale + 'px ' + mono; sx.globalAlpha = alpha; sx.fillStyle = sx.strokeStyle = palette[role];
+    sx.shadowColor = palette.signal; sx.shadowBlur = glow ? 9 * scale : 0;
+    for (let d = 0; d < 2; d++) (line ? sx.strokeText : sx.fillText).call(sx, String(d), d * k + k / 2, i * k + k / 2);
+  });
+  return true;
+}
+function hiaiField(ax, sheet, W, H, density, scale) {
+  const k = HIAI_SLOT * scale, layers = [[0, .9], [3, .5], [6, .22]]; // first style of each depth, share of its columns drawn
+  layers.forEach(([first, share], li) => {
+    const size = HIAI_DIGITS[first][0], pitch = size * .74, row = size * 1.08, box = size + (li === 2 ? 18 : 4);
+    for (let x = Math.random() * pitch; x < W; x += pitch) {
+      if (Math.random() > share * density) continue;
+      const outline = li === 2 && Math.random() < .2, len = (.25 + Math.random() * .85) * H, y0 = (Math.random() * 1.1 - .3) * H;
+      for (let y = y0; y < y0 + len; y += row) {
+        const f = (y - y0) / len, style = outline ? 9 : first + (f < .5 ? 0 : f < .85 ? 1 : 2);
+        const [bx, by] = [(Math.random() < .5 ? 0 : 1) * k + k / 2 - box * scale / 2, style * k + k / 2 - box * scale / 2];
+        ax.drawImage(sheet, bx, by, box * scale, box * scale, x - box / 2 + size * .37, y - box / 2 + row / 2, box, box);
       }
-      requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
+    }
   });
 }
+function hiaiSweep(palette, swap) {
+  if (hiaiSweep.active) return Promise.resolve(swap());
+  hiaiSweep.active = true;
+  return new Promise(done => {
+    const style = (el, css) => { el.style.cssText = css; el.setAttribute('aria-hidden', 'true'); document.body.append(el); return el; };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const veil = style(document.createElement('div'), 'position:fixed;top:0;left:0;width:100%;height:100%;z-index:40;pointer-events:none;opacity:0');
+      veil.style.background = palette.ground; // a bad value is dropped by the browser, not parsed into the rule
+      veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, fill: 'forwards' }).finished
+        .then(() => swap())
+        .then(() => veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' }).finished)
+        .catch(() => {}).then(() => { veil.remove(); hiaiSweep.active = false; done(); });
+      return;
+    }
+    const cv = style(document.createElement('canvas'), 'position:fixed;top:0;left:0;z-index:40;pointer-events:none'), cx = cv.getContext('2d');
+    if (!cx) { cv.remove(); hiaiSweep.active = false; return done(swap()); }
+    const W = innerWidth, H = innerHeight, probe = [];
+    const mono = (getComputedStyle(document.documentElement).getPropertyValue('--mono') || '').trim() || 'monospace';
+    const heat = palette.heat && palette.heat.length ? palette.heat : [palette.signal]; // the flame colours of the leading edge
+    let plan, atlas, sheet, sheetScale, cols, rows, lag, thr, t0, landed = false, swapped, raf, last = 0;
+    const end = () => {
+      cancelAnimationFrame(raf); clearTimeout(guard);
+      cv.remove(); cv.width = cv.height = 0; for (const c of [atlas, sheet]) if (c) c.width = c.height = 0; // freed, not only hidden
+      hiaiSweep.active = false;
+      Promise.resolve(landed ? swapped : swap()).then(() => done(), () => done());
+    };
+    const guard = setTimeout(end, SWEEP_MS.end + 1500); // a hidden tab stops requestAnimationFrame; the design still lands
+    const build = ms => {
+      plan = hiaiSweepPlan(ms);
+      const { cell, scale } = plan;
+      cols = Math.ceil(W / cell); rows = Math.ceil(H / cell);
+      cv.width = cols * cell * scale; cv.height = rows * cell * scale; cv.style.width = cols * cell + 'px'; cv.style.height = rows * cell + 'px';
+      cx.setTransform(scale, 0, 0, scale, 0, 0); cx.font = (cell - 3) + 'px ' + mono; cx.textBaseline = 'top';
+      atlas = atlas || document.createElement('canvas'); atlas.width = cv.width; atlas.height = cv.height;
+      const ax = atlas.getContext('2d'); if (!ax) return false;
+      ax.setTransform(scale, 0, 0, scale, 0, 0); ax.fillStyle = palette.ground; ax.fillRect(0, 0, cols * cell, rows * cell);
+      if (!sheet || sheetScale !== scale) { sheet = sheet || document.createElement('canvas'); sheetScale = scale; if (!hiaiDigits(sheet, palette, mono, scale)) return false; }
+      hiaiField(ax, sheet, cols * cell, rows * cell, plan.fill, scale);
+      lag = Array.from({ length: cols }, () => Math.random() * .35);
+      const blocks = Math.ceil(rows / plan.block);
+      thr = Array.from({ length: cols * blocks }, (_, i) => ((i % blocks) / blocks) * .55 + Math.random() * .45);
+      return true;
+    };
+    const blit = (c, y0, y1) => { const { cell, scale } = plan; cx.globalAlpha = 1; // glyph() leaves a fade behind
+      if (y1 > y0) cx.drawImage(atlas, c * cell * scale, y0 * cell * scale, cell * scale, (y1 - y0) * cell * scale, c * cell, y0 * cell, cell, (y1 - y0) * cell); };
+    const glyph = (c, r, alpha) => { cx.globalAlpha = alpha; cx.fillText(Math.random() < .5 ? '0' : '1', c * plan.cell, r * plan.cell + 1); };
+    const frame = now => {
+      if (!plan) { if (!build(0)) return end(); raf = requestAnimationFrame(frame); return; } // the clock starts on the next frame, after the build
+      if (t0 === undefined) t0 = now;
+      else if (!plan.light && probe.length < 4) { // the first 4 real frames decide once: slow ones switch to the light plan
+        probe.push(now - last);
+        if (probe.length === 4 && probe.sort((x, y) => x - y)[2] > 24) { if (!build(99)) return end(); probe.length = 4; }
+      }
+      last = now;
+      const t = now - t0, ph = hiaiSweepPhase(t), { cell, block } = plan;
+      if (ph.over) return end();
+      if (!landed && ph.swap) { landed = true; swapped = swap(); }
+      cx.clearRect(0, 0, cols * cell, rows * cell);
+      if (!ph.breakUp) {
+        for (let c = 0; c < cols; c++) {
+          const rise = Math.min(1, Math.max(0, (ph.rise - lag[c]) / .65)), top = Math.max(0, rows - Math.round(rise * (rows + 3)));
+          blit(c, top, rows);
+          if (rise < 1) for (let k = 1; k <= 3; k++) if (top - k >= 0) { cx.fillStyle = heat[(k - 1) % heat.length]; glyph(c, top - k, 1 - k * .28); }
+        }
+      } else {
+        const blocks = Math.ceil(rows / block);
+        for (let c = 0; c < cols; c++) for (let k = 0; k < blocks; k++) {
+          const left = thr[c * blocks + k] - ph.breakUp;
+          if (left > .05) blit(c, k * block, Math.min(rows, (k + 1) * block));
+          else if (left > 0) { // the block rewrites itself once more before it goes
+            cx.globalAlpha = 1; cx.fillStyle = palette.ground; cx.fillRect(c * cell, k * block * cell, cell, block * cell);
+            cx.fillStyle = palette.signal; for (let r = k * block; r < Math.min(rows, (k + 1) * block); r++) glyph(c, r, .9);
+          }
+        }
+      }
+      cx.globalAlpha = 1;
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+  });
+}
+// sweep:end
 
 // The design (S89): one icon in the status bar opens the six designs. A pick changes the page at once, without a reload:
 // the colours, the logo, the code line and the module heads, the page icon, the phone's browser bar, and through the
-// event 'hiai-design' the open terminals and the diff view. Where the browser can, the new design is wiped in from the
-// status bar upward over the old one (ui.css); the old picture never fades, so no colour in between shows.
+// event 'hiai-design' the open terminals and the diff view. A pick from the list sweeps (hiaiSweep); without the sweep the browser wipes it in from the
+// status bar upward (ui.css). The sweep hides the change under cover; with reduced motion a short crossfade does, in opacity only.
 function hiaiDesigns(bar) {
   const root = document.documentElement, btn = Object.assign(document.createElement('button'), { type: 'button', className: 'design', title: 'Choose another design.' });
   const note = Object.assign(document.createElement('span'), { className: 'designnote', hidden: true });
@@ -148,20 +374,26 @@ function hiaiDesigns(bar) {
     await img.decode().catch(() => {});
   };
   // applies at once, then keeps the pick; a failed save leaves the design on this page and says so
-  const choose = window.hiaiDesign = async id => {
+  let picks = 0, wanted; // a later pick wins: an earlier sweep neither lands nor saves after it; wanted is the design the latest pick asked for
+  const choose = async (id, sweep) => {
+    if (id === (wanted === undefined ? root.dataset.design : wanted)) return; // the same pick again must not cancel the first one's save
+    const n = ++picks, was = wanted; wanted = id; // taken before the fetch: picks are ordered by click, not by the fetch that returns first. A pick of the design already shown cancels a sweep on its way to another
     const [d, l, logo] = await Promise.all([data(), lineData(), logoText(id)]);
-    if (!l[id] || id === root.dataset.design) return;
+    if (!l[id]) { if (n === picks) wanted = was; return; }
+    if (id === root.dataset.design) return;
     // the window says "still" where its engine would stop on a view transition (desktop/window/src/main.rs page_js)
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const accent = (d.palettes[d.languages.find(x => x.id === id).palette] || {}).signal;
-    // the rain is the wipe: one canvas of 0 and 1 in the new design's signal colour, the design lands under it half way
-    if (rainOn() && !calm && !document.hidden && accent) await hiaiRain(accent.hex, () => apply(id, d, l, logo));
+    const colours = d.palettes[d.languages.find(x => x.id === id).palette], palette = colours && { ground: colours.ground.hex, ink: colours.ink.hex, signal: colours.signal.hex };
+    // the sweep: only for a pick the person made on this page; a page load or the window's start call never sweeps
+    if (sweep && rainOn() && !document.hidden && palette) await hiaiSweep(palette, () => n === picks && apply(id, d, l, logo));
     else if (document.startViewTransition && !(window.hiaiStart || {}).still && !calm) await document.startViewTransition(() => apply(id, d, l, logo)).updateCallbackDone;
     else await apply(id, d, l, logo);
+    if (n !== picks) return;
     const ok = await fetch('/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ design: id }) }).then(r => r.status, () => 0);
     // 403 on a phone that only watches: the pick shows here but is not kept (the computer's "Phone may type" switch)
     note.textContent = ok === 200 ? '' : ok === 403 ? 'The design was not saved: this device may only watch.' : 'The design was not saved.'; note.hidden = ok === 200;
   };
+  window.hiaiDesign = id => choose(id);
   const close = back => {
     if (!menu) return;
     menu.remove(); menu = null; btn.setAttribute('aria-expanded', 'false');
@@ -175,13 +407,13 @@ function hiaiDesigns(bar) {
     menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Designs');
     const rows = d.languages.map(l => {
       logoText(l.id).catch(() => { delete svgs[l.id]; }); new Image().src = '/logo-' + l.id + '.svg';
-      const row = Object.assign(document.createElement('div'), { tabIndex: -1, onclick: () => { close(true); choose(l.id); } }), sw = Object.assign(document.createElement('span'), { className: 'sw' });
+      const row = Object.assign(document.createElement('div'), { tabIndex: -1, onclick: () => { close(true); choose(l.id, true); } }), sw = Object.assign(document.createElement('span'), { className: 'sw' });
       row.setAttribute('role', 'menuitemradio'); row.setAttribute('aria-checked', String(l.id === root.dataset.design));
       sw.append(...['ground', 'ink', 'signal'].map(k => Object.assign(document.createElement('i'), { style: 'background:' + d.palettes[l.palette][k].hex })));
       row.append(sw, l.name);
       return row;
     });
-    const rb = Object.assign(document.createElement('div'), { tabIndex: -1, textContent: 'Binary rain on a switch', onclick: () => { rainSet(!rainOn()); rb.setAttribute('aria-checked', String(rainOn())); } });
+    const rb = Object.assign(document.createElement('div'), { tabIndex: -1, textContent: 'Code sweep on a switch', onclick: () => { rainSet(!rainOn()); rb.setAttribute('aria-checked', String(rainOn())); } });
     rb.setAttribute('role', 'menuitemcheckbox'); rb.setAttribute('aria-checked', String(rainOn()));
     rows.push(rb);
     menu.append(...rows);

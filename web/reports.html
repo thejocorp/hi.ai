@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai reports</title>
+<title data-deck="reports.title">hi.ai reports</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -47,43 +47,45 @@ ul.old{list-style:none;margin:0;padding:0}ul.old li{padding:6px 0;font-size:14px
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="reports.workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Check a report: hi.ai looks up each source it cites and marks whether the source really says it.</p>
+<p class="purpose" data-deck="reports.purpose">Check a report: hi.ai looks up each source it cites and marks whether the source really says it.</p>
   <section class="card">
-    <h2>Check a report</h2>
-    <textarea id="text" aria-label="Report" placeholder="Paste a report with links or numbered sources."></textarea>
+    <h2 data-deck="reports.heading">Check a report</h2>
+    <textarea id="text" data-deck-aria-label="reports.text" aria-label="Report" data-deck-placeholder="reports.placeholder" placeholder="Paste a report with links or numbered sources."></textarea>
     <div class="btns">
-      <button class="go" id="go">Check</button>
-      <label class="pick">Pick a file<input type="file" id="file" accept=".md,.txt,.markdown,text/*"></label>
+      <button class="go" id="go" data-deck="reports.go">Check</button>
+      <label class="pick"><span data-deck="reports.pick">Pick a file</span><input type="file" id="file" accept=".md,.txt,.markdown,text/*"></label>
       <span class="sub" id="msg" role="status"></span>
     </div>
-    <p class="sub">hi.ai fetches each cited source once, keeps a copy, finds the passage, and your agent marks each claim. Claims with no source are listed as not checked. hi.ai fetches directly, never through a proxy, so behind a proxy sources show as not checked.</p>
+    <p class="sub" data-deck="reports.how">hi.ai fetches each cited source once, keeps a copy, finds the passage, and your agent marks each claim. Claims with no source are listed as not checked. hi.ai fetches directly, never through a proxy, so behind a proxy sources show as not checked.</p>
   </section>
   <section class="card" id="prog" hidden>
-    <h2>Progress</h2>
+    <h2 data-deck="reports.progress">Progress</h2>
     <pre id="lines" role="log" aria-live="polite"></pre>
   </section>
   <section class="card" id="res" hidden>
-    <h2>Result</h2>
+    <h2 data-deck="reports.result">Result</h2>
     <div class="totals" id="totals"></div>
     <p class="sub err" id="note"></p>
     <div class="wrap"><table>
-      <thead><tr><th>Mark</th><th>Claim</th><th>Source</th></tr></thead>
+      <thead><tr><th data-deck="reports.th.mark">Mark</th><th data-deck="reports.th.claim">Claim</th><th data-deck="reports.th.source">Source</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
   </section>
   <section class="card">
-    <h2>Earlier checks</h2>
+    <h2 data-deck="reports.earlier">Earlier checks</h2>
     <ul class="old" id="old"></ul>
-    <p class="sub" id="none" hidden>No checks yet.</p>
+    <p class="sub" id="none" hidden data-deck="reports.none">No checks yet.</p>
   </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
+const fill = (key, guidedText, vars) => Object.entries(vars || {}).reduce((t, [k, v]) => t.replace('{' + k + '}', v), deckT(key, guidedText));
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const WORD = { supported: 'Supported', partly: 'Partly', contradicted: 'Contradicted', not_checked: 'Not checked' };
 const FAIL = { http_error: 'could not be read', too_big: 'too big', refused: 'refused', timeout: 'timed out', error: 'could not be read', not_text: 'not a text page' };
@@ -93,22 +95,22 @@ const safeUrl = u => /^(https?:\/\/|\/(?![\/\\]))/i.test(u || '') ? u : null;
 function link(href, text, cls) { const u = safeUrl(href); if (!u) return el('span', text, cls); const a = el('a', text, cls); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
 function render(r) {
   $('res').hidden = false;
-  $('totals').replaceChildren(...Object.keys(WORD).map(k => el('span', WORD[k] + ' ' + (r.totals[k] || 0), 'm ' + k)));
+  $('totals').replaceChildren(...Object.keys(WORD).map(k => el('span', deckT('reports.word.' + k.replace('_', '-'), WORD[k]) + ' ' + (r.totals[k] || 0), 'm ' + k)));
   $('note').textContent = r.note || '';
   const rows = $('rows'); rows.replaceChildren();
   for (const c of r.claims) {
     const tr = document.createElement('tr');
-    const m = document.createElement('td'); m.append(el('span', c.mark === 'not_checked' && !(c.urls || []).length ? 'Not checked (no source)' : WORD[c.mark], 'm ' + c.mark)); tr.append(m);
+    const m = document.createElement('td'); m.append(el('span', c.mark === 'not_checked' && !(c.urls || []).length ? deckT('reports.nosource', 'Not checked (no source)') : deckT('reports.word.' + c.mark.replace('_', '-'), WORD[c.mark]), 'm ' + c.mark)); tr.append(m);
     const t = document.createElement('td'); t.append(el('div', c.text));
     if (c.why) t.append(el('div', c.why, 'why'));
-    if (c.passage) { const d = el('details'); d.append(el('summary', 'Passage'), el('p', c.passage)); t.append(d); }
+    if (c.passage) { const d = el('details'); d.append(el('summary', deckT('reports.passage', 'Passage')), el('p', c.passage)); t.append(d); }
     tr.append(t);
     const s = document.createElement('td');
     if (c.source) {
       const host = (() => { try { return new URL(c.source).host; } catch { return c.source; } })();
       const a = link(c.source, host, 'url'); a.title = c.source; s.append(a);
-      if (c.source_status && c.source_status !== 'ok') s.append(el('div', 'Source ' + (FAIL[c.source_status] || c.source_status), 'why err'));
-      if (c.copy) { const d = el('div', null, 'why'); d.append(link('/reports/' + r.id + '/files/' + c.copy, 'Kept copy')); s.append(d); }
+      if (c.source_status && c.source_status !== 'ok') s.append(el('div', fill('reports.source.failed', 'Source {why}', { why: deckT('reports.fail.' + c.source_status.replace('_', '-'), FAIL[c.source_status] || c.source_status) }), 'why err'));
+      if (c.copy) { const d = el('div', null, 'why'); d.append(link('/reports/' + r.id + '/files/' + c.copy, deckT('reports.copy', 'Kept copy'))); s.append(d); }
     }
     tr.append(s); rows.append(tr);
   }
@@ -124,20 +126,20 @@ async function poll(id) {
       if (j.result) render(j.result);
       loadList();
     }
-  } catch { clearInterval(timer); $('go').disabled = false; $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable.'; }
+  } catch { clearInterval(timer); $('go').disabled = false; $('msg').className = 'sub err'; $('msg').textContent = deckT('reports.unreachable', 'hi.ai is not reachable.'); }
 }
 function watch(id) { current = id; clearInterval(timer); poll(id); timer = setInterval(() => poll(id), 1000); }
 $('go').onclick = async () => {
   const text = $('text').value;
   $('msg').className = 'sub'; $('msg').textContent = '';
-  if (!text.trim()) { $('msg').className = 'sub err'; $('msg').textContent = 'Paste a report or pick a file first.'; return; }
+  if (!text.trim()) { $('msg').className = 'sub err'; $('msg').textContent = deckT('reports.empty', 'Paste a report or pick a file first.'); return; }
   $('go').disabled = true; $('res').hidden = true;
   try {
     const r = await fetch('/reports/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
     const j = await r.json();
-    if (!r.ok) { $('msg').className = 'sub err'; $('msg').textContent = j.error || 'The check failed.'; $('go').disabled = false; return; }
+    if (!r.ok) { $('msg').className = 'sub err'; $('msg').textContent = j.error || deckT('reports.check.failed', 'The check failed.'); $('go').disabled = false; return; }
     location.hash = j.id; watch(j.id);
-  } catch { $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable.'; $('go').disabled = false; }
+  } catch { $('msg').className = 'sub err'; $('msg').textContent = deckT('reports.unreachable', 'hi.ai is not reachable.'); $('go').disabled = false; }
 };
 $('file').onchange = async e => { const f = e.target.files[0]; if (f) $('text').value = await f.text(); };
 async function loadList() {
@@ -148,11 +150,12 @@ async function loadList() {
       const li = document.createElement('li');
       const a = el('a', (x.time || x.id).replace('T', ' ').replace('Z', ' UTC'), null); a.href = '#' + x.id; a.onclick = () => { $('prog').hidden = true; watch(x.id); };
       const t = x.totals || {};
-      li.append(a, el('span', '  ' + x.claims + ' claims: ' + t.supported + ' supported, ' + t.partly + ' partly, ' + t.contradicted + ' contradicted, ' + t.not_checked + ' not checked', 'sub'));
+      li.append(a, el('span', '  ' + fill('reports.summary', '{claims} claims: {supported} supported, {partly} partly, {contradicted} contradicted, {notChecked} not checked', { claims: x.claims, supported: t.supported, partly: t.partly, contradicted: t.contradicted, notChecked: t.not_checked }), 'sub'));
       return li;
     }));
   } catch {}
 }
+addEventListener('DOMContentLoaded', () => hiaiDeck.onChange(() => { if (current) poll(current); loadList(); }));
 loadList();
 if (location.hash.length > 1) watch(location.hash.slice(1));
 </script>

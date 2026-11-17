@@ -430,12 +430,16 @@ async fn server_json(spec: &agent::Spec, system: &str, prompt: &str, who: &str, 
     crate::server_base(spec)?;
     let once = || async {
         let rec = crate::record::begin(&crate::record::file_of(log), who, &spec.agent, &spec.model, spec.cwd.as_deref(), prompt, "running");
-        let r = crate::server_chat(spec, system, prompt).await;
-        // the model server's token counts are not read here, so they stay unknown
+        let r = crate::server_chat_usage(spec, system, prompt).await;
         match &r {
-            Some(r) => rec.end(r.as_ref().map(|_| ()).map_err(String::as_str), (None, None)),
+            Some(Ok((_, u))) => {
+                let n = |v: &Value| v.as_u64();
+                rec.end_cached(Ok(()), (n(&u["prompt_tokens"]), n(&u["completion_tokens"])), n(&u["prompt_tokens_details"]["cached_tokens"]))
+            }
+            Some(Err(e)) => rec.end(Err(e), (None, None)),
             None => rec.end(Err("not a model server"), (None, None)),
         }
+        let r = r.map(|r| r.map(|o| o.0));
         r.map(|r| r.and_then(|o| pull_json(&o).ok_or_else(|| format!("The writer did not answer with the JSON asked for: {}", one_line(&o, 200)))))
     };
     match once().await? {
@@ -455,7 +459,7 @@ pub async fn ask_json(system: &str, prompt: &str, who: &str, files: &Files) -> R
 }
 
 /// what each text field is for, by the area the page names; the writer is told this and the rules below, nothing else
-const AREAS: [(&str, &str); 9] = [
+const AREAS: [(&str, &str); 10] = [
     ("agent-task", "a task the person will give to a coding agent that works on its own in their project"),
     ("graph-task", "the task for a prompt graph: a chain of steps (builder, critic, gate) that each improve one prompt"),
     ("web-question", "a question the person will paste into a web AI site and read the answer of"),
@@ -465,26 +469,49 @@ const AREAS: [(&str, &str); 9] = [
     ("agent-reply", "a short reply typed to a coding agent that waits for the person in its terminal"),
     ("full-prompt", "a finished prompt for a coding agent, which the person edited and will send"),
     ("sample-tasks", "sample tasks, one per line, that test whether an agent would load a skill"),
+    ("research-question", "the question of a deep research that a model provider runs for some minutes on the person's own key: what to find out and what the report should cover"),
 ];
 
-/// the system message of the text enhancer for an area; None for an area that does not exist
+/// the helper rules every area shares; the first bytes of every enhance request
+const HELPER_GLOBAL: &str = include_str!("../data/helper/global.md");
+
+/// the rule file of each kind of text, one per area family; they sit in data/helper so the rules improve without code changes
+const HELPER_RULES: [(&str, &str); 4] = [
+    ("plan", include_str!("../data/helper/plan.md")),
+    ("board-task", include_str!("../data/helper/board-task.md")),
+    ("terminal-prompt", include_str!("../data/helper/terminal-prompt.md")),
+    ("idea-box", include_str!("../data/helper/idea-box.md")),
+];
+
+/// which rule file an area reads
+fn rules_of(area: &str) -> &'static str {
+    let file = match area {
+        "slice-goal" | "graph-task" | "sample-tasks" => "plan",
+        "board-task" => "board-task",
+        "agent-reply" | "side-question" => "terminal-prompt",
+        _ => "idea-box",
+    };
+    HELPER_RULES.iter().find(|r| r.0 == file).map_or("", |r| r.1)
+}
+
+/// the system message of the text enhancer for an area; None for an area that does not exist.
+/// It is the same bytes for every request of one area (global rules, then the area's line), so a model server or a
+/// provider that caches a prefix can reuse it: nothing that changes per request, per person or per time goes in here.
 pub fn enhance_system(area: &str) -> Option<String> {
     let what = AREAS.iter().find(|(a, _)| *a == area)?.1;
-    Some(format!(
-        "You improve the writing of one text in hi.ai. The text is {what}.\n\
-Make it clearer and more exact for that use: say the outcome first, drop filler, fix grammar, keep it short. \
-Keep the person's meaning, their language and every fact, name, path and number they gave. Add nothing they did not say: \
-no new feature, no invented detail; where a choice is open, leave it open. Keep their line breaks where they carry meaning. \
-Plain English if they wrote English. No preface, no comment, no emojis. \
-Answer only with this JSON: {{\"text\": \"the improved text\"}}"
-    ))
+    Some(format!("{}\n\n{}\n\nThe text is {what}.", HELPER_GLOBAL.trim_end(), rules_of(area).trim_end()))
+}
+
+/// the messages of one enhance request: the fixed prefix as the system message, the person's text last
+pub fn enhance_request(area: &str, text: &str) -> Option<(String, String)> {
+    Some((enhance_system(area)?, format!("The text to improve:\n{text}")))
 }
 
 /// The improved text, from the writer the person set up for the idea box. Nothing of the text is stored or logged here
 /// (the agent call logs no prompt text). None when no writer is set.
 pub async fn enhance(area: &str, text: &str, files: &Files) -> Result<Option<String>, String> {
-    let system = enhance_system(area).ok_or("This field has no enhancer.")?;
-    let Some(v) = ask_json(&system, &format!("The text to improve:\n{text}"), "enhance", files).await? else { return Ok(None) };
+    let (system, prompt) = enhance_request(area, text).ok_or("This field has no enhancer.")?;
+    let Some(v) = ask_json(&system, &prompt, "enhance", files).await? else { return Ok(None) };
     match v["text"].as_str().map(str::trim) {
         Some(t) if !t.is_empty() => Ok(Some(t.to_string())),
         _ => Err("The writer did not send an improved text.".into()),
@@ -578,6 +605,21 @@ mod tests {
     }
 
     #[test]
+    fn requests_of_one_area_share_their_prefix_bytes_and_areas_differ() {
+        let (a1, u1) = enhance_request("board-task", "fix the login").unwrap();
+        let (a2, u2) = enhance_request("board-task", "a very different text, 12:00 on 3 Jan").unwrap();
+        assert_eq!(a1.as_bytes(), a2.as_bytes());
+        assert!(u1.ends_with("fix the login") && u2.ends_with("12:00 on 3 Jan") && !a1.contains("login"), "the text comes last");
+        assert_ne!(a1, enhance_request("agent-reply", "x").unwrap().0);
+        assert!(a1.starts_with(HELPER_GLOBAL.trim_end()) && a1.contains(HELPER_RULES[1].1.trim_end()));
+        // every area reads a rule file of 150 to 300 words
+        for (a, _) in AREAS {
+            let n = rules_of(a).split_whitespace().count();
+            assert!((150..=300).contains(&n), "{a}: {n} words");
+        }
+    }
+
+    #[test]
     fn every_text_area_has_its_own_short_instruction_with_the_keep_rules() {
         let mut seen = HashSet::new();
         for (a, _) in AREAS {
@@ -602,6 +644,7 @@ mod tests {
             }
         }
         assert!(found >= 8, "{found}");
+        assert!(fs::read_to_string(web.join("research.html")).unwrap().contains("data-enhance=\"research-question\""), "the research question has no enhance button");
     }
 
     fn skill(dir: &Path, name: &str, desc: &str) {

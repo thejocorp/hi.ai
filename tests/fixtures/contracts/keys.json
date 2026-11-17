@@ -1,0 +1,6 @@
+{
+  "keys": [
+    {"name": "provider-a", "place": "keyring", "note": "The key is in the system keyring."},
+    {"name": "voice-cloud", "place": "file", "note": "The key is in ~/.config/api-keys/hi-ai-voice-cloud, readable only by you."}
+  ]
+}

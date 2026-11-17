@@ -14,6 +14,8 @@ use tokio::sync::broadcast;
 // shortcut: 2 MB of output per terminal, older bytes fall off; a log file per terminal when someone needs more
 pub const RING_CAP: usize = 2 * 1024 * 1024;
 const KILL_AFTER: Duration = Duration::from_secs(3);
+/// how long a terminal gets to end on TERM before it also gets HUP
+const HUP_AFTER: Duration = Duration::from_millis(250);
 /// one page message holds at most this much; the rest of a flood goes in the next one
 const BATCH_MAX: usize = 256 * 1024;
 /// a chunk this big means output is pouring: wait one frame so more of it joins the message
@@ -159,7 +161,11 @@ impl Drop for NotifyOnDrop {
 /// signal a whole process group; true when the group had a member to signal
 #[cfg(unix)]
 fn killpg(sig: &str, pid: u32) -> bool {
-    std::process::Command::new("sh").args(["-c", "kill -s \"$0\" -- \"-$1\" 2>/dev/null", sig, &pid.to_string()]).status().is_ok_and(|s| s.success())
+    // a terminal's shell leads a session; its jobs (own groups once job control is on) stay in it, and a shell that does not
+    // pass HUP on (dash) would leave them running, so the session's members get the signal too
+    let script = "r=1; kill -s \"$0\" -- \"-$1\" 2>/dev/null && r=0; \
+        if [ \"$0\" = 0 ]; then pgrep -s \"$1\" >/dev/null 2>&1 && r=0; else pkill -\"$0\" -s \"$1\" 2>/dev/null && r=0; fi; exit $r";
+    std::process::Command::new("sh").args(["-c", script, sig, &pid.to_string()]).status().is_ok_and(|s| s.success())
 }
 
 /// ends the process and its child tree on Windows; taskkill /T without /F asks first, /F forces it
@@ -347,18 +353,25 @@ impl Term {
         }
     }
 
-    /// TERM to the whole process group, KILL after 3 seconds if anything is left
+    /// TERM to the whole process group; a quarter of a second later HUP, which an interactive shell honours and
+    /// passes on to its jobs (it ignores TERM); KILL after 3 seconds if anything is left. Agent programs keep their 3 s
+    /// to save a session; a plain shell is gone within a second.
     pub async fn stop(&self) {
         // an exited child's pid may belong to someone else by now
         if self.exit_code().is_some() || !killpg("TERM", self.pid) {
             return;
         }
         let mut waited = Duration::ZERO;
+        let mut hung_up = false;
         while waited < KILL_AFTER {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            waited += Duration::from_millis(100);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            waited += Duration::from_millis(50);
             if !self.group_alive() {
                 return;
+            }
+            if !hung_up && waited >= HUP_AFTER {
+                hung_up = true;
+                killpg("HUP", self.pid);
             }
         }
         killpg("KILL", self.pid);
@@ -720,6 +733,49 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(!t.group_alive());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_ends_an_interactive_shell_and_its_background_job_within_two_seconds() {
+        for shell in [["bash", "--norc", "-i"], ["sh", "-i", ""]] {
+            interactive_shell_stops(shell.iter().filter(|a| !a.is_empty()).map(|a| a.to_string()).collect()).await;
+        }
+    }
+
+    #[cfg(unix)]
+    async fn interactive_shell_stops(shell: Vec<String>) {
+        let dir = std::env::temp_dir().join(format!("hiai-term-hup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("job");
+        let t = Term::spawn(&shell, None, 4096, |_| {}).unwrap();
+        t.input(format!("sleep 300 & echo $! > '{}'\n", pid_file.display()).as_bytes());
+        for _ in 0..250 {
+            if std::fs::read_to_string(&pid_file).is_ok_and(|p| p.trim().parse::<u32>().is_ok()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let job: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        let began = std::time::Instant::now();
+        t.stop().await;
+        t.wait_done().await;
+        let took = began.elapsed();
+        // the job has its own group (job control); the shell's HUP ended it
+        let gone = |pid: u32| !std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().unwrap().success();
+        let mut job_gone = gone(job);
+        for _ in 0..25 {
+            if job_gone {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            job_gone = gone(job);
+        }
+        println!("interactive {} stop took {took:?}", shell[0]);
+        // 2 s, not 1: a busy machine slows the shell; the KILL that would end it by force comes at 3 s
+        assert!(took < Duration::from_secs(2), "stop took {took:?}");
+        assert!(job_gone, "the background job of {} lives", shell[0]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

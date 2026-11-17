@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai</title>
+<title data-deck="index.title">hi.ai</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 * { box-sizing: border-box; }
@@ -75,40 +75,42 @@ a{color:var(--ink)}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="index.workspace.aria"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
   <div class="panes">
   <section class="stage">
     <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Watch one prompt go through several steps, such as a builder, a critic and a gate, and see what each step adds.</p>
+<p class="purpose" data-deck="index.purpose">Watch one prompt go through several steps, such as a builder, a critic and a gate, and see what each step adds.</p>
     <form>
-      <textarea id="task-in" data-enhance="graph-task" aria-label="Task" placeholder="What should the graph work on?"></textarea>
-      <button id="speak" type="button" class="mic" hidden aria-label="Speak"></button>
-      <button id="run">Run</button>
+      <textarea id="task-in" data-enhance="graph-task" aria-label="Task" data-deck-aria-label="index.task.aria" placeholder="What should the graph work on?" data-deck-placeholder="index.task.placeholder"></textarea>
+      <button id="speak" type="button" class="mic" hidden aria-label="Speak" data-deck-aria-label="index.speak"></button>
+      <button id="run" data-deck="index.run">Run</button>
     </form>
     <p id="micmsg" class="sub" role="status"></p>
     <p id="cost"></p>
-    <svg id="graph" role="img" aria-label="The prompt graph"></svg>
+    <svg id="graph" role="img" aria-label="The prompt graph" data-deck-aria-label="index.graph.aria"></svg>
     <p id="status" aria-live="polite"></p>
   </section>
-  <section class="log" aria-label="Steps">
-    <h2>Task</h2>
-    <p id="task" class="empty">No run yet.</p>
+  <section class="log" aria-label="Steps" data-deck-aria-label="index.steps.aria">
+    <h2 data-deck="index.task.heading">Task</h2>
+    <p id="task" class="empty" data-deck-skip>No run yet.</p>
     <div id="usage"></div>
-    <h2>Steps</h2>
+    <h2 data-deck="index.steps.heading">Steps</h2>
     <div id="steps"></div>
   </section>
   </div>
 </main>
 <script>
 const $ = s => document.querySelector(s);
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
+const fill = (key, guidedText, vars) => Object.entries(vars || {}).reduce((t, [k, v]) => t.replace('{' + k + '}', v), deckT(key, guidedText));
 const NS = 'http://www.w3.org/2000/svg';
 const COLORS = ['var(--ink)'];
-const VERB = { llm: 'thinking', gate: 'checking the score', out: 'collecting the answer' };
+const verb = kind => ({ llm: () => deckT('index.verb.llm', 'thinking'), gate: () => deckT('index.verb.gate', 'checking the score'), out: () => deckT('index.verb.out', 'collecting the answer') })[kind]?.();
 const W = 85, H = 38;  // half the size of a node box
-let G, byId = {}, seen = '';
+let G, byId = {}, seen = '', state = null;
 
 function el(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
@@ -141,6 +143,9 @@ function fit(svg) {
   svg.setAttribute('viewBox', `${x0} ${y0} ${x1 - x0} ${y1 - y0}`);
 }
 
+// the line under each node name; the deck can change it while the graph stands, so it is written again on a switch
+const kindText = n => n.kind === 'gate' ? fill('index.node.gate', 'needs a score of {min}', { min: n.min }) : n.kind === 'out' ? deckT('index.node.out', 'the result') : n.kind === 'fan' ? fill('index.node.fan', 'runs {count} side by side', { count: n.fan.length }) : n.agent ? fill('index.node.agent', 'runs {agent}', { agent: n.agent }) : deckT('index.node.model', 'asks the model');
+
 function draw() {
   const svg = $('#graph');
   const m = el('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto' }, el('defs', {}, svg));
@@ -156,8 +161,7 @@ function draw() {
     const g = el('g', { class: 'node', id: 'n-' + n.id, transform: `translate(${n.x},${n.y})`, style: `--c:${n.color}` }, svg);
     el('rect', { x: -W, y: -H, width: 2 * W, height: 2 * H, rx: 14 }, g);
     el('text', { class: 'label', y: -3 }, g).textContent = n.label;
-    el('text', { class: 'kind', y: 19 }, g).textContent =
-      n.kind === 'gate' ? `needs a score of ${n.min}` : n.kind === 'out' ? 'the result' : n.kind === 'fan' ? `runs ${n.fan.length} side by side` : n.agent ? 'runs ' + n.agent : 'asks the model';
+    el('text', { class: 'kind', y: 19 }, g).textContent = kindText(n);
     el('text', { class: 'round', x: W - 10, y: -H + 18 }, g);
   }
   fit(svg);
@@ -183,18 +187,18 @@ function render(s) {
   const secs = s.steps.reduce((t, st) => t + st.secs, 0);
   const active = byId[s.active];
   $('#status').textContent =
-    s.running ? `${active ? active.label : 'The graph'} is ${active ? VERB[active.kind] : 'starting'}…`
-    : s.outcome === 'done' ? (rounds ? `Done in ${rounds} ${rounds === 1 ? 'round' : 'rounds'}, ${secs.toFixed(1)} s.` : `Done in ${secs.toFixed(1)} s.`)
-    : s.outcome || 'Type a task and press Run.';
+    s.running ? (active ? fill('index.running', '{label} is {verb}…', { label: active.label, verb: verb(active.kind) }) : deckT('index.graph.starting', 'The graph is starting…'))
+    : s.outcome === 'done' ? (rounds ? fill('index.done.rounds', 'Done in {rounds} {word}, {secs} s.', { rounds, word: rounds === 1 ? deckT('index.round.one', 'round') : deckT('index.round.many', 'rounds'), secs: secs.toFixed(1) }) : fill('index.done.secs', 'Done in {secs} s.', { secs: secs.toFixed(1) }))
+    : s.outcome || deckT('index.task.hint', 'Type a task and press Run.');
   $('#run').disabled = s.running;
-  $('#task').textContent = s.task || 'No run yet.';
+  $('#task').textContent = s.task || deckT('index.no-run', 'No run yet.');
   $('#task').classList.toggle('empty', !s.task);
 
   const use = $('#usage');
   use.replaceChildren(...(s.usage || []).map(u => {
     const p = document.createElement('p');
     p.className = u.level === 'ok' ? 'empty' : 'warn';
-    p.textContent = `Usage of ${u.agent}: ${u.line}${u.level === 'slow' ? ' (slow down: running anyway)' : u.level === 'stop' ? ' (stop: not started)' : ''}`;
+    p.textContent = fill('index.usage', 'Usage of {agent}: {line}', { agent: u.agent, line: u.line }) + (u.level === 'slow' ? ' ' + deckT('index.usage.slow', '(slow down: running anyway)') : u.level === 'stop' ? ' ' + deckT('index.usage.stop', '(stop: not started)') : '');
     return p;
   }));
   const list = $('#steps');
@@ -211,8 +215,8 @@ function render(s) {
     const meta = document.createElement('span');
     // what the agent's answer said about itself: tokens, tools, refused tool calls (one shape for every agent, stream.rs)
     const fmt = v => Number(v).toLocaleString('en-US');
-    const used = [st.tokens_in != null && fmt(st.tokens_in) + ' in', st.tokens_out != null && fmt(st.tokens_out) + ' out', st.tools?.length && 'tools: ' + st.tools.join(', '), st.asks?.length && 'refused: ' + st.asks.join(', ')].filter(Boolean);
-    meta.textContent = `${st.agent ? st.agent + ' · ' : ''}round ${st.round} · ${st.secs.toFixed(1)} s` + used.map(x => ' · ' + x).join('');
+    const used = [st.tokens_in != null && fill('index.tokens.in', '{n} in', { n: fmt(st.tokens_in) }), st.tokens_out != null && fill('index.tokens.out', '{n} out', { n: fmt(st.tokens_out) }), st.tools?.length && fill('index.tools', 'tools: {list}', { list: st.tools.join(', ') }), st.asks?.length && fill('index.refused', 'refused: {list}', { list: st.asks.join(', ') })].filter(Boolean);
+    meta.textContent = `${st.agent ? st.agent + ' · ' : ''}${fill('index.step.round', 'round {round} · {secs} s', { round: st.round, secs: st.secs.toFixed(1) })}` + used.map(x => ' · ' + x).join('');
     const pre = document.createElement('pre');
     pre.textContent = st.text;
     sum.append(name, meta);
@@ -223,7 +227,7 @@ function render(s) {
     const p = document.createElement('div');
     p.className = 'step pending';
     p.style.setProperty('--c', 'var(--mark)');
-    p.textContent = `${active.label} is ${VERB[active.kind]}…`;
+    p.textContent = fill('index.running', '{label} is {verb}…', { label: active.label, verb: verb(active.kind) });
     list.append(p);
   }
   list.lastElementChild?.scrollIntoView({ block: 'end' });
@@ -236,10 +240,11 @@ async function poll() {
   try {
     const s = await (await fetch('/state')).json();
     if (lost) return location.reload();  // the server came back, maybe with a new page
+    state = s;
     render(s);
     if (s.running) wait = 500;
   } catch {
-    $('#status').textContent = 'hi.ai is not reachable. Is the server running?';
+    $('#status').textContent = deckT('index.unreachable', 'hi.ai is not reachable. Is the server running?');
     lost = true;
     wait = 3000;
   }
@@ -258,6 +263,8 @@ $('#task-in').onkeydown = e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); }
 };
 
+// ui.js is deferred: hiaiDeck exists from DOMContentLoaded on
+addEventListener('DOMContentLoaded', () => { hiaiDeck.onChange(() => { seen = ''; if (state) render(state); document.querySelectorAll('#graph .kind').forEach((e, i) => { e.textContent = kindText(G.nodes[i]); }); });
 (async () => {
   const r = await (await fetch('/graph')).json();
   G = r.graph;
@@ -267,9 +274,10 @@ $('#task-in').onkeydown = e => {
   const c = await (await fetch('/graph/cost.json')).json().catch(() => null);
   if (c) {
     const n = x => Number(x).toLocaleString('en-US');
-    $('#cost').textContent = 'One pass: ' + c.calls + ' model calls' + (c.agents ? ', ' + c.agents + ' of them CLI agents' : '') + (c.side_by_side ? ', up to ' + c.side_by_side + ' side by side' : '') + '. The prompt templates alone are about ' + n(c.template_tokens) + ' tokens; every answer passed on makes the next prompt longer.' + (c.claude_start ? ' Each Claude Code node starts a fresh session that loads ' + n(c.claude_start) + ' tokens first (Start load, with your switches).' : '') + (c.loops ? ' A gate can send the run back, up to ' + c.max_steps + ' steps.' : '');
+    $('#cost').textContent = fill('index.cost', 'One pass: {calls} model calls', { calls: c.calls }) + (c.agents ? ', ' + fill('index.cost.agents', '{agents} of them CLI agents', { agents: c.agents }) : '') + (c.side_by_side ? ', ' + fill('index.cost.side', 'up to {side} side by side', { side: c.side_by_side }) : '') + '. ' + fill('index.cost.templates', 'The prompt templates alone are about {tokens} tokens; every answer passed on makes the next prompt longer.', { tokens: n(c.template_tokens) }) + (c.claude_start ? ' ' + fill('index.cost.claude', 'Each Claude Code node starts a fresh session that loads {tokens} tokens first (Start load, with your switches).', { tokens: n(c.claude_start) }) : '') + (c.loops ? ' ' + fill('index.cost.loops', 'A gate can send the run back, up to {steps} steps.', { steps: c.max_steps }) : '');
   }
 })();
+});
 </script>
 <script src="/voice.js"></script>
 <script>hiVoice(document.getElementById('speak'), document.getElementById('task-in'), document.getElementById('micmsg'));</script>

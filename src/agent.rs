@@ -149,7 +149,7 @@ impl Config {
             if !interactive && one.is_none() {
                 return Err(format!("{} has no one-shot form hi.ai can run; add it to agents.json.", c.name));
             }
-            crate::setup::on_path(c.bin, &std::env::var_os("PATH").unwrap_or_default()).ok_or_else(|| format!("{} is not installed. Setup has its install command.", c.name))?;
+            crate::verify::installed(c.bin, &std::env::var_os("PATH").unwrap_or_default()).then_some(()).ok_or_else(|| format!("{} is not installed. Setup has its install command.", c.name))?;
             let hooks = (c.bin == "claude").then(|| "claude".to_string());
             let seed = c.seed.filter(|_| interactive);
             let command = match one.filter(|_| !interactive).or(seed) {

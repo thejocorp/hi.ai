@@ -1,0 +1,17 @@
+{
+  "pretty_name": "Rocky Linux 9.3 (Blue Onyx)",
+  "family_chain": [
+    "rocky",
+    "rhel",
+    "centos",
+    "fedora"
+  ],
+  "family": "rhel",
+  "package_manager": "dnf",
+  "package_managers": [
+    "dnf",
+    "yum"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

@@ -1,0 +1,14 @@
+{
+  "pretty_name": "Ubuntu 24.04.5 LTS",
+  "family_chain": [
+    "ubuntu",
+    "debian"
+  ],
+  "family": "debian",
+  "package_manager": "apt-get",
+  "package_managers": [
+    "apt-get"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

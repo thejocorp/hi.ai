@@ -1,0 +1,11 @@
+NAME=FreeBSD
+VERSION="14.2-RELEASE"
+VERSION_ID="14.2"
+ID=freebsd
+ANSI_COLOR="0;31"
+PRETTY_NAME="FreeBSD 14.2-RELEASE"
+CPE_NAME="cpe:/o:freebsd:freebsd:14.2"
+HOME_URL="https://www.FreeBSD.org"
+DOCUMENTATION_URL="https://docs.FreeBSD.org"
+SUPPORT_URL="https://www.FreeBSD.org/support"
+BUG_REPORT_URL="https://bugs.FreeBSD.org"

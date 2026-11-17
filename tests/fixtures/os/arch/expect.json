@@ -1,0 +1,13 @@
+{
+  "pretty_name": "Arch Linux",
+  "family_chain": [
+    "arch"
+  ],
+  "family": "arch",
+  "package_manager": "pacman",
+  "package_managers": [
+    "pacman"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

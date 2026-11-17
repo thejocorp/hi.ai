@@ -1,0 +1,13 @@
+{
+  "pretty_name": "Gentoo Linux",
+  "family_chain": [
+    "gentoo"
+  ],
+  "family": "gentoo",
+  "package_manager": "emerge",
+  "package_managers": [
+    "emerge"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

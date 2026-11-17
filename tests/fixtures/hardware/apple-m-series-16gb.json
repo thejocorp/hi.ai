@@ -1,0 +1,172 @@
+{
+  "profile": {
+    "measured": "2026-11-17T09:00:00Z",
+    "memory": {
+      "total_gb": 17.18,
+      "available_gb": 9.0,
+      "swap_gb": 0.0
+    },
+    "cpu": {
+      "model": "Apple M3",
+      "cores": 8,
+      "threads": 8,
+      "features": [
+        "neon"
+      ]
+    },
+    "gpus": [
+      {
+        "name": "Apple M3",
+        "vendor": "apple",
+        "memory_gb": 11.45,
+        "free_gb": 9.0,
+        "unified": true,
+        "bandwidth_gb_s": 100.0,
+        "paths": [
+          "metal"
+        ],
+        "driver": null
+      }
+    ],
+    "disk": {
+      "path": "~/.local/share/hi.ai/local",
+      "free_gb": 210.0
+    },
+    "bandwidth_gb_s": 55.0,
+    "from": {
+      "bandwidth_gb_s": "documented: a guess for the copy test, not captured",
+      "cpu": "documented: https://www.apple.com/newsroom/2023/10/apple-unveils-m3-m3-pro-and-m3-max-the-most-advanced-chips-for-a-personal-computer/",
+      "disk": "documented: a 256 GB Mac with the system and apps",
+      "gpus": "documented: unified memory, graphics share two thirds of it (a guess, see hwprobe::apple_gpu_share); bandwidth 100 GB/s from the same page",
+      "memory": "documented: sysctl hw.memsize and vm_stat man pages; a 16 GiB Mac"
+    },
+    "unread": {}
+  },
+  "verdict": {
+    "pick": "local",
+    "best": "qwen-3.5-4b",
+    "tokens_s": 21.9
+  },
+  "fits": [
+    {
+      "model": "qwen-3.5-2b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 1.34,
+      "needs_gb": 2.84,
+      "gpu": 0,
+      "tokens_s": 44.8,
+      "badge": "recommended",
+      "disk_after_gb": 208.66
+    },
+    {
+      "model": "qwen-3.5-4b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 2.74,
+      "needs_gb": 4.24,
+      "gpu": 0,
+      "tokens_s": 21.9,
+      "badge": "recommended",
+      "disk_after_gb": 207.26
+    },
+    {
+      "model": "gemma-4-e4b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 4.22,
+      "needs_gb": 5.72,
+      "gpu": 0,
+      "tokens_s": 14.2,
+      "badge": "runs_slowly",
+      "disk_after_gb": 205.78
+    },
+    {
+      "model": "qwen-3.5-9b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 5.68,
+      "needs_gb": 7.18,
+      "gpu": 0,
+      "tokens_s": 10.6,
+      "badge": "runs_slowly",
+      "disk_after_gb": 204.32
+    },
+    {
+      "model": "gemma-4-12b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 6.72,
+      "needs_gb": 8.22,
+      "gpu": 0,
+      "tokens_s": 8.9,
+      "badge": "runs_slowly",
+      "disk_after_gb": 203.28
+    },
+    {
+      "model": "gemma-4-26b-a4b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 14.25,
+      "needs_gb": 16.0,
+      "gpu": null,
+      "tokens_s": 12.5,
+      "badge": "runs_slowly",
+      "disk_after_gb": 195.75
+    },
+    {
+      "model": "gemma-4-31b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 17.29,
+      "needs_gb": 20.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 192.71
+    },
+    {
+      "model": "qwen-3.8-27b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 17.66,
+      "needs_gb": 20.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 192.34
+    },
+    {
+      "model": "qwen-3.6-35b-a3b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 22.36,
+      "needs_gb": 24.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 187.64
+    },
+    {
+      "model": "devstral-small-2-24b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 14.33,
+      "needs_gb": 23.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 195.67
+    },
+    {
+      "model": "qwen-3-coder-30b-a3b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 18.56,
+      "needs_gb": 27.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 191.44
+    },
+    {
+      "model": "qwen-3-coder-next",
+      "quantisation": "Q4_K_M",
+      "size_gb": 48.53,
+      "needs_gb": 57.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 161.47
+    }
+  ]
+}

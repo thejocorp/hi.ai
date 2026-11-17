@@ -1,0 +1,7 @@
+{
+  "mesh": {
+    "name": "Tailscale",
+    "connected": true,
+    "device": "device-a.example"
+  }
+}

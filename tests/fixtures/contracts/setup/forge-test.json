@@ -1,0 +1,8 @@
+{
+  "account": "ann",
+  "cause": null,
+  "key_note": "Kept in the system keyring.",
+  "ok": true,
+  "scopes": ["repo", "read:org"],
+  "status": 200
+}

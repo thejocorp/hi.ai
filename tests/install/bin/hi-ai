@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fake hi-ai, the installed server: answers --version as the release it stands for.
+if [ "${1:-}" = --version ]; then echo "hi.ai ${HIAI_FAKE_VERSION:-0.1.3}"; exit 0; fi
+exit 0

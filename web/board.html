@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai board</title>
+<title data-deck="board.title">hi.ai board</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <link rel="stylesheet" href="/vendor/xterm.css">
 <style>
@@ -167,35 +167,35 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="board.workspace.aria"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Tasks for your agents. Each task runs in its own copy of the folder, and you review the changes before they count.</p>
+<p class="purpose" data-deck="board.lead">Tasks for your agents. Each task runs in its own copy of the folder, and you review the changes before they count.</p>
 
   <div class="viewbar">
-    <div class="seg" id="viewgrp" role="group" aria-label="View"><button type="button" aria-pressed="true">Board</button><button type="button" aria-pressed="false">Tasks</button></div>
+    <div class="seg" id="viewgrp" role="group" aria-label="View" data-deck-aria-label="board.view.aria"><button type="button" aria-pressed="true" data-deck="board.tab.board">Board</button><button type="button" aria-pressed="false" data-deck="board.tab.tasks">Tasks</button></div>
   </div>
 
   <section class="card" id="newcard">
-    <h2>New task</h2>
+    <h2 data-deck="board.newtask">New task</h2>
     <form id="form">
-      <label for="task">Task</label>
+      <label for="task" data-deck="board.task.heading">Task</label>
       <textarea id="task" data-enhance="board-task" required maxlength="4000"></textarea>
-      <div class="attach"><button type="button" id="addfile">Add picture or file</button><input type="file" id="pick" multiple hidden><span class="sub">Or paste or drop it in the task. Long pasted text is saved as a .txt file.</span></div>
+      <div class="attach"><button type="button" id="addfile" data-deck="board.attach">Add picture or file</button><input type="file" id="pick" multiple hidden><span class="sub" data-deck="board.attach.hint">Or paste or drop it in the task. Long pasted text is saved as a .txt file.</span></div>
       <div class="row">
         <div>
           <div class="agentrow">
-            <div><label for="agent">Agent and model</label><select id="agent"></select></div>
-            <div><span class="lbl">Start as</span><div class="seg" id="modegrp" role="group" aria-label="Start as"></div></div>
+            <div><label for="agent" data-deck="board.agent.heading">Agent and model</label><select id="agent"></select></div>
+            <div><span class="lbl" data-deck="board.start.label">Start as</span><div class="seg" id="modegrp" role="group" data-deck-aria-label="board.start.aria" aria-label="Start as"></div></div>
           </div>
-          <div class="sub" id="agent-role" hidden>Builder of this project.</div>
+          <div class="sub" id="agent-role" hidden data-deck="board.builder">Builder of this project.</div>
           <div class="sub" id="modeinfo" role="status" hidden></div>
         </div>
-        <div><label for="folder">Folder (optional)</label><input id="folder" placeholder="/path/to/project" autocomplete="off" list="folders"><datalist id="folders"></datalist></div>
+        <div><label for="folder" data-deck="board.folder.label">Folder (optional)</label><input id="folder" data-deck-placeholder="board.folder.placeholder" placeholder="/path/to/project" autocomplete="off" list="folders"><datalist id="folders"></datalist></div>
       </div>
-      <div class="bar"><button class="main" type="submit">Add task</button><button type="button" id="speak" hidden aria-label="Speak"></button><span class="sub" id="msg" role="status"></span></div>
+      <div class="bar"><button class="main" type="submit" data-deck="board.addtask">Add task</button><button type="button" id="speak" hidden data-deck-aria-label="board.speak.aria" aria-label="Speak"></button><span class="sub" id="msg" role="status"></span></div>
     </form>
   </section>
 
@@ -207,16 +207,16 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
   <section id="tasksbox" hidden><p class="sub err" id="tasksmsg" role="status" hidden></p><div class="tlist" id="taskslist"></div></section>
 
   <section class="card" id="termbox" hidden>
-    <div id="termhead"><h2 id="termtitle">Terminal</h2><button id="termclose" type="button" class="tbtn" aria-label="Close terminal" title="Close terminal"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button><span id="termtools"></span><a id="termidea" href="/idea">Write or speak</a><button id="termfile" type="button">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
+    <div id="termhead"><h2 id="termtitle" data-deck="board.terminal.heading">Terminal</h2><button id="termclose" type="button" class="tbtn" data-deck-aria-label="board.close.terminal" aria-label="Close terminal" data-deck-title="board.close.terminal" title="Close terminal"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button><span id="termtools"></span><a id="termidea" href="/idea" data-deck="board.write">Write or speak</a><button id="termfile" type="button" data-deck="board.attach">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
     <div id="term"></div>
     <div id="termbar">
-      <p id="termro" class="sub" hidden>Only reading: switch on typing at the computer.</p>
+      <p id="termro" class="sub" hidden data-deck="board.only.reading">Only reading: switch on typing at the computer.</p>
       <form id="reply" autocomplete="off">
-        <div id="keys" aria-label="Keys for the terminal"></div>
+        <div id="keys" data-deck-aria-label="board.keys.aria" aria-label="Keys for the terminal"></div>
         <div class="sendrow">
-          <input id="replytext" data-enhance="agent-reply" aria-label="Reply to the agent" placeholder="Type to the agent, then Send" enterkeyhint="send">
-          <button type="button" id="replymic" aria-label="Voice input" hidden><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="1.5" width="4" height="8" rx="2"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5M5.5 14.5h5"/></svg></button>
-          <button type="submit" id="replysend">Send</button>
+          <input id="replytext" data-enhance="agent-reply" data-deck-aria-label="board.reply.aria" aria-label="Reply to the agent" data-deck-placeholder="board.reply.placeholder" placeholder="Type to the agent, then Send" enterkeyhint="send">
+          <button type="button" id="replymic" data-deck-aria-label="board.voice.aria" aria-label="Voice input" hidden><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="1.5" width="4" height="8" rx="2"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5M5.5 14.5h5"/></svg></button>
+          <button type="submit" id="replysend" data-deck="board.send">Send</button>
         </div>
         <div class="sub" id="replymsg" role="status"></div>
       </form>
@@ -224,19 +224,23 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
   </section>
 
   <section class="card" id="phonebox" hidden>
-    <h2>Phone</h2>
+    <h2 data-deck="board.phone.heading">Phone</h2>
     <p class="sub" id="phonestate" role="status"></p>
-    <div class="bar"><button type="button" id="phoneon">Switch on</button><button type="button" id="phoneoff" hidden>Switch off</button></div>
+    <div class="bar"><button type="button" id="phoneon" data-deck="board.phone.switchon">Switch on</button><button type="button" id="phoneoff" hidden data-deck="board.phone.switchoff">Switch off</button></div>
+    <div id="phoneshowbox" hidden><div class="bar"><button type="button" id="phoneshow" aria-expanded="false" data-deck="board.phone.showcode">Show pairing code</button></div><p class="sub" data-deck="board.phone.showhint">Shows a code that lets a phone open hi.ai. Keep it off a stream or a shared screen.</p></div>
     <label class="sub" id="phonectl" hidden><input type="checkbox" id="phonetype" role="switch"><span><b id="phonemode"></b><span id="phonewhat"></span></span></label>
-    <div id="phonepair" hidden><img id="phoneqr" alt="QR code that pairs the phone" width="240" height="240"><div><p class="sub">Scan it with the phone's camera. The phone must be in the same mesh network (mesh VPN) as this computer. The code works once, for 10 minutes; the phone then opens this board.</p><details><summary class="sub">Show the link</summary><p class="sub" id="phonelink"></p></details></div></div>
+    <div id="phonepair" hidden><img id="phoneqr" alt="QR code that pairs the phone" width="240" height="240"><div><p class="sub" data-deck="board.phone.text">Scan it with the phone's camera. The phone must be in the same mesh network (mesh VPN) as this computer. The code works once, for 10 minutes; the phone then opens this board.</p><details><summary class="sub" data-deck="board.phone.link">Show the link</summary><p class="sub" id="phonelink"></p></details></div></div>
   </section>
 </main>
-<dialog id="sbs" aria-labelledby="sbstitle"><div class="sbshead"><b id="sbstitle"></b><button type="button" id="sbsclose">Close</button></div><div id="sbsbody"></div></dialog>
+<dialog id="sbs" aria-labelledby="sbstitle"><div class="sbshead"><b id="sbstitle"></b><button type="button" id="sbsclose" data-deck="board.close">Close</button></div><div id="sbsbody"></div></dialog>
 <script src="/voice.js"></script>
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>
 <script>
 const $ = id => document.getElementById(id);
+const deckT = (key, guided) => typeof hiaiDeck === 'undefined' ? guided : hiaiDeck.t(key, guided);
+const colName = c => deckT('board.col.' + c.replace('_', '-'), NAMES[c] || c);
+const termTitle = c => deckT('board.terminal.heading', 'Terminal') + ': ' + (c.task || (c.shows || c.agent) + ' ' + deckT('board.session.word', 'session')).slice(0, 60);
 const NAMES = {backlog: 'Backlog', context_ready: 'Context ready', running: 'Running', review: 'Review', done: 'Done'};
 const ORDER = Object.keys(NAMES);
 let last = '', open = null, data = null, project = null, boardAt = Date.now();
@@ -260,13 +264,13 @@ function previewView(c) {
   if (v) {
     if (v.state === 'ended') {
       box.append(el('div', 'meta', v.reason));
-      if (v.output) { const d = el('details', 'diff'); d.append(el('summary', '', 'Preview output'), el('pre', '', v.output)); box.append(d); }
+      if (v.output) { const d = el('details', 'diff'); d.append(el('summary', '', deckT('board.preview.output', 'Preview output')), el('pre', '', v.output)); box.append(d); }
     } else if (v.state === 'starting' || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(v.url || '')) {
-      box.append(el('div', 'meta', 'Preview starting. The link shows when it answers.'));
+      box.append(el('div', 'meta', deckT('board.preview.starting', 'Preview starting. The link shows when it answers.')));
     } else {
-      const a = el('a', '', 'Open preview ' + v.url); a.href = v.url; a.target = '_blank'; a.rel = 'noopener';
+      const a = el('a', '', deckT('board.preview.open', 'Open preview') + ' ' + v.url); a.href = v.url; a.target = '_blank'; a.rel = 'noopener';
       const bar = el('div', 'bar');
-      bar.append(a, act('Take pictures', () => post('/board/' + c.id + '/pictures')));
+      bar.append(a, act(deckT('board.preview.pictures', 'Take pictures'), () => post('/board/' + c.id + '/pictures')));
       box.append(bar);
     }
   }
@@ -290,16 +294,16 @@ function linksView(c) {
   const d = el('details', 'diff');
   d.open = openLinks.has(c.id);
   d.ontoggle = () => { if (d.open) openLinks.add(c.id); else openLinks.delete(c.id); };
-  d.append(el('summary', '', 'Links the agent cited'));
-  d.append(el('div', 'meta', 'hi.ai fetches links directly, never through a proxy. Behind a proxy they show as not checked.'));
+  d.append(el('summary', '', deckT('board.links.cited', 'Links the agent cited')));
+  d.append(el('div', 'meta', deckT('board.links.proxy', 'hi.ai fetches links directly, never through a proxy. Behind a proxy they show as not checked.')));
   const out = el('div');
   const draw = r => {
-    out.replaceChildren(...(r.links.length ? r.links.map(l => el('div', 'meta', (LOOK[l.mark] || l.mark) + ': ' + l.url + (l.why ? ' (' + l.why + ')' : '') + (l.mark === 'does_not_open' ? '. It may be made up.' : ''))) : [el('div', 'meta', 'The agent printed no links.')]));
-    if (r.more) out.append(el('div', 'meta', r.more + ' more links were not checked.'));
+    out.replaceChildren(...(r.links.length ? r.links.map(l => el('div', 'meta', deckT('board.look.' + String(l.mark).replace('_', '-'), LOOK[l.mark] || l.mark) + ': ' + l.url + (l.why ? ' (' + l.why + ')' : '') + (l.mark === 'does_not_open' ? deckT('board.links.madeup', '. It may be made up.') : ''))) : [el('div', 'meta', deckT('board.links.none', 'The agent printed no links.'))]));
+    if (r.more) out.append(el('div', 'meta', r.more + deckT('board.links.more', ' more links were not checked.')));
   };
   if (linkResults[c.id]) draw(linkResults[c.id]);
-  const b = el('button', '', 'Check the links'); b.type = 'button';
-  b.title = 'Fetches each link the agent printed last, from this computer, once.';
+  const b = el('button', '', deckT('board.links.check', 'Check the links')); b.type = 'button';
+  b.title = deckT('board.links.fetch', 'Fetches each link the agent printed last, from this computer, once.');
   b.onclick = async () => {
     b.disabled = true;
     try {
@@ -314,11 +318,19 @@ function linksView(c) {
 }
 // time and tokens per role (GET /board/costs), read at most every 10 s because it reads the agents' session records
 let costs = {cards: {}, projects: []}, costsAt = 0;
-const fmtSecs = n => n == null ? 'time not kept' : n < 60 ? n + ' s' : Math.floor(n / 60) + ' min' + (n % 60 ? ' ' + (n % 60) + ' s' : '');
+const fmtSecs = n => n == null ? deckT('board.time.notkept', 'time not kept') : n < 60 ? n + ' s' : Math.floor(n / 60) + ' min' + (n % 60 ? ' ' + (n % 60) + ' s' : '');
+function tokText(r) {
+  return r.tokens != null ? r.tokens.toLocaleString('en') + ' ' + deckT('board.tokens', 'tokens') + (r.estimated ? ' ' + deckT('board.tokens.estimated', '(estimated)') : '') : deckT('board.tokens.unreadable', 'tokens not readable') + (r.why ? ': ' + r.why : '');
+}
 function roleLine(who, r) {
-  if (!r) return who + ': nothing yet';
-  const tok = r.tokens != null ? r.tokens.toLocaleString('en') + ' tokens' + (r.estimated ? ' (estimated)' : '') : 'tokens not readable' + (r.why ? ': ' + r.why : '');
-  return who + ': ' + fmtSecs(r.secs) + ', ' + tok + (r.tokens != null && r.unknown ? ' (' + r.unknown + (r.unknown === 1 ? ' run' : ' runs') + ' without a count)' : '');
+  if (!r) return who + ': ' + deckT('board.nothing.yet', 'nothing yet');
+  return who + ': ' + fmtSecs(r.secs) + ', ' + tokText(r) + (r.tokens != null && r.unknown ? ' (' + r.unknown + (r.unknown === 1 ? ' ' + deckT('board.run.one', 'run') : ' ' + deckT('board.run.many', 'runs')) + ' ' + deckT('board.nocount', 'without a count)') : '');
+}
+// one line per round of the builder; a card from before rounds were kept has none
+function roundLines(v) {
+  if (!v.builder) return [];
+  if (!v.rounds || !v.rounds.length) return [el('div', 'meta', deckT('board.rounds.none', 'Rounds: not recorded'))];
+  return v.rounds.map((r, i) => el('div', 'meta', deckT('board.round', 'Round') + ' ' + (i + 1) + ': ' + fmtSecs(r.secs) + ', ' + tokText(r)));
 }
 function costView(c) {
   const v = costs.cards[c.id];
@@ -326,13 +338,13 @@ function costView(c) {
   const d = el('details', 'diff');
   d.open = openCosts.has(c.id);
   d.ontoggle = () => { if (d.open) openCosts.add(c.id); else openCosts.delete(c.id); };
-  d.append(el('summary', '', 'Time and tokens'), el('div', 'meta', roleLine('Lead', v.lead.runs ? v.lead : null)), el('div', 'meta', roleLine('Builder', v.builder)));
+  d.append(el('summary', '', deckT('board.cost.summary', 'Time and tokens')), el('div', 'meta', roleLine(deckT('board.role.lead', 'Lead'), v.lead.runs ? v.lead : null)), el('div', 'meta', roleLine(deckT('board.role.builder', 'Builder'), v.builder)), ...roundLines(v));
   return d;
 }
 function renderCost() {
   const box = $('cost'), rows = costs.projects.filter(p => !project || p.id === project.id);
   box.hidden = view !== 'board' || !rows.length;
-  box.replaceChildren(...rows.map(p => el('div', '', p.name + ' \u00b7 ' + roleLine('lead', p.lead.runs ? p.lead : null) + ' \u00b7 ' + roleLine('builders', p.builder.runs ? p.builder : null))));
+  box.replaceChildren(...rows.map(p => el('div', '', p.name + ' \u00b7 ' + roleLine(deckT('board.role.short.lead', 'lead'), p.lead.runs ? p.lead : null) + ' \u00b7 ' + roleLine(deckT('board.role.short.builders', 'builders'), p.builder.runs ? p.builder : null))));
 }
 async function loadCosts() {
   if (Date.now() - costsAt < 10000) return;
@@ -364,36 +376,36 @@ function checkView(c) {
   if (showEmpty) {
     const p = el('div', 'meta');
     if (c.project_id) {
-      p.append('No check command. ', Object.assign(el('a', '', 'Set check command'), {href: '/projects#check-' + encodeURIComponent(c.project_id)}));
+      p.append(deckT('board.check.none', 'No check command.') + ' ', Object.assign(el('a', '', deckT('board.check.set', 'Set check command')), {href: '/projects#check-' + encodeURIComponent(c.project_id)}));
     } else {
-      p.append('Not in a project. ', Object.assign(el('a', '', 'Set check in Projects'), {href: '/projects'}));
+      p.append(deckT('board.check.noproject', 'Not in a project.') + ' ', Object.assign(el('a', '', deckT('board.check.setprojects', 'Set check in Projects')), {href: '/projects'}));
     }
     box.append(p);
   }
   if (c.check_running) {
     const p = el('div', 'meta');
-    p.append('Running check: ', el('code', '', c.check_running_command || c.check_command || ''));
+    p.append(deckT('board.check.running', 'Running check:') + ' ', el('code', '', c.check_running_command || c.check_command || ''));
     box.append(p);
   } else if (ck) {
     const on = ck.commit ? ' on ' + ck.commit.slice(0, 7) : '';
-    const status = ck.ok ? 'Check passed' + on : ck.stopped ? 'Check stopped' + on : ck.timed_out ? 'Check timed out' + on : 'Check failed' + on + (ck.exit != null ? ' (code ' + ck.exit + ')' : '');
-    const commitNote = ck.commit ? '' : ' \u00b7 commit not known';
+    const status = ck.ok ? deckT('board.check.passed', 'Check passed') + on : ck.stopped ? deckT('board.check.stopped', 'Check stopped') + on : ck.timed_out ? deckT('board.check.timedout', 'Check timed out') + on : deckT('board.check.failed', 'Check failed') + on + (ck.exit != null ? ' (code ' + ck.exit + ')' : '');
+    const commitNote = ck.commit ? '' : ' \u00b7 ' + deckT('board.check.nocommit', 'commit not known');
     box.append(el('div', ck.ok ? 'ok' : 'why', status + commitNote + ' \u00b7 ' + fmtWhen(ck.ran_at) + ' \u00b7 ' + fmtDur(ck.duration_ms)));
-    if (ck.commit && c.head && ck.commit !== c.head) box.append(el('div', 'why', 'The branch moved since this check.'));
+    if (ck.commit && c.head && ck.commit !== c.head) box.append(el('div', 'why', deckT('board.check.moved', 'The branch moved since this check.')));
     if (ck.output) {
       const d = el('details', 'diff');
       d.open = openChecks.has(c.id);
       d.ontoggle = () => { if (d.open) openChecks.add(c.id); else openChecks.delete(c.id); };
       const n = ck.output.split('\n').length;
-      d.append(el('summary', '', 'Check output (' + n + (n === 1 ? ' line' : ' lines') + ')'), el('pre', '', ck.output));
+      d.append(el('summary', '', deckT('board.check.output', 'Check output') + ' (' + n + (n === 1 ? ' ' + deckT('board.line.one', 'line') : ' ' + deckT('board.line.many', 'lines')) + ')'), el('pre', '', ck.output));
       box.append(d);
     } else {
-      box.append(el('div', 'meta', 'No output.'));
+      box.append(el('div', 'meta', deckT('board.check.nooutput', 'No output.')));
     }
   }
-  if (rounds > 0) box.append(el('div', 'meta', rounds <= limit ? 'Round ' + rounds + ' of ' + limit : 'Round ' + rounds));
+  if (rounds > 0) box.append(el('div', 'meta', rounds <= limit ? deckT('board.round', 'Round') + ' ' + rounds + ' ' + deckT('board.round.of', 'of') + ' ' + limit : deckT('board.round', 'Round') + ' ' + rounds));
   if (ck && !ck.ok && !ck.stopped && (rounds > limit || (rounds >= limit && (ck.after_round || 0) >= limit))) {
-    box.append(el('div', 'why', 'Three rounds did not fix it. A person should look.'));
+    box.append(el('div', 'why', deckT('board.round.failed', 'Three rounds did not fix it. A person should look.')));
   }
   return box;
 }
@@ -414,7 +426,7 @@ function diffTheme(m) {
 function loadMonaco() {
   return monaco = monaco || new Promise((ok, bad) => {
     const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/vendor/monaco/vs/editor/editor.main.css'; document.head.append(css);
-    const s = document.createElement('script'); s.src = '/vendor/monaco/vs/loader.js'; s.onerror = () => { monaco = null; bad(new Error('The diff editor did not load.')); };
+    const s = document.createElement('script'); s.src = '/vendor/monaco/vs/loader.js'; s.onerror = () => { monaco = null; bad(new Error(deckT('board.diff.noload', 'The diff editor did not load.'))); };
     s.onload = () => {
       self.MonacoEnvironment = {getWorker: () => new Worker('/vendor/monaco/vs/assets/editor.worker-_vAIFJDs.js', {type: 'module'})};
       require.config({paths: {vs: '/vendor/monaco/vs'}});
@@ -424,11 +436,11 @@ function loadMonaco() {
   });
 }
 async function sideBySide(c, path) {
-  const box = $('sbsbody'); $('sbstitle').textContent = path + ': before, then after'; box.replaceChildren(el('div', 'meta', 'Reading.')); $('sbs').showModal();
+  const box = $('sbsbody'); $('sbstitle').textContent = path + deckT('board.sbs.title', ': before, then after'); box.replaceChildren(el('div', 'meta', deckT('board.reading.short', 'Reading.'))); $('sbs').showModal();
   try {
     const [m, r] = await Promise.all([loadMonaco(), fetch('/board/' + c.id + '/diff/file?path=' + encodeURIComponent(path))]);
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'The file could not be read.');
+    if (!r.ok) throw new Error(d.error || deckT('board.file.noread', 'The file could not be read.'));
     // closed while it was reading: no editor is made for a closed dialog
     if (!$('sbs').open) return;
     box.replaceChildren();
@@ -444,19 +456,19 @@ const diffs = {};
 function diffView(c) {
   const d = el('div', 'diff'), key = c.id + ':' + c.head, v = diffs[key];
   if (!v) {
-    d.append(el('div', 'meta', 'Reading the changes.'));
+    d.append(el('div', 'meta', deckT('board.reading.changes', 'Reading the changes.')));
     if (v === undefined) { diffs[key] = null; fetch('/board/' + c.id + '/diff').then(r => r.json()).then(j => { diffs[key] = j; load(true); }).catch(() => { delete diffs[key]; }); }
     return d;
   }
   if (v.error) { d.append(el('div', 'why', v.error)); return d; }
-  if (!v.files.length) { d.append(el('div', 'meta', 'The agent changed no files.')); return d; }
+  if (!v.files.length) { d.append(el('div', 'meta', deckT('board.files.none', 'The agent changed no files.'))); return d; }
   const u = el('ul', 'files');
-  v.files.forEach(f => { const li = el('li', '', f.path + ' '); li.append(el('span', 'add', f.add == null ? 'binary' : '+' + f.add), document.createTextNode(' '), el('span', 'del', f.del == null ? '' : '-' + f.del));
-    if (f.add != null) { const b = el('button', '', 'Side by side'); b.type = 'button'; b.title = 'Before and after next to each other'; b.onclick = () => sideBySide(c, f.path); li.append(b); }
+  v.files.forEach(f => { const li = el('li', '', f.path + ' '); li.append(el('span', 'add', f.add == null ? deckT('board.diff.binary', 'binary') : '+' + f.add), document.createTextNode(' '), el('span', 'del', f.del == null ? '' : '-' + f.del));
+    if (f.add != null) { const b = el('button', '', deckT('board.diff.sbs', 'Side by side')); b.type = 'button'; b.title = deckT('board.diff.sbs.tip', 'Before and after next to each other'); b.onclick = () => sideBySide(c, f.path); li.append(b); }
     u.append(li); });
   d.append(u);
-  const t = el('details'); t.append(el('summary', '', 'Full diff'), el('pre', '', v.diff));
-  if (v.truncated) t.append(el('div', 'meta', 'Shortcut: only the first 200 KB of the diff is shown.'));
+  const t = el('details'); t.append(el('summary', '', deckT('board.diff.full', 'Full diff')), el('pre', '', v.diff));
+  if (v.truncated) t.append(el('div', 'meta', deckT('board.diff.truncated', 'Shortcut: only the first 200 KB of the diff is shown.')));
   d.append(t);
   return d;
 }
@@ -490,14 +502,14 @@ function flowView(c) {
     : c.column === 'done' ? 'done'
     : 'not yet';
   const ol = el('ol', 'flow');
-  ol.setAttribute('aria-label', 'Way of working');
+  ol.setAttribute('aria-label', deckT('board.flow.aria', 'Way of working'));
   const active = new Set(['being written', 'now', 'runs once', 'running', 'failed', 'your click']);
   const done = new Set(['written', 'done', 'passed', 'none needed']);
   let picked = false;
-  for (const [step, state] of [['Brief', brief], ['Build', build], ['Check', check], ['Round', round], ['Look', look], ['Merge', merge]]) {
+  for (const [step, state] of [[deckT('board.flow.brief', 'Brief'), brief], [deckT('board.flow.build', 'Build'), build], [deckT('board.flow.check', 'Check'), check], [deckT('board.flow.round', 'Round'), round], [deckT('board.flow.look', 'Look'), look], [deckT('board.flow.merge', 'Merge'), merge]]) {
     const isCurrent = !picked && active.has(state);
     if (isCurrent) picked = true;
-    const li = el('li', done.has(state) ? 'done' : '', step + ': ' + state);
+    const li = el('li', done.has(state) ? 'done' : '', step + ': ' + deckT('board.state.' + state.replace(/[ ,]+/g, '-'), state));
     if (isCurrent) li.setAttribute('aria-current', 'step');
     ol.append(li);
   }
@@ -507,33 +519,33 @@ function flowView(c) {
 function card(c) {
   const k = el('div', 'k' + (open === c.id ? ' open' : ''));
   k.id = 'card-' + c.id;
-  k.append(el('p', '', c.task || 'Terminal session (' + (c.shows || c.agent) + ')'));
+  k.append(el('p', '', c.task || deckT('board.session.terminal', 'Terminal session') + ' (' + (c.shows || c.agent) + ')'));
   const who = el('div', 'meta', (c.shows || c.agent) + (c.folder ? ' in ' + c.folder : '')); if (c.about) who.title = c.about; k.append(who);
-  if (c.mode) k.append(el('span', 'modechip', c.mode + ' mode'));
+  if (c.mode) k.append(el('span', 'modechip', c.mode + ' ' + deckT('board.mode.word', 'mode')));
   if (!c.session) k.append(flowView(c));
   if (!c.session && (c.column === 'backlog' || c.column === 'context_ready')) {
     const saved = c.brief || '';
     if (briefDrafts[c.id] === saved) delete briefDrafts[c.id];
     const box = el('div', 'brief');
-    const lbl = el('label', '', 'Brief');
+    const lbl = el('label', '', deckT('board.brief.label', 'Brief'));
     lbl.htmlFor = 'brief-' + c.id;
     const ta = el('textarea');
     ta.id = 'brief-' + c.id;
     ta.maxLength = 20000;
-    ta.placeholder = 'The lead writes this: the goal, the files and when the task is done. You can edit it. The builder gets exactly this text.';
+    ta.placeholder = deckT('board.brief.placeholder', 'The lead writes this: the goal, the files and when the task is done. You can edit it. The builder gets exactly this text.');
     ta.value = c.id in briefDrafts ? briefDrafts[c.id] : saved;
     ta.oninput = () => {
       if (ta.value === saved) delete briefDrafts[c.id];
       else briefDrafts[c.id] = ta.value;
     };
     const bbar = el('div', 'bar');
-    const writeBtn = act('Write the brief', async () => {
-      if (ta.value.trim() && !await hiaiAsk('Write a new brief? It replaces the text in the box when it is ready.', {yes: 'Write a new brief', no: 'Keep my text'})) return;
+    const writeBtn = act(deckT('board.brief.write', 'Write the brief'), async () => {
+      if (ta.value.trim() && !await hiaiAsk(deckT('board.brief.ask', 'Write a new brief? It replaces the text in the box when it is ready.'), {yes: deckT('board.brief.new', 'Write a new brief'), no: deckT('board.brief.keep', 'Keep my text')})) return;
       await post('/board/' + c.id + '/brief/write', {agent: ''});
       briefWaiting[c.id] = {brief: c.brief || '', note: c.note || ''};
     });
     writeBtn.disabled = !!c.brief_writing;
-    const saveBtn = act('Save brief', async () => {
+    const saveBtn = act(deckT('board.brief.save', 'Save brief'), async () => {
       await post('/board/' + c.id + '/brief', {text: ta.value});
       delete briefDrafts[c.id];
     });
@@ -541,21 +553,21 @@ function card(c) {
     box.append(lbl, ta, bbar);
     k.append(box);
   }
-  if (c.exit != null && c.column === 'review') k.append(el('div', 'meta', c.exit === 0 ? 'The agent ended.' : c.exit === 143 || c.exit === 137 ? 'The agent was stopped.' : 'The agent ended with code ' + c.exit + '.'));
-  if (c.column === 'running' && c.idle && !c.questions.length) k.append(el('div', 'meta', (c.wait_by === 'hook' ? 'The agent is waiting for you (its hook says so).' : 'The agent seems to wait for you (it went quiet for 3 s).') + ' Type in its terminal, or press Stop to send its work to Review.'));
-  if (c.column === 'running' && c.check_command && c.hooks === false) k.append(el('div', 'meta', 'hi.ai cannot tell when this agent\'s turn ends, so you start the check with Run check.'));
-  if (c.why_not && c.column !== 'running' && c.column !== 'done') k.append(el('div', 'why', 'Cannot start: ' + c.why_not));
+  if (c.exit != null && c.column === 'review') k.append(el('div', 'meta', c.exit === 0 ? deckT('board.agent.ended', 'The agent ended.') : c.exit === 143 || c.exit === 137 ? deckT('board.agent.stopped', 'The agent was stopped.') : deckT('board.agent.code', 'The agent ended with code') + ' ' + c.exit + '.'));
+  if (c.column === 'running' && c.idle && !c.questions.length) k.append(el('div', 'meta', (c.wait_by === 'hook' ? deckT('board.wait.hook', 'The agent is waiting for you (its hook says so).') : deckT('board.wait.quiet', 'The agent seems to wait for you (it went quiet for 3 s).')) + ' ' + deckT('board.wait.type', 'Type in its terminal, or press Stop to send its work to Review.')));
+  if (c.column === 'running' && c.check_command && c.hooks === false) k.append(el('div', 'meta', deckT('board.check.hooks', 'hi.ai cannot tell when this agent\'s turn ends, so you start the check with Run check.')));
+  if (c.why_not && c.column !== 'running' && c.column !== 'done') k.append(el('div', 'why', deckT('board.cannot.start', 'Cannot start:') + ' ' + c.why_not));
   const use = useBy[(c.agent || '').split('/')[0]];
   if (use && use.state === 'slow' && c.column !== 'done') k.append(el('div', 'meta', use.text));
   if (c.note) k.append(el('div', /^(Merged|Check passed|.+ (is writing|wrote) the brief)/.test(c.note) ? 'meta' : 'why', c.note));
   if (c.column === 'running' && c.questions.length) {
-    k.append(el('span', 'need', 'Needs you'));
+    k.append(el('span', 'need', deckT('board.needs.you', 'Needs you')));
     c.questions.forEach(q => {
-      const d = el('div', 'q'); d.append(el('b', '', q.kind === 'permission' ? 'Permission: ' + q.tool : 'Question'), el('pre', '', q.detail));
+      const d = el('div', 'q'); d.append(el('b', '', q.kind === 'permission' ? deckT('board.permission', 'Permission:') + ' ' + q.tool : deckT('board.question', 'Question')), el('pre', '', q.detail));
       if (q.kind === 'question') d.append(el('div', 'meta', q.choices.map(x => x.label).join(' / ')));
       const bb = el('div', 'bar');
       q.choices.filter(x => x.keys).forEach((x, xi) => bb.append(act(x.label, () => post('/board/' + c.id + '/answer', {question: q.id, choice: q.choices.indexOf(x)}))));
-      if (!q.choices.some(x => x.keys)) bb.append(el('span', 'meta', 'Answer it in the terminal.'));
+      if (!q.choices.some(x => x.keys)) bb.append(el('span', 'meta', deckT('board.answer.terminal', 'Answer it in the terminal.')));
       d.append(bb); k.append(d);
     });
   }
@@ -581,16 +593,16 @@ function card(c) {
     for (let body; ;) {
       try { return await post('/board/' + c.id + '/merge', body); } catch (e) {
         if (!e.needs_confirm) throw e;
-        if (!await hiaiAsk(e.message + ' Merge anyway?', {yes: 'Merge anyway', no: 'Keep in review', danger: true})) return;
+        if (!await hiaiAsk(e.message + deckT('board.merge.anyway', ' Merge anyway?'), {yes: deckT('board.merge.now', 'Merge anyway'), no: deckT('board.keep.review', 'Keep in review'), danger: true})) return;
         body = {confirm: true, seen: e.message};
       }
     }
   }));
   if (c.column === 'review') bar.append(act('Done', () => post('/board/' + c.id + '/move', {column: 'done'})), act('Run again', go));
   if (c.column === 'done') bar.append(act('Back to review', () => post('/board/' + c.id + '/move', {column: 'review'})));
-  if (c.column !== 'running') bar.append(act('Remove', async () => {
+  if (c.column !== 'running') bar.append(act(deckT('board.remove', 'Remove'), async () => {
     try { await post('/board/' + c.id + '/delete'); } catch (e) {
-      if (!e.unmerged || !await hiaiAsk(e.message + ' Remove it anyway?', {yes: 'Remove and lose it', no: 'Keep it', danger: true})) throw e;
+      if (!e.unmerged || !await hiaiAsk(e.message + deckT('board.remove.anyway', ' Remove it anyway?'), {yes: deckT('board.remove.lose', 'Remove and lose it'), no: deckT('board.keep', 'Keep it'), danger: true})) throw e;
       await post('/board/' + c.id + '/delete?force=1');
     }
   }));
@@ -600,8 +612,8 @@ function card(c) {
   const pvw = previewView(c); if (pvw) k.append(pvw);
   const lv = linksView(c); if (lv) k.append(lv);
   if (c.branch && (c.column === 'review' || c.column === 'done')) k.append(diffView(c));
-  const f = el('form'); const i = el('input'); i.placeholder = 'Add a finding'; i.setAttribute('aria-label', 'Add a finding'); i.maxLength = 2000;
-  const s = el('button', '', 'Add'); s.type = 'submit'; f.append(i, s);
+  const f = el('form'); const i = el('input'); i.placeholder = deckT('board.finding.add', 'Add a finding'); i.setAttribute('aria-label', deckT('board.finding.add', 'Add a finding')); i.maxLength = 2000;
+  const s = el('button', '', deckT('board.add', 'Add')); s.type = 'submit'; f.append(i, s);
   f.onsubmit = async e => { e.preventDefault(); if (!i.value.trim()) return; try { await post('/board/' + c.id + '/finding', {text: i.value}); await load(true); } catch (x) { say(x.message, true); } };
   k.append(f);
   return k;
@@ -612,7 +624,7 @@ function syncAgentRole() {
   const gone = [['builder', b], ['lead', r.lead || '']].filter(([, k]) => k && !keys.includes(k));
   const box = $('agent-role');
   box.className = gone.length ? 'sub err' : 'sub';
-  box.textContent = gone.length ? gone.map(([n, k]) => 'The ' + n + ' of this project, ' + k + ', is not in Your agents.').join(' ') + ' Pick another one on the Projects page.' : 'Builder of this project.';
+  box.textContent = gone.length ? gone.map(([n, k]) => deckT('board.gone.the', 'The') + ' ' + n + deckT('board.gone.of', ' of this project,') + ' ' + k + deckT('board.gone.notin', ', is not in Your agents.')).join(' ') + deckT('board.gone.pick', ' Pick another one on the Projects page.') : deckT('board.builder', 'Builder of this project.');
   box.hidden = !gone.length && (!b || $('agent').value !== b);
   syncModeInfo();
 }
@@ -633,7 +645,7 @@ function modeInfoFor(exe, mode) {
   const e = catalog.find(x => x.bin === exe);
   const m = e && e.modes;
   if (m && !m.none && m[mode]) return {send: mode, line: m[mode]};
-  const fallback = m && m.none ? m.none : 'hi.ai has not checked a start mode for ' + (e ? e.name : exe) + '.';
+  const fallback = m && m.none ? m.none : deckT('board.mode.unchecked', 'hi.ai has not checked a start mode for') + ' ' + (e ? e.name : exe) + '.';
   return {send: '', line: fallback};
 }
 
@@ -657,7 +669,7 @@ function drawModes() {
   const grp = $('modegrp');
   grp.replaceChildren();
   for (const [val, lbl, tip] of MODES) {
-    const b = el('button', '', lbl); b.type = 'button'; b.title = tip;
+    const modeKey = val || 'standard'; const b = el('button', '', deckT('board.mode.' + modeKey, lbl)); b.type = 'button'; b.title = deckT('board.mode.' + modeKey + '.tip', tip);
     b.setAttribute('aria-pressed', wantMode === val ? 'true' : 'false');
     b.onclick = () => {
       wantMode = val;
@@ -689,12 +701,12 @@ function render() {
   if (project) {
     const others = data.cards.length - shown().length;
     $('scope').hidden = false;
-    $('scope').textContent = 'Project ' + project.name + ': the tasks in ' + project.folder.replace(/^\/home\/[^/]+/, '~') + '.' + (others ? ' ' + others + ' more in other projects; pick All projects in the title bar to see them.' : '');
+    $('scope').textContent = deckT('board.scope.project', 'Project') + ' ' + project.name + deckT('board.scope.tasks', ': the tasks in ') + project.folder.replace(/^\/home\/[^/]+/, '~') + '.' + (others ? ' ' + others + deckT('board.scope.more', ' more in other projects; pick All projects in the title bar to see them.') : '');
     if (!$('folder').value && document.activeElement !== $('folder')) $('folder').value = project.folder;
   }
   for (const col of ORDER) {
     const mine = shown().filter(c => c.column === col);
-    const d = el('div', 'col ' + col); const h = el('h2'); h.append(el('span', '', NAMES[col]), el('span', 'n', String(mine.length)));
+    const d = el('div', 'col ' + col); const h = el('h2'); h.append(el('span', '', colName(col)), el('span', 'n', String(mine.length)));
     d.append(h); mine.forEach(c => d.append(card(c))); cols.append(d);
   }
   const sel = $('agent'), keep = sel.value;
@@ -714,7 +726,7 @@ function render() {
   const dirs = [...new Set(data.cards.map(c => c.folder).filter(Boolean))];
   if ($('folders').options.length !== dirs.length) $('folders').replaceChildren(...dirs.map(d => { const o = el('option'); o.value = d; return o; }));
   $('notice').hidden = !data.notice; $('notice').textContent = data.notice || '';
-  if (!data.terminals) say('Terminals are off: hi.ai listens on more than this computer, and there is no login yet.', true);
+  if (!data.terminals) say(deckT('board.terminals.off', 'Terminals are off: hi.ai listens on more than this computer, and there is no login yet.'), true);
   syncTermMode();
   renderCost();
   if (!focusedCard && location.hash.startsWith('#card-')) {
@@ -762,39 +774,39 @@ function renderTasks() {
   for (const k of Object.keys(stepEdits)) if (!liveIds.has(k.split(':')[0])) delete stepEdits[k];
   for (const k of Object.keys(stepSent)) if (!liveIds.has(k.split(':')[0])) delete stepSent[k];
   if (!rows.length) {
-    list.append(el('p', 'sub', project ? 'No tasks in this project yet.' : 'No tasks yet.'));
+    list.append(el('p', 'sub', project ? deckT('board.tasks.noproject', 'No tasks in this project yet.') : deckT('board.tasks.none', 'No tasks yet.')));
     return;
   }
   rows.forEach(t => {
     const row = el('div', 'trow');
     const head = el('div', 'thead');
-    const full = t.task || 'Terminal session (' + (t.shows || t.agent) + ')';
+    const full = t.task || deckT('board.session.terminal', 'Terminal session') + ' (' + (t.shows || t.agent) + ')';
     const shortText = full.length > SHORT_TASK ? full.slice(0, SHORT_TASK).trimEnd() + '...' : full;
     const titleEl = el('p', 'ttask', shortText);
     titleEl.title = full;
     const marks = el('div', 'tmarks');
-    marks.append(el('span', 'meta', NAMES[t.column] || t.column));
+    marks.append(el('span', 'meta', colName(t.column)));
     // a done card already says Done in its column word
-    if (!t.done) marks.append(el('span', 'modechip', 'Pending'));
+    if (!t.done) marks.append(el('span', 'modechip', deckT('board.task.pending', 'Pending')));
     head.append(titleEl, marks);
     row.append(head);
 
     if (t.column !== 'running') {
       const bar = el('div', 'bar');
       if (t.task && (t.column === 'backlog' || t.column === 'context_ready') && !(t.id in taskEdits)) {
-        const eb = el('button', '', 'Edit task');
+        const eb = el('button', '', deckT('board.task.edit', 'Edit task'));
         eb.type = 'button';
         eb.onclick = () => { taskEdits[t.id] = {text: t.task, err: ''}; renderTasks(); };
         bar.append(eb);
       }
-      const rb = el('button', '', 'Remove card');
+      const rb = el('button', '', deckT('board.task.remove', 'Remove card'));
       rb.type = 'button';
       rb.onclick = async () => {
-        if (!await hiaiAsk('Remove this card from the board?', {yes: 'Remove card', no: 'Keep it', danger: true})) return;
+        if (!await hiaiAsk(deckT('board.remove.ask', 'Remove this card from the board?'), {yes: deckT('board.task.remove', 'Remove card'), no: deckT('board.keep', 'Keep it'), danger: true})) return;
         rb.disabled = true;
         try {
           try { await post('/board/' + t.id + '/delete'); } catch (e) {
-            if (!e.unmerged || !await hiaiAsk(e.message + ' Remove it anyway?', {yes: 'Remove and lose it', no: 'Keep it', danger: true})) {
+            if (!e.unmerged || !await hiaiAsk(e.message + deckT('board.remove.anyway', ' Remove it anyway?'), {yes: deckT('board.remove.lose', 'Remove and lose it'), no: deckT('board.keep', 'Keep it'), danger: true})) {
               if (e.unmerged) return;
               throw e;
             }
@@ -817,12 +829,12 @@ function renderTasks() {
       const box = el('div', 'tedit');
       const ta = el('textarea');
       ta.maxLength = 20000;
-      ta.setAttribute('aria-label', 'Edit task');
+      ta.setAttribute('aria-label', deckT('board.task.edit', 'Edit task'));
       ta.value = ed.text;
       ta.oninput = () => { ed.text = ta.value; ed.err = ''; };
       const ebar = el('div', 'bar');
-      const sb = el('button', 'main', 'Save'); sb.type = 'button';
-      const cb = el('button', '', 'Cancel'); cb.type = 'button';
+      const sb = el('button', 'main', deckT('board.save', 'Save')); sb.type = 'button';
+      const cb = el('button', '', deckT('board.cancel', 'Cancel')); cb.type = 'button';
       const errEl = el('div', 'why', ed.err);
       errEl.hidden = !ed.err;
       cb.onclick = () => { delete taskEdits[t.id]; renderTasks(); };
@@ -849,7 +861,7 @@ function renderTasks() {
       row.append(el('div', 'meta', t.steps_none));
     } else if (Array.isArray(t.steps)) {
       if (!t.steps.length) {
-        row.append(el('div', 'meta', 'No steps yet.'));
+        row.append(el('div', 'meta', deckT('board.steps.none', 'No steps yet.')));
       } else {
         if (t.column === 'running') row.append(el('div', 'meta', 'Changes reach a running session as one message.'));
         const ul = el('ul', 'tsteps');
@@ -859,16 +871,16 @@ function renderTasks() {
           const srow = el('div', 'tstep-row');
           const stext = el('div', 'tstep-text', s.subject);
           const sacts = el('div', 'tstep-acts');
-          sacts.append(el('span', 'modechip', STEP_STATUS[s.status] || s.status));
+          sacts.append(el('span', 'modechip', deckT('board.stepstatus.' + String(s.status).replace('_', '-'), STEP_STATUS[s.status] || s.status)));
           if (t.column === 'running') {
-            const edBtn = el('button', '', 'Edit'); edBtn.type = 'button';
-            const rmBtn = el('button', '', 'Remove'); rmBtn.type = 'button';
+            const edBtn = el('button', '', deckT('board.edit', 'Edit')); edBtn.type = 'button';
+            const rmBtn = el('button', '', deckT('board.remove', 'Remove')); rmBtn.type = 'button';
             edBtn.onclick = () => { stepEdits[key] = s.subject; renderTasks(); };
             rmBtn.onclick = async () => {
               rmBtn.disabled = true; edBtn.disabled = true;
               try {
                 await post('/board/' + t.id + '/send', {text: 'Do not do this step any more: ' + s.subject + '. Take it off your task list.'});
-                stepSent[key] = {ok: true, text: 'Sent to the session.'};
+                stepSent[key] = {ok: true, text: deckT('board.sent.session', 'Sent to the session.')};
               } catch (e) {
                 stepSent[key] = {ok: false, text: e.message};
               } finally {
@@ -884,17 +896,17 @@ function renderTasks() {
             const inp = el('input');
             inp.type = 'text';
             inp.maxLength = 300;
-            inp.setAttribute('aria-label', 'Edit step');
+            inp.setAttribute('aria-label', deckT('board.step.editaria', 'Edit step'));
             inp.value = stepEdits[key];
             inp.oninput = () => { stepEdits[key] = inp.value; };
-            const sendBtn = el('button', 'main', 'Send'); sendBtn.type = 'submit';
-            const canBtn = el('button', '', 'Cancel'); canBtn.type = 'button';
+            const sendBtn = el('button', 'main', deckT('board.send', 'Send')); sendBtn.type = 'submit';
+            const canBtn = el('button', '', deckT('board.cancel', 'Cancel')); canBtn.type = 'button';
             canBtn.onclick = () => { delete stepEdits[key]; renderTasks(); };
             sf.onsubmit = async e => {
               e.preventDefault();
               const next = inp.value.trim();
               if (!next) {
-                stepSent[key] = {ok: false, text: 'Write the new step text first.'};
+                stepSent[key] = {ok: false, text: deckT('board.step.needtext', 'Write the new step text first.')};
                 renderTasks();
                 return;
               }
@@ -902,7 +914,7 @@ function renderTasks() {
               try {
                 await post('/board/' + t.id + '/send', {text: 'Change this step on your task list. It was: ' + s.subject + '. It is now: ' + next + '.'});
                 delete stepEdits[key];
-                stepSent[key] = {ok: true, text: 'Sent to the session.'};
+                stepSent[key] = {ok: true, text: deckT('board.sent.session', 'Sent to the session.')};
               } catch (err) {
                 stepSent[key] = {ok: false, text: err.message};
               } finally {
@@ -940,7 +952,7 @@ async function loadTasks(force) {
     tasksData = JSON.parse(t);
     if (view === 'tasks') renderTasks();
   } catch {
-    tasksErr = 'hi.ai is not reachable. Is the server running?';
+    tasksErr = deckT('board.unreachable', 'hi.ai is not reachable. Is the server running?');
     if (view === 'tasks') renderTasks();
   }
 }
@@ -961,7 +973,7 @@ async function load(force) {
     last = t; data = JSON.parse(t); boardAt = Date.now();
     if (data.error) { say(data.error, true); return; }
     render();
-  } catch { say('hi.ai is not reachable. Is the server running?', true); }
+  } catch { say(deckT('board.unreachable', 'hi.ai is not reachable. Is the server running?'), true); }
 }
 
 // the terminal: the server keeps the agent and its output, the page only looks at it
@@ -1000,7 +1012,7 @@ function showTerm(c) {
   document.body.classList.add('term-open');
   syncViewport();
   $('termbox').hidden = false;
-  $('termtitle').textContent = 'Terminal: ' + (c.task || (c.shows || c.agent) + ' session').slice(0, 60);
+  $('termtitle').textContent = termTitle(c);
   $('termidea').href = '/idea?term=' + encodeURIComponent(c.id);
   term = new Terminal({fontSize: 14, lineHeight: 1.2, fontFamily: 'ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace', cursorBlink: true, scrollback: 5000, theme: hiaiTermTheme()});
   fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term')); hiaiTermKeys(term, sayTerm); term.hiaiClose = closeTerm; syncTermMode(); syncViewport();
@@ -1020,12 +1032,12 @@ function connect(id, mine) {
       let m = null;
       try { m = JSON.parse(e.data); } catch {}
       if (m && m.error) { $('termstate').textContent = m.error; load(true); return; }
-      ended = true; $('termstate').textContent = 'The agent has ended.'; load(true); return;
+      ended = true; $('termstate').textContent = deckT('board.term.ended', 'The agent has ended.'); load(true); return;
     }
     feed(new Uint8Array(e.data));
   };
   // a dropped link comes back and replays the whole buffer, the agent keeps running
-  s.onclose = () => { if (mine === seq && !ended) { $('termstate').textContent = 'Reconnecting.'; setTimeout(() => connect(id, mine), 1000); } };
+  s.onclose = () => { if (mine === seq && !ended) { $('termstate').textContent = deckT('board.term.reconnect', 'Reconnecting.'); setTimeout(() => connect(id, mine), 1000); } };
 }
 function hideTerm() {
   seq++; if (sock) { sock.close(); sock = null; } if (term) { term.dispose(); term = null; }
@@ -1046,7 +1058,7 @@ syncViewport();
 // pictures, files and long pastes are saved by the server; the agent gets the path (it may read that folder)
 const LONG_PASTE = 1500, MAX_FILE = 25 << 20;
 async function save(f) {
-  if (f.size > MAX_FILE) throw new Error('it is bigger than 25 MB');
+  if (f.size > MAX_FILE) throw new Error(deckT('board.file.big', 'it is bigger than 25 MB'));
   const r = await fetch('/files?name=' + encodeURIComponent(f.name || 'picture.png'), {method: 'POST', body: f});
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.statusText);
@@ -1055,8 +1067,8 @@ async function save(f) {
 const label = (f, p) => f.type.startsWith('image/') ? '[picture: ' + p + '] ' : f.pasted ? '[pasted text, ' + f.pasted.toLocaleString('en') + ' characters: ' + p + '] ' : '[file: ' + p + '] ';
 async function attach(files, put, tell) {
   for (const f of files) {
-    try { tell('Saving ' + (f.name || 'the picture') + '.'); put(label(f, await save(f)), f); tell(''); }
-    catch (x) { tell('Could not save ' + (f.name || 'the file') + ': ' + x.message, true); }
+    try { tell(deckT('board.saving', 'Saving') + ' ' + (f.name || deckT('board.the.picture', 'the picture')) + '.'); put(label(f, await save(f)), f); tell(''); }
+    catch (x) { tell(deckT('board.save.failed', 'Could not save') + ' ' + (f.name || deckT('board.the.file', 'the file')) + ': ' + x.message, true); }
   }
 }
 const toTask = t => { const b = $('task'); b.setRangeText(t, b.selectionStart, b.selectionEnd, 'end'); b.focus(); };
@@ -1084,12 +1096,12 @@ $('termpick').onchange = async () => { await attach([...$('termpick').files], to
 
 // typing from a phone: a reply box and the keys a terminal needs; Enter goes a moment later so the agent reads the text as typed, not as one paste
 const send = d => {
-  if (isReadOnly()) { $('termstate').textContent = 'Only reading: switch on typing at the computer.'; return; }
+  if (isReadOnly()) { $('termstate').textContent = deckT('board.only.reading', 'Only reading: switch on typing at the computer.'); return; }
   if (sock && sock.readyState === 1) sock.send(JSON.stringify({input: d}));
 };
 $('reply').onsubmit = async e => {
   e.preventDefault();
-  if (isReadOnly()) { $('termstate').textContent = 'Only reading: switch on typing at the computer.'; return; }
+  if (isReadOnly()) { $('termstate').textContent = deckT('board.only.reading', 'Only reading: switch on typing at the computer.'); return; }
   const t = $('replytext').value; $('replytext').value = '';
   if (open && t.trim()) fetch('/board/' + open + '/sent', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: t})}).catch(() => {});
   if (t.length > LONG_PASTE) await attach([Object.assign(new File([t], 'pasted.txt', {type: 'text/plain'}), {pasted: t.length})], send, termSay);
@@ -1097,30 +1109,53 @@ $('reply').onsubmit = async e => {
   setTimeout(() => send('\r'), 150);
 };
 for (const [name, keys] of [['Esc', '\x1b'], ['Tab', '\t'], ['Ctrl+C', '\x03'], ['Up', '\x1b[A'], ['Down', '\x1b[B'], ['Enter', '\r']]) {
-  const b = el('button', '', name); b.type = 'button'; b.onclick = () => { send(keys); }; $('keys').append(b);
+  const b = el('button', '', deckT('board.key.' + name.toLowerCase().replace('+', '-'), name)); b.type = 'button'; b.onclick = () => { send(keys); }; $('keys').append(b);
 }
 
-// the phone link card shows only on this computer; the phone gets a refusal for /phone.json and never sees it
+// the pairing link is asked for only when the person opens the pairing card (Switch on, New pairing code); the status never carries it
 async function phone(path, body) {
   try {
     const r = path ? await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})}) : await fetch('/phone.json');
     const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText);
     $('phonebox').hidden = false;
-    $('phonestate').textContent = j.on ? 'On. ' + (j.phones ? j.phones + (j.phones > 1 ? ' phones' : ' phone') + ' paired. ' : '') + 'It switches off after ' + j.idle_minutes + ' quiet minutes.' : 'Off. Switch it on to open this board on your phone over your private mesh network.';
-    $('phoneon').textContent = j.on ? 'New pairing code' : 'Switch on'; $('phoneoff').hidden = !j.on;
+    $('phonestate').textContent = j.on ? deckT('board.phone.on', 'On.') + ' ' + (j.phones ? j.phones + ' ' + (j.phones > 1 ? deckT('board.phone.phones', 'phones') : deckT('board.phone.phone', 'phone')) + ' ' + deckT('board.phone.paired', 'paired.') + ' ' : '') + deckT('board.phone.switches', 'It switches off after') + ' ' + j.idle_minutes + ' ' + deckT('board.phone.quiet', 'quiet minutes.') : deckT('board.phone.off', 'Off. Switch it on to open this board on your phone over your private mesh network.');
+    $('phoneon').textContent = j.on ? deckT('board.phone.newcode', 'New pairing code') : deckT('board.phone.switchon', 'Switch on'); $('phoneoff').hidden = !j.on;
     $('phonectl').hidden = !j.on; $('phonetype').checked = !!j.control; phoneMode(!!j.control);
-    $('phonepair').hidden = !j.link;
-    if (j.link) { $('phoneqr').src = '/phone/qr.svg?' + Date.now(); $('phonelink').textContent = j.link; }
+    if (!j.on) $('phonepair').hidden = true;
+    $('phoneshowbox').hidden = !j.on; pairingButton();
+    if (path === '/phone/on') await pairingCard();
   } catch (x) { if (path) $('phonestate').textContent = x.message; }
+}
+async function pairingCard() {
+  const r = await fetch('/phone/link.json'); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText);
+  $('phonepair').hidden = !j.link;
+  if (j.link) { $('phoneqr').src = '/phone/qr.svg?' + Date.now(); $('phonelink').textContent = j.link; }
+  pairingButton();
+}
+// the button label and aria-expanded follow whether the card shows
+function pairingButton() {
+  const open = !$('phonepair').hidden;
+  $('phoneshow').textContent = open ? deckT('board.phone.hidecode', 'Hide pairing code') : deckT('board.phone.showcode', 'Show pairing code'); $('phoneshow').setAttribute('aria-expanded', String(open));
 }
 $('phoneon').onclick = () => phone('/phone/on');
 $('phoneoff').onclick = () => phone('/phone/off');
+// the link is asked for only on this click, never on load or by the refresh timer
+$('phoneshow').onclick = () => { if ($('phonepair').hidden) pairingCard().then(() => { if ($('phonepair').hidden) $('phonestate').textContent = deckT('board.phone.ranout', 'This code ran out. Press New pairing code.'); }).catch(x => { $('phonestate').textContent = x.message; }); else { $('phonepair').hidden = true; pairingButton(); } };
 // the one line under the switch says what a paired phone may do right now
 function phoneMode(on) {
-  $('phonemode').textContent = on ? 'On: the phone can type' : 'Off: the phone only reads';
-  $('phonewhat').textContent = on ? 'A paired phone sees every terminal and can also type into it, start and stop tasks and move cards. That is access to this computer.' : 'A paired phone sees the board and every terminal but cannot type, start, stop or move anything.';
+  $('phonemode').textContent = on ? deckT('board.phone.mode.on', 'On: the phone can type') : deckT('board.phone.mode.off', 'Off: the phone only reads');
+  $('phonewhat').textContent = on ? deckT('board.phone.what.on', 'A paired phone sees every terminal and can also type into it, start and stop tasks and move cards. That is access to this computer.') : deckT('board.phone.what.off', 'A paired phone sees the board and every terminal but cannot type, start, stop or move anything.');
 }
 $('phonetype').onchange = e => phone('/phone/control', {on: e.target.checked});
+addEventListener('DOMContentLoaded', () => hiaiDeck.onChange(() => {
+  const fields = () => [...document.querySelectorAll('#cols input, #cols textarea, #tasksbox input, #tasksbox textarea')];
+  const typed = fields().map(e => e.value);
+  if (data) render();
+  if (tasksData) renderTasks();
+  fields().forEach((e, i) => { if (typed[i] !== undefined) e.value = typed[i]; });
+  if (termCard) $('termtitle').textContent = termTitle(termCard);
+  phone();
+}));
 phone();
 
 $('form').onsubmit = async e => {
@@ -1141,9 +1176,9 @@ try {
     const v = JSON.parse(decodeURIComponent(m[1]));
     $('task').value = v.task || ''; $('folder').value = v.folder || '';
     history.replaceState(null, '', location.pathname);
-    say('From the idea box. Check the task, pick the agent, then Add task.'); $('agent').focus();
+    say(deckT('board.idea.from', 'From the idea box. Check the task, pick the agent, then Add task.')); $('agent').focus();
   }
-} catch { say('The idea box link could not be read. Copy the prompt by hand.', true); }
+} catch { say(deckT('board.idea.badlink', 'The idea box link could not be read. Copy the prompt by hand.'), true); }
 fetch('/projects.json').then(r => r.ok ? r.json() : null).then(d => { project = d && d.here || null; })
   .catch(() => {}).finally(() => { load(true); setInterval(() => { if (!document.hidden) load(); }, 2000); loadUse(); setInterval(() => { if (!document.hidden) loadUse(); }, 30000); });
 </script>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai canvas</title>
+<title data-deck="canvas.title">hi.ai canvas</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -89,6 +89,8 @@ svg{display:block;width:100%;height:auto}
 .gchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.gchip{font:12px var(--mono);border:1px solid var(--ink);border-radius:999px;padding:2px 10px}
 .gplaces{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:10px;font:13px var(--mono)}
 .gh3{font:500 12px var(--mono);margin:14px 0 0;text-transform:uppercase;letter-spacing:.04em}.gsrc{margin-top:14px}.gsrc summary{cursor:pointer;font:13px var(--mono)}
+.wm{border:0;padding:0;margin:8px 0;display:flex;flex-wrap:wrap;gap:6px 18px}.wm legend{padding:0;margin-bottom:4px}.wn{display:flex;flex-wrap:wrap;gap:8px 18px;margin:8px 0}.wn input{width:5em}
+.sk .sw{display:inline-flex;gap:6px;align-items:center;margin-top:4px;font:12px var(--mono)}
 .sk button,.ts button{font:12px var(--mono);padding:2px 8px}
 #amtext{width:100%;min-height:16em;resize:vertical;margin-top:10px;font:13px/1.5 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:8px;padding:8px 10px}
 .ambar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
@@ -115,139 +117,175 @@ button.cp{font:12px var(--mono);padding:3px 9px}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="canvas.workspace.aria"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose" id="purpose">Pick an agent to see its rules file, skills folder and hooks file, plus the start load, rules and skills in this project.</p>
+<p class="purpose" id="purpose" data-deck="canvas.lead">Pick an agent to see its rules file, skills folder and hooks file, plus the start load, rules and skills in this project.</p>
 
   <section class="card" id="agentcard" aria-live="polite">
     <div class="agpick">
       <div class="agctl">
-        <label for="agpick"><h2>Agent</h2></label>
-        <select id="agpick" aria-label="Pick an agent"></select>
+        <label for="agpick"><h2 data-deck="canvas.agent">Agent</h2></label>
+        <select id="agpick" aria-label="Pick an agent" data-deck-aria-label="canvas.pick.aria"></select>
       </div>
       <span class="sub" id="agstatus" role="status"></span>
     </div>
     <p class="sub err" id="agplaceserr" hidden></p>
-    <p class="sub" id="agnone" hidden>No coding agent is set up on this computer yet. <a href="/setup">Open Setup</a> to install or connect one.</p>
+    <p class="sub" id="agnone" hidden><span data-deck="canvas.none.1">No coding agent is set up on this computer yet.</span> <a href="/setup" data-deck="canvas.open.setup">Open Setup</a> <span data-deck="canvas.none.2">to install or connect one.</span></p>
     <ul class="rl places" id="agplaces"></ul>
-    <p class="more" id="agadjust">Adjust this list in <a href="/setup">Setup</a>; add or change paths in <code>agent-places.json</code>.</p>
+    <p class="more" id="agadjust"><span data-deck="canvas.adjust.in">Adjust this list in</span> <a href="/setup" data-deck="canvas.setup">Setup</a><span data-deck="canvas.adjust.paths">; add or change paths in</span> <code data-deck="canvas.places.file">agent-places.json</code>.</p>
   </section>
 
   <section class="card" aria-live="polite">
-    <h2>The next terminal starts with</h2>
+    <h2 data-deck="canvas.start.heading">The next terminal starts with</h2>
     <div class="hero" id="hero">…</div>
     <div class="sub" id="sub"></div>
     <div class="bar" id="startbar">
-      <button id="reset" type="button">Switch everything on</button>
-      <button id="save" type="button">Save as a recipe</button>
-      <label class="btn">Load a recipe<input id="load" type="file" accept=".canvas,application/json"></label>
+      <button id="reset" type="button" data-deck="canvas.reset">Switch everything on</button>
+      <button id="save" type="button" data-deck="canvas.save">Save as a recipe</button>
+      <label class="btn"><span data-deck="canvas.load">Load a recipe</span><input id="load" type="file" accept=".canvas,application/json"></label>
       <span class="sub" id="msg" role="status"></span>
     </div>
-    <p class="more" id="startnote">Adjust with the switches in the graph below; applies when hi.ai starts a Claude Code terminal.</p>
+    <p class="more" id="startnote" data-deck="canvas.startnote">Adjust with the switches in the graph below; applies when hi.ai starts a Claude Code terminal.</p>
   </section>
 
   <div class="cv" id="cv">
     <section class="card">
-      <h2>Parts, measured in your last session</h2>
+      <h2 data-deck="canvas.parts.heading">Parts, measured in your last session</h2>
       <div id="stage"></div>
-      <p class="note">Click a part, or press Enter on it, to open it. Dashed parts are off. Grey parts have no switch: they are your own files or the agent itself.</p>
+      <p class="note" data-deck="canvas.parts.note">Click a part, or press Enter on it, to open it. Dashed parts are off. Grey parts have no switch: they are your own files or the agent itself.</p>
     </section>
     <section class="card" id="detail" aria-live="polite">
-      <p class="sub">Click a part in the graph to see what it is.</p>
+      <p class="sub" data-deck="canvas.detail.hint">Click a part in the graph to see what it is.</p>
     </section>
   </div>
 
   <section class="card" id="layers" aria-live="polite">
-    <h2>Where a rule lives</h2>
-    <p class="sub">The same rule is strong or weak depending on where it is written.</p>
+    <h2 data-deck="canvas.layers.heading">Where a rule lives</h2>
+    <p class="sub" data-deck="canvas.layers.lead">The same rule is strong or weak depending on where it is written.</p>
     <ul class="rl" id="layerlist"></ul>
-    <p class="more">Adjust hooks in Rules below, advisory rules in the project rules box below, and worktrees in <a href="/projects">Projects</a>.</p>
+    <p class="more"><span data-deck="canvas.layers.adjust">Adjust hooks in Rules below, advisory rules in the project rules box below, and worktrees in</span> <a href="/projects" data-deck="canvas.projects">Projects</a>.</p>
   </section>
 
   <section class="card" id="rules">
-    <h2>Rules for this project</h2>
+    <h2 data-deck="canvas.rules.heading">Rules for this project</h2>
     <p class="sub" id="rulesfor"></p>
     <ul class="rl" id="rulelist"></ul>
     <div id="rulechange" hidden>
       <p class="sub" id="rulefile"></p>
       <pre class="diff" id="rulediff"></pre>
       <p class="note" id="rulenote"></p>
-      <div class="bar"><button type="button" id="ruleyes">Yes, write it</button><button type="button" id="ruleno">Cancel</button></div>
+      <div class="bar"><button type="button" id="ruleyes" data-deck="canvas.rule.yes">Yes, write it</button><button type="button" id="ruleno" data-deck="canvas.cancel">Cancel</button></div>
     </div>
     <p class="sub" id="rulemsg" role="status"></p>
-    <p class="more" id="rulesadjust">Adjust with the switches above; each change shows its exact diff before writing.</p>
+    <p class="more" id="rulesadjust" data-deck="canvas.rules.adjust">Adjust with the switches above; each change shows its exact diff before writing.</p>
   </section>
 
   <section class="card" id="hygiene" aria-live="polite">
-    <h2>Rules and skills check</h2>
-    <p class="sub">An agent reads its rules files in full every session and picks a skill by its description alone. Rules files stay under 150 lines; a description says when to use the skill ("Use when ..."); long procedures belong in scripts beside the skill.</p>
+    <h2 data-deck="canvas.hy.heading">Rules and skills check</h2>
+    <p class="sub" data-deck="canvas.hy.lead">An agent reads its rules files in full every session and picks a skill by its description alone. Rules files stay under 150 lines; a description says when to use the skill ("Use when ..."); long procedures belong in scripts beside the skill.</p>
     <div class="hyc" id="hycount"></div>
-    <p class="sub">Type what you need, or pick a starting point. Each skill says what it is for and when you need it.</p>
+    <p class="sub" data-deck="canvas.hy.type">Type what you need, or pick a starting point. Each skill says what it is for and when you need it.</p>
     <div class="starts" id="hystarts"></div>
-    <input class="find" id="hyfind" type="search" placeholder="Find a skill, plugin or problem" aria-label="Find a skill, plugin or problem">
+    <input class="find" id="hyfind" type="search" placeholder="Find a skill, plugin or problem" aria-label="Find a skill, plugin or problem" data-deck-placeholder="canvas.hyfind.ph" data-deck-aria-label="canvas.hyfind.ph">
     <ul class="hy" id="hyhits"></ul>
     <p class="more" id="hyhitmore"></p>
     <button type="button" id="hyall" aria-expanded="false" hidden></button>
     <ul class="hy" id="hylist" hidden></ul>
     <p class="more" id="hymore"></p>
-    <p class="more">Adjust by editing the rules file below or each skill folder on disk.</p>
+    <p class="more" data-deck="canvas.hy.adjust">Adjust by editing the rules file below or each skill folder on disk.</p>
   </section>
 
   <section class="card" id="agentsmd">
-    <h2 id="amhead">Project rules</h2>
-    <p class="sub" id="amsub">Keep it short: one line per rule the agent would break without it.</p>
+    <h2 id="amhead" data-deck="canvas.am.heading">Project rules</h2>
+    <p class="sub" id="amsub" data-deck="canvas.am.lead">Keep it short: one line per rule the agent would break without it.</p>
     <p class="more" id="ampath"></p>
-    <textarea id="amtext" spellcheck="false" aria-label="Project rules"></textarea>
-    <div class="ambar"><button id="amsave" type="button" disabled>Save</button><span class="more" id="amcount"></span></div>
+    <textarea id="amtext" spellcheck="false" aria-label="Project rules" data-deck-aria-label="canvas.am.aria"></textarea>
+    <div class="ambar"><button id="amsave" type="button" disabled data-deck="canvas.am.save">Save</button><span class="more" id="amcount"></span></div>
     <p class="sub" id="ammsg" role="status"></p>
-    <ul class="hy" id="amlines" aria-label="Rule lines"></ul>
-    <p class="more" id="amadjust">Edit one rule with its Edit button, or the whole file in this box and click Save.</p>
+    <ul class="hy" id="amlines" aria-label="Rule lines" data-deck-aria-label="canvas.am.lines"></ul>
+    <p class="more" id="amadjust" data-deck="canvas.am.adjust">Edit one rule with its Edit button, or the whole file in this box and click Save.</p>
   </section>
 
   <section class="card" id="gold" aria-live="polite">
-    <h2>Recommended skills</h2>
-    <p class="sub" id="gsub">The skills that fit this project, picked from every skill on this computer. hi.ai reads the project's files, ranks in plain code and says why. Nothing is added until you click.</p>
+    <h2 data-deck="canvas.gold.heading">Recommended skills</h2>
+    <p class="sub" id="gsub" data-deck="canvas.gold.lead">The skills that fit this project, picked from every skill on this computer. hi.ai reads the project's files, ranks in plain code and says why. Nothing is added until you click.</p>
     <div class="gchips" id="gprofile"></div>
-    <div class="sub" id="gcount">Reading the skills of this computer …</div>
-    <input class="find" id="gfind" type="search" placeholder="Narrow the picks" aria-label="Narrow the picks">
-    <div class="gplaces" id="gplaces" role="group" aria-label="Agents to add a skill for"></div>
+    <div class="sub" id="gcount" data-deck="canvas.gold.reading">Reading the skills of this computer …</div>
+    <input class="find" id="gfind" type="search" placeholder="Narrow the picks" aria-label="Narrow the picks" data-deck-placeholder="canvas.gfind" data-deck-aria-label="canvas.gfind">
+    <div class="gplaces" id="gplaces" role="group" aria-label="Agents to add a skill for" data-deck-aria-label="canvas.gplaces.aria"></div>
     <ul class="hy sk gl" id="glist"></ul>
     <p class="more" id="gmore"></p>
     <p class="sub" id="gmsg" role="status"></p>
-    <details class="gsrc"><summary>Where the skills come from</summary>
+    <details class="gsrc"><summary data-deck="canvas.gsrc">Where the skills come from</summary>
       <ul class="hy" id="gsources"></ul>
-      <div class="ambar"><input class="find" id="gnew" type="text" placeholder="/path/to/a/git/folder with skills" aria-label="A folder to read skills from"><button id="gaddsrc" type="button">Add folder</button></div>
-      <p class="more">hi.ai only reads these folders. Adding one copies nothing.</p>
-      <h3 class="gh3">Public sources</h3>
-      <p class="more">Each is a git repository with its own list of skills. A click gets a read only copy into hi.ai's own folder. Nothing goes into your projects until you add a skill.</p>
+      <div class="ambar"><input class="find" id="gnew" type="text" placeholder="/path/to/a/git/folder with skills" aria-label="A folder to read skills from" data-deck-placeholder="canvas.gnew.ph" data-deck-aria-label="canvas.gnew.aria"><button id="gaddsrc" type="button" data-deck="canvas.gaddsrc">Add folder</button></div>
+      <p class="more" data-deck="canvas.gsrc.only">hi.ai only reads these folders. Adding one copies nothing.</p>
+      <h3 class="gh3" data-deck="canvas.public.heading">Public sources</h3>
+      <p class="more" data-deck="canvas.public.lead">Each is a git repository with its own list of skills. A click gets a read only copy into hi.ai's own folder. Nothing goes into your projects until you add a skill.</p>
       <ul class="hy" id="gpublic"></ul>
     </details>
   </section>
 
+  <section class="card" id="watch" aria-live="polite">
+    <h2 data-deck="skills.watch.heading">Usage watch</h2>
+    <p class="sub" data-deck="skills.watch.lead">Your AI plan has one usage limit that every session shares. The watch tells an agent to slow down and park its helpers before the limit, and to go on by itself after the reset. Without it an agent can use up the limit fast. Always on, it works slowly.</p>
+    <fieldset class="wm"><legend data-deck="skills.watch.mode">How to watch</legend>
+      <label><input type="radio" name="wmode" value="off"> <span data-deck="skills.watch.off">Off</span></label>
+      <label><input type="radio" name="wmode" value="auto"> <span data-deck="skills.watch.auto">Auto (recommended)</span></label>
+      <label><input type="radio" name="wmode" value="always"> <span data-deck="skills.watch.always">Always</span></label>
+    </fieldset>
+    <p class="more" id="wcase"></p>
+    <div class="wn"><label><span data-deck="skills.watch.slow">Slow down at</span> <input type="number" id="wslow" min="10" max="95"></label>
+    <label><span data-deck="skills.watch.park">Park helpers at</span> <input type="number" id="wpark" min="10" max="99"></label></div>
+    <p class="more" data-deck="skills.watch.resume">After the reset: automatic.</p>
+    <div class="ambar"><button id="wsave" type="button" data-deck="skills.watch.save">Save</button><button id="wdef" type="button" data-deck="skills.watch.defaults">Use the defaults</button></div>
+    <p class="more"><b data-deck="skills.watch.preview">What a session is told:</b> <span id="wtext"></span></p>
+    <p class="sub" id="wmsg" role="status"></p>
+  </section>
+
   <section class="card" id="skills" aria-live="polite">
-    <h2>Skills of every agent</h2>
-    <p class="sub" id="sksub">Every skill your agents can load and which agent has it. A link gives an agent a skill without a copy, so each skill keeps one folder to change.</p>
+    <h2 data-deck="canvas.sk.heading">Skills of every agent</h2>
+    <p class="sub" id="sksub" data-deck="canvas.sk.lead">Every skill your agents can load and which agent has it. A link gives an agent a skill without a copy, so each skill keeps one folder to change.</p>
     <p class="more" id="sknote" hidden></p>
     <div class="sub" id="skcount"></div>
-    <input class="find" id="skfind" type="search" placeholder="Find a skill" aria-label="Find a skill">
+    <input class="find" id="skfind" type="search" placeholder="Find a skill" aria-label="Find a skill" data-deck-placeholder="canvas.skfind" data-deck-aria-label="canvas.skfind">
     <ul class="hy sk" id="sklist"></ul>
     <p class="more" id="skmore"></p>
     <p class="sub" id="skmsg" role="status"></p>
-    <p class="more">Adjust with Link or Remove link above, or edit the skill folder on disk.</p>
+    <p class="more" data-deck="canvas.sk.adjust">Adjust with Link or Remove link above, or edit the skill folder on disk.</p>
   </section>
 
   <section class="card" id="toolshed" aria-live="polite">
-    <h2>Eigenwise Toolshed</h2>
-    <p class="sub">An optional set of Claude Code plugins from Eigenwise (MIT licence). For each one: what it adds, what it costs in every session, and where it meets something hi.ai already has. hi.ai installs one only after you say yes, and holds none of its code.</p>
-    <div id="tsbody"><p class="more">Checking …</p></div>
+    <h2 data-deck="canvas.ts.heading">Eigenwise Toolshed</h2>
+    <p class="sub" data-deck="canvas.ts.lead">An optional set of Claude Code plugins from Eigenwise (MIT licence). For each one: what it adds, what it costs in every session, and where it meets something hi.ai already has. hi.ai installs one only after you say yes, and holds none of its code.</p>
+    <div id="tsbody"><p class="more" data-deck="canvas.ts.checking">Checking …</p></div>
     <p class="sub" id="tsmsg" role="status"></p>
-    <p class="more">Adjust with the install button above when Claude Code is picked, or inside Claude Code.</p>
+    <p class="more" data-deck="canvas.ts.adjust">Adjust with the install button above when Claude Code is picked, or inside Claude Code.</p>
   </section>
 </main>
 <script>
+const deckT = (key, guided) => typeof hiaiDeck === 'undefined' ? guided : hiaiDeck.t(key, guided);
+const deckF = (key, guided, v) => deckT(key, guided).replace(/\{(\w+)\}/g, (m, k) => v[k]);
+// Texts the server sends in English (rules, checks): a small fixed set. Each line is matched by its shape and read from the deck;
+// a line that matches nothing (new server text) stays as sent. Free text (a file name, a tool's error) is never touched.
+const slug = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const SERVER_LINES = [
+  [/^No description: the agent cannot tell when to load it\.$/, m => deckT('canvas.pr.nodesc', m[0])],
+  [/^The description says what it is, not when to use it\. Start it with "Use when \.\.\."\.$/, m => deckT('canvas.pr.trigger', m[0])],
+  [/^The description has (\d+) characters; the agent cuts it at (\d+)\.$/, m => deckF('canvas.pr.desclen', 'The description has {n} characters; the agent cuts it at {max}.', {n: m[1], max: m[2]})],
+  [/^(\d+) lines\. Keep SKILL\.md under (\d+): put fixed steps in its scripts\/ folder and long reference in its own files\.$/, m => deckF('canvas.pr.skill.has', '{n} lines. Keep SKILL.md under {max}: put fixed steps in its scripts/ folder and long reference in its own files.', {n: m[1], max: m[2]})],
+  [/^(\d+) lines\. Keep SKILL\.md under (\d+): put fixed steps in a scripts\/ folder and long reference in its own files\.$/, m => deckF('canvas.pr.skill.no', '{n} lines. Keep SKILL.md under {max}: put fixed steps in a scripts/ folder and long reference in its own files.', {n: m[1], max: m[2]})],
+  [/^(\d+) lines, read in full every session\. Keep it under (\d+): move details into files the agent opens when it needs them\.$/, m => deckF('canvas.pr.rules.long', '{n} lines, read in full every session. Keep it under {max}: move details into files the agent opens when it needs them.', {n: m[1], max: m[2]})],
+  [/^Line (\d+) bans \.env files, but a rules file is only advice the agent may skip\. The rule Block reading \.env files under Skills & Hooks enforces it\.$/, m => deckF('canvas.pr.rules.env', 'Line {n} bans .env files, but a rules file is only advice the agent may skip. The rule Block reading .env files under Skills & Hooks enforces it.', {n: m[1]})],
+  [/^Hermes sets its global hook in ~\/\.hermes\/config\.yaml; per-project \.env blocking reads Block reading \.env files below\.$/, m => deckT('canvas.hn.hermes', m[0])],
+  [/^(.+) has no hooks\. Git hooks still work for every agent\.$/, m => deckF('canvas.hn.none', '{name} has no hooks. Git hooks still work for every agent.', {name: m[1]})],
+  [/^hi\.ai sets agent hooks only for Claude Code and Hermes; set (.+) hooks in (.+)\. Git hooks still work for every agent\.$/, m => deckF('canvas.hn.where', 'hi.ai sets agent hooks only for Claude Code and Hermes; set {name} hooks in {file}. Git hooks still work for every agent.', {name: m[1], file: m[2]})],
+  [/^hi\.ai does not know where (.+) sets its hooks\. Git hooks still work for every agent\.$/, m => deckF('canvas.hn.unknown', 'hi.ai does not know where {name} sets its hooks. Git hooks still work for every agent.', {name: m[1]})],
+];
+const serverLine = text => { for (const [re, fn] of SERVER_LINES) { const m = re.exec(text || ''); if (m) return fn(m); } return text; };
 const $ = id => document.getElementById(id);
 const num = n => Number(n).toLocaleString('en-US');
 const NS = 'http://www.w3.org/2000/svg';
@@ -259,18 +297,17 @@ const copyText = text => window.hiaiCopy ? hiaiCopy(text) : navigator.clipboard?
 
 // what each kind of part is and why the agent loads it, in plain words
 const ABOUT = {
-  'Core tools': 'The tools built into Claude Code. Each definition goes with every request, so the agent knows what it can do: Bash runs commands, Read, Edit and Write work on files, Agent starts helpers, Skill loads a skill, ToolSearch fetches tools that are listed by name only. You can leave out single tools a job never needs. A coding job needs Bash, Read, Edit and Write.',
-  agent: 'Claude Code\'s own instructions: how it works, its safety rules, its tone, and the helpers and tools it lists by name. It loads in every session and has no switch.',
-  plugin: 'A plugin you installed. It brings skills (listed by name and one line; the full skill loads only when used), helpers, commands and sometimes tool servers. Switched off here, hi.ai starts Claude Code without it; your own settings stay as they are.',
-  server: 'A tool server (MCP). Its tools are listed so the agent can call them. Switched off here, hi.ai tells Claude Code not to load its tools.',
-  skills: 'Your own skills, commands and helpers in your agent folder. Each one is listed by name and one line; the full text loads only when used. Remove one by moving it out of that folder.',
-  rules: 'Your instructions file. It loads in full in every session. Shorter rules cost less on every turn: edit the file to change it.',
-  memory: 'The index of your agent\'s memory: one line per memory. It loads in full in every session.',
-  hooks: 'Text that start hooks add at the beginning of each session, from your agent\'s settings and plugins.',
-  rest: 'Reminders and message wrapping the agent adds. The session log does not name them one by one.',
+  'Core tools': () => deckT('canvas.about.core', 'The tools built into Claude Code. Each definition goes with every request, so the agent knows what it can do: Bash runs commands, Read, Edit and Write work on files, Agent starts helpers, Skill loads a skill, ToolSearch fetches tools that are listed by name only. You can leave out single tools a job never needs. A coding job needs Bash, Read, Edit and Write.'),
+  agent: () => deckT('canvas.about.agent', 'Claude Code\'s own instructions: how it works, its safety rules, its tone, and the helpers and tools it lists by name. It loads in every session and has no switch.'),
+  plugin: () => deckT('canvas.about.plugin', 'A plugin you installed. It brings skills (listed by name and one line; the full skill loads only when used), helpers, commands and sometimes tool servers. Switched off here, hi.ai starts Claude Code without it; your own settings stay as they are.'),
+  server: () => deckT('canvas.about.server', 'A tool server (MCP). Its tools are listed so the agent can call them. Switched off here, hi.ai tells Claude Code not to load its tools.'),
+  skills: () => deckT('canvas.about.skills', 'Your own skills, commands and helpers in your agent folder. Each one is listed by name and one line; the full text loads only when used. Remove one by moving it out of that folder.'),
+  rules: () => deckT('canvas.about.rules', 'Your instructions file. It loads in full in every session. Shorter rules cost less on every turn: edit the file to change it.'),
+  memory: () => deckT('canvas.about.memory', 'The index of your agent\'s memory: one line per memory. It loads in full in every session.'),
+  hooks: () => deckT('canvas.about.hooks', 'Text that start hooks add at the beginning of each session, from your agent\'s settings and plugins.'),
+  rest: () => deckT('canvas.about.rest', 'Reminders and message wrapping the agent adds. The session log does not name them one by one.'),
 };
-const CODING = new Set(['Bash', 'Read', 'Edit', 'Write', 'Skill', 'ToolSearch']);
-const about = i => i.name === 'Core tools' ? ABOUT['Core tools'] : i.kind === 'agent' && !i.list.length ? ABOUT.rest : ABOUT[i.kind] || '';
+const about = i => (i.name === 'Core tools' ? ABOUT['Core tools'] : i.kind === 'agent' && !i.list.length ? ABOUT.rest : ABOUT[i.kind] || (() => ''))();
 const savedIn = i => i.switch && off.has(i.switch) ? i.tokens : i.list.filter(e => e.switch && off.has(e.switch)).reduce((n, e) => n + e.tokens, 0);
 
 function summary() {
@@ -279,13 +316,13 @@ function summary() {
   $('startbar').hidden = nonClaude;
   $('startnote').hidden = nonClaude;
   if (nonClaude) {
-    $('hero').replaceChildren('Not measured ', h('small', '', 'start load'));
+    $('hero').replaceChildren(deckT('canvas.not.measured', 'Not measured '), h('small', '', deckT('canvas.start.load', 'start load')));
     $('sub').textContent = 'hi.ai measures the start load only from Claude Code\'s session log. ' + picked.name + ' has no such log in hi.ai yet, so its start load is not shown. Its rules file, skills folder and hooks file are listed above.';
     return [0, 0];
   }
   if (!data) {
     if (partsErr) {
-      $('hero').replaceChildren(h('span', 'empty', 'No start load found yet. Start one agent session, then reload.'));
+      $('hero').replaceChildren(h('span', 'empty', deckT('canvas.nostart', 'No start load found yet. Start one agent session, then reload.')));
       $('sub').textContent = '';
     }
     return [0, 0];
@@ -294,7 +331,7 @@ function summary() {
   $('hero').replaceChildren(num(data.total - saved) + ' ', h('small', '', 'tokens before you type'));
   $('sub').textContent = off.size
     ? num(saved) + ' less than the ' + num(data.total) + ' your last session loaded, with ' + off.size + ' switch' + (off.size === 1 ? '' : 'es') + ' off. This applies to Claude Code terminals hi.ai opens; Other agents start as they are.'
-    : 'Nothing is switched off: ' + num(data.total) + ' tokens, as your last session measured.';
+    : deckT('canvas.nothing.off', 'Nothing is switched off:') + ' ' + num(data.total) + deckT('canvas.measured', ' tokens, as your last session measured.');
   return [data.total - saved, saved];
 }
 
@@ -302,7 +339,7 @@ async function save() {
   const r = await fetch('/switches', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({off: [...off]})});
   const d = await r.json().catch(() => ({}));
   $('msg').className = r.ok ? 'sub' : 'sub err';
-  $('msg').textContent = r.ok ? 'Saved. The next Claude Code terminal starts with these switches.' : (d.error || 'Not saved.');
+  $('msg').textContent = r.ok ? deckT('canvas.saved.next', 'Saved. The next Claude Code terminal starts with these switches.') : (d.error || deckT('canvas.not.saved', 'Not saved.'));
 }
 function flip(key) { off.has(key) ? off.delete(key) : off.add(key); draw(); detail(); save(); }
 
@@ -314,7 +351,7 @@ function draw() {
   const max = Math.max(...data.items.map(i => i.tokens), 1);
   const ht = i => 52 + Math.round(30 * Math.sqrt(i.tokens / max));
   const svg = document.createElementNS(NS, 'svg'), edges = document.createElementNS(NS, 'g'), nodes = document.createElementNS(NS, 'g');
-  svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', 'Parts of the start load, linked to the session start');
+  svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', deckT('canvas.parts.aria', 'Parts of the start load, linked to the session start'));
   const mk = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
   const txt = (x, y, s, cls) => { const t = mk('text', {x, y, class: cls || ''}); t.textContent = s; return t; };
   let H, sx, sy, sw = wide ? 190 : W - 2 * pad, sh = 70;
@@ -349,7 +386,7 @@ function draw() {
     nodes.append(g);
   }
   const s = mk('g', {class: 'start'});
-  s.append(mk('rect', {x: sx, y: sy, width: sw, height: sh, rx: 10}), txt(sx + 12, sy + 27, 'Session start'), txt(sx + 12, sy + 50, num(now) + ' tokens' + (saved ? ', −' + num(saved) : ''), 't2'));
+  s.append(mk('rect', {x: sx, y: sy, width: sw, height: sh, rx: 10}), txt(sx + 12, sy + 27, deckT('canvas.session.start', 'Session start')), txt(sx + 12, sy + 50, num(now) + ' tokens' + (saved ? ', −' + num(saved) : ''), 't2'));
   s.querySelector('text').setAttribute('style', 'font-weight:600');
   svg.append(edges, nodes, s);
   const had = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute('aria-label');
@@ -371,7 +408,7 @@ function detail() {
   if (i.from && i.from !== i.source) src.append(h('br'), 'holds: ' + i.from);
   box.append(src);
   if (i.switch) {
-    const on = !off.has(i.switch), sw = h('div', 'sw'), b = h('button', '', on ? 'On' : 'Off');
+    const on = !off.has(i.switch), sw = h('div', 'sw'), b = h('button', '', on ? deckT('canvas.on', 'On') : deckT('canvas.off', 'Off'));
     b.type = 'button'; b.setAttribute('aria-pressed', String(on)); b.onclick = () => flip(i.switch);
     sw.append(h('span', 't', on ? 'Loads in the next terminal. Switch it off to save ' + num(i.tokens) + ' tokens per session.' : 'Left out of the next terminal: ' + num(i.tokens) + ' tokens saved.'), b);
     box.append(sw);
@@ -384,16 +421,16 @@ function detail() {
     ul.replaceChildren();
     for (const e of list.slice(0, 150)) {
       const li = h('li', e.switch && off.has(e.switch) ? 'off' : ''), n = h('span', 'n', e.name);
-      if (i.name === 'Core tools' && CODING.has(e.name)) n.append(h('i', '', 'needed for coding'));
+      if (i.name === 'Core tools' && CODING.has(e.name)) n.append(h('i', '', deckT('canvas.needed', 'needed for coding')));
       li.append(n, h('span', 'k', num(e.tokens)));
       if (e.switch && !(i.switch && off.has(i.switch))) {
-        const on = !off.has(e.switch), b = h('button', '', on ? 'On' : 'Off'); b.type = 'button'; b.setAttribute('aria-pressed', String(on));
+        const on = !off.has(e.switch), b = h('button', '', on ? deckT('canvas.on', 'On') : deckT('canvas.off', 'Off')); b.type = 'button'; b.setAttribute('aria-pressed', String(on));
         b.setAttribute('aria-label', (on ? 'Switch off ' : 'Switch on ') + e.name); b.onclick = () => flip(e.switch); li.append(b);
       } else li.append(h('span'));
       if (e.desc) li.append(h('span', 'd', e.desc));
       ul.append(li);
     }
-    more.textContent = list.length > 150 ? 'Showing 150 of ' + list.length + '. Type to find the rest.' : '';
+    more.textContent = list.length > 150 ? deckT('canvas.showing', 'Showing') + ' 150 ' + deckT('canvas.of', 'of') + ' ' + list.length + deckT('canvas.find.rest', '. Type to find the rest.') : '';
   };
   f.oninput = fill; fill();
   box.append(f, ul, more);
@@ -412,7 +449,7 @@ $('load').onchange = async e => {
   if (!f || !data) return;
   let doc;
   try { doc = JSON.parse(await f.text()); if (!Array.isArray(doc.nodes)) throw 0; }
-  catch { $('msg').className = 'sub err'; $('msg').textContent = 'That file is not a recipe.'; return; }
+  catch { $('msg').className = 'sub err'; $('msg').textContent = deckT('canvas.not.recipe', 'That file is not a recipe.'); return; }
   const known = new Set(data.items.flatMap(i => [i.switch, ...i.list.map(e => e.switch)]).filter(Boolean));
   const want = Array.isArray(doc.hi_ai_off) ? doc.hi_ai_off.filter(s => typeof s === 'string') : [];
   off = new Set(want.filter(s => known.has(s)));
@@ -431,10 +468,10 @@ async function findSkills(q) {
   const my = ++hyReq, out = $('hyhits'), msg = $('hyhitmore');
   out.replaceChildren();
   if (!q) { msg.textContent = ''; return; }
-  msg.textContent = 'Looking for skills that match.';
+  msg.textContent = deckT('canvas.matching', 'Looking for skills that match.');
   const d = await fetch('/gold.json?all=true&limit=8&q=' + encodeURIComponent(q)).then(r => r.json()).catch(() => ({}));
   if (my !== hyReq) return;
-  if (d.indexing) { msg.textContent = 'Reading the skills of this computer. Type again in a moment.'; return; }
+  if (d.indexing) { msg.textContent = deckT('canvas.indexing', 'Reading the skills of this computer. Type again in a moment.'); return; }
   const picks = d.picks || [];
   out.replaceChildren(...picks.map(c => {
     const li = h('li'), btn = h('button', 'hit', c.name), det = h('div', 'f', c.source + ' · ' + c.dir + ' · start load ' + c.cost.start_tokens + ' tokens · safety ' + c.trust.safety.state);
@@ -448,39 +485,41 @@ async function findSkills(q) {
 
 // the check of rules and skills: only what needs work, rules first, then by owner
 // S62: the four layers, each row filled in as its data arrives
+let hyRedraw = null, tsData = null;
 const LAYERS = {hooks: null, skills: null, mem: null, trees: null};
 function layer(k, text) {
-  LAYERS[k] = text;
-  const row = (name, str, n, why) => { const li = h('li'); li.append(h('b', '', name), h('span', 'str', str), h('span', 'state', n ?? '…'), h('p', '', why)); return li; };
+  if (k) LAYERS[k] = text;
+  const row = (name, str, n, why) => { const li = h('li'); li.append(h('b', '', name), h('span', 'str', str), h('span', 'state', n ? n() : '…'), h('p', '', why)); return li; };
   $('layerlist').replaceChildren(
-    row('Hooks', 'enforced', LAYERS.hooks, 'The agent or git runs them every time, whatever the agent decides. Switch them below.'),
-    row('Skills', 'on demand', LAYERS.skills, 'Loaded only when a task fits the description: a way to do something, not a rule.'),
-    row('Memory files', 'advisory', LAYERS.mem, 'Project rules files are read every session, but the agent may skip a line. A hard ban belongs in a hook; the check below names any in the wrong place.'),
-    row('Worktrees', 'isolation', LAYERS.trees, 'Each agent works in its own copy of the project, so one cannot break another one\'s work. Add one under Projects.'));
+    row(deckT('canvas.layer.hooks', 'Hooks'), deckT('canvas.layer.hooks.str', 'enforced'), LAYERS.hooks, deckT('canvas.layer.hooks.why', 'The agent or git runs them every time, whatever the agent decides. Switch them below.')),
+    row(deckT('canvas.layer.skills', 'Skills'), deckT('canvas.layer.skills.str', 'on demand'), LAYERS.skills, deckT('canvas.layer.skills.why', 'Loaded only when a task fits the description: a way to do something, not a rule.')),
+    row(deckT('canvas.layer.mem', 'Memory files'), deckT('canvas.layer.mem.str', 'advisory'), LAYERS.mem, deckT('canvas.layer.mem.why', 'Project rules files are read every session, but the agent may skip a line. A hard ban belongs in a hook; the check below names any in the wrong place.')),
+    row(deckT('canvas.layer.trees', 'Worktrees'), deckT('canvas.layer.trees.str', 'isolation'), LAYERS.trees, deckT('canvas.layer.trees.why', 'Each agent works in its own copy of the project, so one cannot break another one\'s work. Add one under Projects.')));
 }
 layer('hooks', null);
-fetch('/projects.json').then(r => r.json()).then(d => layer('trees', d.current ? Math.max(0, (d.worktrees || []).length - 1) + ' for this project' : 'no project picked')).catch(() => layer('trees', 'unknown'));
+fetch('/projects.json').then(r => r.json()).then(d => layer('trees', () => d.current ? deckF('canvas.layer.trees.n', '{n} for this project', {n: Math.max(0, (d.worktrees || []).length - 1)}) : deckT('canvas.layer.noproject', 'no project picked'))).catch(() => layer('trees', () => deckT('canvas.layer.unknown', 'unknown')));
 fetch('/hygiene.json').then(r => r.json()).then(all => {
   const files = all.filter(c => c.kind === 'rules'), wrong = files.filter(c => c.problems.some(p => p.includes('only advice the agent may skip'))).length;
-  layer('skills', num(all.filter(c => c.kind === 'skill').length) + ' found');
-  layer('mem', files.length + (files.length === 1 ? ' file' : ' files') + (wrong ? ', ' + wrong + ' with a ban in the wrong place' : ''));
+  layer('skills', () => deckF('canvas.layer.found', '{n} found', {n: num(all.filter(c => c.kind === 'skill').length)}));
+  layer('mem', () => (files.length === 1 ? deckF('canvas.layer.file', '{n} file', {n: files.length}) : deckF('canvas.layer.files', '{n} files', {n: files.length})) + (wrong ? deckF('canvas.layer.wrong', ', {n} with a ban in the wrong place', {n: wrong}) : ''));
   const bad = all.filter(c => c.problems.length), skills = all.filter(c => c.kind === 'skill');
   const stat = (n, t) => { const d = h('div'); d.append(h('b', '', num(n)), t); return d; };
-  $('hycount').replaceChildren(stat(skills.length, 'skills checked'), stat(skills.filter(c => c.problems.length).length, 'skills need work'),
-    stat(all.filter(c => c.kind === 'rules').length, 'rules files'), stat(all.filter(c => c.kind === 'rules' && c.problems.length).length, 'rules files too long'));
+  const stats = () => $('hycount').replaceChildren(stat(skills.length, deckT('canvas.hy.checked', 'skills checked')), stat(skills.filter(c => c.problems.length).length, deckT('canvas.hy.work', 'skills need work')),
+    stat(all.filter(c => c.kind === 'rules').length, deckT('canvas.hy.rules', 'rules files')), stat(all.filter(c => c.kind === 'rules' && c.problems.length).length, deckT('canvas.hy.long', 'rules files too long')));
   bad.sort((a, b) => (a.kind === 'rules' ? 0 : 1) - (b.kind === 'rules' ? 0 : 1) || a.owner.localeCompare(b.owner) || a.name.localeCompare(b.name));
   let hyOpen = false, hyT;
   const fill = () => {
+    stats();
     const q = $('hyfind').value.trim().toLowerCase(), list = bad.filter(c => !q || (c.name + ' ' + c.owner + ' ' + c.problems.join(' ')).toLowerCase().includes(q));
     $('hylist').replaceChildren(...list.slice(0, 120).map(c => {
-      const li = h('li'), top = h('div'); top.append(h('span', 'n', c.name), h('span', 'o', (c.kind === 'rules' ? 'rules · ' : '') + c.owner + ' · ' + c.lines + ' lines'));
-      li.append(top, ...c.problems.map(p => h('div', 'p', p)), h('div', 'f', c.path)); return li;
+      const li = h('li'), top = h('div'); top.append(h('span', 'n', c.name), h('span', 'o', (c.kind === 'rules' ? deckT('canvas.hy.rules.pre', 'rules') + ' · ' : '') + c.owner + ' · ' + deckF('canvas.hy.lines', '{n} lines', {n: c.lines})));
+      li.append(top, ...c.problems.map(p => h('div', 'p', () => serverLine(p))), h('div', 'f', c.path)); return li;
     }));
-    $('hymore').textContent = list.length > 120 ? 'Showing 120 of ' + list.length + '. Type to find the rest.' : list.length ? '' : 'Nothing here needs work.';
+    $('hymore').textContent = list.length > 120 ? deckT('canvas.showing', 'Showing') + ' 120 ' + deckT('canvas.of', 'of') + ' ' + list.length + deckT('canvas.find.rest', '. Type to find the rest.') : list.length ? '' : deckT('canvas.nothing.work', 'Nothing here needs work.');
     // folded: the summary above and the find box; the long list opens with Show all, or when something is typed
     $('hylist').hidden = !(hyOpen || q);
     $('hyall').hidden = !!q || !bad.length;
-    $('hyall').textContent = hyOpen ? 'Show less' : 'Show all (' + bad.length + ')';
+    $('hyall').textContent = hyOpen ? deckT('canvas.show.less', 'Show less') : 'Show all (' + bad.length + ')';
     $('hyall').setAttribute('aria-expanded', String(hyOpen));
     findSkills(q);
   };
@@ -491,8 +530,9 @@ fetch('/hygiene.json').then(r => r.json()).then(all => {
     b.onclick = () => { $('hyfind').value = q; fill(); $('hyfind').focus(); };
     return b;
   }));
+  hyRedraw = fill;
   fill();
-}).catch(() => { $('hycount').textContent = 'The check could not run.'; });
+}).catch(() => { $('hycount').textContent = deckT('canvas.check.failed', 'The check could not run.'); });
 
 Promise.all([fetch('/canvas-parts.json').then(r => r.json()), fetch('/switches.json').then(r => r.json()).catch(() => ({off: []}))])
   .then(([d, s]) => {
@@ -505,7 +545,7 @@ Promise.all([fetch('/canvas-parts.json').then(r => r.json()), fetch('/switches.j
   .catch(() => {
     partsErr = true;
     if (picked && picked.bin !== 'claude') summary();
-    else $('hero').replaceChildren(h('span', 'empty', 'No start load found yet. Start one agent session, then reload.'));
+    else $('hero').replaceChildren(h('span', 'empty', deckT('canvas.nostart', 'No start load found yet. Start one agent session, then reload.')));
   });
 
 // rules for the project the menu points at (S62): the exact change shows first, the file is written after a yes
@@ -531,17 +571,22 @@ function amCount() {
   $('amsave').disabled = t === amSeen;
   drawLines();
 }
+let amInfo = null;
+function drawAmSub() {
+  const d = amInfo; if (!d) return;
+  if (picked && d.agent_reads) $('amsub').textContent = deckF('canvas.am.reads', '{name} reads {file} at start. Keep it short: one line per rule the agent would break without it.', {name: picked.name, file: d.filename});
+  else if (picked) $('amsub').textContent = deckF('canvas.am.unknown', '{name} has no known rules file, so this edits {file}. Add its path in agent-places.json.', {name: picked.name, file: d.filename});
+  else $('amsub').textContent = deckT('canvas.am.lead', 'Keep it short: one line per rule the agent would break without it.');
+}
 async function loadAgentsMd() {
   try {
     const r = await fetch('/agents-md.json' + agentParam()), d = await r.json(); if (!r.ok) throw 0;
     amSeen = d.text; amMax = d.max; $('amtext').value = d.text;
-    $('amhead').textContent = 'Project rules: ' + d.filename;
-    if (picked && d.agent_reads) $('amsub').textContent = picked.name + ' reads ' + d.filename + ' at start. Keep it short: one line per rule the agent would break without it.';
-    else if (picked) $('amsub').textContent = picked.name + ' has no known rules file, so this edits ' + d.filename + '. Add its path in agent-places.json.';
-    else $('amsub').textContent = 'Keep it short: one line per rule the agent would break without it.';
+    $('amhead').textContent = deckT('canvas.project.rules', 'Project rules:') + ' ' + d.filename;
+    amInfo = d; drawAmSub();
     $('ampath').textContent = d.path + (d.exists ? '' : ': not there yet. What you write and save becomes the file.');
     amCount();
-  } catch (x) { $('ammsg').textContent = 'The rules file could not be read.'; }
+  } catch (x) { $('ammsg').textContent = deckT('canvas.rules.unread', 'The rules file could not be read.'); }
 }
 $('amtext').oninput = amCount;
 // 16 Nov (Jo: rules could only be switched): each rule line of the file has its own Edit. A line is written with the same checks as a new one.
@@ -549,30 +594,30 @@ function drawLines() {
   const busy = $('amtext').value !== amSeen;
   $('amlines').replaceChildren(...$('amtext').value.split('\n').map((t, i) => {
     if (!/^\s*[-*]/.test(t)) return null;
-    const li = h('li'), b = h('button', '', 'Edit');
-    b.type = 'button'; b.dataset.at = i; b.disabled = busy; b.setAttribute('aria-label', 'Edit rule: ' + t.replace(/^\s*[-*]\s*/, ''));
+    const li = h('li'), b = h('button', '', deckT('canvas.edit', 'Edit'));
+    b.type = 'button'; b.dataset.at = i; b.disabled = busy; b.setAttribute('aria-label', deckT('canvas.edit.rule', 'Edit rule:') + ' ' + t.replace(/^\s*[-*]\s*/, ''));
     li.append(h('span', 'lt', t.replace(/^\s*[-*]\s*/, '')), b); return li;
   }).filter(Boolean));
 }
 $('amlines').onclick = e => {
   const b = e.target.closest('button[data-at]'); if (!b) return;
   const li = b.closest('li'), at = +b.dataset.at, cur = amSeen.split('\n')[at].replace(/^\s*[-*]\s*/, '');
-  const ta = h('textarea'), ok = h('button', '', 'Save'), no = h('button', '', 'Cancel'), msg = h('p', 'sub err');
-  ta.value = cur; ta.rows = 2; ta.setAttribute('aria-label', 'Rule text'); ok.type = no.type = 'button';
+  const ta = h('textarea'), ok = h('button', '', deckT('canvas.save.btn', 'Save')), no = h('button', '', deckT('canvas.cancel.btn', 'Cancel')), msg = h('p', 'sub err');
+  ta.value = cur; ta.rows = 2; ta.setAttribute('aria-label', deckT('canvas.rule.text', 'Rule text')); ok.type = no.type = 'button';
   ta.onkeydown = ev => { if (ev.key === 'Escape') { ev.preventDefault(); drawLines(); } };
   no.onclick = () => drawLines();
   ok.onclick = async () => {
     ok.disabled = true;
     try {
       const d = await rpost('/agents-md/line', {at, text: ta.value, seen: amSeen, agent: picked ? picked.bin : null});
-      amSeen = d.text; $('amtext').value = d.text; $('ammsg').textContent = 'Saved to ' + d.path + '.'; amCount();
+      amSeen = d.text; $('amtext').value = d.text; $('ammsg').textContent = deckT('canvas.saved.to', 'Saved to') + ' ' + d.path + '.'; amCount();
     } catch (x) { msg.textContent = x.message; ok.disabled = false; }
   };
   li.replaceChildren(ta, ok, no, msg); ta.focus();
 };
 $('amsave').onclick = async () => {
   const text = $('amtext').value; $('amsave').disabled = true;
-  try { const d = await rpost('/agents-md', {text, seen: amSeen, agent: picked ? picked.bin : null}); amSeen = text; $('ammsg').textContent = 'Saved to ' + d.path + '.'; }
+  try { const d = await rpost('/agents-md', {text, seen: amSeen, agent: picked ? picked.bin : null}); amSeen = text; $('ammsg').textContent = deckT('canvas.saved.to', 'Saved to') + ' ' + d.path + '.'; }
   catch (x) { $('ammsg').textContent = x.message; }
   amCount();
 };
@@ -590,18 +635,18 @@ function skBtn(text, url, s, p) {
   const b = h('button', '', text); b.type = 'button';
   b.onclick = async () => {
     b.disabled = true;
-    try { const d = await rpost(url, {real: s.real, place: p.key}); $('skmsg').textContent = (url.endsWith('/link') ? 'Linked: ' : 'Link taken out: ') + d.at; await loadSkills(); }
+    try { const d = await rpost(url, {real: s.real, place: p.key}); $('skmsg').textContent = (url.endsWith('/link') ? deckT('canvas.linked', 'Linked:') + ' ' : deckT('canvas.taken', 'Link taken out:') + ' ') + d.at; await loadSkills(); }
     catch (x) { $('skmsg').textContent = x.message; b.disabled = false; }
   };
   return b;
 }
 // S63: which skill would an agent load for a sample task? hi.ai's model picks from the descriptions alone
 function skTest(s, li) {
-  const b = h('button', '', 'Test the trigger'); b.type = 'button';
+  const b = h('button', '', deckT('canvas.trigger.test', 'Test the trigger')); b.type = 'button';
   b.onclick = () => {
     if (li.querySelector('.tt')) { li.querySelector('.tt').remove(); return; }
-    const box = h('div', 'tt'), ta = h('textarea'), go = h('button', '', 'Ask'), out = h('div');
-    ta.rows = 3; ta.placeholder = 'Sample tasks, one per line, up to 5'; ta.setAttribute('aria-label', 'Sample tasks for ' + s.name); go.type = 'button';
+    const box = h('div', 'tt'), ta = h('textarea'), go = h('button', '', deckT('canvas.ask', 'Ask')), out = h('div');
+    ta.rows = 3; ta.placeholder = deckT('canvas.trigger.ph', 'Sample tasks, one per line, up to 5'); ta.setAttribute('aria-label', 'Sample tasks for ' + s.name); go.type = 'button';
     go.onclick = async () => {
       const tasks = ta.value.split('\n').map(t => t.trim()).filter(Boolean);
       go.disabled = true; out.replaceChildren(h('p', 'more', 'Asking the model …'));
@@ -616,11 +661,29 @@ function skTest(s, li) {
   };
   return b;
 }
+// the switch is Claude Code's own skillOverrides setting; it is saved at once and kept across restarts
+const skState = on => on ? deckT('skills.state.on', 'on') : deckT('skills.state.off', 'off');
+function skSwitch(s) {
+  if (!s.switch) return h('div', 'more', deckT('skills.noswitch', 'No switch: Claude Code does not load this skill.'));
+  const lab = h('label', 'sw'), cb = h('input'), st = h('span', '', skState(s.on));
+  cb.type = 'checkbox'; cb.setAttribute('role', 'switch'); cb.checked = s.on; cb.setAttribute('aria-label', deckF('skills.switch.aria', 'Switch {name} on or off', {name: s.name}));
+  cb.onchange = async () => {
+    cb.disabled = true;
+    try { await rpost('/skills/switch', {real: s.real, on: cb.checked}); s.on = cb.checked; st.textContent = skState(s.on); $('skmsg').textContent = deckF('skills.saved', '{name} is now {state}.', {name: s.name, state: st.textContent}); }
+    catch (x) { cb.checked = !cb.checked; $('skmsg').textContent = x.message; }
+    cb.disabled = false;
+  };
+  lab.append(cb, st); return lab;
+}
 function fillSkills() {
   const q = $('skfind').value.trim().toLowerCase(), list = sk.skills.filter(s => !q || (s.name + ' ' + s.description).toLowerCase().includes(q));
   $('sklist').replaceChildren(...list.slice(0, 120).map(s => {
     const li = h('li'), top = h('div'), row = h('div', 'at');
     top.append(h('span', 'n', s.name), h('span', 'o', s.description.length > 120 ? s.description.slice(0, 120) + '…' : s.description));
+    // the first sentence of the description says when an agent loads the skill
+    const when = (s.description.match(/^.*?[.!?](\s|$)/) || [s.description])[0].trim().slice(0, 160);
+    const wl = h('div', 'p'); wl.append(h('b', '', deckT('skills.when', 'Makes sense when:') + ' '), document.createTextNode(when || deckT('skills.when.none', 'This skill has no description. Switch it on only if you know what it does.')));
+    top.append(wl, skSwitch(s));
     // a skill that lives in the project links within the project; any other within your own folders
     const scope = Object.entries(s.at).some(([k, v]) => v === 'here' && k.endsWith('/project')) ? 'project' : 'you';
     for (const p of sk.places.filter(p => p.scope === scope)) {
@@ -629,20 +692,40 @@ function fillSkills() {
       if (how) cell.append(h('span', '', how));
       // another folder of this name already sits there: a link could only fail
       const copy = !how && sk.skills.some(o => o !== s && o.name === s.name && o.at[p.key]);
-      if (how === 'link') cell.append(skBtn('Remove link', '/skills/unlink', s, p));
+      if (how === 'link') cell.append(skBtn(deckT('canvas.remove.link', 'Remove link'), '/skills/unlink', s, p));
       else if (copy) cell.append(h('span', 'a', 'a copy there'));
-      else if (!how && p.agent !== 'shared') cell.append(skBtn('Link', '/skills/link', s, p));
+      else if (!how && p.agent !== 'shared') cell.append(skBtn(deckT('canvas.link', 'Link'), '/skills/link', s, p));
       else if (!how) cell.append(h('span', 'a', 'not there'));
       row.append(cell);
     }
     row.append(skTest(s, li));
     li.append(top, row);
-    if (s.copies) li.append(h('div', 'p', 'Another folder holds a skill of this name: a copy. Keep one folder and link it, so a change reaches every agent.'));
+    if (s.copies) li.append(h('div', 'p', deckT('canvas.copy.note', 'Another folder holds a skill of this name: a copy. Keep one folder and link it, so a change reaches every agent.')));
     return li;
   }));
-  $('skmore').textContent = list.length > 120 ? 'Showing 120 of ' + num(list.length) + '. Type to find the rest.' : list.length ? '' : 'No skill found.';
+  $('skmore').textContent = list.length > 120 ? deckT('canvas.showing', 'Showing') + ' 120 ' + deckT('canvas.of', 'of') + ' ' + num(list.length) + deckT('canvas.find.rest', '. Type to find the rest.') : list.length ? '' : 'No skill found.';
 }
 $('skfind').oninput = () => sk && fillSkills();
+
+// S125: the usage watch setting; Off, Auto or Always, and the two percentages
+const WCASE = {off: () => deckT('skills.watch.case.off', 'Off applies.'), auto: () => deckT('skills.watch.case.auto', 'Auto applies.'), always: () => deckT('skills.watch.case.always', 'Always applies.')};
+const wMode = () => document.querySelector('input[name=wmode]:checked')?.value || 'auto';
+function showWatch(d) {
+  const w = d.watch; document.querySelector('input[name=wmode][value=' + w.mode + ']').checked = true;
+  $('wslow').value = w.slow; $('wpark').value = w.park; $('wcase').textContent = WCASE[w.mode]();
+  $('wtext').textContent = d.text || deckT('skills.watch.nothing', 'Nothing.');
+}
+async function loadWatch() {
+  try { const r = await fetch('/skills/watch.json'); const d = await r.json(); if (!r.ok) throw 0; wDefault = d.default; showWatch(d); } catch (x) { $('wmsg').textContent = 'The setting could not be read.'; }
+}
+let wDefault = {slow: 70, park: 85};
+async function saveWatch(w) {
+  try { showWatch(await rpost('/skills/watch', w)); $('wmsg').textContent = deckT('skills.watch.saved', 'Saved.'); } catch (x) { $('wmsg').textContent = x.message; }
+}
+$('wsave').onclick = () => saveWatch({mode: wMode(), slow: +$('wslow').value, park: +$('wpark').value});
+$('wdef').onclick = () => saveWatch({mode: wMode(), slow: wDefault.slow, park: wDefault.park});
+document.querySelectorAll('input[name=wmode]').forEach(r => r.onchange = () => { $('wcase').textContent = WCASE[wMode()](); });
+loadWatch();
 
 // S100: the skills that fit this project, each with a card to judge it by; an add is a link and only on a click
 let gd = null, gTimer = 0;
@@ -658,17 +741,17 @@ async function loadGold() {
   $('gprofile').replaceChildren(...(gd.profile.length ? gd.profile.map(t => { const s = h('span', 'gchip', t.word); s.title = 'From ' + t.from; return s; }) : [h('span', 'more', 'hi.ai found no stack files in this project, so it cannot rank by fit.')]));
   $('gcount').textContent = num(gd.matching) + ' of ' + num(ix.unique) + ' skills fit this project. Read ' + num(ix.found) + ' skill folders in ' + num(ix.took_ms) + ' ms; ' + num(ix.folded) + ' were copies of another and are folded into the best one.';
   for (const p of gd.places) if (!gSeen.has(p.key)) { gSeen.add(p.key); gChosen.add(p.key); }
-  $('gplaces').replaceChildren(h('span', 'more', 'Add for:'), ...gd.places.map(p => {
+  $('gplaces').replaceChildren(h('span', 'more', deckT('canvas.g.addfor', 'Add for:')), ...gd.places.map(p => {
     const l = h('label', 'gpl'), c = h('input'); c.type = 'checkbox'; c.checked = gChosen.has(p.key);
     c.onchange = () => { c.checked ? gChosen.add(p.key) : gChosen.delete(p.key); fillGold(); };
     l.append(c, document.createTextNode(' ' + p.label)); if (p.note) l.title = p.note; return l;
   }));
-  $('gsources').replaceChildren(...ix.sources.map(s => { const li = h('li'); li.append(h('span', 'n', s.label), h('span', 'o', num(s.skills) + ' skills'), h('div', 'f', s.path)); if (s.kind === 'repo') { const b = h('button', '', 'Remove'); b.type = 'button'; b.onclick = () => gSource(s.path, true); li.append(b); } return li; }));
-  $('gpublic').replaceChildren(...gd.public.map(p => { const li = h('li'), b = h('button', '', p.added ? 'Added' : 'Get and read'); b.type = 'button'; b.disabled = p.added; b.onclick = async () => { b.disabled = true; $('gmsg').textContent = 'Getting ' + p.repo + ' …'; try { await rpost('/gold/public', {repo: p.repo}); $('gmsg').textContent = p.repo + ' added to the sources.'; await loadGold(); } catch (x) { $('gmsg').textContent = x.message; b.disabled = false; } }; li.append(h('span', 'n', p.repo), h('span', 'o', p.terms), b); return li; }));
+  $('gsources').replaceChildren(...ix.sources.map(s => { const li = h('li'); li.append(h('span', 'n', s.label), h('span', 'o', num(s.skills) + ' skills'), h('div', 'f', s.path)); if (s.kind === 'repo') { const b = h('button', '', deckT('canvas.g.remove', 'Remove')); b.type = 'button'; b.onclick = () => gSource(s.path, true); li.append(b); } return li; }));
+  $('gpublic').replaceChildren(...gd.public.map(p => { const li = h('li'), b = h('button', '', p.added ? deckT('canvas.added', 'Added') : deckT('canvas.get.read', 'Get and read')); b.type = 'button'; b.disabled = p.added; b.onclick = async () => { b.disabled = true; $('gmsg').textContent = 'Getting ' + p.repo + ' …'; try { await rpost('/gold/public', {repo: p.repo}); $('gmsg').textContent = p.repo + ' added to the sources.'; await loadGold(); } catch (x) { $('gmsg').textContent = x.message; b.disabled = false; } }; li.append(h('span', 'n', p.repo), h('span', 'o', p.terms), b); return li; }));
   fillGold();
 }
 async function gSource(folder, remove) {
-  try { await rpost('/gold/sources', {folder, remove}); $('gnew').value = ''; $('gmsg').textContent = remove ? 'Folder taken out of the sources.' : 'Folder added to the sources.'; await loadGold(); }
+  try { await rpost('/gold/sources', {folder, remove}); $('gnew').value = ''; $('gmsg').textContent = remove ? deckT('canvas.folder.removed', 'Folder taken out of the sources.') : deckT('canvas.folder.added', 'Folder added to the sources.'); await loadGold(); }
   catch (x) { $('gmsg').textContent = x.message; }
 }
 function gLine(parent, label, text) { const p = h('p', 'p'); p.append(h('b', '', label + ' '), document.createTextNode(text)); parent.append(p); return p; }
@@ -676,50 +759,50 @@ function gCard(c) {
   const li = h('li'), top = h('div'), d = h('details', 'gcard'), sum = h('summary');
   const fitTxt = c.fit ? 'fit ' + c.fit.score + ', quality ' + c.fit.quality : '';
   top.append(h('span', 'n', c.name), h('span', 'o', c.source + (c.trust.copies ? ' (' + c.trust.copies + (c.trust.copies === 1 ? ' copy' : ' copies') + ' folded)' : '') + (fitTxt ? ' · ' + fitTxt : '')));
-  sum.textContent = c.for.when || 'This skill does not say when to use it.';
+  sum.textContent = c.for.when || deckT('canvas.no.when', 'This skill does not say when to use it.');
   d.append(sum);
   // what it is for and when it is needed, in its own words
-  const f = h('div', 'gsec'); f.append(h('h3', '', 'What it is for'));
+  const f = h('div', 'gsec'); f.append(h('h3', '', deckT('canvas.for.what', 'What it is for')));
   if (c.for.when) { const q = h('blockquote', '', c.for.when); f.append(q); } else f.append(h('p', 'p gfault', c.for.fault));
   if (c.for.intro) f.append(h('blockquote', '', c.for.intro));
-  f.append(h('p', 'f', 'Quoted from the skill, not rewritten.'));
+  f.append(h('p', 'f', deckT('canvas.quoted', 'Quoted from the skill, not rewritten.')));
   // what it brings
-  const b = h('div', 'gsec'); b.append(h('h3', '', 'What it brings'));
-  gLine(b, 'Scripts:', c.brings.scripts.length ? c.brings.scripts.join(', ') : 'none');
-  gLine(b, 'Tools it names:', c.brings.tools.length ? c.brings.tools.join(', ') : 'none');
+  const b = h('div', 'gsec'); b.append(h('h3', '', deckT('canvas.brings', 'What it brings')));
+  gLine(b, deckT('canvas.scripts', 'Scripts:'), c.brings.scripts.length ? c.brings.scripts.join(', ') : deckT('canvas.none', 'none'));
+  gLine(b, deckT('canvas.tools.named', 'Tools it names:'), c.brings.tools.length ? c.brings.tools.join(', ') : deckT('canvas.none', 'none'));
   for (const m of c.brings.may_change) b.append(h('p', 'p', m));
   // what it costs
-  const k = h('div', 'gsec'); k.append(h('h3', '', 'What it costs'));
-  gLine(k, 'Start load:', '~' + num(c.cost.start_tokens) + ' tokens in every session (its name and description line).');
-  gLine(k, 'When loaded:', '~' + num(c.cost.body_tokens) + ' tokens, ' + num(c.cost.lines) + ' lines, ' + gKb(c.cost.bytes) + ' with its files.');
+  const k = h('div', 'gsec'); k.append(h('h3', '', deckT('canvas.costs', 'What it costs')));
+  gLine(k, deckT('canvas.start.cost', 'Start load:'), deckF('canvas.start.tokens', '~{tokens} tokens in every session (its name and description line).', {tokens: num(c.cost.start_tokens)}));
+  gLine(k, deckT('canvas.loaded.cost', 'When loaded:'), deckF('canvas.loaded.size', '~{tokens} tokens, {lines} lines, {kb} with its files.', {tokens: num(c.cost.body_tokens), lines: num(c.cost.lines), kb: gKb(c.cost.bytes)}));
   // how far to trust it
-  const t = h('div', 'gsec'); t.append(h('h3', '', 'How far to trust it'));
+  const t = h('div', 'gsec'); t.append(h('h3', '', deckT('canvas.trust', 'How far to trust it')));
   const tr = c.trust, sf = tr.safety;
-  gLine(t, 'Source:', tr.source + '.');
-  gLine(t, 'Licence:', tr.licence ? tr.licence + '.' : 'no licence found. It may be linked here, never copied into a repo.');
-  gLine(t, 'Last change:', gDate(tr.changed) + (tr.changed_from === 'commit' ? ' (newest commit of its repo).' : ' (date of the file).'));
-  gLine(t, 'Safety scan of its scripts:', sf.state === 'none' ? 'no scripts to scan.' : sf.state === 'safe' ? 'nothing found.' : sf.found + ' finding(s), ' + (sf.state === 'danger' ? 'at least one dangerous.' : 'to read before use.'));
+  gLine(t, deckT('canvas.source', 'Source:'), tr.source + '.');
+  gLine(t, deckT('canvas.licence', 'Licence:'), tr.licence ? tr.licence + '.' : deckT('canvas.no.licence', 'no licence found. It may be linked here, never copied into a repo.'));
+  gLine(t, deckT('canvas.last.change', 'Last change:'), (tr.changed_from === 'commit' ? deckF('canvas.changed.commit', '{date} (newest commit of its repo).', {date: gDate(tr.changed)}) : deckF('canvas.changed.file', '{date} (date of the file).', {date: gDate(tr.changed)})));
+  gLine(t, deckT('canvas.scan', 'Safety scan of its scripts:'), sf.state === 'none' ? deckT('canvas.no.scripts', 'no scripts to scan.') : sf.state === 'safe' ? deckT('canvas.nothing.found', 'nothing found.') : (sf.state === 'danger' ? deckF('canvas.scan.danger', '{n} finding(s), at least one dangerous.', {n: sf.found}) : deckF('canvas.scan.read', '{n} finding(s), to read before use.', {n: sf.found})));
   for (const x of sf.findings) t.append(h('p', 'f', x.file + ' line ' + x.line + ': ' + x.kind + ': ' + x.text));
-  if (tr.copies) gLine(t, 'Copies:', (tr.copies === 1 ? 'One other folder holds' : tr.copies + ' other folders hold') + ' this skill: ' + (tr.copy_sources.join(', ') || 'the same source') + '. This is the best copy.');
-  for (const x of c.problems) t.append(h('p', 'p', 'Check: ' + x));
+  if (tr.copies) gLine(t, deckT('canvas.copies', 'Copies:'), (tr.copies === 1 ? deckF('canvas.copies.one', 'One other folder holds this skill: {src}. This is the best copy.', {src: tr.copy_sources.join(', ') || deckT('canvas.same.source', 'the same source')}) : deckF('canvas.copies.many', '{n} other folders hold this skill: {src}. This is the best copy.', {n: tr.copies, src: tr.copy_sources.join(', ') || deckT('canvas.same.source', 'the same source')})));
+  for (const x of c.problems) t.append(h('p', 'p', deckF('canvas.check', 'Check: {problem}', {problem: serverLine(x)})));
   // why it fits
-  const w = h('div', 'gsec'); w.append(h('h3', '', 'Why it fits this project'));
+  const w = h('div', 'gsec'); w.append(h('h3', '', deckT('canvas.fits', 'Why it fits this project')));
   for (const x of (c.fit ? c.fit.why : [])) w.append(h('p', 'p', x));
   d.append(f, b, k, t, w);
   // one click: a link for the chosen agents, one click to take it out
   const at = h('div', 'at');
   const chosen = gd.places.filter(p => gChosen.has(p.key) && c.held[p.key] === 'none');
-  if (chosen.length) { const a = h('button', '', 'Add for ' + chosen.map(p => p.label).join(', ')); a.type = 'button'; a.onclick = () => gChange('/gold/add', c, chosen.map(p => p.key), a); at.append(a); }
+  if (chosen.length) { const a = h('button', '', deckF('canvas.g.addbtn', 'Add for {list}', {list: chosen.map(p => p.label).join(', ')})); a.type = 'button'; a.onclick = () => gChange('/gold/add', c, chosen.map(p => p.key), a); at.append(a); }
   for (const p of gd.places) {
-    if (c.held[p.key] === 'link') { const cell = h('span', 'c'); cell.append(h('span', 'a', p.label + ': added')); const r = h('button', '', 'Remove'); r.type = 'button'; r.onclick = () => gChange('/gold/remove', c, [p.key], r); cell.append(r); at.append(cell); }
-    else if (c.held[p.key] === 'other') at.append(h('span', 'a', p.label + ': a skill of this name is already there'));
+    if (c.held[p.key] === 'link') { const cell = h('span', 'c'); cell.append(h('span', 'a', deckF('canvas.g.state.added', '{label}: added', {label: p.label}))); const r = h('button', '', deckT('canvas.g.remove', 'Remove')); r.type = 'button'; r.onclick = () => gChange('/gold/remove', c, [p.key], r); cell.append(r); at.append(cell); }
+    else if (c.held[p.key] === 'other') at.append(h('span', 'a', deckF('canvas.g.state.other', '{label}: a skill of this name is already there', {label: p.label})));
   }
   li.append(top, d, at);
   return li;
 }
 async function gChange(url, c, places, btn) {
   btn.disabled = true;
-  try { const d = await rpost(url, {real: c.dir, places}); $('gmsg').textContent = (url.endsWith('/add') ? 'Linked: ' : 'Link taken out: ') + d.done.join(', ') + (d.errors.length ? '. ' + d.errors.join(' ') : ''); await loadGold(); }
+  try { const d = await rpost(url, {real: c.dir, places}); $('gmsg').textContent = (url.endsWith('/add') ? deckT('canvas.linked', 'Linked:') + ' ' : deckT('canvas.taken', 'Link taken out:') + ' ') + d.done.join(', ') + (d.errors.length ? '. ' + d.errors.join(' ') : ''); await loadGold(); }
   catch (x) { $('gmsg').textContent = x.message; btn.disabled = false; }
 }
 function fillGold() {
@@ -730,26 +813,26 @@ $('gfind').oninput = () => { clearTimeout(gTimer); gTimer = setTimeout(loadGold,
 $('gaddsrc').onclick = () => gSource($('gnew').value.trim(), false);
 
 // S63: the Toolshed's plugins, cost first; an install only after a yes
-async function loadToolshed() {
-  $('tsmsg').textContent = '';
+async function loadToolshed(cached) {
+  if (!cached) $('tsmsg').textContent = '';
   if (picked && picked.bin !== 'claude') {
-    $('tsbody').replaceChildren(h('p', 'more', 'Eigenwise Toolshed plugins are made for Claude Code. Pick Claude Code above to browse or install them.'));
+    $('tsbody').replaceChildren(h('p', 'more', deckT('canvas.toolshed.need', 'Eigenwise Toolshed plugins are made for Claude Code. Pick Claude Code above to browse or install them.')));
     return;
   }
   let d;
-  try { const r = await fetch('/toolshed.json'); d = await r.json(); if (!r.ok) throw 0; } catch (x) { $('tsbody').replaceChildren(h('p', 'more', 'The Toolshed could not be read.')); return; }
-  if (!d.claude) { $('tsbody').replaceChildren(h('p', 'more', 'Claude Code is not installed here, and the Toolshed is made for it.')); return; }
+  try { if (cached && tsData) d = tsData; else { const r = await fetch('/toolshed.json'); d = await r.json(); if (!r.ok) throw 0; tsData = d; } } catch (x) { $('tsbody').replaceChildren(h('p', 'more', deckT('canvas.toolshed.unread', 'The Toolshed could not be read.'))); return; }
+  if (!d.claude) { $('tsbody').replaceChildren(h('p', 'more', deckT('canvas.toolshed.notinst', 'Claude Code is not installed here, and the Toolshed is made for it.'))); return; }
   if (!d.market) {
-    const b = h('button', '', 'Get the Toolshed list'); b.type = 'button';
+    const b = h('button', '', deckT('canvas.toolshed.get', 'Get the Toolshed list')); b.type = 'button';
     b.onclick = async () => {
       b.disabled = true; $('tsmsg').textContent = 'Claude Code is fetching the list …';
       try { $('tsmsg').textContent = (await rpost('/toolshed/add', {})).note; loadToolshed(); } catch (x) { $('tsmsg').textContent = x.message; b.disabled = false; }
     };
-    $('tsbody').replaceChildren(h('p', 'sub', 'Claude Code fetches the list from github.com/' + d.source + '. Nothing is installed yet.'), b);
+    $('tsbody').replaceChildren(h('p', 'sub', deckT('canvas.fetches', 'Claude Code fetches the list from') + ' github.com/' + d.source + deckT('canvas.nothing.yet', '. Nothing is installed yet.')), b);
     return;
   }
   const part = (x, one, many) => x && x.count ? x.count + ' ' + (x.count === 1 ? one : many) + (x.count < 6 ? ': ' + x.names.join(', ') : '') : '';
-  const cost = p => p.always_on == null ? 'Cost not known' : '~' + num(p.always_on) + ' tokens in every session';
+  const cost = p => p.always_on == null ? deckT('canvas.cost.unknown', 'Cost not known') : '~' + num(p.always_on) + ' tokens in every session';
   const ul = h('ul', 'hy ts');
   for (const p of d.plugins) {
     const li = h('li'), top = h('div');
@@ -760,13 +843,13 @@ async function loadToolshed() {
     li.append(h('div', 'p', p.description.length > 220 ? p.description.slice(0, 220) + '…' : p.description));
     if (p.overlap) li.append(h('div', 'p', p.overlap));
     if (!p.installed) {
-      const ask = h('div', 'ask'), b = h('button', '', 'Install'); b.type = 'button';
+      const ask = h('div', 'ask'), b = h('button', '', deckT('canvas.install', 'Install')); b.type = 'button';
       b.onclick = () => {
-        const yes = h('button', '', 'Yes, install'), no = h('button', '', 'No'); yes.type = no.type = 'button';
+        const yes = h('button', '', deckT('canvas.yes.install', 'Yes, install')), no = h('button', '', 'No'); yes.type = no.type = 'button';
         ask.replaceChildren(h('span', '', 'Install ' + p.name + '? ' + cost(p) + (p.hooks && p.hooks.count ? ', and ' + p.hooks.count + (p.hooks.count === 1 ? ' hook runs' : ' hooks run') + ' in every session' : '') + '.'), yes, no);
         no.onclick = () => ask.replaceChildren(b);
         yes.onclick = async () => {
-          yes.disabled = no.disabled = true; $('tsmsg').textContent = 'Claude Code is installing ' + p.name + ' …';
+          yes.disabled = no.disabled = true; $('tsmsg').textContent = deckT('canvas.installing', 'Claude Code is installing') + ' ' + p.name + ' …';
           try { $('tsmsg').textContent = (await rpost('/toolshed/install', {plugin: p.name})).note; loadToolshed(); } catch (x) { $('tsmsg').textContent = x.message; ask.replaceChildren(b); }
         };
         yes.focus();
@@ -775,25 +858,30 @@ async function loadToolshed() {
     }
     ul.append(li);
   }
-  $('tsbody').replaceChildren(ul, h('p', 'more', 'Hooks are not in the count, but a hook can put text into the session: codebase-mapper and live-rules put their maps and rules there that way. To leave an installed one out of the terminals hi.ai starts, switch it off under Parts at the top of this page.'));
+  $('tsbody').replaceChildren(ul, h('p', 'more', deckT('canvas.ts.foot', 'Hooks are not in the count, but a hook can put text into the session: codebase-mapper and live-rules put their maps and rules there that way. To leave an installed one out of the terminals hi.ai starts, switch it off under Parts at the top of this page.')));
 }
 
 async function loadRules() {
-  const d = await fetch('/rules.json' + agentParam()).then(r => r.json()).catch(() => ({rules: []}));
-  layer('hooks', d.folder ? d.rules.filter(r => r.on).length + ' of ' + d.rules.length + ' on here' : 'no project picked');
+  RULES.data = await fetch('/rules.json' + agentParam()).then(r => r.json()).catch(() => ({rules: []}));
+  drawRules();
+}
+// drawn from RULES.data, so a mode switch can redraw it without a new request
+function drawRules() {
+  const d = RULES.data; if (!d) return;
+  layer('hooks', () => d.folder ? deckF('canvas.layer.hooks.on', '{a} of {b} on here', {a: d.rules.filter(r => r.on).length, b: d.rules.length}) : deckT('canvas.layer.noproject', 'no project picked'));
   if (d.folder) {
-    const bits = ['Written into ' + d.folder + '. Each rule shows its file before anything is written.'];
-    if (d.hooks_note) bits.push(d.hooks_note);
-    bits.push('A hook runs every time; a line in ' + (d.rules_file || 'your rules file') + ' is only advice the agent may skip.');
-    if (d.not_ignored && d.file) bits.push('Git would commit this file here; add ' + d.file + ' to .gitignore if it should stay on this computer.');
+    const bits = [deckF('canvas.r.into', 'Written into {folder}. Each rule shows its file before anything is written.', {folder: d.folder})];
+    if (d.hooks_note) bits.push(serverLine(d.hooks_note));
+    bits.push(deckF('canvas.r.advice', 'A hook runs every time; a line in {file} is only advice the agent may skip.', {file: d.rules_file || deckT('canvas.r.yourfile', 'your rules file')}));
+    if (d.not_ignored && d.file) bits.push(deckF('canvas.r.ignore', 'Git would commit this file here; add {file} to .gitignore if it should stay on this computer.', {file: d.file}));
     $('rulesfor').textContent = bits.join(' ');
   } else {
-    $('rulesfor').textContent = 'Pick a project in the menu; its rules are written into its folder.';
+    $('rulesfor').textContent = deckT('canvas.pick.project', 'Pick a project in the menu; its rules are written into its folder.');
   }
   $('rulelist').replaceChildren(...d.rules.map(r => {
     const li = document.createElement('li'), b = document.createElement('button');
-    li.append(Object.assign(document.createElement('b'), {textContent: r.name}), Object.assign(document.createElement('span'), {className: 'str', textContent: r.strength + ', ' + r.agent}), Object.assign(document.createElement('span'), {className: 'state' + (r.on ? ' on' : ''), textContent: r.on ? 'on' : 'off'}), b, Object.assign(document.createElement('p'), {textContent: r.why}));
-    b.type = 'button'; b.textContent = r.on ? 'Switch off' : 'Switch on';
+    li.append(Object.assign(document.createElement('b'), {textContent: deckT('canvas.r.' + r.id + '.name', r.name)}), Object.assign(document.createElement('span'), {className: 'str', textContent: deckT('canvas.r.str.' + slug(r.strength), r.strength) + ', ' + deckT('canvas.r.agent.' + slug(r.agent), r.agent)}), Object.assign(document.createElement('span'), {className: 'state' + (r.on ? ' on' : ''), textContent: r.on ? deckT('canvas.r.on', 'on') : deckT('canvas.r.off', 'off')}), b, Object.assign(document.createElement('p'), {textContent: deckT('canvas.r.' + r.id + '.why', r.why)}));
+    b.type = 'button'; b.textContent = r.on ? deckT('canvas.r.swoff', 'Switch off') : deckT('canvas.r.swon', 'Switch on');
     b.onclick = () => showRule(r.id, !r.on);
     return li;
   }));
@@ -803,7 +891,8 @@ async function showRule(id, on) {
   try {
     const d = await rpost('/rules/preview', {rule: id, on});
     RULES.pending = {rule: id, on, seen: d.before};
-    $('rulefile').textContent = (d.before == null ? 'New file ' : 'Change to ') + d.file + (d.after == null ? ' (it goes, as before the rule)' : '') + ':';
+    const V = {file: d.file, goes: d.after == null ? ' ' + deckT('canvas.rule.goes', '(it goes, as before the rule)') : ''};
+    $('rulefile').textContent = d.before == null ? deckF('canvas.rule.newfile', 'New file {file}{goes}:', V) : deckF('canvas.rule.change', 'Change to {file}{goes}:', V);
     $('rulediff').replaceChildren(...lineDiff(d.before, d.after).map(([k, t]) => Object.assign(document.createElement('span'), {className: k, textContent: t + '\n'})));
     $('rulenote').textContent = d.note; $('rulechange').hidden = false; $('ruleyes').focus();
   } catch (e) { $('rulemsg').textContent = e.message; $('rulemsg').className = 'sub err'; }
@@ -812,7 +901,7 @@ $('ruleno').onclick = () => { RULES.pending = null; $('rulechange').hidden = tru
 $('ruleyes').onclick = async () => {
   const p = RULES.pending; if (!p) return;
   $('ruleyes').disabled = true;
-  try { const d = await rpost('/rules/write', p); $('rulechange').hidden = true; RULES.pending = null; $('rulemsg').textContent = (p.on ? 'On. ' : 'Off. ') + d.note; await loadRules(); }
+  try { const d = await rpost('/rules/write', p); $('rulechange').hidden = true; RULES.pending = null; $('rulemsg').textContent = (p.on ? deckT('canvas.r.msg.on', 'On.') : deckT('canvas.r.msg.off', 'Off.')) + ' ' + d.note; await loadRules(); }
   catch (e) { $('rulemsg').textContent = e.message; $('rulemsg').className = 'sub err'; }
   $('ruleyes').disabled = false;
 };
@@ -820,10 +909,10 @@ $('ruleyes').onclick = async () => {
 function pathChips(val, isOwn) {
   const box = h('div', 'paths');
   for (const p of String(val).split(' / ').map(s => s.trim()).filter(Boolean)) {
-    const chip = h('span', 'pathchip'), code = h('code', '', p), b = h('button', 'cp', 'Copy');
+    const chip = h('span', 'pathchip'), code = h('code', '', p), b = h('button', 'cp', deckT('canvas.copy', 'Copy'));
     b.type = 'button';
-    b.setAttribute('aria-label', 'Copy ' + p);
-    b.onclick = () => { copyText(p); b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); };
+    b.setAttribute('aria-label', deckT('canvas.copy.path', 'Copy') + ' ' + p);
+    b.onclick = () => { copyText(p); b.textContent = deckT('canvas.copied', 'Copied'); setTimeout(() => { b.textContent = deckT('canvas.copy', 'Copy'); }, 1500); };
     chip.append(code, b);
     if (isOwn) chip.append(h('span', 'own', 'your own setting'));
     box.append(chip);
@@ -847,9 +936,9 @@ function renderPlaces(ag) {
   else if (ag.has_hooks === false) { hooksBox = h('div', 'paths'); hooksBox.append(h('span', 'miss', ag.name + ' has no hooks. Use the git hook below for leak checks.')); }
   else hooksBox = missingPlace('hi.ai does not know where ' + ag.name + ' sets hooks.');
   $('agplaces').replaceChildren(
-    placeRow('Rules file', rulesBox),
-    placeRow('Skills folder', skillsBox),
-    placeRow('Hooks file', hooksBox));
+    placeRow(deckT('canvas.rules.file', 'Rules file'), rulesBox),
+    placeRow(deckT('canvas.skills.folder', 'Skills folder'), skillsBox),
+    placeRow(deckT('canvas.hooks.file', 'Hooks file'), hooksBox));
 }
 async function selectAgent(bin, savePick) {
   picked = agentsList.find(a => a.bin === bin) || agentsList[0] || null;
@@ -910,6 +999,23 @@ async function loadAgents() {
   await selectAgent(initial, false);
 }
 loadAgents();
+// a deck switch redraws what the script wrote; typed text stays (same pattern as agents.html)
+function keepTyped(redraw) {
+  const fields = () => [...document.querySelectorAll('input, textarea, select')];
+  const before = fields().map(f => (f.type === 'checkbox' || f.type === 'radio' ? { checked: f.checked } : { value: f.value }));
+  redraw();
+  const after = fields();
+  if (after.length === before.length) after.forEach((f, i) => Object.assign(f, before[i]));
+}
+addEventListener('DOMContentLoaded', () => hiaiDeck.onChange(() => keepTyped(() => {
+  if (data) { draw(); detail(); }
+  if (sk) fillSkills();
+  if (gd) { fillGold(); const af = $('gplaces').firstChild; if (af) af.textContent = deckT('canvas.g.addfor', 'Add for:'); }
+  if (hyRedraw) hyRedraw();
+  drawRules(); drawAmSub();
+  if (tsData) loadToolshed(true);
+  layer();
+})));
 </script>
 <script src="/ui.js" defer></script>
 </body>

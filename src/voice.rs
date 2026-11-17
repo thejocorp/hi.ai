@@ -330,6 +330,11 @@ fn cfg() -> Cfg {
     read_cfg(&fs::read_to_string(home().join("voice.json")).unwrap_or_default())
 }
 
+/// where the speech to text cloud key is kept, for GET /keys.json
+pub(crate) fn cloud_key_at() -> Option<String> {
+    cfg().cloud.and_then(|c| c.key_at)
+}
+
 /// read, change and save at once, so a long download does not write back settings from before it
 fn update(change: impl FnOnce(&mut Cfg)) -> Result<(), String> {
     let mut c = cfg();
@@ -679,7 +684,9 @@ pub async fn transcribe(wav: &[u8]) -> Result<String, String> {
         return cloud_text(&cloud, wav, c.language.as_deref()).await;
     }
     let (l, bin, model, lang) = current().ok_or("No speech engine is set up yet. Pick one on Setup, under Voice.")?;
-    local::fits_now("Speech to text", l.ram_gb)?;
+    // the memory check starts a program off Linux, so it stays off the async threads
+    let need = l.ram_gb;
+    tokio::task::spawn_blocking(move || local::fits_now("Speech to text", need)).await.map_err(|e| e.to_string())??;
     let (rate, data) = pcm16(wav).ok_or("That was not a 16-bit WAV recording.")?;
     let samples: Vec<i16> = data.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     static N: AtomicU64 = AtomicU64::new(0);
@@ -738,6 +745,26 @@ pub fn status() -> Value {
     let c = cfg();
     let has_sherpa = sherpa_suffix(std::env::consts::OS, std::env::consts::ARCH).is_some();
     status_for(e, &c, available(), has_sherpa, current().is_some())
+}
+
+/// the Setup flow's voice fact: nothing picked yet, off, or the picked engine can run here (a check that has not run counts as not usable)
+pub(crate) fn flow_choice(path: &std::ffi::OsStr) -> crate::steps::Chosen {
+    let c = cfg();
+    voice_fact(c.choice.as_deref(), |id| match id {
+        "hex" => crate::verify::checked_installed(&tool(), path),
+        "cloud" => c.cloud.is_some(),
+        id => ready_for(&c, id).is_some(),
+    })
+}
+
+fn voice_fact(choice: Option<&str>, usable: impl Fn(&str) -> bool) -> crate::steps::Chosen {
+    use crate::steps::Chosen;
+    match choice {
+        None => Chosen::Nothing,
+        Some("off") => Chosen::Ready,
+        Some(id) if usable(id) => Chosen::Ready,
+        Some(_) => Chosen::NotReady,
+    }
 }
 
 /// Setup's Voice step: every option with its facts, the one that fits this computer, and the person's pick
@@ -899,11 +926,12 @@ fn tool() -> String {
 
 /// true when the dictation command is installed, so the page can offer the button
 pub fn available() -> bool {
-    let t = tool();
-    if t.contains('/') {
-        return std::path::Path::new(&t).is_file();
-    }
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(&t).is_file()))
+    available_in(&std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// the same on a given PATH; the engine decides, with HI_AI_VOICE (a name or a path) as the program
+pub(crate) fn available_in(path: &std::ffi::OsStr) -> bool {
+    crate::verify::state_at("hex", &tool(), path).is_some_and(|p| p.state == crate::verify::State::Installed)
 }
 
 pub async fn start() -> Result<(), String> {
@@ -990,6 +1018,15 @@ fn reply(code: Option<i32>, stdout: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_flow_reads_the_voice_pick() {
+        use crate::steps::Chosen;
+        assert_eq!(voice_fact(None, |_| true), Chosen::Nothing, "no pick is no choice");
+        assert_eq!(voice_fact(Some("off"), |_| false), Chosen::Ready, "off counts as ready");
+        assert_eq!(voice_fact(Some("hex"), |_| true), Chosen::Ready);
+        assert_eq!(voice_fact(Some("local"), |_| false), Chosen::NotReady, "picked but not installed");
+    }
 
     /// S70 cloud: one multipart request with the model, the language and the WAV byte for byte, the key as a bearer
     #[tokio::test]

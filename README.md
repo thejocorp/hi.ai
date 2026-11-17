@@ -14,7 +14,7 @@ For years, working with AI meant prompt engineering: typing into a chat box, or 
 
 Reliability comes from harness engineering. A harness is the software around a model: the loop that runs it, its access to files and the terminal, its permissions, its memory and its checks. Agent = Model + Harness. Claude Code, Codex and OpenCode are agents of this kind that you run in a terminal, which is why they are called CLI agents.
 
-hi.ai runs CLI agents side by side in terminals. Each task gets its own git worktree, the tokens of each turn are counted for Claude Code, Antigravity CLI and Hermes Agent, and a check command decides whether a change goes back to the agent. A guided setup takes a newcomer to a first answer, and the Pro Mode switch in the title bar hides every guide for someone who does not need them.
+hi.ai runs CLI agents side by side in terminals. Each task gets its own git worktree, the tokens of each turn are counted for Claude Code, Antigravity CLI and Hermes Agent, and a check command decides whether a change goes back to the agent. A guided setup takes a newcomer to a first answer, and the dragon in the title bar switches to Dragon mode, which hides every guide for someone who does not need them.
 
 ## Areas
 
@@ -33,13 +33,13 @@ Core areas are what hi.ai is built around. Experimental areas work, are newer an
 | Checker (does it work as it should) | experimental | Code checks with the proof of each finding: what each agent loads at start and what that costs, rules and skills that overlap or run too long, missing tools and keys. You answer yes or no. An optional judge model can explain a finding once you pick one; it is off until then. | You see what is wrong with your setup and why, without a model. |
 | Voice (speech to text) | experimental | Speak instead of typing. A small speech model runs on your computer, on a GPU when one is found (Setup names the GPU, the download and the memory first), else on the processor. Smaller options run on a laptop processor. You choose in Setup or in the first run wizard. The text lands in the box for you to edit. | Long prompts without the typing. |
 | Enhance (prompt rewriting) | experimental | A button at the text fields rewrites what you typed for the job at hand. Undo gives your own words back. | A better prompt from your own draft. |
-| Setup (guided first run) | experimental | The first start asks for Express (one summary of what fits your computer and one yes), Manual or Skip. A wizard reads your computer and advises which local model fits its hardware. Nothing downloads before your yes. Keys go to the system keyring. | You start without writing configuration. |
+| Setup (guided first run) | experimental | The first start asks for Express (one summary and one yes, with the recommended choice at each of the nine steps), Manual (the nine steps one at a time) or Skip for now (open the app, every step stays open). The steps read your computer and advise which local model fits its hardware. Nothing downloads before your yes. Keys go to the system keyring. | You start without writing configuration. |
 
 ## From prompting to harness engineering
 
-**For newcomers.** hi.ai starts guided. Setup offers Express, Manual or Skip. Express reads your computer, names the local model that fits it and takes you to a first answer after one yes. Setup also lists what is not set up yet and what each missing tool is needed for, and `hi-ai doctor` does the same in the shell. Every page carries a short guide: what the page is, how it works, what you gain, and each term in a sentence or two. The catalogue of agents and models is updated as new ones appear.
+**For newcomers.** hi.ai starts guided. Setup offers Express, Manual or Skip for now. Express reads your computer, names the local model that fits it and takes you to a first answer after one yes. Manual goes through the nine steps one at a time. Setup also lists what is not set up yet and what each missing tool is needed for, and `hi-ai doctor` does the same in the shell. Every page carries a short guide: what the page is, how it works, what you gain, and each term in a sentence or two. The catalogue of agents and models is updated as new ones appear.
 
-**For professionals.** Run agents on separate branches, enforce checks with hooks, read the token counts of every turn and keep decisions in one shared memory. The buttons for plan mode, compact, side questions, worktrees and skills, graph prompting and a start load you can measure sit in the same window. The Pro Mode switch in the title bar, on every page, hides all guides at once: the guide cards, the Setup welcome and wizard, the not-set-up notes, the model and tool tips and the first-run line. It removes explanations only. The terminals, worktrees, checks and token counts behave the same with it on or off. The choice is kept in your browser, and the first visit is guided.
+**For professionals.** Run agents on separate branches, enforce checks with hooks, read the token counts of every turn and keep decisions in one shared memory. The buttons for plan mode, compact, side questions, worktrees and skills, graph prompting and a start load you can measure sit in the same window. The dragon in the title bar, on every page, turns on Dragon mode, which hides all guides at once: the guide cards, the Setup chooser and wizard, the not-set-up notes, the model and tool tips and the first-run line. Setup then shows its nine steps at once, with short text and no chooser. The terminals, worktrees, checks and token counts are not affected. The terminals, worktrees, checks and token counts behave the same with it on or off. The choice is kept in your browser, and the first visit is guided.
 
 ## A look
 
@@ -65,7 +65,7 @@ The first start asks one question.
 
 ## Install
 
-Paste one line and press Enter. It downloads the newest release from the [releases page](https://github.com/thejocorp/hi.ai-releases/releases) and installs it. Start hi.ai and the setup wizard takes it from there.
+Paste one line and press Enter. It downloads the newest release from the [releases page](https://github.com/thejocorp/hi.ai-releases/releases) and installs it. From v0.1.3 on, each download is checked against the release's SHA256SUMS, and the line ends with "hi.ai vX.Y.Z is installed and verified." Start hi.ai and the setup wizard takes it from there.
 
 **Linux and macOS.** Open a terminal (on a Mac: the Terminal app, in Applications, Utilities) and paste:
 

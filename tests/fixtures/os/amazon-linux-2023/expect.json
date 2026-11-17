@@ -1,0 +1,15 @@
+{
+  "pretty_name": "Amazon Linux 2023.12.20261112",
+  "family_chain": [
+    "amzn",
+    "fedora"
+  ],
+  "family": "rhel",
+  "package_manager": "dnf",
+  "package_managers": [
+    "dnf",
+    "yum"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

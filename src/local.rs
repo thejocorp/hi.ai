@@ -168,7 +168,7 @@ fn setup_lock() -> &'static tokio::sync::Mutex<()> {
     SETUP_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-fn home() -> PathBuf {
+pub(crate) fn home() -> PathBuf {
     crate::desktop::data_home().join("hi.ai/local")
 }
 
@@ -283,7 +283,12 @@ fn catalog_strings_safe(f: &Value) -> bool {
     let local = ["local_chat", "local_code", "brain_embed"].iter().flat_map(|k| models(k)).all(|m| {
         let (id, repo, file) = (m["id"].as_str().unwrap_or(""), m["repo"].as_str().unwrap_or(""), m["file"].as_str().unwrap_or(""));
         let repo_ok = repo.split_once('/').is_some_and(|(a, b)| plain_word(a, "-_.", 96) && plain_word(b, "-_.", 96));
-        plain_word(id, "-_.", 64) && repo_ok && plain_word(file, "-_.", 160) && file.ends_with(".gguf") && m["pooling"].as_str().is_none_or(|p| ["cls", "mean", "last", "none", "rank"].contains(&p))
+        plain_word(id, "-_.", 64)
+            && repo_ok
+            && plain_word(file, "-_.", 160)
+            && file.ends_with(".gguf")
+            && m["pooling"].as_str().is_none_or(|p| ["cls", "mean", "last", "none", "rank"].contains(&p))
+            && m["quantisation"].as_str().is_none_or(|q| plain_word(q, "-_", 32))
     });
     let agents = models("agent_models").iter().all(|m| m["ids"].as_array().is_some_and(|a| a.iter().all(|i| i.as_str().is_some_and(|i| plain_word(i, "-_./", 64)))));
     let b = &f["brain_server"];
@@ -291,16 +296,69 @@ fn catalog_strings_safe(f: &Value) -> bool {
         || (b["version"].as_str().is_some_and(|v| plain_word(v, ".+", 32))
             && b["python"].as_str().is_none_or(|p| plain_word(p, ".", 8))
             && b["package"].as_str().is_none_or(|p| plain_word(p, "-_", 64)));
-    local && agents && server
+    // S116 runs a program with its version_args: a word or a flag, never a flag's value (`--x=y`) or a path
+    let arg = |a: &Value| a.as_str().is_some_and(|a| plain_word(a.trim_start_matches('-'), "-", 32) && a.len() - a.trim_start_matches('-').len() <= 2);
+    let text = |t: &Value| t.as_str().is_some_and(|t| !t.is_empty() && t.len() <= 64 && !t.chars().any(char::is_control));
+    let programs = ["harnesses", "tools"].iter().flat_map(|k| f[*k].as_array().cloned().unwrap_or_default()).all(|p| {
+        p["bin"].as_str().is_some_and(|b| plain_word(b, "-_.", 64))
+            && p["version_args"].as_array().is_some_and(|a| a.len() <= 3 && a.iter().all(arg))
+            && p["identity"].as_array().is_some_and(|i| i.iter().all(text))
+            && (p["version_after"].is_null() || text(&p["version_after"]))
+    });
+    local && agents && server && programs && offers_safe(f)
 }
 
-/// the same shape, this build's schema_version, safe strings and a later check date than `than`
+/// S106, S107, S111, S114: links open in a browser and a base address gets the person's key, so every address is
+/// https; ids and model names can reach process arguments, so they are plain words; a plan's sign-in line is typed
+/// into a terminal, so it is the plan's agent and plain words only
+fn offers_safe(f: &Value) -> bool {
+    fn walk(v: &Value, key: &str, ok: &mut bool) {
+        match v {
+            Value::String(s) => {
+                let https = s.strip_prefix("https://").is_some_and(|r| !r.is_empty() && !r.starts_with('/') && s.len() <= 2048 && !r.contains(|c: char| c.is_whitespace() || "\"<>\\`".contains(c)));
+                let day = s.len() == 10 && s.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
+                *ok &= s.len() <= 2000 && !s.chars().any(char::is_control) && (key != "url" && !key.ends_with("_url") || https) && (key != "checked" || day);
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, key, ok)),
+            Value::Object(o) => o.iter().for_each(|(k, x)| walk(x, k, ok)),
+            _ => {}
+        }
+    }
+    let mut ok = true;
+    ["free", "plans", "harnesses", "tools", "voice_cloud", "community"].iter().for_each(|k| walk(&f[*k], k, &mut ok));
+    let list = |k: &str| f[k].as_array().cloned().unwrap_or_default();
+    let word = |v: &Value, extra: &str, max: usize| v.as_str().is_some_and(|s| plain_word(s, extra, max));
+    let free = list("free")
+        .iter()
+        .all(|p| word(&p["id"], "-_.", 64) && p["models"].as_array().is_none_or(|m| m.iter().all(|m| m["id"].as_str().is_some_and(|id| plain_word(id.strip_prefix('@').unwrap_or(id), "-_./:", 128)))));
+    let plans = list("plans").iter().all(|p| {
+        let agent = p["agent"].as_str();
+        // `claude /login`, `codex login`: the agent, then at most three words, flags or slash commands
+        let sign_in = p["sign_in"].as_str().is_none_or(|l| {
+            let mut w = l.split(' ');
+            agent.is_some_and(|a| w.next() == Some(a))
+                && w.clone().count() <= 3
+                && w.all(|w| plain_word(w.trim_start_matches(['-', '/']), "-", 32) && w.len() - w.trim_start_matches(['-', '/']).len() <= 2)
+        });
+        word(&p["id"], "-_.", 64) && agent.is_none_or(|a| plain_word(a, "-_.", 64)) && sign_in && p["harnesses"].as_array().is_none_or(|h| h.iter().all(|h| word(&h["bin"], "-_.", 64)))
+    });
+    let voice = list("voice_cloud").iter().all(|v| {
+        let path = v["path"].as_str().unwrap_or_default();
+        word(&v["id"], "-_.", 64) && path.starts_with('/') && path.len() <= 128 && !path.contains("..") && path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.".contains(c))
+    });
+    ok && free && plans && voice
+}
+
+/// the same shape, this build's schema_version, safe strings and a later check date than `than`; it keeps every
+/// section `than` has, so a newer list never takes away the entries S116 recognises programs by
 fn newer(f: &Value, than: &Value) -> bool {
     let day = |v: &Value| v["checked"].as_str().unwrap_or_default().to_string();
     f["schema_version"] == CATALOG_SCHEMA
         && f["local_chat"]["models"].is_array()
         && f["cloud"]["subscriptions"].is_array()
         && f["cloud"]["pay_as_you_go"].is_array()
+        && than.as_object().is_some_and(|o| o.iter().all(|(k, v)| v.is_null() || !f[k].is_null()))
+        && serde_json::from_value::<crate::offers::Offers>(f.clone()).is_ok()
         && catalog_strings_safe(f)
         && day(f) > day(than)
 }
@@ -322,7 +380,7 @@ fn verified(body: &[u8], sig_hex: &str, key_hex: &str) -> bool {
 const CATALOG_MAX_BYTES: u64 = 1 << 20;
 
 /// HI_AI_CATALOG_URL serves catalog.json and catalog.json.sig; HI_AI_CATALOG_KEY is the public key. A copy is kept only when it verifies and is newer.
-async fn fetch_catalog(url: &str, key: &str, path: &Path) -> Result<(), String> {
+async fn download_catalog(url: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
     let http = http()?;
     let get = |u: String| {
         let http = http.clone();
@@ -335,21 +393,32 @@ async fn fetch_catalog(url: &str, key: &str, path: &Path) -> Result<(), String> 
             if b.len() as u64 > CATALOG_MAX_BYTES {
                 return Err(format!("{u} is larger than 1 MB"));
             }
-            Ok(b)
+            Ok(b.to_vec())
         }
     };
     let body = get(url.to_string()).await?;
     let sig = get(format!("{url}.sig")).await?;
-    if !verified(&body, &String::from_utf8_lossy(&sig), key) {
+    Ok((body, sig))
+}
+
+/// the checks every copy passes before it is used: the signature, the JSON, the schema and the allowed names
+fn verify_catalog(body: &[u8], sig: &[u8], key: &str) -> Result<Value, String> {
+    if !verified(body, &String::from_utf8_lossy(sig), key) {
         return Err("the signature does not match the key".into());
     }
-    let v: Value = serde_json::from_slice(&body).map_err(|e| format!("not JSON: {e}"))?;
+    let v: Value = serde_json::from_slice(body).map_err(|e| format!("not JSON: {e}"))?;
     if v["schema_version"] != CATALOG_SCHEMA {
         return Err(format!("its schema_version is {}, this hi.ai reads {CATALOG_SCHEMA}", v["schema_version"]));
     }
     if !catalog_strings_safe(&v) {
         return Err("it holds a name that is not on the allowed list".into());
     }
+    Ok(v)
+}
+
+async fn fetch_catalog(url: &str, key: &str, path: &Path) -> Result<(), String> {
+    let (body, sig) = download_catalog(url).await?;
+    let v = verify_catalog(&body, &sig, key)?;
     if !newer(&v, &serde_json::from_str(CATALOG).unwrap_or_default()) {
         return Err("it is not newer than the catalog built into hi.ai".into());
     }
@@ -366,6 +435,36 @@ const CATALOG_KEY: &str = "3b244186654a352e7bfbc2559a47752dd93b11bcb582c87e6ec7d
 fn catalog_source(url: Option<String>, key: Option<String>) -> Option<(String, String)> {
     let url = url.unwrap_or_else(|| CATALOG_URL.into());
     (!url.trim().is_empty()).then(|| (url, key.unwrap_or_else(|| CATALOG_KEY.into())))
+}
+
+/// `hi-ai catalog check`: one fetch of the signed list with the checks above, one line. Exit 0 when it verifies, 3 when it
+/// could not be fetched (a network fault, not a bad list), 1 when it is refused, 2 for a wrong use or fetching turned off.
+pub async fn catalog_cli(args: &[String]) -> i32 {
+    if args.len() != 1 || args[0] != "check" {
+        eprintln!("usage: hi-ai catalog check");
+        return 2;
+    }
+    let Some((url, key)) = catalog_source(std::env::var("HI_AI_CATALOG_URL").ok(), std::env::var("HI_AI_CATALOG_KEY").ok()) else {
+        println!("signed list: refused, fetching is off (HI_AI_CATALOG_URL is empty)");
+        return 2;
+    };
+    let (line, code) = check_catalog(&url, &key).await;
+    println!("{line}");
+    code
+}
+
+async fn check_catalog(url: &str, key: &str) -> (String, i32) {
+    let (body, sig) = match download_catalog(url).await {
+        Ok(files) => files,
+        Err(e) => return (format!("signed list: not fetched, {e}"), 3),
+    };
+    match verify_catalog(&body, &sig, key) {
+        Ok(v) => {
+            let models: usize = ["local_chat", "local_code", "brain_embed"].into_iter().map(|k| v[k]["models"].as_array().map_or(0, Vec::len)).sum();
+            (format!("signed list: {models} models, dated {}, signature checked", v["checked"].as_str().unwrap_or("unknown")), 0)
+        }
+        Err(e) => (format!("signed list: refused, {e}"), 1),
+    }
 }
 
 /// once a day while hi.ai runs
@@ -709,7 +808,7 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn sha256_file(p: &Path) -> Result<String, String> {
+pub(crate) fn sha256_file(p: &Path) -> Result<String, String> {
     use std::io::Read;
     let mut f = fs::File::open(p).map_err(|e| e.to_string())?;
     let (mut ctx, mut buf) = (ring::digest::Context::new(&ring::digest::SHA256), vec![0u8; 1 << 20]);
@@ -942,7 +1041,7 @@ fn fit_reason(what: &str, need: f64, free: f64, held: &[(String, f64)]) -> Optio
 
 /// Before hi.ai starts a model job (a local model, the embedding job, OpenViking, speech to text): refused with a
 /// plain reason when it does not fit in the free memory beside what hi.ai's running jobs hold.
-// shortcut: free memory is read from /proc/meminfo; where it cannot be read (macOS, Windows) the job starts unchecked
+// shortcut: free memory is read on Linux, macOS and Windows; where a read fails the job starts unchecked
 pub(crate) fn fits_now(what: &str, need_gb: f64) -> Result<(), String> {
     let Some(free) = setup::free_memory_bytes() else { return Ok(()) };
     let held = held();
@@ -1897,6 +1996,9 @@ mod tests {
         let mut f = built_in.clone();
         f["checked"] = json!("2099-01-01");
         assert!(newer(&f, &built_in) && !newer(&built_in, &built_in));
+        let mut more = built_in.clone();
+        more["section-b"] = json!([]);
+        assert!(!newer(&f, &more), "a newer copy that drops a section the built-in one has is not taken");
         f["cloud"] = json!(null);
         assert!(!newer(&f, &built_in), "a catalog without offers is not taken");
     }
@@ -1911,6 +2013,7 @@ mod tests {
         let path = d.join("c.json");
         let mut good = built_in.clone();
         good["checked"] = json!("2099-01-01");
+        good["tools"] = json!([{"bin": "tool-a", "identity": ["tool-a"], "version_args": ["--version"], "version_after": null, "source_url": "https://tool-a.example", "checked": "2026-11-17"}]);
         let with = |f: &dyn Fn(&mut Value)| {
             let mut v = good.clone();
             f(&mut v);
@@ -1937,7 +2040,54 @@ mod tests {
         assert_eq!(with(&|v| v["brain_server"]["python"] = json!("--index-url")), built_in["checked"], "python");
         assert_eq!(with(&|v| v["brain_server"]["version"] = json!("1.0 @ http://x")), built_in["checked"], "version");
         assert_eq!(with(&|v| v["agent_models"]["models"][0]["ids"][0] = json!("--yolo")), built_in["checked"], "agent model name");
+        assert_eq!(with(&|v| v["local_chat"]["models"][0]["quantisation"] = json!("Q4/../x")), built_in["checked"], "quantisation");
+        for bad in [json!(["--exec=sh"]), json!(["../x"]), json!(["---x"]), json!(["/bin/sh"]), json!(["-"]), json!(["a", "b", "c", "d"]), json!("--version")] {
+            assert_eq!(with(&|v| v["tools"][0]["version_args"] = bad.clone()), built_in["checked"], "version_args {bad}");
+        }
+        assert_eq!(with(&|v| v["tools"][0]["version_args"] = json!(["-V"])), "2099-01-01", "a short flag");
+        assert_eq!(with(&|v| v["tools"][0]["bin"] = json!("../tool")), built_in["checked"], "bin");
+        assert_eq!(with(&|v| v["tools"][0]["identity"] = json!(["tool\u{1b}[2J"])), built_in["checked"], "identity");
+        assert_eq!(with(&|v| v["tools"][0]["version_after"] = json!("")), built_in["checked"], "an empty marker");
+        assert_eq!(with(&|v| v["tools"] = json!({"bin": "tool-a"})), built_in["checked"], "a section in another shape");
         let _ = fs::remove_dir_all(d);
+    }
+
+    /// S106, S107, S111, S114: a fetched list's offers pass the allow-list, the contract fixture's made-up ones as a base
+    #[test]
+    fn fetched_offers_pass_the_allow_list() {
+        let built_in: Value = serde_json::from_str(CATALOG).unwrap();
+        let mut good = built_in.clone();
+        good["checked"] = json!("2099-01-01");
+        let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/contracts/setup/offers.json")).unwrap();
+        for k in ["free", "plans", "harnesses", "tools", "voice_cloud", "community"] {
+            good[k] = fixture[k].clone();
+        }
+        assert!(newer(&good, &built_in), "the fixture's offers pass");
+        let taken = |at: &str, x: Value| {
+            let mut v = good.clone();
+            *v.pointer_mut(at).unwrap() = x;
+            newer(&v, &built_in)
+        };
+        assert!(taken("/plans/0/sign_in", json!("agent-a /login --device")), "a slash command and a flag");
+        assert!(taken("/free/0/models/0/id", json!("@cf/meta/llama-3.1-8b-instruct")), "a provider's model id with its namespace");
+        let refused = [
+            ("http base", "/free/0/base_url", json!("http://provider-a.example/v1")),
+            ("space in a link", "/free/0/sign_up_url", json!("https://a.example/x y")),
+            ("script link", "/community/bug_url", json!("javascript:alert(1)")),
+            ("no host", "/community/outdated_url", json!("https:///x")),
+            ("donate link", "/community/donate", json!([{"name": "x", "url": "data:text/html,x"}])),
+            ("model as a flag", "/free/0/models/0/id", json!("--yolo")),
+            ("provider id", "/free/0/id", json!("a/../b")),
+            ("a second command", "/plans/0/sign_in", json!("agent-a login; rm -rf ~")),
+            ("another program", "/plans/0/sign_in", json!("sh -c x")),
+            ("sign-in without an agent", "/plans/0/agent", json!(null)),
+            ("voice path", "/voice_cloud/0/path", json!("../v1/audio")),
+            ("day", "/free/0/checked", json!("17 Nov 2026")),
+            ("control character", "/free/0/name", json!("A\u{7}")),
+        ];
+        for (why, at, x) in refused {
+            assert!(!taken(at, x), "{why}");
+        }
     }
 
     /// S73e end to end: a loopback server serves catalog.json and its .sig, signed with a key made here; only a copy that
@@ -2000,6 +2150,24 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), new, "kept byte for byte");
         assert_eq!(catalog_at(&path)["checked"], "2099-01-01");
         let _ = fs::remove_dir_all(d);
+    }
+
+    /// `hi-ai catalog check` exits 3 when the list cannot be fetched and a list signed with another key is refused
+    #[tokio::test]
+    async fn the_signed_list_check_exits_3_when_unfetched_and_refuses_a_wrong_signature() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let pk8 = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+        let kp = Ed25519KeyPair::from_pkcs8(pk8.as_ref()).unwrap();
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let key = hex(kp.public_key().as_ref());
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (line, code) = check_catalog(&format!("http://127.0.0.1:{port}/catalog.json"), &key).await;
+        assert_eq!(code, 3, "{line}");
+        assert!(line.starts_with("signed list: not fetched"), "{line}");
+        let body = json!({"schema_version": CATALOG_SCHEMA, "checked": "2099-01-01"}).to_string().into_bytes();
+        let sig = hex(kp.sign(&body).as_ref());
+        assert_eq!(verify_catalog(&body, sig.as_bytes(), &key).unwrap()["checked"], "2099-01-01");
+        assert!(verify_catalog(&body, sig.as_bytes(), &hex(&[7; 32])).unwrap_err().contains("signature"));
     }
 
     #[test]
@@ -2189,7 +2357,6 @@ mod tests {
             "/setup/local/code.json",
             " and set it up",
             "const codeShow = on =>",
-            "const smallShow = on =>",
         ] {
             assert!(html.contains(want), "setup.html missing {want}");
         }
@@ -2682,16 +2849,12 @@ mod tests {
             assert!(!html.contains(forbid), "setup.html must not contain {forbid}");
         }
         for want in [
-            "Sized for this computer",
-            "id=\"smallcount\"",
-            "One model fits this computer.",
-            " models fit this computer; pick one.",
             "No coding model fits here: the smallest needs about ",
+            "id=\"localfits\"",
             "const canPick = (m, inUseId) => m.runs_on === 'processor' || m.id === inUseId;",
             "b.disabled = true;",
             "pickBtn.disabled = true;",
             "cantPickReason(over)",
-            "filter(m => m.runs_on === 'processor').length",
         ] {
             assert!(html.contains(want), "setup.html missing {want}");
         }

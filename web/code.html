@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai code</title>
+<title data-deck="code.title">hi.ai code</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -38,81 +38,90 @@ code{font:13px var(--mono);color:var(--ink);word-break:break-all}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="code.home"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">A map of your code: which function calls which, so an agent finds its way without reading every file.</p>
+<p class="purpose" data-deck="code.purpose">A map of your code: which function calls which, so an agent finds its way without reading every file.</p>
   <section class="card" id="missing" hidden>
-    <h2>Tool missing</h2>
-    <p>The code graph comes from codebase-memory-mcp. It reads a repo once and keeps a graph of who calls what. It is MIT licensed.</p>
-    <p class="sub">Install only its binary, for example to <code>~/.local/bin</code>, or set <code>HI_AI_CODE_GRAPH</code> to its path. Do not run its installer: it writes configs, skills and hooks into your agents.</p>
+    <h2 data-deck="code.missing.title">Tool missing</h2>
+    <p data-deck="code.missing.what">The code graph comes from codebase-memory-mcp. It reads a repo once and keeps a graph of who calls what. It is MIT licensed.</p>
+    <p class="sub"><span data-deck="code.missing.install.a">Install only its binary, for example to</span> <code data-deck-skip>~/.local/bin</code><span data-deck="code.missing.install.b">, or set</span> <code data-deck-skip>HI_AI_CODE_GRAPH</code> <span data-deck="code.missing.install.c">to its path. Do not run its installer: it writes configs, skills and hooks into your agents.</span></p>
   </section>
   <section class="card">
-    <h2>Repo</h2>
-    <div class="row"><input id="repo" aria-label="Repo folder" placeholder="/path/to/repo" autocomplete="off" spellcheck="false"><button id="index" class="main">Index</button></div>
-    <p class="sub" id="status" role="status">Enter a folder.</p>
+    <h2 data-deck="code.repo.title">Repo</h2>
+    <div class="row"><input id="repo" aria-label="Repo folder" data-deck-aria-label="code.repo.aria" placeholder="/path/to/repo" data-deck-placeholder="code.repo.ph" autocomplete="off" spellcheck="false"><button id="index" class="main" data-deck="code.index">Index</button></div>
+    <p class="sub" id="status" role="status" data-deck-skip>Enter a folder.</p>
   </section>
   <section class="card">
-    <h2>Where is this used</h2>
-    <div class="row"><input id="name" aria-label="Function name" placeholder="function_name" autocomplete="off" spellcheck="false"><button id="ask">Ask</button></div>
+    <h2 data-deck="code.ask.title">Where is this used</h2>
+    <div class="row"><input id="name" aria-label="Function name" data-deck-aria-label="code.name.aria" placeholder="function_name" data-deck-placeholder="code.name.ph" autocomplete="off" spellcheck="false"><button id="ask" data-deck="code.ask">Ask</button></div>
     <p class="sub" id="msg" role="status"></p>
     <div id="out" hidden>
       <div class="big" id="big"></div>
       <p class="sub" id="small"></p>
       <div class="wrap"><table>
-        <thead><tr><th>File and line</th><th>Called from</th></tr></thead>
+        <thead><tr><th data-deck="code.col.file">File and line</th><th data-deck="code.col.from">Called from</th></tr></thead>
         <tbody id="rows"></tbody>
       </table></div>
-      <p class="sub">The line is where the calling function starts. A call written inside a macro argument may be missing.</p>
+      <p class="sub" data-deck="code.out.note">The line is where the calling function starts. A call written inside a macro argument may be missing.</p>
     </div>
   </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const num = n => Math.round(n).toLocaleString('en-US');
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
+const fill = (key, guidedText, vars) => Object.entries(vars || {}).reduce((t, [k, v]) => t.replace('{' + k + '}', v), deckT(key, guidedText));
 const fail = (el, e) => { el.className = 'sub err'; el.textContent = e; };
+// the status line keeps its own words: statusView draws it again when the deck changes
+let statusView = () => deckT('code.status.enter', 'Enter a folder.'), answer = null;
+const say = (cls, view) => { $('status').className = cls; statusView = view; $('status').textContent = view(); };
 const post = async (url, body) => {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const d = await r.json().catch(() => ({ error: 'hi.ai gave no answer.' }));
+  const d = await r.json().catch(() => ({ error: deckT('code.err.none', 'hi.ai gave no answer.') }));
   if (d.missing) $('missing').hidden = false;
-  if (!r.ok) throw new Error(d.error || 'Failed.');
+  if (!r.ok) throw new Error(d.error || deckT('code.err.failed', 'Failed.'));
   return d;
 };
-const showStatus = d => {
-  $('status').className = 'sub';
-  $('status').textContent = d.indexed ? 'Indexed: ' + num(d.nodes) + ' nodes, ' + num(d.edges) + ' edges, state ' + d.state + ', at ' + d.indexed_at + '.' : 'Not indexed yet.';
-};
+const showStatus = d => say('sub', () => d.indexed
+  ? fill('code.status.indexed', 'Indexed: {nodes} nodes, {edges} edges, state {state}, at {at}.', { nodes: num(d.nodes), edges: num(d.edges), state: d.state, at: d.indexed_at })
+  : deckT('code.status.none', 'Not indexed yet.'));
 const status = async () => {
   try {
     const r = await fetch('/code/status.json?repo=' + encodeURIComponent($('repo').value.trim()));
     const d = await r.json();
     if (d.missing) $('missing').hidden = false;
-    if (d.error) return fail($('status'), d.error);
+    if (d.error) return say('sub err', () => d.error);
     showStatus(d);
-  } catch { fail($('status'), 'hi.ai is not reachable. Is the server running?'); }
+  } catch { say('sub err', () => deckT('code.err.unreachable', 'hi.ai is not reachable. Is the server running?')); }
 };
 $('repo').addEventListener('change', status);
 $('index').onclick = async () => {
-  const b = $('index'); b.disabled = true; $('status').className = 'sub'; $('status').textContent = 'Indexing. A big repo can take minutes.';
-  try { showStatus(await post('/code/index', { repo: $('repo').value.trim() })); } catch (e) { fail($('status'), e.message); }
+  const b = $('index'); b.disabled = true; say('sub', () => deckT('code.status.busy', 'Indexing. A big repo can take minutes.'));
+  try { showStatus(await post('/code/index', { repo: $('repo').value.trim() })); } catch (e) { say('sub err', () => e.message); }
   b.disabled = false;
 };
+// the answer is drawn again when the deck changes, so its words follow the mode
+const showAnswer = () => {
+  const d = answer;
+  $('rows').replaceChildren(...d.hits.map(h => {
+    const tr = document.createElement('tr');
+    for (const [k, t, c] of [[deckT('code.col.file', 'File and line'), h.file + ':' + h.line, 1], [deckT('code.col.from', 'Called from'), h.symbol, 1]]) {
+      const td = document.createElement('td'); td.dataset.k = k; const e = document.createElement('code'); e.textContent = t; td.append(e); tr.append(td);
+    }
+    return tr;
+  }));
+  $('big').textContent = d.hits.length ? fill('code.big', '{n} callers in {f} files', { n: d.hits.length, f: d.files }) : deckT('code.big.none', 'No callers in the graph');
+  $('small').textContent = d.hits.length ? fill('code.small', 'This answer: {a} tokens. The files it points to: {f} tokens that an agent need not read.', { a: num(d.answer_tokens), f: num(d.file_tokens) }) : '';
+};
 const ask = async () => {
-  const b = $('ask'); b.disabled = true; $('msg').className = 'sub'; $('msg').textContent = 'Asking.'; $('out').hidden = true;
+  const b = $('ask'); b.disabled = true; $('msg').className = 'sub'; $('msg').textContent = deckT('code.msg.asking', 'Asking.'); $('out').hidden = true;
   try {
-    const d = await post('/code/where', { repo: $('repo').value.trim(), name: $('name').value.trim() });
+    answer = await post('/code/where', { repo: $('repo').value.trim(), name: $('name').value.trim() });
     $('msg').textContent = '';
-    $('rows').replaceChildren(...d.hits.map(h => {
-      const tr = document.createElement('tr');
-      for (const [k, t, c] of [['File and line', h.file + ':' + h.line, 1], ['Called from', h.symbol, 1]]) {
-        const td = document.createElement('td'); td.dataset.k = k; const e = document.createElement('code'); e.textContent = t; td.append(e); tr.append(td);
-      }
-      return tr;
-    }));
-    $('big').textContent = d.hits.length ? d.hits.length + ' callers in ' + d.files + ' files' : 'No callers in the graph';
-    $('small').textContent = d.hits.length ? 'This answer: ' + num(d.answer_tokens) + ' tokens. The files it points to: ' + num(d.file_tokens) + ' tokens that an agent need not read.' : '';
+    showAnswer();
     $('out').hidden = false;
   } catch (e) { fail($('msg'), e.message); }
   b.disabled = false;
@@ -122,7 +131,11 @@ $('name').addEventListener('keydown', e => { if (e.key === 'Enter') ask(); });
 // a link like /code?repo=/path&name=fn fills the boxes and asks
 const q = new URLSearchParams(location.search);
 $('repo').value = q.get('repo') || ''; $('name').value = q.get('name') || '';
-status().then(() => { if ($('name').value) ask(); });
+// ui.js is deferred: hiaiDeck exists from DOMContentLoaded on
+addEventListener('DOMContentLoaded', () => {
+  hiaiDeck.onChange(() => { $('status').textContent = statusView(); if (answer) showAnswer(); });
+  status().then(() => { if ($('name').value) ask(); });
+});
 </script>
 <script src="/ui.js" defer></script>
 </body>

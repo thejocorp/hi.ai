@@ -1,0 +1,15 @@
+{
+  "pretty_name": "openSUSE Tumbleweed",
+  "family_chain": [
+    "opensuse-tumbleweed",
+    "opensuse",
+    "suse"
+  ],
+  "family": "suse",
+  "package_manager": "zypper",
+  "package_managers": [
+    "zypper"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

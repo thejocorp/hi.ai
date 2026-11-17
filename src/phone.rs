@@ -13,8 +13,13 @@ use axum::{
 };
 use serde_json::{json, Value};
 use std::{
-    net::Ipv4Addr,
-    sync::{Arc, Mutex, OnceLock},
+    ffi::OsStr,
+    fs,
+    io::{Read, Write},
+    net::{IpAddr, Ipv4Addr},
+    path::Path,
+    process::{Command, Stdio},
+    sync::{mpsc, Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -79,20 +84,122 @@ pub(crate) fn mesh_ip() -> Result<String, String> {
     pick(&v).ok_or_else(|| "This computer has no address in a private mesh network (100.64.0.0/10). Start the mesh VPN here, then switch the phone link on.".into())
 }
 
+/// a mesh network named by its own tool; `device` is this computer's name in it
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Mesh {
+    pub name: &'static str,
+    pub connected: bool,
+    pub device: Option<String>,
+}
+
+/// how long one mesh tool may take to answer; a slower one counts as not answering
+const PROBE_WAIT: Duration = Duration::from_secs(3);
+
+/// the tool's stdout, or None when it is not installed, fails or does not finish in time; run as this user, no sudo
+fn probe_output(path: &OsStr, bin: &str, args: &[&str], wait: Duration) -> Option<String> {
+    let exe = crate::setup::on_path(bin, path)?;
+    let mut child = Command::new(exe).args(args).stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().ok()?;
+    // read beside the wait, so a long answer never fills the pipe and stalls the tool
+    let mut out = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = out.read_to_string(&mut text);
+        let _ = tx.send(text);
+    });
+    let deadline = Instant::now() + wait;
+    loop {
+        match child.try_wait() {
+            Ok(Some(done)) if done.success() => return rx.recv_timeout(Duration::from_secs(1)).ok(),
+            Ok(Some(_)) => return None,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// tailscale status --json: BackendState Running is connected; Self.HostName is this computer
+fn tailscale_mesh(json: &str) -> Option<Mesh> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let device = v["Self"]["HostName"].as_str().filter(|s| !s.is_empty()).map(String::from);
+    Some(Mesh { name: "Tailscale", connected: v["BackendState"] == "Running", device })
+}
+
+/// zerotier-cli info: "200 info <node id> <version> ONLINE" when it runs; the node id names this computer
+fn zerotier_mesh(text: &str) -> Option<Mesh> {
+    let mut words = text.split_whitespace();
+    if (words.next()?, words.next()?) != ("200", "info") {
+        return None;
+    }
+    let device = words.next().map(String::from);
+    let connected = words.nth(1) == Some("ONLINE");
+    Some(Mesh { name: "ZeroTier", connected, device })
+}
+
+/// the first connected mesh among the three tools, else the first one that answers; None when none is installed
+pub(crate) fn probe_tools(path: &OsStr, wait: Duration) -> Option<Mesh> {
+    let mut all: Vec<Mesh> =
+        [probe_output(path, "tailscale", &["status", "--json"], wait).and_then(|o| tailscale_mesh(&o)), probe_output(path, "zerotier-cli", &["info"], wait).and_then(|o| zerotier_mesh(&o))]
+            .into_iter()
+            .flatten()
+            .collect();
+    let pick = all.iter().position(|m| m.connected).unwrap_or(0);
+    (!all.is_empty()).then(|| all.swap_remove(pick))
+}
+
+/// the tool's answer, else the private address this computer holds (the tool is then unknown)
+pub(crate) fn current_mesh(path: &OsStr) -> Option<Mesh> {
+    probe_tools(path, PROBE_WAIT).or_else(|| mesh_ip().ok().map(|_| Mesh { name: "a private network", connected: true, device: None }))
+}
+
+/// GET /setup/mesh.json: the mesh this computer is in, by its own tool; the address stays off the page
+pub async fn mesh_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mesh = tokio::task::spawn_blocking(move || current_mesh(&path)).await.ok().flatten();
+    Json(json!({"mesh": mesh})).into_response()
+}
+
 fn status(app: &App) -> Value {
     let l = app.phone.link.lock().unwrap();
-    let link = match (&l.addr, &l.pair) {
+    json!({"on": l.addr.is_some(), "addr": l.addr, "phones": l.phones.len(), "idle_minutes": IDLE.as_secs() / 60, "control": l.control})
+}
+
+/// the pairing link, only while a pairing is open; it is never in the status the pages poll
+fn pairing_link(app: &App) -> Option<String> {
+    let l = app.phone.link.lock().unwrap();
+    match (&l.addr, &l.pair) {
         (Some(a), Some((t, made))) if made.elapsed() < PAIR_FOR => Some(format!("http://{a}/pair/{t}")),
         _ => None,
-    };
-    json!({"on": l.addr.is_some(), "addr": l.addr, "link": link, "phones": l.phones.len(), "idle_minutes": IDLE.as_secs() / 60, "control": l.control})
+    }
+}
+
+/// how many phones are paired now (the Setup flow's phone fact)
+pub(crate) fn phones(app: &App) -> usize {
+    app.phone.link.lock().unwrap().phones.len()
 }
 
 pub async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err(r) = board::guard_read(&app, &headers) {
         return r.into_response();
     }
-    Json(status(&app)).into_response()
+    let mut v = status(&app);
+    v["notice"] = notice_status(&crate::agent::config_dir());
+    Json(v).into_response()
+}
+
+/// GET /phone/link.json: the pairing link while it is on; the page asks only when the person shows it
+pub async fn link(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = board::guard_read(&app, &headers) {
+        return r.into_response();
+    }
+    Json(json!({"link": pairing_link(&app)})).into_response()
 }
 
 /// listens on `ip` with the server's own port (port 0 picks a free one, for the tests) and makes a new pairing link
@@ -197,7 +304,7 @@ pub async fn qr(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err(r) = board::guard_read(&app, &headers) {
         return r.into_response();
     }
-    let Some(link) = status(&app)["link"].as_str().map(String::from) else { return fail(StatusCode::NOT_FOUND, "There is no pairing link. Switch the phone link on.") };
+    let Some(link) = pairing_link(&app) else { return fail(StatusCode::NOT_FOUND, "There is no pairing link. Switch the phone link on.") };
     match qr_svg(&link, &crate::look::colours()) {
         Ok(svg) => ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], svg).into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -295,9 +402,163 @@ async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Resp
     next.run(req).await
 }
 
+/// the phone notice: when the desktop notice fires, one POST to an address the person gave. Its own file in the settings
+/// folder, owner only: a topic in the path works like a password, so only the host ever leaves the file.
+const NOTICE_FILE: &str = "phone-notice.json";
+const NOTICE_TIMEOUT: Duration = Duration::from_secs(5);
+const NOTICE_REFUSED: &str = "Use an https:// address, or http:// only to this computer or a private network address.";
+
+pub(crate) fn notice_address(dir: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&fs::read(dir.join(NOTICE_FILE)).ok()?).ok()?;
+    v["address"].as_str().filter(|a| !a.is_empty()).map(String::from)
+}
+
+fn notice_status(dir: &Path) -> Value {
+    match notice_address(dir).and_then(|a| reqwest::Url::parse(&a).ok()) {
+        Some(url) => json!({"set": true, "host": url.host_str()}),
+        None => json!({"set": false, "host": null}),
+    }
+}
+
+/// https, or http only to this computer or a private network address (the mesh range counts as private)
+fn check_notice_address(address: &str) -> Result<(), String> {
+    let url = reqwest::Url::parse(address).map_err(|_| NOTICE_REFUSED.to_string())?;
+    let private = url.host_str().and_then(|h| h.trim_matches(['[', ']']).parse::<IpAddr>().ok()).is_some_and(|ip| !crate::report::public_ip(ip));
+    let ok = match url.scheme() {
+        "https" => true,
+        "http" => board::on_this_computer(address) || private,
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(NOTICE_REFUSED.into())
+    }
+}
+
+fn save_notice(dir: &Path, address: &str) -> Result<(), String> {
+    if !address.is_empty() {
+        check_notice_address(address)?;
+    }
+    let refused = |e: std::io::Error| format!("Cannot keep the phone notice: {e}");
+    fs::create_dir_all(dir).map_err(refused)?;
+    // written beside, then renamed, so a half written file never holds the topic
+    let tmp = dir.join(format!("{NOTICE_FILE}.tmp"));
+    let body = json!({"address": address}).to_string() + "\n";
+    crate::owner_only_file(&tmp).and_then(|mut f| f.write_all(body.as_bytes())).and_then(|_| fs::rename(&tmp, dir.join(NOTICE_FILE))).map_err(refused)
+}
+
+#[derive(serde::Deserialize)]
+pub struct NoticeReq {
+    address: String,
+}
+
+/// POST /phone/notice: keeps the address; an empty one switches the notice off
+pub async fn set_notice(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<NoticeReq>) -> Response {
+    set_notice_at(&crate::agent::config_dir(), &app, &headers, &req.address)
+}
+
+fn set_notice_at(dir: &Path, app: &App, headers: &HeaderMap, address: &str) -> Response {
+    if let Err(r) = board::guard(app, headers) {
+        return r.into_response();
+    }
+    match save_notice(dir, address.trim()) {
+        Ok(()) => Json(notice_status(dir)).into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+/// what the test notice says: no agent, no project, nothing from a card
+const TEST_NOTICE: &str = "This is a test notice from hi.ai";
+
+/// POST /phone/notice/test: sends the test text to the saved address now and says whether it went through
+pub async fn test_notice(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    test_notice_at(&crate::agent::config_dir(), &app, &headers).await
+}
+
+async fn test_notice_at(dir: &Path, app: &App, headers: &HeaderMap) -> Response {
+    if let Err(r) = board::guard(app, headers) {
+        return r.into_response();
+    }
+    let Some(address) = notice_address(dir) else { return fail(StatusCode::BAD_REQUEST, "No notice address is saved yet.") };
+    match post_notice(&address, TEST_NOTICE.into()).await {
+        Ok(()) => Json(json!({"sent": true})).into_response(),
+        Err(e) => fail(StatusCode::BAD_GATEWAY, format!("The test notice was not sent: {e}.")),
+    }
+}
+
+/// the text of the phone notice: who waits, and the project when the card has one; a card's own text never goes out
+pub(crate) fn notice_text(who: &str, project: Option<&str>) -> String {
+    match project {
+        Some(name) => format!("{who} waits for you in {name}"),
+        None => format!("{who} waits for you"),
+    }
+}
+
+/// one POST: the title in a header, the text as the body. Errors leave out the address, so the topic stays out of the log.
+async fn post_notice(address: &str, text: String) -> Result<(), String> {
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(NOTICE_TIMEOUT).build().map_err(|e| e.without_url().to_string())?;
+    let sent = client.post(address).header("Title", "hi.ai").body(text).send().await.map_err(|e| e.without_url().to_string())?;
+    if sent.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("the server answered {}", sent.status()))
+    }
+}
+
+/// sends on its own thread, so the board never waits for the network; a failure only goes to the log
+pub(crate) fn send_notice_in_thread(address: String, text: String) {
+    std::thread::spawn(move || {
+        let sent = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string()).and_then(|rt| rt.block_on(post_notice(&address, text)));
+        if let Err(e) = sent {
+            eprintln!("hi.ai: the phone notice was not sent: {e}");
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::routing::post;
+    use std::io::Read;
+
+    #[tokio::test]
+    async fn the_link_is_there_only_while_a_pairing_is_open() {
+        let d = crate::agent::tests::tmp("phone-link");
+        let app = Arc::new(crate::tests::test_app(serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(), crate::agent::Files { config: d.join("agents.json"), log: d.join("log.jsonl") }));
+        let body = |r: Response| async move { serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 14).await.unwrap()).unwrap() };
+        let got = link(State(app.clone()), HeaderMap::new()).await;
+        assert_eq!(got.status(), StatusCode::OK);
+        assert_eq!(body(got).await, json!({"link": null}), "off: no link");
+        {
+            let mut l = app.phone.link.lock().unwrap();
+            l.addr = Some("100.64.0.1:3000".into());
+            l.pair = Some(("example-token".into(), Instant::now()));
+        }
+        assert_eq!(body(link(State(app.clone()), HeaderMap::new()).await).await, json!({"link": "http://100.64.0.1:3000/pair/example-token"}));
+        let foreign = HeaderMap::from_iter([(header::ORIGIN, HeaderValue::from_static("http://evil.example"))]);
+        assert_eq!(link(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN, "another page cannot read it");
+        let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/contracts/phone/link.json")).unwrap();
+        assert_eq!(fixture.as_object().unwrap().keys().collect::<Vec<_>>(), ["link"], "the fixture has the contract's one field");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn the_phone_status_never_holds_the_link() {
+        let d = crate::agent::tests::tmp("phone-status");
+        let app = Arc::new(crate::tests::test_app(serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(), crate::agent::Files { config: d.join("agents.json"), log: d.join("log.jsonl") }));
+        let body = |r: Response| async move { serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 14).await.unwrap()).unwrap() };
+        assert!(body(state(State(app.clone()), HeaderMap::new()).await).await.get("link").is_none(), "off: no link field");
+        {
+            let mut l = app.phone.link.lock().unwrap();
+            l.addr = Some("100.64.0.1:3000".into());
+            l.pair = Some(("example-token".into(), Instant::now()));
+        }
+        let open = body(state(State(app.clone()), HeaderMap::new()).await).await;
+        assert!(open.get("link").is_none() && open["on"] == json!(true), "open pairing: still no link field");
+        assert_eq!(body(link(State(app.clone()), HeaderMap::new()).await).await["link"], "http://100.64.0.1:3000/pair/example-token");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn the_mesh_address_is_found_and_other_addresses_are_skipped() {
@@ -320,6 +581,42 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, "a=1; hiai_phone=xyz; hiai_phonex=no".parse().unwrap());
         assert_eq!(cookie(&h, COOKIE).as_deref(), Some("xyz"));
+    }
+
+    #[test]
+    fn each_mesh_tool_is_read_by_its_own_answer() {
+        assert_eq!(tailscale_mesh(r#"{"BackendState":"Running","Self":{"HostName":"device-a"}}"#), Some(Mesh { name: "Tailscale", connected: true, device: Some("device-a".into()) }));
+        assert_eq!(tailscale_mesh(r#"{"BackendState":"Stopped","Self":{}}"#), Some(Mesh { name: "Tailscale", connected: false, device: None }));
+        assert_eq!(zerotier_mesh("200 info 8056c2e21c 1.12.2 ONLINE\n"), Some(Mesh { name: "ZeroTier", connected: true, device: Some("8056c2e21c".into()) }));
+        assert_eq!(zerotier_mesh("200 info 8056c2e21c 1.12.2 OFFLINE"), Some(Mesh { name: "ZeroTier", connected: false, device: Some("8056c2e21c".into()) }));
+        assert_eq!(zerotier_mesh("500 nope"), None);
+        assert_eq!(tailscale_mesh("not json"), None);
+    }
+
+    /// fake tools on a temp PATH: one answers, one sleeps past the wait, one is missing
+    #[cfg(unix)]
+    #[test]
+    fn the_mesh_tools_are_probed_on_a_temp_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::agent::tests::tmp("phone-mesh");
+        let bin = d.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let fake = |name: &str, body: &str| {
+            let p = bin.join(name);
+            fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let path = bin.as_os_str();
+        assert_eq!(probe_tools(path, Duration::from_secs(1)), None, "no tool installed");
+        fake("tailscale", r#"echo '{"BackendState":"Stopped"}'"#);
+        fake("zerotier-cli", r#"echo "200 info 8056c2e21c 1.12.2 ONLINE""#);
+        let got = probe_tools(path, Duration::from_secs(1)).unwrap();
+        assert_eq!((got.name, got.connected), ("ZeroTier", true), "the connected tool wins over the installed one");
+        fake("zerotier-cli", "sleep 5");
+        assert!(probe_output(path, "zerotier-cli", &["info"], Duration::from_millis(300)).is_none(), "a slow tool counts as not answering");
+        fake("tailscale", "exit 1");
+        assert!(probe_tools(path, Duration::from_millis(300)).is_none(), "a failing tool and a slow tool leave no mesh");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -348,5 +645,145 @@ mod tests {
         let picked = crate::look::colours();
         let picked_svg = qr_svg("http://100.64.0.1:8650/pair/x", &picked).unwrap();
         assert!(picked_svg.contains(&picked.ground) && picked_svg.contains(&picked.ink));
+    }
+
+    #[test]
+    fn the_notice_text_has_the_person_and_the_project_only() {
+        assert_eq!(notice_text("model-a", None), "model-a waits for you");
+        assert_eq!(notice_text("model-a", Some("shop")), "model-a waits for you in shop");
+    }
+
+    #[test]
+    fn the_notice_address_is_https_or_http_to_this_computer_or_a_private_network() {
+        for ok in ["https://push.example.org/topic-x", "http://127.0.0.1:8099/topic-x", "http://localhost:8099/x", "http://10.0.0.1/x", "http://[::1]:8099/x"] {
+            assert!(check_notice_address(ok).is_ok(), "{ok}");
+        }
+        for bad in ["http://push.example.org/topic-x", "http://93.184.216.34/x", "ftp://push.example.org/x", "https//push.example.org"] {
+            assert_eq!(check_notice_address(bad), Err(NOTICE_REFUSED.into()), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_notice_status_shows_only_the_host_and_an_empty_address_clears_it() {
+        let d = crate::agent::tests::tmp("phone-notice");
+        assert_eq!(notice_status(&d), json!({"set": false, "host": null}));
+        save_notice(&d, "https://push.example.org/secret-topic-path").unwrap();
+        assert_eq!(notice_status(&d), json!({"set": true, "host": "push.example.org"}));
+        assert!(!notice_status(&d).to_string().contains("secret-topic-path"), "the topic never reaches a page");
+        assert!(save_notice(&d, "http://93.184.216.34/secret").is_err());
+        assert_eq!(notice_address(&d).as_deref(), Some("https://push.example.org/secret-topic-path"), "a refused address keeps the old one");
+        save_notice(&d, "").unwrap();
+        assert_eq!(notice_status(&d), json!({"set": false, "host": null}));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// reads one request: the head, then as many bytes of body as its Content-Length says
+    fn read_post(s: &mut std::net::TcpStream) -> String {
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 1024];
+        loop {
+            let n = s.read(&mut buf).unwrap();
+            raw.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&raw).to_string();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let len = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+                if body.len() >= len {
+                    return text;
+                }
+            }
+            if n == 0 {
+                return text;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_notice_posts_the_title_and_the_text_to_the_address() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let got = read_post(&mut s);
+            s.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            got
+        });
+        post_notice(&format!("http://127.0.0.1:{port}/topic-x"), notice_text("model-a", Some("shop"))).await.unwrap();
+        let got = server.join().unwrap();
+        assert!(got.starts_with("POST /topic-x "), "{got}");
+        assert!(got.to_ascii_lowercase().contains("\r\ntitle: hi.ai\r\n"), "{got}");
+        assert_eq!(got.split_once("\r\n\r\n").unwrap().1, "model-a waits for you in shop");
+    }
+
+    #[tokio::test]
+    async fn a_silent_address_gives_up_after_the_timeout() {
+        // the port takes the connection and never answers
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let started = Instant::now();
+        assert!(post_notice(&format!("http://127.0.0.1:{}/x", listener.local_addr().unwrap().port()), "x".into()).await.is_err());
+        assert!(started.elapsed() < NOTICE_TIMEOUT + Duration::from_secs(3));
+    }
+
+    #[tokio::test]
+    async fn the_notice_is_saved_tested_and_removed_over_real_http() {
+        let dir = crate::agent::tests::tmp("phone-notice-http");
+        // the stand-in notice service: answers the first POST 204 and the second 503
+        let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let service_addr = service.local_addr().unwrap().to_string();
+        let seen = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            for code in ["204 No Content", "503 Service Unavailable"] {
+                let (mut s, _) = service.accept().unwrap();
+                got.push(read_post(&mut s));
+                s.write_all(format!("HTTP/1.1 {code}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+            }
+            got
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let mut app = crate::tests::test_app(serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(), crate::agent::Files { config: "/nonexistent/agents.json".into(), log: "/nonexistent/log".into() });
+        app.board = Arc::new(board::Board::load(dir.join("board.json"), &addr));
+        let app = Arc::new(app);
+        let (d1, a1, d2, a2) = (dir.clone(), app.clone(), dir.clone(), app.clone());
+        let router = Router::new()
+            .route("/phone/notice", post(move |h: HeaderMap, Json(r): Json<NoticeReq>| async move { set_notice_at(&d1, &a1, &h, &r.address) }))
+            .route("/phone/notice/test", post(move |h: HeaderMap| async move { test_notice_at(&d2, &a2, &h).await }));
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let send = |path: &str, origin: Option<&str>, body: Value| {
+            let mut r = client.post(format!("http://{addr}{path}")).json(&body);
+            if let Some(o) = origin {
+                r = r.header("Origin", o);
+            }
+            r.send()
+        };
+        let own = format!("http://{addr}");
+        let save = |a: &str| send("/phone/notice", Some(&own), json!({"address": a}));
+
+        assert_eq!(save("http://93.184.216.34/x").await.unwrap().status(), 400, "a public http address is refused");
+        let refused: Value = save("ftp://example.org/x").await.unwrap().json().await.unwrap();
+        assert_eq!(refused["error"], NOTICE_REFUSED);
+        assert_eq!(send("/phone/notice", Some("http://evil.example"), json!({"address": "https://push.example.org/t"})).await.unwrap().status(), 403, "a page that is not hi.ai cannot save");
+        assert_eq!(send("/phone/notice", None, json!({"address": "https://push.example.org/t"})).await.unwrap().status(), 403);
+        assert!(notice_address(&dir).is_none(), "nothing was kept so far");
+        assert_eq!(send("/phone/notice/test", Some(&own), json!({})).await.unwrap().status(), 400, "no address, no test");
+
+        let kept: Value = save(&format!("http://{service_addr}/secret-topic")).await.unwrap().json().await.unwrap();
+        assert_eq!(kept, json!({"set": true, "host": "127.0.0.1"}));
+        assert_eq!(send("/phone/notice/test", Some("http://evil.example"), json!({})).await.unwrap().status(), 403);
+        let ok: Value = send("/phone/notice/test", Some(&own), json!({})).await.unwrap().json().await.unwrap();
+        assert_eq!(ok, json!({"sent": true}));
+        let down = send("/phone/notice/test", Some(&own), json!({})).await.unwrap();
+        assert_eq!(down.status(), 502);
+        let msg = down.text().await.unwrap();
+        assert!(msg.contains("503") && !msg.contains("secret-topic"), "{msg}");
+
+        let seen = seen.join().unwrap();
+        assert!(seen[0].starts_with("POST /secret-topic "), "{}", seen[0]);
+        assert_eq!(seen[0].split_once("\r\n\r\n").unwrap().1, TEST_NOTICE);
+
+        let gone: Value = save("").await.unwrap().json().await.unwrap();
+        assert_eq!(gone, json!({"set": false, "host": null}));
+        assert_eq!(send("/phone/notice/test", Some(&own), json!({})).await.unwrap().status(), 400);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

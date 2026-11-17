@@ -683,6 +683,29 @@ fn list(v: &[String]) -> String {
     v.join(", ")
 }
 
+/// the Checker's test set area: for each project with a test set and a finished run, whether rules, skills or hooks differ now from
+/// that run. Code only; it never starts a run (a run costs tokens).
+pub(crate) fn stale(app: &App, projects_path: &FsPath) -> Vec<crate::checker::Finding> {
+    let mut out = vec![];
+    for p in projects::load(projects_path).projects {
+        let (Ok(plan), Some(last)) = (prepare(app, &p.id, None, projects_path), app.board.runs_of(&p.id).into_iter().find(|r| r.state != "running")) else { continue };
+        let mut now = last.clone();
+        now.label = "now".into();
+        now.harness = harness_of(&last.harness.agent, last.harness.model.as_deref(), &plan.exe, FsPath::new(&plan.folder), &plan.claude_home, last.harness.auto_rounds, Some("HEAD"));
+        out.push(harness_finding(&p.name, &last, &now));
+    }
+    out
+}
+
+fn harness_finding(name: &str, last: &Run, now: &Run) -> crate::checker::Finding {
+    let diff: Vec<String> = harness_diff(last, now).into_iter().filter(|d| !d.starts_with("The starting commit")).collect();
+    if diff.is_empty() {
+        crate::checker::f("testset", "ok", format!("{name}: rules, skills and hooks are the same as in the last test set run"), format!("run {} ({})", last.id, last.label))
+    } else {
+        crate::checker::f("testset", "warn", format!("{name}: run the test set again, the harness changed since run {}", last.id), diff.join(" "))
+    }
+}
+
 /// what differed in the harness between two runs, as plain sentences; `a` and `b` are the runs' labels
 pub fn harness_diff(a: &Run, b: &Run) -> Vec<String> {
     let (x, y) = (&a.harness, &b.harness);
@@ -958,6 +981,19 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_rules_file_asks_for_a_new_test_set_run_and_an_equal_harness_does_not() {
+        let a = run("r1", "before", vec![]);
+        let mut b = a.clone();
+        b.label = "now".into();
+        assert_eq!(harness_finding("P", &a, &b).level, "ok");
+        b.harness.rules.push(Mark { name: "project rules file".into(), sha256: "x".into(), size: 5 });
+        b.from = "other".into();
+        let f = harness_finding("P", &a, &b);
+        assert_eq!(f.level, "warn");
+        assert!(f.proof.contains("project rules file") && !f.proof.contains("starting commit"), "{}", f.proof);
+    }
+
+    #[test]
     fn two_runs_compare_per_task_with_totals_and_never_a_zero_for_tokens() {
         let a = run("r1", "before", vec![out("t1", Status::Passed, 0, 1000, Some(100)), out("t2", Status::Failed, 3, 2000, None), out("t3", Status::Passed, 1, 500, Some(50))]);
         let b = run("r2", "with the new skill", vec![out("t1", Status::Passed, 0, 800, Some(90)), out("t2", Status::Passed, 2, 1500, None)]);
@@ -1076,8 +1112,9 @@ mod tests {
         let r = run("r1", "x", vec![out("t1", Status::Passed, 0, 1, None), out("t2", Status::NotRun, 0, 0, None), out("t3", Status::NotRun, 0, 0, None)]);
         let t = totals(&r);
         assert_eq!((&t["passed"], &t["ran"], &t["total"], &t["not_run"]), (&json!(1), &json!(1), &json!(3), &json!(2)));
-        let page = include_str!("../../web/projects.html");
-        assert!(page.contains("' tasks passed'") && page.contains("' not run'") && !page.contains("' passed · '"));
+        // the page's texts live in the copy deck since it joined Dragon mode
+        let (page, deck) = (include_str!("../../web/projects.html"), include_str!("../../web/deck.json"));
+        assert!(deck.contains("{passed} of {total} tasks passed") && deck.contains(", {n} not run") && !page.contains("' passed · '"));
     }
 
     #[test]

@@ -1,0 +1,11 @@
+{
+  "pretty_name": "macOS 13.7.6 Ventura",
+  "family_chain": [
+    "macos"
+  ],
+  "family": null,
+  "package_manager": null,
+  "package_managers": [],
+  "immutable": false,
+  "environment": "bare-metal"
+}

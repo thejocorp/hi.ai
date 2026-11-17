@@ -1,0 +1,119 @@
+{
+  "free": [
+    {
+      "id": "provider-a",
+      "name": "Provider A",
+      "state": "listed",
+      "kind": "renewing",
+      "needs_card": false,
+      "region": null,
+      "credit": null,
+      "sign_up_url": "https://provider-a.example/sign-up",
+      "key_url": "https://provider-a.example/keys",
+      "base_url": "https://api.provider-a.example/v1",
+      "ease": 1,
+      "models": [
+        {
+          "id": "model-a",
+          "context_tokens": 32000,
+          "good_for": "short answers and summaries",
+          "jobs": ["idea", "enhance", "brain"],
+          "limits": {"requests_per_minute": 20, "requests_per_day": 200, "tokens_per_minute": null, "tokens_per_day": null, "source_url": "https://provider-a.example/docs/limits", "checked": "2026-11-17"}
+        },
+        {
+          "id": "model-b",
+          "context_tokens": null,
+          "good_for": "longer tasks",
+          "jobs": ["board", "judge"],
+          "limits": {"requests_per_minute": null, "requests_per_day": 50, "tokens_per_minute": null, "tokens_per_day": 100000, "source_url": "https://provider-a.example/docs/limits", "checked": "2026-11-17"}
+        }
+      ],
+      "data_terms": {"says": "may_train", "quote": "Provider A may use free tier prompts to improve its services.", "source_url": "https://provider-a.example/terms", "checked": "2026-11-17"},
+      "source_url": "https://provider-a.example/pricing",
+      "checked": "2026-11-17"
+    },
+    {
+      "id": "provider-b",
+      "name": "Provider B",
+      "state": "withdrawn",
+      "kind": "credit",
+      "needs_card": true,
+      "region": "Region B",
+      "credit": {"amount": "5 USD", "expires_days": 30, "source_url": "https://provider-b.example/pricing", "checked": "2026-11-01"},
+      "sign_up_url": "https://provider-b.example/sign-up",
+      "key_url": "https://provider-b.example/console/keys",
+      "base_url": "https://provider-b.example/openai/v1",
+      "ease": 4,
+      "models": [],
+      "data_terms": {"says": "unknown", "quote": null, "source_url": null, "checked": "2026-11-01"},
+      "source_url": "https://provider-b.example/pricing",
+      "checked": "2026-11-01"
+    }
+  ],
+  "plans": [
+    {
+      "id": "plan-a",
+      "provider": "Provider A",
+      "name": "Plan A",
+      "includes": "both",
+      "agent": "agent-a",
+      "sign_in": "agent-a login",
+      "base_url": "https://api.provider-a.example/v1",
+      "price": {"usd_month": 10.0, "limits": "a usage window that resets every few hours", "source_url": "https://provider-a.example/plans", "checked": "2026-11-17"},
+      "jobs": ["idea", "enhance", "judge", "brain", "board"],
+      "harnesses": [
+        {"bin": "agent-a", "how": "runs_own_cli", "provider_terms": "allowed", "quote": null, "source_url": "https://provider-a.example/plans", "checked": "2026-11-17"},
+        {"bin": "agent-b", "how": "runs_own_cli", "provider_terms": "allowed", "quote": "You may sign in to our own CLI with your plan, also where another tool starts it.", "source_url": "https://provider-a.example/legal", "checked": "2026-11-17"},
+        {"bin": "agent-c", "how": "plan_sign_in", "provider_terms": "not_allowed", "quote": "Other tools may not sign people in with plan credentials.", "source_url": "https://provider-a.example/legal", "checked": "2026-11-17"}
+      ],
+      "source_url": "https://provider-a.example/plans",
+      "checked": "2026-11-17"
+    },
+    {
+      "id": "plan-b",
+      "provider": "Provider B",
+      "name": "Plan B",
+      "includes": "key",
+      "agent": null,
+      "sign_in": null,
+      "base_url": "https://provider-b.example/openai/v1",
+      "price": {"usd_month": null, "limits": null, "source_url": "https://provider-b.example/pricing", "checked": "2026-11-17"},
+      "jobs": ["idea", "board"],
+      "harnesses": [
+        {"bin": "agent-b", "how": "plan_key", "provider_terms": "not_stated", "quote": null, "source_url": null, "checked": "2026-11-17"}
+      ],
+      "source_url": "https://provider-b.example/pricing",
+      "checked": "2026-11-17"
+    }
+  ],
+  "harnesses": [
+    {"bin": "agent-a", "endpoints": [], "identity": ["agent-a"], "version_args": ["--version"], "version_after": null, "source_url": "https://agent-a.example/docs", "checked": "2026-11-17"},
+    {"bin": "agent-b", "endpoints": ["openai", "anthropic"], "identity": ["agent-b"], "version_args": ["--version"], "version_after": "agent-b", "source_url": "https://agent-b.example/docs/providers", "checked": "2026-11-17"},
+    {"bin": "agent-c", "endpoints": ["openai"], "identity": ["agent-c", "agent c"], "version_args": ["version"], "version_after": null, "source_url": "https://agent-c.example/readme", "checked": "2026-11-17"}
+  ],
+  "tools": [
+    {"bin": "tool-a", "identity": ["tool-a"], "version_args": ["--version"], "version_after": "version", "source_url": "https://tool-a.example/docs", "checked": "2026-11-17"},
+    {"bin": "tool-b", "identity": ["tool-b"], "version_args": ["version"], "version_after": null, "source_url": "https://tool-b.example/manual", "checked": "2026-11-17"}
+  ],
+  "voice_cloud": [
+    {
+      "id": "voice-a",
+      "name": "Voice A",
+      "base_url": "https://api.voice-a.example/v1",
+      "path": "/audio/transcriptions",
+      "openai_shape": true,
+      "key_url": "https://voice-a.example/keys",
+      "price": {"usd_per_hour": 0.5, "source_url": "https://voice-a.example/pricing", "checked": "2026-11-17"},
+      "data_terms": {"says": "no_training", "quote": "We do not train on uploaded audio.", "source_url": "https://voice-a.example/privacy", "checked": "2026-11-17"},
+      "source_url": "https://voice-a.example/docs/speech-to-text",
+      "checked": "2026-11-17"
+    }
+  ],
+  "community": {
+    "bug_url": "https://releases.example/issues/new?template=bug.yml",
+    "outdated_url": "https://releases.example/issues/new?template=outdated.yml",
+    "share_url": null,
+    "donate": [{"name": "Donate A", "url": "https://donate-a.example/hi-ai"}]
+  },
+  "stale_after_days": 30
+}

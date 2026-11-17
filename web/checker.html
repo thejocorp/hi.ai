@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai checker</title>
+<title data-deck="checker.title">hi.ai checker</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -33,58 +33,61 @@ a{color:var(--ink)}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="checker.home"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Code checks of your agents' setup. Every finding shows its proof. You decide: yes, a problem, or no, fine.</p>
+<p class="purpose" data-deck="checker.purpose">Code checks of your agents' setup. Every finding shows its proof. You decide: yes, a problem, or no, fine.</p>
 <section class="card" aria-live="polite">
-  <h2>Result</h2>
-  <div class="sum" id="sum">Checking…</div>
+  <h2 data-deck="checker.result">Result</h2>
+  <div class="sum" id="sum" data-deck-skip>Checking…</div>
   <p class="note" id="took"></p>
-  <button type="button" id="again">Check again</button>
+  <button type="button" id="again" data-deck="checker.again">Check again</button>
 </section>
 <div id="areas"></div>
 <section class="card" id="judge">
-  <h2>Judge model (off)</h2>
-  <p>Every check above runs in code, free, with no model. A judge model is optional and only for what code cannot tell. Its claims show only with a quote of a fact from the proof. It is never the agent that did the work.</p>
+  <h2 data-deck-skip>Judge model (off)</h2>
+  <p data-deck="checker.judge.what">Every check above runs in code, free, with no model. A judge model is optional and only for what code cannot tell. Its claims show only with a quote of a fact from the proof. It is never the agent that did the work.</p>
   <p class="note" id="jnote"></p>
-  <p><a href="/setup#checkerjudge">Choose the judge in Setup</a></p>
+  <p><a href="/setup#checkerjudge" data-deck="checker.judge.link">Choose the judge in Setup</a></p>
 </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const AREAS = [['start', 'What each agent loads at start'], ['files', 'Rules files and skills'], ['overlap', 'Skills that read alike'], ['places', 'Agent places'], ['growth', 'How a session grew'], ['tools', 'Tools, model servers and keys']];
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
+const fill = (key, guidedText, vars) => Object.entries(vars || {}).reduce((t, [k, v]) => t.replace('{' + k + '}', v), deckT(key, guidedText));
+const AREAS = [['start', 'What each agent loads at start'], ['files', 'Rules files and skills'], ['overlap', 'Skills that read alike'], ['places', 'Agent places'], ['growth', 'How a session grew'], ['testset', 'Test set after a change'], ['tools', 'Tools, model servers and keys']];
 let answers = {}, judgeOn = false;
 const save = (id, a) => fetch('/checker/answers', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({id, answer: a || null})}).catch(() => {});
 // an answer locks the two buttons into one line; Change brings them back until a new answer is clicked
 let editing = new Set();
 function askHtml(f) {
-  const a = answers[f.id], judge = judgeOn ? '<button type="button" data-judge="1">Ask the judge</button>' : '';
-  if (a && !editing.has(f.id)) return '<div class="ask">Your answer: <b>' + (a === 'yes' ? 'a real problem' : 'no, fine') + '</b>. <button type="button" class="link" data-change="1">Change</button>' + judge + '</div>';
-  return '<div class="ask">A real problem? <button type="button" data-a="yes" aria-pressed="' + (a === 'yes') + '">Yes</button><button type="button" data-a="no" aria-pressed="' + (a === 'no') + '">No, fine</button>' + judge + '</div>';
+  const a = answers[f.id], judge = judgeOn ? '<button type="button" data-judge="1">' + deckT('checker.ask.judge', 'Ask the judge') + '</button>' : '';
+  if (a && !editing.has(f.id)) return '<div class="ask">' + deckT('checker.ask.answer', 'Your answer: ') + '<b>' + (a === 'yes' ? deckT('checker.ask.answer.yes', 'a real problem') : deckT('checker.ask.answer.no', 'no, fine')) + '</b>. <button type="button" class="link" data-change="1">' + deckT('checker.ask.change', 'Change') + '</button>' + judge + '</div>';
+  return '<div class="ask">' + deckT('checker.ask.q', 'A real problem?') + ' <button type="button" data-a="yes" aria-pressed="' + (a === 'yes') + '">' + deckT('checker.ask.yes', 'Yes') + '</button><button type="button" data-a="no" aria-pressed="' + (a === 'no') + '">' + deckT('checker.ask.no', 'No, fine') + '</button>' + judge + '</div>';
 }
 function draw(list) {
   const n = l => list.filter(f => f.level === l).length;
-  $('sum').innerHTML = [['fail', 'errors'], ['warn', 'to look at'], ['ok', 'ok'], ['note', 'notes']].map(([l, t]) => '<div><b>' + n(l) + '</b>' + t + '</div>').join('');
+  $('sum').innerHTML = [['fail', 'errors'], ['warn', 'to look at'], ['ok', 'ok'], ['note', 'notes']].map(([l, t]) => '<div><b>' + n(l) + '</b>' + deckT('checker.sum.' + l, t) + '</div>').join('');
   $('areas').innerHTML = AREAS.map(([a, name]) => {
     const rows = list.filter(f => f.area === a);
-    return rows.length ? '<section class="card"><h2>' + esc(name) + '</h2>' + rows.map(f =>
-      '<div class="f" data-id="' + esc(f.id) + '"><span class="lv ' + f.level + '">' + f.level + '</span><span class="t">' + esc(f.title) + '</span><div class="proof">Proof: ' + esc(f.proof) + '</div>' +
+    return rows.length ? '<section class="card"><h2>' + esc(deckT('checker.area.' + a, name)) + '</h2>' + rows.map(f =>
+      '<div class="f" data-id="' + esc(f.id) + '"><span class="lv ' + f.level + '">' + deckT('checker.lv.' + f.level, f.level) + '</span><span class="t">' + esc(f.title) + '</span><div class="proof">' + deckT('checker.proof', 'Proof: ') + esc(f.proof) + '</div>' +
       (f.level === 'warn' || f.level === 'fail' ? askHtml(f) + '<div class="proof" data-j></div>' : '') + '</div>').join('') + '</section>' : '';
   }).join('');
+  $('took').textContent = fill('checker.took', '{n} findings in {s} seconds.', {n: list.length, s: (ms / 1000).toFixed(1)});
 }
 $('areas').onclick = async e => {
   const jb = e.target.closest('button[data-judge]');
   if (jb) {
     const row = jb.closest('.f'), f = last.find(x => x.id === row.dataset.id), out = row.querySelector('[data-j]');
-    jb.disabled = true; out.textContent = 'Asking the judge. A local model can need a minute to start.';
+    jb.disabled = true; out.textContent = deckT('checker.judge.asking', 'Asking the judge. A local model can need a minute to start.');
     try {
       const res = await fetch('/checker/ask', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({title: f.title, proof: f.proof})}), d = await res.json();
-      out.innerHTML = !res.ok ? esc(d.error) : (d.claims.length ? d.claims.map(c => 'Judge: ' + esc(c.claim) + ' (quote: "' + esc(c.quote) + '")').join('<br>') : 'The judge said nothing that quotes the proof.') + (d.dropped ? '<br>' + d.dropped + ' without a quote not shown.' : '');
-    } catch { out.textContent = 'The judge did not answer.'; }
+      out.innerHTML = !res.ok ? esc(d.error) : (d.claims.length ? d.claims.map(c => fill('checker.judge.claim', 'Judge: {claim} (quote: "{quote}")', {claim: esc(c.claim), quote: esc(c.quote)})).join('<br>') : deckT('checker.judge.none', 'The judge said nothing that quotes the proof.')) + (d.dropped ? '<br>' + fill('checker.judge.dropped', '{n} without a quote not shown.', {n: d.dropped}) : '');
+    } catch { out.textContent = deckT('checker.judge.fail', 'The judge did not answer.'); }
     jb.disabled = false; return;
   }
   const ch = e.target.closest('button[data-change]'), b = e.target.closest('button[data-a]');
@@ -93,20 +96,31 @@ $('areas').onclick = async e => {
   if (ch) editing.add(id); else { answers[id] = b.dataset.a; editing.delete(id); save(id, answers[id]); }
   row.querySelector('.ask').outerHTML = askHtml(f);
 };
-let last = [];
+let last = [], ms = 0;
 function run() {
-  $('sum').textContent = 'Checking…'; $('again').disabled = true;
-  fetch('/checker.json').then(r => r.json()).then(r => { last = r.findings; draw(last); $('took').textContent = last.length + ' findings in ' + (r.ms / 1000).toFixed(1) + ' seconds.'; })
-    .catch(() => { $('sum').textContent = 'The check did not run. Reload the page.'; }).finally(() => { $('again').disabled = false; });
+  $('sum').textContent = deckT('checker.checking', 'Checking…'); $('again').disabled = true;
+  fetch('/checker.json').then(r => r.json()).then(r => { last = r.findings; ms = r.ms; draw(last); })
+    .catch(() => { $('sum').textContent = deckT('checker.failed', 'The check did not run. Reload the page.'); }).finally(() => { $('again').disabled = false; });
 }
 $('again').onclick = run;
+let judgeMode = 'off', judgeLoaded = false;
+// the judge heading and note follow the page's words (Guided or Dragon) and the judge setting
+const judgeLabel = () => {
+  if (!judgeLoaded) return;
+  $('judge').querySelector('h2').textContent = fill('checker.judge.title', 'Judge model ({mode})', {mode: judgeMode});
+  $('jnote').textContent = judgeOn ? deckT('checker.judge.on', 'On. Press "Ask the judge" on a finding.') : deckT('checker.judge.off', 'Off. The person judges.');
+};
 async function judge() {
   const c = (await (await fetch('/checker/judge')).json()).choice;
   judgeOn = c.mode !== 'off';
-  $('judge').querySelector('h2').textContent = 'Judge model (' + c.mode + ')';
-  $('jnote').textContent = judgeOn ? 'On. Press "Ask the judge" on a finding.' : 'Off. The person judges.';
+  judgeMode = c.mode; judgeLoaded = true;
+  judgeLabel();
 }
-(async () => { try { answers = await (await fetch('/checker/answers')).json(); } catch {} await judge().catch(() => { $('jnote').textContent = 'The judge setting could not be read.'; }); run(); })();
+// ui.js is deferred: hiaiDeck exists from DOMContentLoaded on
+addEventListener('DOMContentLoaded', () => {
+  hiaiDeck.onChange(() => { judgeLabel(); if (last.length) draw(last); });
+  (async () => { try { answers = await (await fetch('/checker/answers')).json(); } catch {} await judge().catch(() => { $('jnote').textContent = deckT('checker.judge.error', 'The judge setting could not be read.'); }); run(); })();
+});
 
 </script>
 <script src="/ui.js" defer></script>

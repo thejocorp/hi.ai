@@ -35,16 +35,26 @@ mod code;
 mod conflicts;
 mod deep;
 mod desktop;
+mod fixture;
+mod forge;
 mod gold;
+// shapes of the v0.1.3 contract (docs/contracts.md)
+mod hardware;
+mod hwprobe;
 mod hygiene;
 mod idea;
 mod keys;
+mod keytest;
 mod ledger;
 mod local;
 mod look;
 mod names;
 mod notemeta;
+#[allow(dead_code)]
+mod offers;
 mod phone;
+#[allow(dead_code)]
+mod platform;
 mod projects;
 mod promptcheck;
 mod proposal;
@@ -54,13 +64,20 @@ mod research;
 mod rules;
 mod session;
 mod setup;
+mod setupflow;
 mod skills;
+mod skillwatch;
+#[allow(dead_code)]
+mod steps;
 mod stream;
 mod term;
 mod toolshed;
 mod turn;
+#[allow(dead_code)]
+mod updates;
 mod usage;
 mod usagetap;
+mod verify;
 mod viking;
 mod vikingsetup;
 mod voice;
@@ -104,14 +121,35 @@ async fn monaco(axum::extract::Path(p): axum::extract::Path<String>) -> Response
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
+// the dragon switch pictures (tools/dragon-art.sh makes them from art/dragon) and the copy deck every page reads
+const DECK_JSON: &str = include_str!("../web/deck.json");
+const DRAGON: &[(&str, &str, &[u8])] = &[
+    ("sleeping.webp", "image/webp", include_bytes!("../web/dragon/sleeping.webp")),
+    ("sleeping-2x.webp", "image/webp", include_bytes!("../web/dragon/sleeping-2x.webp")),
+    ("sleeping.png", "image/png", include_bytes!("../web/dragon/sleeping.png")),
+    ("sleeping-2x.png", "image/png", include_bytes!("../web/dragon/sleeping-2x.png")),
+    ("fire.webp", "image/webp", include_bytes!("../web/dragon/fire.webp")),
+    ("fire-2x.webp", "image/webp", include_bytes!("../web/dragon/fire-2x.webp")),
+    ("fire.png", "image/png", include_bytes!("../web/dragon/fire.png")),
+    ("fire-2x.png", "image/png", include_bytes!("../web/dragon/fire-2x.png")),
+];
+async fn dragon(axum::extract::Path(p): axum::extract::Path<String>) -> Response {
+    match DRAGON.iter().find(|(name, _, _)| *name == p) {
+        Some((_, mime, body)) => ([(axum::http::header::CONTENT_TYPE, *mime), (axum::http::header::CACHE_CONTROL, "max-age=86400")], *body).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
 const HELP: &str = "hi.ai: a prompt graph you can watch
 
 usage:
   hi-ai                           start it if needed and open the app window (without a screen: the server, below)
   hi-ai serve [--dry] [graph.json]  run the server here (HI_AI_ADDR, default 127.0.0.1:8650); a flag alone does the same
+                                  --dry with HI_AI_FIXTURES=<folder>: the pages read every .json from that folder
                                   graphs/research.json: scope, three finders side by side, writer, checker
   hi-ai open                      the same as plain hi-ai, always opens the window
+  hi-ai update [--yes]            look for a newer release; on a yes close hi.ai, install it and open hi.ai again
   hi-ai doctor [--json]           check what is installed and what is missing
+  hi-ai catalog check             fetch the signed model list once, check its signature and print one line
   hi-ai desktop install|remove    add or remove the launcher and icons
   hi-ai brain ls|find|overview|read|raw|propose|help
   hi-ai code index|where|status
@@ -263,6 +301,7 @@ async fn ask_cli(args: &[String]) -> i32 {
             "--key-in" | "--key-file" => key_file = it.next().cloned(),
             "--model" => model = it.next().cloned().unwrap_or_default(),
             "--extra" => extra = it.next().cloned(),
+            "--headers-in" => _ = it.next(),
             _ => prompt = Some(a.clone()),
         }
     }
@@ -285,7 +324,14 @@ async fn ask_cli(args: &[String]) -> i32 {
         k => k.map(|k| k.unwrap_or_default()),
     };
     // the caller (a graph) sets the real time limit; this only stops a server that never ends
-    let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(1800)).build() else { return 1 };
+    let headers = match keytest::headers_of_command(args) {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let Ok(http) = reqwest::Client::builder().default_headers(headers).timeout(Duration::from_secs(1800)).build() else { return 1 };
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
     match chat_at(&http, &url, &model, key.as_deref(), json!([{"role": "user", "content": prompt}]), extra).await {
         Ok((text, u)) => {
@@ -312,7 +358,15 @@ pub(crate) fn server_base(spec: &agent::Spec) -> Option<&str> {
     spec.command.get(1).is_some_and(|a| a == "ask").then(|| spec.command.get(i + 1).map(String::as_str)).flatten()
 }
 
+#[cfg(test)]
 pub(crate) async fn server_chat(spec: &agent::Spec, system: &str, prompt: &str) -> Option<Result<String, String>> {
+    Some(server_chat_usage(spec, system, prompt).await?.map(|r| r.0))
+}
+
+/// like server_chat, with the server's usage block. A server on this computer is asked to keep the prompt it already read
+/// (`cache_prompt`, the llama.cpp server's switch), so the fixed prefix of a helper request is not read again; a paid API is
+/// sent nothing extra, because it may refuse a field it does not know.
+pub(crate) async fn server_chat_usage(spec: &agent::Spec, system: &str, prompt: &str) -> Option<Result<(String, Value), String>> {
     let arg = |f: &str| spec.command.iter().position(|a| a == f).and_then(|i| spec.command.get(i + 1)).map(String::as_str);
     let base = server_base(spec)?;
     Some(
@@ -325,10 +379,14 @@ pub(crate) async fn server_chat(spec: &agent::Spec, system: &str, prompt: &str) 
                 return Err("the model is starting, try again".into());
             }
             let key = arg("--key-in").or_else(|| arg("--key-file")).map(keys::read).transpose()?;
-            let http = reqwest::Client::builder().timeout(left).build().map_err(|e| e.to_string())?;
+            let http = reqwest::Client::builder().default_headers(keytest::headers_of_command(&spec.command)?).timeout(left).build().map_err(|e| e.to_string())?;
             let messages = json!([{"role": "system", "content": system}, {"role": "user", "content": prompt}]);
             let url = format!("{}/chat/completions", base.trim_end_matches('/'));
-            chat_at(&http, &url, arg("--model").unwrap_or_default(), key.as_deref(), messages, extra_of(arg("--extra"))?).await.map(|r| r.0)
+            let mut extra = extra_of(arg("--extra"))?;
+            if setup::is_local_url(base) {
+                extra.as_object_mut().map(|o| o.entry("cache_prompt").or_insert(json!(true)));
+            }
+            chat_at(&http, &url, arg("--model").unwrap_or_default(), key.as_deref(), messages, extra).await
         }
         .await,
     )
@@ -930,6 +988,8 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/voice/stop", post(voice_stop))
         .route("/agents", get(|| async { page(AGENTS_PAGE, "/agents") }))
         .route("/agents.json", get(agentedit::list))
+        .route("/agents/verify.json", get(verify::get_route))
+        .route("/agents/verify", post(verify::post_route))
         .route("/agents/models.json", get(agentedit::models_route))
         .route("/requests", get(|| async { page(REQUESTS_PAGE, "/requests") }))
         .route("/requests.json", get(requests_json))
@@ -984,7 +1044,11 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/setup/connections.json", get(setup::connections))
         .route("/setup/connection", post(setup::connection_change))
         .route("/setup/local.json", get(setup::local))
+        .route("/hardware.json", get(hardware::get))
+        .route("/platform.json", get(platform::get))
+        .route("/hardware/refresh", post(hardware::refresh))
         .route("/setup/model-server", post(setup::add_server))
+        .route("/setup/key-test", post(keytest::post))
         .route("/setup/key-to-keyring", post(setup::key_to_keyring_route))
         .route("/setup/system", post(setup::set_system))
         .route("/setup/starter", post(setup::write_starter_route))
@@ -1002,8 +1066,14 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/setup/local/ensure", post(local::ensure_route))
         .route("/setup/cloud.json", get(setup::cloud))
         .route("/setup/first-answer", post(setup::first_answer))
+        .route("/setup/offers.json", get(offers::get))
+        .route("/setup/flow.json", get(setupflow::get))
+        .route("/setup/skip", post(setupflow::skip))
+        .route("/keys.json", get(keys::get))
         .route("/setup/git.json", get(setup::git_state))
         .route("/setup/git-host", post(setup::set_git_host))
+        .route("/setup/git-identity", post(forge::git_identity))
+        .route("/setup/forge-test", post(forge::forge_test))
         .route("/turn", get(|| async { page(TURN_PAGE, "/turn") }))
         .route("/turn.json", get(turn::route))
         .route("/board", get(|| async { page(BOARD_PAGE, "/board") }))
@@ -1020,10 +1090,14 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/board/new", post(board::new_card))
         .route("/relay/{tok}/{name}/{*rest}", any(board::relay))
         .route("/phone.json", get(phone::state))
+        .route("/phone/link.json", get(phone::link))
         .route("/phone/on", post(phone::on))
         .route("/phone/off", post(phone::off))
         .route("/phone/control", post(phone::control))
+        .route("/phone/notice", post(phone::set_notice))
+        .route("/phone/notice/test", post(phone::test_notice))
         .route("/phone/qr.svg", get(phone::qr))
+        .route("/setup/mesh.json", get(phone::mesh_state))
         .route("/files", post(board::upload).layer(axum::extract::DefaultBodyLimit::max(board::MAX_FILE_BYTES)))
         .route("/board/{id}/move", post(board::move_card))
         .route("/board/{id}/delete", post(board::delete_card))
@@ -1069,6 +1143,8 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/vendor/xterm.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], XTERM_JS) }))
         .route("/vendor/addon-fit.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], FIT_JS) }))
         .route("/vendor/monaco/{*path}", get(monaco))
+        .route("/dragon/{name}", get(dragon))
+        .route("/deck.json", get(|| async { ([(axum::http::header::CONTENT_TYPE, "application/json"), (axum::http::header::CACHE_CONTROL, "no-cache")], DECK_JSON) }))
         .route("/vendor/addon-search.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], SEARCH_JS) }))
         .route("/vendor/xterm.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], XTERM_CSS) }))
         .route("/budget", get(|| async { page(BUDGET_PAGE, "/budget") }))
@@ -1094,6 +1170,17 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         )
         // which start of the server this is: a page made by an earlier start (before an install) reloads (web/ui.js)
         .route("/server-start", get(|| async { std::process::id().to_string() }))
+        // the app window asks this a few times a second and hides the moment a stop begins, not when it ends
+        .route(
+            "/stopping",
+            get(|| async {
+                if STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
+                    "1"
+                } else {
+                    "0"
+                }
+            }),
+        )
         .route("/quit", post(quit))
         // {hi} greets on the desktop launcher; {ai} marks the running app (tab, taskbar, tray); both in the picked design
         .route("/icon-hi.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], look::icon(look::ICONS_HI, &look::design())) }))
@@ -1115,6 +1202,9 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/agents-md/line", post(agentsmd::put_line))
         .route("/skills/link", post(skills::link_route))
         .route("/skills/unlink", post(skills::unlink_route))
+        .route("/skills/switch", post(skills::switch_route))
+        .route("/skills/watch.json", get(skillwatch::get))
+        .route("/skills/watch", post(skillwatch::set))
         .route("/skills/trigger", post(skills::trigger))
         .route("/toolshed.json", get(toolshed::list))
         .route("/toolshed/add", post(toolshed::add))
@@ -1284,6 +1374,9 @@ pub(crate) fn owner_only_file(path: &std::path::Path) -> std::io::Result<std::fs
     o.open(path)
 }
 
+/// a stop has begun: the server still answers while its terminals end, and /stopping says so
+static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Ctrl-C or SIGTERM, then every terminal is stopped (TERM, then KILL) before the server exits.
 async fn shutdown(app: Arc<App>) {
     #[cfg(unix)]
@@ -1295,6 +1388,7 @@ async fn shutdown(app: Arc<App>) {
     #[cfg(not(unix))]
     let term = std::future::pending::<Option<()>>();
     tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term => {}, _ = desktop::QUIT.notified() => {} }
+    STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
     desktop::close_window();
     // open page sockets could hold a graceful stop forever
     tokio::spawn(async {
@@ -1390,7 +1484,8 @@ async fn hook() {
 // Shared with `run` so a subcommand cannot exist in one without the other; keeping the words in one const
 // list and driving both `is_server_start` and the subcommand match from it is least fragile because adding
 // a branch to `run` without updating `SUBCOMMANDS` stops it from running, and tests check both stay in sync.
-const SUBCOMMANDS: &[&str] = &["--help", "-h", "help", "--version", "-V", "ask", "follow", "brain", "code", "report", "research", "doctor", "open", "desktop", "hook", "rule", "usage-tap"];
+const SUBCOMMANDS: &[&str] =
+    &["--help", "-h", "help", "--version", "-V", "ask", "follow", "brain", "code", "report", "research", "doctor", "catalog", "open", "update", "desktop", "hook", "rule", "usage-tap"];
 
 fn is_server_start(args: &[String]) -> bool {
     is_server_start_with(args, desktop::has_screen())
@@ -1443,8 +1538,10 @@ async fn run(mut args: Vec<String>) {
             "report" => std::process::exit(report::cli(&args[1..]).await),
             "research" => std::process::exit(research::cli(&args[1..]).await),
             "doctor" => std::process::exit(setup::cli(&args[1..]).await),
+            "catalog" => std::process::exit(local::catalog_cli(&args[1..]).await),
             // plain `hi-ai` opens the app; with no screen it serves instead, so a terminal on a server still gets an answer
             "open" => std::process::exit(desktop::open_cli()),
+            "update" => std::process::exit(updates::cli(&args[1..])),
             "desktop" => std::process::exit(desktop::cli(&args[1..])),
             "hook" => return hook().await,
             "rule" => std::process::exit(rules::cli(&args[1..])),
@@ -1472,11 +1569,17 @@ async fn run(mut args: Vec<String>) {
     let graph: Graph = serde_json::from_str(&src).unwrap_or_else(|e| die(format!("bad graph: {e}")));
     graph.check().unwrap_or_else(|e| die(format!("bad graph: {e}")));
     let brain = if args.iter().any(|a| a == "--dry") { Brain::Dry(DRY_WAIT) } else { Brain::Writer };
+    let fixtures = fixture::folder(&args, std::env::var_os("HI_AI_FIXTURES")).unwrap_or_else(|e| die(e));
     let addr = std::env::var("HI_AI_ADDR").unwrap_or_else(|_| "127.0.0.1:8650".into());
     // bound before the board loads: a second server (a manual start while the tray one runs) stops here, before it commits in running cards' worktrees
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| die(format!("cannot listen on {addr}: {e}")));
     // warm the slow rule scan so the first Start load page does not wait for it
     tokio::spawn(conflicts_cached());
+    // the same for the program check: asked one after another by a first page, the cold starts add up to seconds.
+    // A plain thread, so a quit during the check does not wait for it
+    if fixtures.is_none() {
+        std::thread::spawn(verify::warm);
+    }
     let app = Arc::new(App {
         graph,
         brain,
@@ -1498,7 +1601,11 @@ async fn run(mut args: Vec<String>) {
         idea_prompt(app.clone(), addr.clone(), color);
     }
 
-    let routes = routes(app.clone());
+    let mut routes = routes(app.clone());
+    if let Some(dir) = fixtures {
+        eprintln!("hi.ai: fixture mode: every .json answer comes from {}, nothing is saved", dir.display());
+        routes = fixture::layer(routes, dir);
+    }
     // the phone link serves the same routes behind its own gate
     let _ = app.phone.routes.set(routes.clone());
     let router = gated(routes, &addr);
@@ -1752,7 +1859,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn test_app(graph: Graph, files: agent::Files) -> App {
+    pub(crate) fn test_app(graph: Graph, files: agent::Files) -> App {
         App {
             graph,
             brain: Brain::Dry(Duration::ZERO),
@@ -1928,6 +2035,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_keys_route_answers_the_fixture_shape() {
+        let d = std::env::temp_dir().join(format!("hiai-test-keys-route-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let config = d.join("agents.json");
+        std::fs::write(&config, json!({"agents": [{"name": "provider-a", "command": ["hi-ai", "ask", "--key-in", "keyring:provider-a"]}]}).to_string()).unwrap();
+        let files = agent::Files { config, log: PathBuf::from("/nonexistent/log") };
+        let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files));
+        let got = keys::get(State(app), HeaderMap::new()).await;
+        assert_eq!(got.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(got.into_body(), 1 << 16).await.unwrap()).unwrap();
+        let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/contracts/keys.json")).unwrap();
+        let fields = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(fields(&body), fields(&fixture));
+        assert_eq!(fields(&body["keys"][0]), fields(&fixture["keys"][0]), "every place has the fixture's fields");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn the_offers_route_answers_the_fixture_shape() {
+        let files = agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") };
+        let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files));
+        let got = offers::get(State(app), HeaderMap::new()).await;
+        assert_eq!(got.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(got.into_body(), 1 << 22).await.unwrap()).unwrap();
+        let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/contracts/setup/offers.json")).unwrap();
+        let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(keys(&body), keys(&fixture), "every section is present, unknown ones null");
+    }
+
+    #[tokio::test]
     async fn a_phone_needs_its_one_time_pairing_and_then_reaches_only_the_board() {
         let mut app = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") });
         app.board = Arc::new(board::Board::load(std::env::temp_dir().join(format!("hiai-test-board-phone-{}.json", std::process::id())), "127.0.0.1:0"));
@@ -1944,7 +2081,11 @@ mod tests {
         let _ = app.phone.routes.set(routes);
         phone::start(&app, "127.0.0.1").await.unwrap();
         let v: Value = serde_json::from_slice(&axum::body::to_bytes(phone::state(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap();
-        let (link, base) = (v["link"].as_str().unwrap().to_string(), format!("http://{}", v["addr"].as_str().unwrap()));
+        let link = serde_json::from_slice::<Value>(&axum::body::to_bytes(phone::link(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap()["link"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let base = format!("http://{}", v["addr"].as_str().unwrap());
         let c = reqwest::Client::new();
         let get = |p: &str, cookie: &str| c.get(format!("{base}{p}")).header("cookie", cookie).send();
         assert_eq!(get("/board.json", "").await.unwrap().status(), 403);
@@ -2010,7 +2151,10 @@ mod tests {
                 let st: Value = serde_json::from_slice(&axum::body::to_bytes(phone::state(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap();
                 let addr = st["addr"].as_str().unwrap().to_string();
                 let base = format!("http://{addr}");
-                let link = st["link"].as_str().unwrap().to_string();
+                let link = serde_json::from_slice::<Value>(&axum::body::to_bytes(phone::link(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap()["link"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
                 let c = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap();
                 let pair_resp = c.get(&link).send().await.unwrap();
                 assert_eq!(pair_resp.status(), 200);

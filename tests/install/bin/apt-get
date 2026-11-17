@@ -1,0 +1,14 @@
+#!/bin/sh
+# Fake apt-get that reads all of its standard input, as a package manager or a debconf prompt can.
+# When install.sh is piped to sh, that input is the rest of the script.
+# "install" puts the two programs where the deb puts them, below HIAI_ROOT. HIAI_FAKE_APT=nothing installs nothing and still exits 0.
+echo "apt-get $*" >> "$HIAI_TEST_LOG"
+cat > /dev/null
+case " $* " in
+  *" install "*)
+    if [ "${HIAI_FAKE_APT:-}" != nothing ]; then
+      mkdir -p "$HIAI_ROOT/usr/bin"
+      cp "$(dirname "$0")/hi-ai" "$(dirname "$0")/hi-ai-window" "$HIAI_ROOT/usr/bin/"
+    fi ;;
+esac
+exit 0

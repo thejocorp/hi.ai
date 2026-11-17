@@ -1,0 +1,14 @@
+{
+  "pretty_name": "SteamOS GNU/Linux 2.0 (brewmaster)",
+  "family_chain": [
+    "steamos",
+    "debian"
+  ],
+  "family": "debian",
+  "package_manager": "apt-get",
+  "package_managers": [
+    "apt-get"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

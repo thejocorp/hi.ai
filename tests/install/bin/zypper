@@ -1,0 +1,7 @@
+#!/bin/sh
+# Fake zypper: logs the call, reads all of its standard input, and from then on the fake ldd finds every library.
+# HIAI_FAKE_ZYPPER_EXIT is its exit code (106: installed, a repository was skipped).
+echo "zypper $*" >> "$HIAI_TEST_LOG"
+cat > /dev/null
+: > "$HIAI_ROOT/libraries-installed"
+exit "${HIAI_FAKE_ZYPPER_EXIT:-0}"

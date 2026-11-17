@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {"step": "computer", "state": "done", "reason": "ready", "needs": null, "detail": null},
+    {"step": "models", "state": "done", "reason": "ready", "needs": null, "detail": null},
+    {"step": "brain", "state": "done", "reason": "ready", "needs": null, "detail": null},
+    {"step": "harness", "state": "todo", "reason": "not_chosen", "needs": null, "detail": null},
+    {"step": "helper", "state": "skipped", "reason": "skipped", "needs": null, "detail": null},
+    {"step": "voice", "state": "todo", "reason": "not_ready", "needs": null, "detail": null},
+    {"step": "git", "state": "todo", "reason": "not_chosen", "needs": null, "detail": null},
+    {"step": "phone", "state": "blocked", "reason": "no_mesh", "needs": null, "detail": null},
+    {"step": "updates", "state": "todo", "reason": "update_waiting", "needs": null, "detail": "0.1.4"}
+  ],
+  "current": "harness",
+  "done": 3
+}

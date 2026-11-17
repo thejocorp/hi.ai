@@ -1,0 +1,16 @@
+{
+  "pretty_name": "elementary OS 7 Horus",
+  "family_chain": [
+    "elementary",
+    "ubuntu",
+    "debian"
+  ],
+  "family": "debian",
+  "package_manager": "apt-get",
+  "package_managers": [
+    "apt-get",
+    "flatpak"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

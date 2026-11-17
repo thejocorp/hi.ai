@@ -79,6 +79,15 @@ pub const RULES: &[Rule] = &[Rule {
     matcher: "",
     timeout: 5,
 }, Rule {
+    id: "usage-watch",
+    name: "Tell every session how to watch the usage",
+    why: "When a Claude Code session starts, hi.ai adds a short rule to it from the Usage watch setting on the Skills area: Off adds nothing, Auto says the watch applies only while the session runs helper agents, Always says it applies to every session. The rule names the slow down and park percentages you set and says to go on by itself after the reset. It is text the agent reads; it costs a few lines of context and no tokens to run.",
+    strength: "agent enforced",
+    agent: "Claude Code",
+    event: "SessionStart",
+    matcher: "",
+    timeout: 5,
+}, Rule {
     id: "hermes",
     name: "Hermes follows these rules too",
     why: "Hermes keeps its hooks for every project in one file, its config.yaml. With this on, hi.ai adds one hook there with hermes config set; the hooks you have stay. From then on Hermes's own tools cannot read .env files in each project where Block reading .env files is on, and only there; a program Hermes starts still can. If hi.ai moves or goes away, Hermes works on as before: the hook fails open.",
@@ -383,6 +392,7 @@ pub fn cli(args: &[String]) -> i32 {
             2
         }
         Some("no-env") => 0,
+        Some("usage-watch") => crate::skillwatch::hook(),
         Some("tests-before-stop") => tests_before_stop(&call),
         Some("format-after-edit") => format_after_edit(&call),
         _ => {
@@ -766,7 +776,7 @@ pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Que
     let now: Value = fs::read_to_string(file(&folder)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
     let tracked = std::process::Command::new("git").arg("-C").arg(&folder).args(["check-ignore", "-q", ".claude/settings.local.json"]).status().map(|s| s.code() == Some(1)).unwrap_or(false);
     let git_on = hook_file(&folder).ok().and_then(|p| fs::read_to_string(p).ok()).is_some_and(|t| is_our_hook(&t));
-    let hermes = crate::setup::on_path("hermes", &std::env::var_os("PATH").unwrap_or_default()).is_some();
+    let hermes = crate::verify::installed("hermes", &std::env::var_os("PATH").unwrap_or_default());
     // shortcut: reads the default profile's file; a person on another Hermes profile sees "off" until S64 asks Hermes
     let hermes_file = std::env::var_os("HERMES_HOME").map_or_else(|| crate::budget::home_dir().join(".hermes"), PathBuf::from).join("config.yaml");
     let hermes_on = fs::read_to_string(hermes_file).is_ok_and(|t| t.contains(" rule no-env --hermes"));
@@ -1061,10 +1071,10 @@ mod tests {
     fn rules_list_adapts_to_picked_agent_with_no_dead_switches() {
         let proj = Path::new("/tmp/proj");
         let empty = json!({});
-        // Claude Code gets its 3 hooks, the usage tap and the git hook
+        // Claude Code gets its 3 hooks, the usage tap, the usage watch and the git hook
         let c = list_payload(Some("claude"), Some(proj), &empty, true, false, true, false);
         let c_ids: Vec<&str> = c["rules"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
-        assert_eq!(c_ids, ["no-env", "leak-guard", "tests-before-stop", "format-after-edit", "usage-tap"]);
+        assert_eq!(c_ids, ["no-env", "leak-guard", "tests-before-stop", "format-after-edit", "usage-tap", "usage-watch"]);
         assert!(c["hooks_note"].is_null());
         // Hermes gets its hook, per-project no-env gate, and git hook (no Claude Stop/PostToolUse switches)
         let h = list_payload(Some("hermes"), Some(proj), &empty, true, false, true, true);

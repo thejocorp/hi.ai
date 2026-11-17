@@ -1,0 +1,8 @@
+PRETTY_NAME="Deepin GNU/Linux (Server 15)"
+NAME="Deepin GNU/Linux"
+VERSION_ID="15"
+VERSION="15 (server)"
+ID=deepin
+HOME_URL="http://www.deepin.com/"
+SUPPORT_URL="http://www.deepin.com/support/"
+BUG_REPORT_URL="http://mantis.linuxdeepin.com/"

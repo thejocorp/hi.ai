@@ -7,6 +7,8 @@
 //!
 //!     hi-ai-window [URL]
 //!     hi-ai-window --update [ADDRESS]
+//!     hi-ai-window --check [ADDRESS]
+//!     hi-ai-window update [--yes]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::{
@@ -31,6 +33,8 @@ use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
 /// the Cockpit, the page `hi-ai open` and the tray open too
 const DEFAULT_URL: &str = "http://127.0.0.1:8650/idea";
+/// the server ends itself within 6 s of a quit; the window kills the one it started only after this
+const SERVER_STOP_LIMIT: Duration = Duration::from_secs(8);
 /// how often the window looks for a newer release after the first look, a little after it starts
 const CHECK_EVERY: Duration = Duration::from_secs(3600);
 const FLAGS: StateFlags = StateFlags::SIZE.union(StateFlags::POSITION).union(StateFlags::MAXIMIZED);
@@ -46,13 +50,14 @@ const SCHEMES: &[(&str, &str)] = &[
     ("shell", include_str!("../../hi-ai-shell.colors")),
 ];
 #[cfg(target_os = "linux")]
-const ICONS: &[(&str, &str)] = &[
-    ("css", include_str!("../../../web/icon-ai-css.svg")),
-    ("html", include_str!("../../../web/icon-ai-html.svg")),
-    ("javascript", include_str!("../../../web/icon-ai-javascript.svg")),
-    ("python", include_str!("../../../web/icon-ai-python.svg")),
-    ("rust", include_str!("../../../web/icon-ai-rust.svg")),
-    ("shell", include_str!("../../../web/icon-ai-shell.svg")),
+/// per design: the `ai` icon (window open and shown) and the `hi` icon (closed or minimised), S120
+const ICONS: &[(&str, &str, &str)] = &[
+    ("css", include_str!("../../../web/icon-ai-css.svg"), include_str!("../../../web/icon-hi-css.svg")),
+    ("html", include_str!("../../../web/icon-ai-html.svg"), include_str!("../../../web/icon-hi-html.svg")),
+    ("javascript", include_str!("../../../web/icon-ai-javascript.svg"), include_str!("../../../web/icon-hi-javascript.svg")),
+    ("python", include_str!("../../../web/icon-ai-python.svg"), include_str!("../../../web/icon-hi-python.svg")),
+    ("rust", include_str!("../../../web/icon-ai-rust.svg"), include_str!("../../../web/icon-hi-rust.svg")),
+    ("shell", include_str!("../../../web/icon-ai-shell.svg"), include_str!("../../../web/icon-hi-shell.svg")),
 ];
 
 /// what the window knows besides the page: the server it started (and so stops), when it was last shown, and that a quit is under way
@@ -67,14 +72,24 @@ struct State {
     updating: AtomicBool,
     /// the newer release the page offers (web/ui.js hiaiUpdate)
     ready: Mutex<Option<String>>,
-    /// the update question is open, so a second one waits for it
-    asking: AtomicBool,
+    /// a click or an install is working; a second click is answered with what it shows now
+    busy: AtomicBool,
+    /// what the page was last told about the update (the sheet's words), so a click while it works shows it again
+    last: Mutex<Option<serde_json::Value>>,
+    /// a newer version is already installed on disk, and this window still runs the old one
+    restart_to: Mutex<Option<String>>,
+    /// set at start from the note an install leaves; the page is told once after it loads
+    done: Mutex<Option<String>>,
 }
 
 fn main() {
     let context = tauri::generate_context!();
-    if std::env::args().nth(1).as_deref() == Some("--update") {
-        return update_alone(context, std::env::args().nth(2));
+    match std::env::args().nth(1).as_deref() {
+        Some("--update") => return update_alone(context, std::env::args().nth(2), false),
+        Some("--check") => return update_alone(context, std::env::args().nth(2), true),
+        // `hi.ai update` from the app's own program (the AppImage): the server program does the work, with this one as the installer
+        Some("update") => return update_command(),
+        _ => {}
     }
     // the close dialog and a select's list are GTK's own: dark, unless the person picked a theme
     #[cfg(target_os = "linux")]
@@ -88,7 +103,19 @@ fn main() {
     });
     gpu_workaround();
     let design = Mutex::new(picked(&config_dir().join("look.json")));
-    let state = State { url, design, server: Mutex::new(None), shown_at: Mutex::new(Instant::now()), quitting: AtomicBool::new(false), updating: AtomicBool::new(false), ready: Mutex::new(None), asking: AtomicBool::new(false) };
+    let state = State {
+        url,
+        design,
+        server: Mutex::new(None),
+        shown_at: Mutex::new(Instant::now()),
+        quitting: AtomicBool::new(false),
+        updating: AtomicBool::new(false),
+        ready: Mutex::new(None),
+        busy: AtomicBool::new(false),
+        last: Mutex::new(None),
+        restart_to: Mutex::new(None),
+        done: Mutex::new(None),
+    };
     tauri::Builder::default()
         // first, so a second start hands over and exits before it opens anything; the open window shows itself
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -188,6 +215,10 @@ fn stays(u: &Url, home: &Url) -> bool {
 
 fn open(app: &AppHandle) -> tauri::Result<()> {
     let st = app.state::<State>();
+    // read here, after the single-instance check: a second start that only hands over must not take the note
+    if let Ok(mut done) = st.done.lock() {
+        *done = updated_note();
+    }
     let up = answers(&st.url);
     // without a server the window opens on its own page and takes the real one when the server answers
     let first = if up { WebviewUrl::External(st.url.clone()) } else { WebviewUrl::App("index.html".into()) };
@@ -213,7 +244,8 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
             // the page's "update to" link (web/ui.js): the window installs, the page stays as it is
             if u.path() == "/app-update" {
                 let app = nav_app.clone();
-                std::thread::spawn(move || ask_update(&app));
+                let what = u.query().unwrap_or_default().to_string();
+                std::thread::spawn(move || update_request(&app, &what));
                 return false;
             }
             true
@@ -238,7 +270,23 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
                 if let Some(version) = w.state::<State>().ready.lock().ok().and_then(|r| r.clone()) {
                     let _ = w.eval(update_js(&version));
                 }
+                if let Some(version) = w.state::<State>().restart_to.lock().ok().and_then(|r| r.clone()) {
+                    let _ = w.eval(restart_js(Some(&version).filter(|v| !v.is_empty()).map(String::as_str)));
+                }
+                // right after an update: the new version says so, once
+                let running = w.app_handle().package_info().version.to_string();
+                let on_server = p.url().origin() == w.state::<State>().url.origin();
+                if let Some(to) = on_server.then(|| w.state::<State>().done.lock().ok().and_then(|mut d| d.take())).flatten().filter(|to| *to == running) {
+                    let p = progress("done", None, Some(&to), None, None);
+                    // a page may send the window on (first run goes to setup) and its script starts late: a moment later, on whatever page is there
+                    let w = w.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(1500));
+                        let _ = w.eval(format!("(function f(n) {{ if (window.hiaiUpdateProgress && typeof hiaiDeck != 'undefined') hiaiUpdateProgress({p}); else if (n < 50) setTimeout(f, 200, n + 1); }})(0);"));
+                    });
+                }
                 let _ = w.show();
+                sync_icon(&w);
             }
         });
     if let Ok(ground) = cols[0].parse() {
@@ -257,6 +305,7 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(2500));
         let _ = shown.show();
+        sync_icon(&shown);
     });
     let h = app.clone();
     w.on_window_event(move |e| window_event(&h, e));
@@ -264,6 +313,10 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     std::thread::spawn(move || watch(&h, up));
     let h = app.clone();
     std::thread::spawn(move || follow(&h));
+    #[cfg(unix)]
+    on_stop_signals(app.clone());
+    let h = app.clone();
+    std::thread::spawn(move || watch_install(&h));
     if app.config().plugins.0.contains_key("updater") {
         let h = app.clone();
         std::thread::spawn(move || updates(&h));
@@ -272,21 +325,25 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Looks for a newer release a little after the start and then every hour (latest.json on the GitHub releases page; the
-/// address and the public key come in with packages.yml on a version tag). A new one is offered in a question and in the
-/// page's status line, and installs only after a yes. Each version is asked about once per start, also when its install
-/// failed; the status line keeps offering it. The updater installs only what the release key signed.
+/// address and the public key come in with packages.yml on a version tag). A new one shows in the page's status line, and
+/// the first time per start also as the update question in the page's sheet. It installs only after a yes. The updater
+/// installs only what the release key signed. A newer version that an outside install already put on disk is not offered
+/// again: the page offers the restart instead (`watch_install`).
 fn updates(app: &AppHandle) {
     let mut wait = Duration::from_secs(20);
-    let mut declined = String::new();
+    let mut asked = String::new();
     loop {
         std::thread::sleep(wait);
         wait = CHECK_EVERY;
+        if app.state::<State>().restart_to.lock().is_ok_and(|r| r.is_some()) {
+            continue;
+        }
         match newest(app, None) {
             Ok(Some(update)) => {
                 offer_in_page(app, &update.version);
-                if update.version != declined {
-                    offer(app, &update);
-                    declined = update.version;
+                if update.version != asked && !app.state::<State>().busy.load(SeqCst) {
+                    say(app, offer_progress(&update));
+                    asked = update.version;
                 }
             }
             Ok(None) => {}
@@ -310,6 +367,11 @@ fn update_js(version: &str) -> String {
     format!("if (window.hiaiUpdate) hiaiUpdate({});", serde_json::Value::String(version.into()))
 }
 
+/// the status line says "restart to finish the update" instead of offering the same update again
+fn restart_js(version: Option<&str>) -> String {
+    format!("if (window.hiaiUpdate) hiaiUpdate({}, true);", serde_json::json!(version))
+}
+
 fn offer_in_page(app: &AppHandle, version: &str) {
     if let Ok(mut ready) = app.state::<State>().ready.lock() {
         *ready = Some(version.into());
@@ -319,43 +381,74 @@ fn offer_in_page(app: &AppHandle, version: &str) {
     }
 }
 
-/// The page's "update to" link: the newest release once more (a newer one may have come out since), then the same question.
-fn ask_update(app: &AppHandle) {
-    let text = match newest(app, None) {
-        Ok(Some(update)) => {
-            offer_in_page(app, &update.version);
-            offer(app, &update);
-            return;
-        }
-        Ok(None) => format!("hi.ai {} is the newest release.", app.package_info().version),
-        Err(e) => format!("hi.ai could not look for a newer release: {e}"),
-    };
-    let _ = app.dialog().message(text).title("hi.ai").blocking_show();
+/// what the sheet in the page shows (web/ui.js hiaiUpdateProgress, src/updates.rs Progress); every field is always there
+fn progress(phase: &str, percent: Option<u8>, version: Option<&str>, notes: Option<&str>, error: Option<&str>) -> serde_json::Value {
+    serde_json::json!({"phase": phase, "percent": percent, "version": version, "notes": notes, "error": error})
 }
 
-/// The question, then on a yes: download (the updater checks the signature), install, open again;
-/// while another question is open this one is not asked.
-fn offer(app: &AppHandle, update: &tauri_plugin_updater::Update) {
+fn offer_progress(update: &tauri_plugin_updater::Update) -> serde_json::Value {
+    progress("offer", None, Some(&update.version), update.body.as_deref().map(str::trim).filter(|n| !n.is_empty()), None)
+}
+
+/// tells the page, and keeps it for a click that comes while this still shows
+fn say(app: &AppHandle, p: serde_json::Value) {
+    if let Ok(mut last) = app.state::<State>().last.lock() {
+        *last = Some(p.clone());
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        // the page's script may not have run yet: ask again for 10 seconds
+                    let _ = w.eval(format!("(function f(n) {{ if (window.hiaiUpdateProgress && typeof hiaiDeck != 'undefined') hiaiUpdateProgress({p}); else if (n < 50) setTimeout(f, 200, n + 1); }})(0);"));
+    }
+}
+
+/// The page asks (web/ui.js): a plain click is "look for a newer release and show me", `?go` is the yes, `?restart` finishes an
+/// install that happened outside. Every call is answered in the page at once, whatever is already going on.
+fn update_request(app: &AppHandle, what: &str) {
     let st = app.state::<State>();
-    if st.asking.swap(true, SeqCst) {
+    if st.busy.swap(true, SeqCst) {
+        // working already: show what it shows now
+        let again = st.last.lock().ok().and_then(|l| l.clone()).unwrap_or_else(|| progress("checking", None, None, None, None));
+        say(app, again);
         return;
     }
-    let notes = update.body.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(|n| format!("\n\n{n}")).unwrap_or_default();
-    let text = format!(
-        "hi.ai {} is ready. You have {}.{notes}\n\nUpdate now downloads it, closes hi.ai, installs it and opens it again. Tasks that run on the board stop; their work so far stays in their worktrees.",
-        update.version, update.current_version
-    );
-    let yes = app.dialog().message(text).title("Update hi.ai?").buttons(MessageDialogButtons::OkCancelCustom("Update now".into(), "Later".into())).blocking_show();
-    if yes {
-        install(app, update);
+    match what {
+        "restart" => {
+            say(app, progress("restarting", None, None, None, None));
+            st.updating.store(true, SeqCst);
+            leave(app);
+            app.restart();
+        }
+        "go" => {
+            say(app, progress("checking", None, None, None, None));
+            match newest(app, None) {
+                Ok(Some(update)) => install(app, &update),
+                Ok(None) => say(app, progress("newest", None, Some(&app.package_info().version.to_string()), None, None)),
+                Err(e) => say(app, progress("failed", None, None, None, Some(&format!("hi.ai could not look for a newer release: {e}")))),
+            }
+        }
+        _ => {
+            say(app, progress("checking", None, None, None, None));
+            match newest(app, None) {
+                Ok(Some(update)) => {
+                    offer_in_page(app, &update.version);
+                    say(app, offer_progress(&update));
+                }
+                Ok(None) => say(app, progress("newest", None, Some(&app.package_info().version.to_string()), None, None)),
+                Err(e) => say(app, progress("failed", None, None, None, Some(&format!("hi.ai could not look for a newer release: {e}")))),
+            }
+        }
     }
-    st.asking.store(false, SeqCst);
+    // the install clears this itself while it works; after an answer the next click may ask again
+    if !st.updating.load(SeqCst) {
+        st.busy.store(false, SeqCst);
+    }
 }
 
 /// `hi-ai-window --update [ADDRESS]`: installs the newest release with no window and no question, while hi.ai is closed, and
 /// ends with 0 (installed, or this is the newest) or 1. ADDRESS replaces the update list's address: the release check points
 /// it at the release it tests. Windows finishes the install a moment after this program ends.
-fn update_alone(context: tauri::Context<tauri::Wry>, address: Option<String>) {
+/// `--check [ADDRESS]` installs nothing and prints one line of JSON: {"current","newest","notes"} (`hi-ai update` reads it).
+fn update_alone(context: tauri::Context<tauri::Wry>, address: Option<String>, check_only: bool) {
     let app = tauri::Builder::default().build(context).expect("hi.ai could not start");
     if !app.config().plugins.0.contains_key("updater") {
         eprintln!("hi-ai-window: only a release build updates itself");
@@ -363,6 +456,10 @@ fn update_alone(context: tauri::Context<tauri::Wry>, address: Option<String>) {
     }
     let found = app.handle().plugin(tauri_plugin_updater::Builder::new().build()).map_err(|e| e.to_string()).and_then(|()| newest(app.handle(), address.as_deref()));
     let done = found.and_then(|found| {
+        if check_only {
+            let notes = found.as_ref().and_then(|u| u.body.as_deref()).map(str::trim).filter(|n| !n.is_empty());
+            return Ok(serde_json::json!({"current": app.package_info().version.to_string(), "newest": found.as_ref().map(|u| &u.version), "notes": notes}).to_string());
+        }
         let Some(update) = found else { return Ok(format!("hi.ai {} is the newest release", app.package_info().version)) };
         println!("installing hi.ai {} over {}", update.version, update.current_version);
         let installed = format!("installed hi.ai {}", update.version);
@@ -377,27 +474,39 @@ fn update_alone(context: tauri::Context<tauri::Wry>, address: Option<String>) {
     }
 }
 
+/// `hi-ai-window update`: the server program's `update` with this program as the installer
+fn update_command() {
+    let me = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok());
+    let mut cmd = Command::new(server_program());
+    cmd.arg("update").args(std::env::args().skip(2));
+    if let Some(me) = me {
+        cmd.env("HI_AI_UPDATER", me);
+    }
+    std::process::exit(cmd.status().ok().and_then(|s| s.code()).unwrap_or(1));
+}
+
+/// The install: download (the updater checks the signature), install, close hi.ai, open it again. Every phase shows in the
+/// page; a failure says so there and leaves the running version as it was. Windows closes hi.ai first, it cannot replace
+/// hi-ai.exe while it runs.
 fn install(app: &AppHandle, update: &tauri_plugin_updater::Update) {
     let st = app.state::<State>();
     st.updating.store(true, SeqCst);
-    let w = app.get_webview_window("main");
-    let title = |t: &str| {
-        if let Some(w) = &w {
-            let _ = w.set_title(t);
-        }
-    };
+    let version = update.version.clone();
     let mut got = 0u64;
+    let mut shown = 101u8;
+    say(app, progress("downloading", Some(0), Some(&version), None, None));
     let bytes = tauri::async_runtime::block_on(update.download(
         |n, total| {
             got += n as u64;
-            if let Some(total) = total.filter(|t| *t > 0) {
-                title(&format!("hi.ai: downloading the update, {} %", got * 100 / total));
+            let percent = total.filter(|t| *t > 0).map_or(0, |t| (got * 100 / t).min(100) as u8);
+            if percent != shown {
+                shown = percent;
+                say(app, progress("downloading", Some(percent), Some(&version), None, None));
             }
         },
-        || title("hi.ai: installing the update"),
+        || say(app, progress("installing", None, Some(&version), None, None)),
     ));
     let done = bytes.and_then(|b| {
-        // Windows: the installer replaces hi-ai.exe, which it cannot while the server runs, and then ends this program itself
         if cfg!(windows) {
             leave(app);
         }
@@ -405,18 +514,104 @@ fn install(app: &AppHandle, update: &tauri_plugin_updater::Update) {
     });
     match done {
         Ok(()) => {
+            say(app, progress("restarting", None, Some(&version), None, None));
+            note_updated(&version);
             leave(app);
             app.restart();
         }
         Err(e) => {
-            title("hi.ai");
-            let _ = app.dialog().message(format!("The update did not install: {e}\n\nhi.ai stays as it was.")).title("hi.ai").blocking_show();
+            say(app, progress("failed", None, Some(&version), None, Some(&format!("The update did not install: {e}. hi.ai stays as it was."))));
             if st.quitting.load(SeqCst) {
                 // the server already stopped for the installer: opening again starts it
                 app.restart();
             }
             st.updating.store(false, SeqCst);
+            st.busy.store(false, SeqCst);
         }
+    }
+}
+
+/// the note an install leaves for the window that starts after it: {"to": "<version>"}
+fn updated_file() -> PathBuf {
+    config_dir().join("updated.json")
+}
+
+fn note_updated(version: &str) {
+    let _ = std::fs::create_dir_all(config_dir());
+    let _ = std::fs::write(updated_file(), serde_json::json!({"to": version}).to_string());
+}
+
+/// the version an install said it made, when this window is that version; the note goes either way
+fn updated_note() -> Option<String> {
+    let file = updated_file();
+    let to = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["to"].as_str().map(String::from));
+    let _ = std::fs::remove_file(&file);
+    to
+}
+
+/// what tells that someone replaced the program files under this running window: size, time and (on Unix) the file's number
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Stamp(Option<(u64, std::time::SystemTime, u64)>);
+
+fn stamp(file: &std::path::Path) -> Stamp {
+    #[cfg(unix)]
+    let number = |m: &std::fs::Metadata| std::os::unix::fs::MetadataExt::ino(m);
+    #[cfg(not(unix))]
+    let number = |_: &std::fs::Metadata| 0;
+    Stamp(std::fs::metadata(file).ok().and_then(|m| Some((m.len(), m.modified().ok()?, number(&m)))))
+}
+
+/// the files a replaced install changes: the AppImage itself, else the server program next to this one
+fn installed_files() -> PathBuf {
+    std::env::var_os("APPIMAGE").map(PathBuf::from).unwrap_or_else(server_program)
+}
+
+/// An install from outside (`hi.ai update` in another terminal, a package manager, the install line) replaced the files while
+/// this window keeps running the old code. Pure: it counts as finished when the files changed and name another version than this one.
+/// A file that changed with no readable version still counts (an AppImage cannot be asked); the same version does not.
+fn replaced(before: &Stamp, now: &Stamp, running: &str, on_disk: Option<&str>) -> bool {
+    before != now && now.0.is_some() && on_disk.is_none_or(|v| v != running)
+}
+
+/// the version the program next to this one reports: "hi.ai 0.1.3"
+fn version_on_disk() -> Option<String> {
+    if std::env::var_os("APPIMAGE").is_some() {
+        return None;
+    }
+    let out = Command::new(server_program()).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    String::from_utf8(out.stdout).ok()?.trim().strip_prefix("hi.ai ").map(String::from)
+}
+
+/// every 15 seconds: did an outside install replace the program files? Then the page offers "restart to finish the update".
+fn watch_install(app: &AppHandle) {
+    let file = installed_files();
+    let before = stamp(&file);
+    let running = app.package_info().version.to_string();
+    loop {
+        std::thread::sleep(Duration::from_secs(15));
+        let now = stamp(&file);
+        if before == now || app.state::<State>().updating.load(SeqCst) {
+            continue;
+        }
+        // the file may be half written: look again a little later
+        std::thread::sleep(Duration::from_secs(3));
+        let now = stamp(&file);
+        let version = version_on_disk();
+        if !replaced(&before, &now, &running, version.as_deref()) {
+            continue;
+        }
+        let st = app.state::<State>();
+        if let Ok(mut r) = st.restart_to.lock() {
+            *r = Some(version.clone().unwrap_or_default());
+        }
+        if let Ok(mut r) = st.ready.lock() {
+            *r = None;
+        }
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.eval(restart_js(version.as_deref()));
+        }
+        say(app, progress("restart", None, version.as_deref(), None, None));
+        return;
     }
 }
 
@@ -482,6 +677,7 @@ fn window_event(app: &AppHandle, e: &WindowEvent) {
                 std::thread::sleep(Duration::from_millis(200));
                 if let Some(w) = app.get_webview_window("main").filter(|w| w.is_minimized().unwrap_or(false)) {
                     save_place(&app);
+                    sync_icon(&w);
                     let _ = w.hide();
                 }
             });
@@ -498,6 +694,7 @@ fn bring(w: &WebviewWindow) {
     // leave "minimised" first, then show: one normal map, and a maximised window comes back maximised
     let _ = w.unminimize();
     let _ = w.show();
+    sync_icon(w);
     let _ = w.set_focus();
 }
 
@@ -521,28 +718,72 @@ fn ask_quit(app: &AppHandle) {
     });
 }
 
+/// Quit: the window is gone at once, the server stops behind it
 fn quit(app: &AppHandle) {
+    hide_now(app);
     leave(app);
     app.exit(0);
 }
 
-/// asks the server to quit; the one this window started is ended for sure
+/// TERM, HUP and INT end the window the way Quit does: hidden at once, the server asked to stop. The handler only writes a
+/// byte to a pipe; a thread reads it and quits (a signal handler may not do more). Handled signals reset on exec, so the
+/// server this window starts keeps its own.
+#[cfg(unix)]
+fn on_stop_signals(app: AppHandle) {
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    static PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+    extern "C" fn note(_: libc::c_int) {
+        let fd = PIPE.load(SeqCst);
+        if fd >= 0 {
+            unsafe { libc::write(fd, b"x".as_ptr().cast(), 1) };
+        }
+    }
+    let mut fds = [0; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return;
+    }
+    PIPE.store(fds[1], SeqCst);
+    for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+        unsafe { libc::signal(sig, note as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
+    std::thread::spawn(move || {
+        let mut f = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+        if f.read(&mut [0u8; 1]).is_ok() {
+            quit(&app);
+        }
+    });
+}
+
+/// the place saved, then the window off the screen
+fn hide_now(app: &AppHandle) {
+    app.state::<State>().quitting.store(true, SeqCst);
+    save_place(app);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+}
+
+/// Asks the server to quit and waits until it is gone: it ends its terminals and saves what they hold, which takes as long as
+/// it takes (it ends itself after 6 s at most). Only after 8 s is the server this window started killed.
 fn stop_server(app: &AppHandle) {
     let st = app.state::<State>();
     let _ = call(&st.url, "/quit", true);
-    if let Some(mut child) = st.server.lock().ok().and_then(|mut s| s.take()) {
-        let end = Instant::now() + Duration::from_secs(3);
-        while child.try_wait().ok().flatten().is_none() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(100));
+    let end = Instant::now() + SERVER_STOP_LIMIT;
+    let mut child = st.server.lock().ok().and_then(|mut s| s.take());
+    while Instant::now() < end {
+        let gone = match child.as_mut() {
+            Some(c) => c.try_wait().ok().flatten().is_some(),
+            None => !answers(&st.url),
+        };
+        if gone {
+            return;
         }
-        let _ = child.kill();
-        let _ = child.wait();
+        std::thread::sleep(Duration::from_millis(50));
     }
-    // one started elsewhere (tray, `hi-ai open`) ends within 6 s: a window reopened after an update would find it still
-    // answering and close when it goes, and the Windows installer needs hi-ai.exe free
-    let end = Instant::now() + Duration::from_secs(8);
-    while answers(&st.url) && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(200));
+    if let Some(mut c) = child {
+        let _ = c.kill();
+        let _ = c.wait();
     }
 }
 
@@ -591,12 +832,42 @@ fn watch(app: &AppHandle, up: bool) {
     }
     let mut misses = 0;
     loop {
-        std::thread::sleep(Duration::from_secs(3));
-        misses = if answers(&st.url) { 0 } else { misses + 1 };
+        std::thread::sleep(Duration::from_millis(100));
+        misses = match probe(&st.url) {
+            Probe::Up => 0,
+            Probe::Stopping => 2,
+            Probe::Gone => misses + 1,
+        };
         if misses >= 2 && !st.updating.load(SeqCst) {
-            st.quitting.store(true, SeqCst);
+            // the server goes (tray Quit, Ctrl-C, a stop signal): the window goes with it, at once
+            hide_now(app);
             app.exit(0);
         }
+    }
+}
+
+enum Probe {
+    Up,
+    /// the server answers but has begun to stop
+    Stopping,
+    Gone,
+}
+
+/// one plain request to /stopping; a server of an older version answers 404 there, which counts as up
+fn probe(url: &Url) -> Probe {
+    let (host, port) = host_port(url);
+    let Some(addr) = (host.as_str(), port).to_socket_addrs().ok().and_then(|mut a| a.next()) else { return Probe::Gone };
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else { return Probe::Gone };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+    let mut out = String::new();
+    if s.write_all(format!("GET /stopping HTTP/1.0\r\nHost: {host}:{port}\r\n\r\n").as_bytes()).is_err() || s.read_to_string(&mut out).is_err() && out.is_empty() {
+        return Probe::Gone;
+    }
+    let ok = out.split_whitespace().nth(1) == Some("200");
+    if ok && out.split_once("\r\n\r\n").is_some_and(|(_, body)| body.trim() == "1") {
+        Probe::Stopping
+    } else {
+        Probe::Up
     }
 }
 
@@ -658,30 +929,58 @@ thread_local! {
 // `warm_icons` fills all six at start, so a design switch only clones a handle: no parsing, no disk, well under 5 ms.
 #[cfg(target_os = "linux")]
 thread_local! {
-    static PIXBUFS: std::cell::RefCell<std::collections::HashMap<&'static str, gtk::gdk_pixbuf::Pixbuf>> = Default::default();
+    static PIXBUFS: std::cell::RefCell<std::collections::HashMap<(&'static str, bool), gtk::gdk_pixbuf::Pixbuf>> = Default::default();
 }
 
 #[cfg(target_os = "linux")]
-fn icon_pixbuf(id: &str) -> Option<gtk::gdk_pixbuf::Pixbuf> {
+fn icon_pixbuf(id: &str, hi: bool) -> Option<gtk::gdk_pixbuf::Pixbuf> {
     use gtk::gdk_pixbuf::{Pixbuf, PixbufLoader};
     use gtk::prelude::PixbufLoaderExt;
-    let (key, svg) = ICONS.iter().find(|(k, _)| *k == id)?;
+    let (key, ai_svg, hi_svg) = ICONS.iter().find(|(k, _, _)| *k == id)?;
+    let svg = if hi { hi_svg } else { ai_svg };
     PIXBUFS.with(|c| {
-        if let Some(p) = c.borrow().get(key) {
+        if let Some(p) = c.borrow().get(&(*key, hi)) {
             return Some(p.clone());
         }
         let loader = PixbufLoader::new();
         loader.set_size(128, 128);
         loader.write(svg.as_bytes()).and_then(|_| loader.close()).ok()?;
         let px: Pixbuf = loader.pixbuf()?;
-        c.borrow_mut().insert(key, px.clone());
+        c.borrow_mut().insert((*key, hi), px.clone());
         Some(px)
     })
 }
 
 #[cfg(target_os = "linux")]
 fn warm_icons() {
-    ICONS.iter().for_each(|(k, _)| drop(icon_pixbuf(k)));
+    ICONS.iter().for_each(|(k, _, _)| [false, true].iter().for_each(|hi| drop(icon_pixbuf(k, *hi))));
+}
+
+/// `hi` while the window is hidden or minimised, `ai` while it is open and shown, in design `id`; from the cache, else the build's icon stays.
+/// shortcut: Linux only; the tray belongs to the server and Windows and macOS need PNGs of the hi icons, upgrade with S120's other places
+#[cfg(target_os = "linux")]
+fn set_icon_for(w: &WebviewWindow, id: &str) {
+    use gtk::prelude::GtkWindowExt;
+    let hi = !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false);
+    if let (Ok(gtk_window), Some(px)) = (w.gtk_window(), icon_pixbuf(id, hi)) {
+        gtk_window.set_icon(Some(&px));
+    }
+}
+
+/// the window's icon follows its state: call after every show, hide, minimise and restore, from any thread (it runs on the
+/// main thread, queued after the show or hide that came before it)
+fn sync_icon(w: &WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    {
+        let w2 = w.clone();
+        let _ = w.run_on_main_thread(move || {
+            if let Ok(id) = w2.state::<State>().design.lock().map(|d| d.clone()) {
+                set_icon_for(&w2, &id);
+            }
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = w;
 }
 
 /// The GTK parts, the KDE title bar and the window icon in design `id`.
@@ -704,10 +1003,7 @@ fn gtk_colours(w: &WebviewWindow, id: &str, [ground, ink, _]: &[String; 3]) {
         let _ = p.load_from_data(gtk_css(ground, ink).as_bytes());
     });
     let Ok(gtk_window) = w.gtk_window() else { return };
-    // the app icon in the design, from the cache (no parsing on a switch); else the icon of the build stays
-    if let Some(px) = icon_pixbuf(id) {
-        gtk_window.set_icon(Some(&px));
-    }
+    //     set_icon_for(w, id);
     let data = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
     let Some((dir, text)) = data.map(|d| d.join("hi.ai")).zip(SCHEMES.iter().find(|(k, _)| *k == id).map(|(_, t)| t)) else { return };
     let file = dir.join(format!("hi-ai-{id}.colors"));
@@ -741,6 +1037,65 @@ mod tests {
         assert!(answers(&up));
         drop(l);
         assert!(!answers(&up));
+    }
+
+    #[test]
+    fn the_probe_tells_a_server_that_is_stopping_from_one_that_is_up_or_gone() {
+        let serve = |reply: &'static str| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = Url::parse(&format!("http://127.0.0.1:{}/", l.local_addr().unwrap().port())).unwrap();
+            std::thread::spawn(move || {
+                let (mut s, _) = l.accept().unwrap();
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf);
+                s.write_all(reply.as_bytes()).unwrap();
+            });
+            url
+        };
+        assert!(matches!(probe(&serve("HTTP/1.1 200 OK\r\ncontent-length: 1\r\n\r\n1")), Probe::Stopping));
+        assert!(matches!(probe(&serve("HTTP/1.1 200 OK\r\ncontent-length: 1\r\n\r\n0")), Probe::Up));
+        assert!(matches!(probe(&serve("HTTP/1.0 404 Not Found\r\n\r\n")), Probe::Up));
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{}/", l.local_addr().unwrap().port())).unwrap();
+        drop(l);
+        assert!(matches!(probe(&url), Probe::Gone));
+    }
+
+    #[test]
+    fn an_outside_install_is_noticed_only_when_the_files_changed_to_another_version() {
+        let a = Stamp(Some((10, std::time::UNIX_EPOCH, 1)));
+        let b = Stamp(Some((10, std::time::UNIX_EPOCH + Duration::from_secs(5), 2)));
+        assert!(!replaced(&a, &a, "0.1.2", Some("0.1.3")), "nothing changed");
+        assert!(replaced(&a, &b, "0.1.2", Some("0.1.3")), "a newer version on disk");
+        assert!(replaced(&a, &b, "0.1.3", Some("0.1.2")), "an older one counts too: the files are not what runs");
+        assert!(!replaced(&a, &b, "0.1.2", Some("0.1.2")), "the same version again is not an update");
+        assert!(replaced(&a, &b, "0.1.2", None), "a changed file whose version cannot be read (an AppImage)");
+        assert!(!replaced(&a, &Stamp(None), "0.1.2", Some("0.1.3")), "a file that is gone for a moment is not an install");
+    }
+
+    #[test]
+    fn a_stamp_changes_when_the_file_is_replaced() {
+        let d = std::env::temp_dir().join(format!("hiai-window-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("hi-ai");
+        std::fs::write(&f, "old").unwrap();
+        let before = stamp(&f);
+        assert_eq!(before, stamp(&f));
+        std::fs::write(d.join("new"), "newer file").unwrap();
+        std::fs::rename(d.join("new"), &f).unwrap();
+        assert_ne!(before, stamp(&f));
+        assert_eq!(stamp(&d.join("none")), Stamp(None));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_sheet_gets_every_field_every_time() {
+        let p = progress("offer", None, Some("0.1.3"), Some("notes"), None);
+        for key in ["phase", "percent", "version", "notes", "error"] {
+            assert!(p.get(key).is_some(), "{key}");
+        }
+        assert_eq!(p["percent"], serde_json::Value::Null);
+        assert!(restart_js(None).contains("hiaiUpdate(null, true)") && restart_js(Some("0.1.3")).contains("\"0.1.3\""));
     }
 
     #[test]
@@ -783,12 +1138,12 @@ mod tests {
     #[test]
     fn a_cached_icon_switch_takes_under_5_ms() {
         warm_icons();
-        for (id, _) in ICONS {
-            assert!(icon_pixbuf(id).is_some(), "{id} has an icon pixbuf");
+        for (id, _, _) in ICONS {
+            assert!(icon_pixbuf(id, false).is_some() && icon_pixbuf(id, true).is_some(), "{id} has its ai and hi icon pixbufs");
         }
         let t = Instant::now();
         for _ in 0..10 {
-            ICONS.iter().for_each(|(id, _)| drop(icon_pixbuf(id)));
+            ICONS.iter().for_each(|(id, _, _)| drop(icon_pixbuf(id, true)));
         }
         assert!(t.elapsed() / 10 < Duration::from_millis(5), "six switches took {:?} per round", t.elapsed() / 10);
     }

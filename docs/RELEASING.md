@@ -12,6 +12,8 @@ Releases are built and published in the public [hi.ai-releases](https://github.c
 
 3. The packages workflow builds the app for Linux, Windows and macOS, signs the update files, checks every signature and makes a test release on the [releases page](https://github.com/thejocorp/hi.ai-releases/releases) with the install scripts of that tag. It then installs that release with the lines from the README on Linux (deb package and server alone), Windows and macOS, starts the server and asks it for a page. It also installs the last release on each of them and lets it update itself to this one (`tools/update-test`). Only when all of that passed does it make the release the newest one, which the install lines download and running apps update to. Running apps look at each start and every hour, so they offer it within the hour: in a question and as "update to" in the status line.
 
+Signed list check: in the packages run, open the `Signed list` step of the `bundles` jobs for `windows-latest` and `macos-latest`; its line starts with `signed list:`.
+
 A step that fails leaves a test release that no app and no install line sees. Delete it and its tag (`gh release delete v0.1.1 -R thejocorp/hi.ai-releases --cleanup-tag -y`), fix the cause and start it again.
 
 A Mac job that ends with "The job was not acquired by Runner" found no free GitHub Mac in time; nothing is wrong with the release. Run the failed jobs again (`gh run rerun <run id> -R thejocorp/hi.ai-releases --failed`); the finished jobs and the test release stay.

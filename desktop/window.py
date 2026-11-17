@@ -8,8 +8,8 @@ when the server stops.
 
     python3 window.py <url> [<design> <ground> <ink> <signal>]
 
-The server passes the picked design and its three colours. A new pick changes the window icon at once; its title bar
-colours show at the next start.
+The server passes the picked design and its three colours. A new pick changes the window icon, the title bar colours
+and the page ground at once.
 """
 import http.cookiejar
 import json
@@ -202,7 +202,8 @@ def main():
     server.listen(SOCKET)
 
     # "show" from a second start, "quit" from the server when hi.ai stops (tray Quit, Ctrl-C, the X here),
-    # "icon" from the server once a new design repainted the icon file
+    # "icon" from the server once a new design repainted the icon file; "design <id> <ground> <ink> <signal>" on every
+    # new pick. An old window knows neither and ignores both
     def incoming():
         while server.hasPendingConnections():
             c = server.nextPendingConnection()
@@ -214,6 +215,11 @@ def main():
                 elif msg.startswith(b"icon"):
                     # a new QIcon reads the file again; the old one keeps the old design
                     app.setWindowIcon(QIcon(icon))
+                elif msg.startswith(b"design"):
+                    parts = msg.decode().split()
+                    if len(parts) == 5:
+                        colours(app, parts[1:])
+                        win.page().setBackgroundColor(QColor(parts[2]))
                 elif msg.startswith(b"quit"):
                     win.quitting = True
                     win.close()

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai projects</title>
+<title data-deck="projects.title">hi.ai projects</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -60,65 +60,67 @@ ul.rows .act{display:flex;gap:8px;align-items:center;justify-self:end}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="projects.workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">A project is a name and its folder. The one you pick here, or in the title bar, decides which tasks the board shows and where a new task works.</p>
+<p class="purpose" data-deck="projects.purpose">A project is a name and its folder. The one you pick here, or in the title bar, decides which tasks the board shows and where a new task works.</p>
   <section class="card">
-    <h2>Your projects</h2>
-    <p class="sub">The lead writes the brief for each task. The builder runs the task.</p>
+    <h2 data-deck="projects.list-h">Your projects</h2>
+    <p class="sub" data-deck="projects.list-lead">The lead writes the brief for each task. The builder runs the task.</p>
         <ul class="rows" id="list"></ul>
     <p class="sub err" id="msg" role="alert"></p>
   </section>
   <section class="card" id="testbox" hidden>
-    <h2>Test set</h2>
-    <p class="sub">A few tasks you run again after you change the rules, the skills, the hooks or the prompt. The harness is everything around the model. The project's check scores each task, and the tokens and the time sit beside the score, so a change to the harness is measured and not guessed.</p>
+    <h2 data-deck="projects.test-h">Test set</h2>
+    <p class="sub" data-deck="projects.test-lead">A few tasks you run again after you change the rules, the skills, the hooks or the prompt. The harness is everything around the model. The project's check scores each task, and the tokens and the time sit beside the score, so a change to the harness is measured and not guessed.</p>
     <ul class="rows" id="tstasks"></ul>
     <div class="tsform">
-      <label for="tsname">Task name</label><input id="tsname" maxlength="60" autocomplete="off" placeholder="Fix the failing test">
-      <label for="tstext">What the agent is asked</label><textarea id="tstext" rows="3" maxlength="20000" spellcheck="false" placeholder="The same words you would put on a card"></textarea>
-      <div class="tsbar"><button class="go" id="tssave" type="button">Add task</button><button id="tscancel" type="button" hidden>Cancel</button></div>
+      <label for="tsname" data-deck="projects.l-ts-name">Task name</label><input id="tsname" maxlength="60" autocomplete="off" data-deck-placeholder="projects.ph-ts-name" placeholder="Fix the failing test">
+      <label for="tstext" data-deck="projects.l-ts-text">What the agent is asked</label><textarea id="tstext" rows="3" maxlength="20000" spellcheck="false" data-deck-placeholder="projects.ph-ts-text" placeholder="The same words you would put on a card"></textarea>
+      <div class="tsbar"><button class="go" id="tssave" type="button" data-deck="projects.ts-add">Add task</button><button id="tscancel" type="button" hidden data-deck="projects.ts-cancel">Cancel</button></div>
     </div>
     <div id="tsstart"></div>
     <div id="tsrunning"></div>
-    <h2 class="tsh">Runs</h2>
+    <h2 class="tsh" data-deck="projects.runs-h">Runs</h2>
     <ul class="rows" id="tsruns"></ul>
-    <div class="tsbar" id="tspick" hidden><label for="tsa">Compare</label><select id="tsa"></select><label for="tsb">with</label><select id="tsb"></select><button id="tscmp" type="button">Show side by side</button></div>
+    <div class="tsbar" id="tspick" hidden><label for="tsa" data-deck="projects.compare">Compare</label><select id="tsa"></select><label for="tsb" data-deck="projects.with">with</label><select id="tsb"></select><button id="tscmp" type="button" data-deck="projects.cmp-btn">Show side by side</button></div>
     <div id="tscompare"></div>
     <p class="sub err" id="tsmsg" role="alert"></p>
   </section>
   <section class="card">
-    <h2>New project</h2>
+    <h2 data-deck="projects.new-h">New project</h2>
     <div class="form">
-      <div><label for="name">Name</label><input id="name" maxlength="60" placeholder="My app" autocomplete="off"></div>
-      <div><label for="folder">Folder</label><input id="folder" placeholder="~/src/my-app" autocomplete="off" spellcheck="false"></div>
-      <div><label for="check_cmd">Check command</label><input id="check_cmd" maxlength="1000" placeholder="Optional, e.g. cargo test" autocomplete="off" spellcheck="false"></div>
-      <button class="go" id="make" type="button">Create project</button>
+      <div><label for="name" data-deck="projects.l-name">Name</label><input id="name" maxlength="60" data-deck-placeholder="projects.ph-name" placeholder="My app" autocomplete="off"></div>
+      <div><label for="folder" data-deck="projects.l-folder">Folder</label><input id="folder" data-deck-placeholder="projects.ph-folder" placeholder="~/src/my-app" autocomplete="off" spellcheck="false"></div>
+      <div><label for="check_cmd" data-deck="projects.l-check-new">Check command</label><input id="check_cmd" maxlength="1000" data-deck-placeholder="projects.ph-check-new" placeholder="Optional, e.g. cargo test" autocomplete="off" spellcheck="false"></div>
+      <button class="go" id="make" type="button" data-deck="projects.make">Create project</button>
     </div>
-    <p class="sub">A folder that does not exist yet is made for you.</p>
+    <p class="sub" data-deck="projects.new-note">A folder that does not exist yet is made for you.</p>
   </section>
   <section class="card" id="foundbox" hidden>
-    <h2>Code folders on this computer</h2>
-    <p class="sub">Folders with a git repo in ~/src that are not a project yet.</p>
+    <h2 data-deck="projects.found-h">Code folders on this computer</h2>
+    <p class="sub" data-deck="projects.found-lead">Folders with a git repo in ~/src that are not a project yet.</p>
     <ul class="rows" id="found"></ul>
   </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
+const fill = (key, guidedText, vars) => Object.entries(vars || {}).reduce((t, [k, v]) => t.replace('{' + k + '}', v), deckT(key, guidedText));
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const tilde = f => f.replace(/^\/home\/[^/]+/, '~');
 async function post(url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'That failed.'); return j;
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || deckT('projects.failed', 'That failed.')); return j;
 }
 const btn = (text, fn, cls) => { const b = el('button', text, cls); b.type = 'button'; b.onclick = async () => { b.disabled = true; $('msg').textContent = ''; try { await fn(); } catch (e) { $('msg').textContent = e.message; } b.disabled = false; }; return b; };
 let cards = [], agents = [], scrolledHash = false;
 function count(folder) {
   const mine = cards.filter(c => c.folder && (c.folder + '/').startsWith(folder + '/'));
   const run = mine.filter(c => c.column === 'running').length;
-  return mine.length ? mine.length + ' task' + (mine.length === 1 ? '' : 's') + (run ? ', ' + run + ' running' : '') : 'no tasks yet';
+  return mine.length ? (mine.length === 1 ? deckT('projects.count-one', '1 task') : fill('projects.count-many', '{n} tasks', { n: mine.length })) + (run ? fill('projects.running', ', {n} running', { n: run }) : '') : deckT('projects.no-tasks', 'no tasks yet');
 }
 function show(d) {
   if (window.hiaiSwitch) hiaiSwitch(d);
@@ -126,13 +128,13 @@ function show(d) {
   $('list').replaceChildren(...d.projects.map(p => {
     const li = el('li', null, p.id === d.current ? 'cur' : ''); li.append(el('i', null, 'mark'), el('b', p.name), el('span', tilde(p.folder) + ' · ' + count(p.folder), 'what'));
     const act = el('span', null, 'act');
-    if (p.id === d.current) act.append(el('span', 'open now', 'here')); else act.append(btn('Switch to it', async () => { show(await post('/projects/current', { id: p.id })); }));
-    act.append(btn('Remove', async () => { if (await hiaiAsk('Remove ' + p.name + ' from the list? Its folder and its tasks stay.', {yes: 'Remove', no: 'Keep it', danger: true})) show(await post('/projects/remove', { id: p.id })); }));
+    if (p.id === d.current) act.append(el('span', deckT('projects.open-now', 'open now'), 'here')); else act.append(btn(deckT('projects.switch', 'Switch to it'), async () => { show(await post('/projects/current', { id: p.id })); }));
+    act.append(btn(deckT('projects.remove', 'Remove'), async () => { if (await hiaiAsk(fill('projects.remove-ask', 'Remove {name} from the list? Its folder and its tasks stay.', { name: p.name }), {yes: deckT('projects.remove', 'Remove'), no: deckT('projects.keep', 'Keep it'), danger: true})) show(await post('/projects/remove', { id: p.id })); }));
     const chk = el('div', null, 'chk');
-    const lbl = el('label', 'Check command'); lbl.setAttribute('for', 'check-' + p.id);
+    const lbl = el('label', deckT('projects.l-check', 'Check command')); lbl.setAttribute('for', 'check-' + p.id);
     const inp = el('input'); inp.id = 'check-' + p.id; inp.maxLength = 1000; inp.autocomplete = 'off'; inp.spellcheck = false;
-    inp.value = p.check_command || ''; inp.placeholder = 'Optional, e.g. cargo test or npm test';
-    const saveBtn = el('button', 'Save check'); saveBtn.type = 'button'; saveBtn.disabled = true;
+    inp.value = p.check_command || ''; inp.placeholder = deckT('projects.ph-check', 'Optional, e.g. cargo test or npm test');
+    const saveBtn = el('button', deckT('projects.save-check', 'Save check')); saveBtn.type = 'button'; saveBtn.disabled = true;
     const syncDirty = () => { saveBtn.disabled = inp.value.trim() === (p.check_command || ''); };
     inp.oninput = syncDirty;
     inp.onkeydown = e => { if (e.key === 'Enter' && !saveBtn.disabled) saveBtn.click(); };
@@ -142,27 +144,27 @@ function show(d) {
         const res = await post('/projects/check', { id: p.id, check_command: inp.value });
         show(res);
         const again = $('check-' + p.id);
-        if (again && again.parentElement) again.parentElement.append(el('span', 'Saved', 'saved'));
+        if (again && again.parentElement) again.parentElement.append(el('span', deckT('projects.saved', 'Saved'), 'saved'));
       } catch (e) { $('msg').textContent = e.message; syncDirty(); }
     };
     chk.append(lbl, inp, saveBtn);
     const autoOn = p.auto_rounds === true;
-    const autoBtn = el('button', autoOn ? 'Automatic rounds: on. Turn off' : 'Automatic rounds: off. Turn on'); autoBtn.type = 'button';
+    const autoBtn = el('button', autoOn ? deckT('projects.auto-on', 'Automatic rounds: on. Turn off') : deckT('projects.auto-off', 'Automatic rounds: off. Turn on')); autoBtn.type = 'button';
     autoBtn.onclick = async () => {
       autoBtn.disabled = true; $('msg').textContent = '';
       try { show(await post('/projects/auto', { id: p.id, on: !autoOn })); } catch (e) { $('msg').textContent = e.message; autoBtn.disabled = false; }
     };
     const onceOn = p.once_builders === true;
-    const onceBtn = el('button', onceOn ? 'Builders run once per round: on. Turn off' : 'Builders run once per round: off. Turn on'); onceBtn.type = 'button';
+    const onceBtn = el('button', onceOn ? deckT('projects.once-on', 'Builders run once per round: on. Turn off') : deckT('projects.once-off', 'Builders run once per round: off. Turn on')); onceBtn.type = 'button';
     onceBtn.onclick = async () => {
       onceBtn.disabled = true; $('msg').textContent = '';
       try { show(await post('/projects/once', { id: p.id, on: !onceOn })); } catch (e) { $('msg').textContent = e.message; onceBtn.disabled = false; }
     };
     const pv = el('div', null, 'chk');
-    const pl = el('label', 'Preview command'); pl.setAttribute('for', 'preview-' + p.id);
+    const pl = el('label', deckT('projects.l-preview', 'Preview command')); pl.setAttribute('for', 'preview-' + p.id);
     const pi = el('input'); pi.id = 'preview-' + p.id; pi.maxLength = 1000; pi.autocomplete = 'off'; pi.spellcheck = false;
-    pi.value = p.preview_command || ''; pi.placeholder = 'Optional, e.g. npm run dev -- --port $PORT';
-    const pb = el('button', 'Save preview'); pb.type = 'button'; pb.disabled = true;
+    pi.value = p.preview_command || ''; pi.placeholder = deckT('projects.ph-preview', 'Optional, e.g. npm run dev -- --port $PORT');
+    const pb = el('button', deckT('projects.save-preview', 'Save preview')); pb.type = 'button'; pb.disabled = true;
     const pDirty = () => { pb.disabled = pi.value.trim() === (p.preview_command || ''); };
     pi.oninput = pDirty;
     pi.onkeydown = e => { if (e.key === 'Enter' && !pb.disabled) pb.click(); };
@@ -171,22 +173,22 @@ function show(d) {
       try {
         show(await post('/projects/preview', { id: p.id, preview_command: pi.value }));
         const again = $('preview-' + p.id);
-        if (again && again.parentElement) again.parentElement.append(el('span', 'Saved', 'saved'));
+        if (again && again.parentElement) again.parentElement.append(el('span', deckT('projects.saved', 'Saved'), 'saved'));
       } catch (e) { $('msg').textContent = e.message; pDirty(); }
     };
-    pv.append(pl, pi, pb, el('span', 'On a card in Running or Review, Start preview runs this in the card\'s own folder. It gets a free port in $PORT, and the card links to that port. It stops with the card, or after 2 hours.', 'sub'));
-    pv.append(el('span', 'It writes into the card\'s folder. Unless the project ignores those files, the next automatic commit can include them.', 'sub'));
-    chk.append(autoBtn, el('span', 'When on, hi.ai commits the work and runs the check after a CLI agent that reports its turn end stops. New files that look like secrets stay out of that commit. A failure goes back to the agent, up to 3 rounds. A pass moves the card to Review. Other CLI agents get no automatic run: use Run check on their cards.', 'sub'));
-    chk.append(onceBtn, el('span', 'The builder gets the brief as one prompt and ends when it is done. With automatic rounds on, hi.ai then commits its work, runs the check and starts it again with the failing lines. It works with every agent that has a one-shot form, not only those with hooks.', 'sub'));
+    pv.append(pl, pi, pb, el('span', deckT('projects.pv-1', 'On a card in Running or Review, Start preview runs this in the card\'s own folder. It gets a free port in $PORT, and the card links to that port. It stops with the card, or after 2 hours.'), 'sub'));
+    pv.append(el('span', deckT('projects.pv-2', 'It writes into the card\'s folder. Unless the project ignores those files, the next automatic commit can include them.'), 'sub'));
+    chk.append(autoBtn, el('span', deckT('projects.auto-note', 'When on, hi.ai commits the work and runs the check after a CLI agent that reports its turn end stops. New files that look like secrets stay out of that commit. A failure goes back to the agent, up to 3 rounds. A pass moves the card to Review. Other CLI agents get no automatic run: use Run check on their cards.'), 'sub'));
+    chk.append(onceBtn, el('span', deckT('projects.once-note', 'The builder gets the brief as one prompt and ends when it is done. With automatic rounds on, hi.ai then commits its work, runs the check and starts it again with the failing lines. It works with every agent that has a one-shot form, not only those with hooks.'), 'sub'));
     const roles = el('div', null, 'roles');
     const savedLead = (p.roles && p.roles.lead) || '';
     const savedBuilder = (p.roles && p.roles.builder) || '';
     const savedFallback = (p.roles && p.roles.fallback) || '';
     const mkRoleSel = (id, cur, isBuilder) => {
       const s = el('select'); s.id = id;
-      const none = el('option', 'none (pick each time)'); none.value = ''; s.append(none);
+      const none = el('option', deckT('projects.none-pick', 'none (pick each time)')); none.value = ''; s.append(none);
       for (const a of agents) {
-        const o = el('option', (a.shows || a.key) + (isBuilder && !a.ok ? ' (no terminal command)' : ''));
+        const o = el('option', (a.shows || a.key) + (isBuilder && !a.ok ? deckT('projects.no-terminal', ' (no terminal command)') : ''));
         o.value = a.key;
         if (isBuilder && !a.ok) o.disabled = true;
         s.append(o);
@@ -197,13 +199,13 @@ function show(d) {
       s.value = cur;
       return s;
     };
-    const leadLbl = el('label', 'Lead'); leadLbl.setAttribute('for', 'lead-' + p.id);
+    const leadLbl = el('label', deckT('projects.l-lead', 'Lead')); leadLbl.setAttribute('for', 'lead-' + p.id);
     const leadSel = mkRoleSel('lead-' + p.id, savedLead, false);
-    const builderLbl = el('label', 'Builder'); builderLbl.setAttribute('for', 'builder-' + p.id);
+    const builderLbl = el('label', deckT('projects.l-builder', 'Builder')); builderLbl.setAttribute('for', 'builder-' + p.id);
     const builderSel = mkRoleSel('builder-' + p.id, savedBuilder, true);
-    const fallbackLbl = el('label', 'Fallback builder'); fallbackLbl.setAttribute('for', 'fallback-' + p.id);
+    const fallbackLbl = el('label', deckT('projects.l-fallback', 'Fallback builder')); fallbackLbl.setAttribute('for', 'fallback-' + p.id);
     const fallbackSel = mkRoleSel('fallback-' + p.id, savedFallback, true);
-    const saveRoles = el('button', 'Save roles'); saveRoles.type = 'button'; saveRoles.disabled = true;
+    const saveRoles = el('button', deckT('projects.save-roles', 'Save roles')); saveRoles.type = 'button'; saveRoles.disabled = true;
     const syncRolesDirty = () => { saveRoles.disabled = leadSel.value === savedLead && builderSel.value === savedBuilder && fallbackSel.value === savedFallback; };
     leadSel.onchange = syncRolesDirty;
     builderSel.onchange = syncRolesDirty;
@@ -214,27 +216,27 @@ function show(d) {
         const res = await post('/projects/roles', { id: p.id, lead: leadSel.value, builder: builderSel.value, fallback: fallbackSel.value });
         show(res);
         const again = $('lead-' + p.id);
-        if (again && again.parentElement) again.parentElement.append(el('span', 'Saved', 'saved'));
+        if (again && again.parentElement) again.parentElement.append(el('span', deckT('projects.saved', 'Saved'), 'saved'));
       } catch (e) { $('msg').textContent = e.message; syncRolesDirty(); }
     };
     const resumeOn = !!p.resume_on_reset;
-    const resumeBtn = el('button', resumeOn ? 'Start after the reset: on. Turn off' : 'Start after the reset: off. Turn on'); resumeBtn.type = 'button';
+    const resumeBtn = el('button', resumeOn ? deckT('projects.resume-on', 'Start after the reset: on. Turn off') : deckT('projects.resume-off', 'Start after the reset: off. Turn on')); resumeBtn.type = 'button';
     resumeBtn.onclick = async () => {
       resumeBtn.disabled = true; $('msg').textContent = '';
       try { show(await post('/projects/resume', { id: p.id, on: !resumeOn })); } catch (e) { $('msg').textContent = e.message; resumeBtn.disabled = false; }
     };
     roles.append(leadLbl, leadSel, builderLbl, builderSel, fallbackLbl, fallbackSel, saveRoles, resumeBtn,
-      el('span', 'When the builder\'s usage says stop or the limit is hit, hi.ai starts no card on it and pauses its automatic rounds. A paused round goes to the fallback builder if one is named, and to no other agent. With the start switch on, a card that was held back starts by itself after the reset; with it off, you start it.', 'sub'));
+      el('span', deckT('projects.roles-note', 'When the builder\'s usage says stop or the limit is hit, hi.ai starts no card on it and pauses its automatic rounds. A paused round goes to the fallback builder if one is named, and to no other agent. With the start switch on, a card that was held back starts by itself after the reset; with it off, you start it.'), 'sub'));
     const gone = [['lead', savedLead], ['builder', savedBuilder], ['fallback', savedFallback]].filter(([, k]) => k && !agents.some(a => a.key === k));
-    if (gone.length) roles.append(el('span', gone.map(([n, k]) => 'The ' + n + ' ' + k + ' is not in Your agents. Pick another one.').join(' '), 'sub err'));
+    if (gone.length) roles.append(el('span', gone.map(([n, k]) => fill('projects.gone', 'The {role} {key} is not in Your agents. Pick another one.', { role: n, key: k })).join(' '), 'sub err'));
     li.append(act, chk, pv, roles); return li;
   }));
-  if (!d.projects.length) $('list').append(el('li', 'No project yet. Create one below, or add a code folder from this computer.', 'sub'));
-  else { const li = el('li', null, d.current ? '' : 'cur'); li.append(el('i', null, 'mark'), el('b', 'All projects'), el('span', 'every task on the board', 'what'));
-    const act = el('span', null, 'act'); act.append(d.current ? btn('Show all', async () => { show(await post('/projects/current', { id: '' })); }) : el('span', 'open now', 'here')); li.append(act); $('list').append(li); }
+  if (!d.projects.length) $('list').append(el('li', deckT('projects.none-yet', 'No project yet. Create one below, or add a code folder from this computer.'), 'sub'));
+  else { const li = el('li', null, d.current ? '' : 'cur'); li.append(el('i', null, 'mark'), el('b', deckT('projects.all', 'All projects')), el('span', deckT('projects.all-note', 'every task on the board'), 'what'));
+    const act = el('span', null, 'act'); act.append(d.current ? btn(deckT('projects.show-all', 'Show all'), async () => { show(await post('/projects/current', { id: '' })); }) : el('span', deckT('projects.open-now', 'open now'), 'here')); li.append(act); $('list').append(li); }
   $('foundbox').hidden = !d.found.length;
   $('found').replaceChildren(...d.found.map(f => { const li = el('li'); li.append(el('i', null, 'mark'), el('b', f.name), el('span', tilde(f.folder), 'what'));
-    const act = el('span', null, 'act'); act.append(btn('Add as project', async () => { show(await post('/projects', { name: f.name, folder: f.folder })); })); li.append(act); return li; }));
+    const act = el('span', null, 'act'); act.append(btn(deckT('projects.add-project', 'Add as project'), async () => { show(await post('/projects', { name: f.name, folder: f.folder })); })); li.append(act); return li; }));
   if (!scrolledHash && location.hash) {
     const target = $(location.hash.slice(1));
     if (target) { scrolledHash = true; target.scrollIntoView({ block: 'center' }); target.focus(); }
@@ -243,7 +245,7 @@ function show(d) {
 async function load() {
   try { const b = await (await fetch('/board.json')).json(); cards = b.cards || []; agents = b.agents || []; } catch (e) { cards = []; agents = []; }
   const r = await fetch('/projects.json'); const d = await r.json();
-  if (!r.ok) { $('msg').textContent = d.error || 'The projects could not be read.'; return; }
+  if (!r.ok) { $('msg').textContent = d.error || deckT('projects.load-fail', 'The projects could not be read.'); return; }
   show(d);
 }
 let typed = false;
@@ -256,9 +258,9 @@ $('make').onclick = async () => {
   $('make').disabled = false;
 };
 // ---- test set ----
-const TS_WORDS = { passed: 'Passed', failed: 'Failed', stopped: 'Stopped', timed_out: 'Ran out of time', error: 'Could not start', not_telling: 'Tells nothing: the check passes without any work', not_run: 'Not run' };
-const tsTime = ms => { const s = Math.round(ms / 1000); return s < 60 ? (ms < 10000 ? (ms / 1000).toFixed(1) : s) + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; };
-const tsTokens = n => n == null ? 'tokens not readable' : n.toLocaleString('en-US') + ' tokens';
+const tsWord = s => ({ passed: deckT('projects.ts-passed', 'Passed'), failed: deckT('projects.ts-failed', 'Failed'), stopped: deckT('projects.ts-stopped', 'Stopped'), timed_out: deckT('projects.ts-timeout', 'Ran out of time'), error: deckT('projects.ts-error', 'Could not start'), not_telling: deckT('projects.ts-silent', 'Tells nothing: the check passes without any work'), not_run: deckT('projects.ts-not-run', 'Not run') })[s];
+const tsTime = ms => { const s = Math.round(ms / 1000); return s < 60 ? (ms < 10000 ? (ms / 1000).toFixed(1) : s) + deckT('projects.unit-sec', ' s') : Math.floor(s / 60) + deckT('projects.unit-min', ' min ') + (s % 60) + deckT('projects.unit-sec', ' s'); };
+const tsTokens = n => n == null ? deckT('projects.tokens-unreadable', 'tokens not readable') : fill('projects.tokens', '{n} tokens', { n: n.toLocaleString('en-US') });
 const tsWhen = t => t ? new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
 let ts = { project: null, data: null, edit: '', timer: 0 };
 function tsSwitch(id) { if (ts.project === id) return; ts.project = id; ts.edit = ''; $('tscompare').replaceChildren(); tsLoad(); }
@@ -266,30 +268,30 @@ async function tsLoad() {
   clearTimeout(ts.timer);
   if (!ts.project) { $('testbox').hidden = true; return; }
   const want = ts.project;
-  let d; try { const r = await fetch('/testset?project=' + encodeURIComponent(want)); d = await r.json(); if (!r.ok) throw new Error(d.error || 'The test set could not be read.'); } catch (e) { $('testbox').hidden = false; $('tsmsg').textContent = e.message; return; }
+  let d; try { const r = await fetch('/testset?project=' + encodeURIComponent(want)); d = await r.json(); if (!r.ok) throw new Error(d.error || deckT('projects.ts-load-fail', 'The test set could not be read.')); } catch (e) { $('testbox').hidden = false; $('tsmsg').textContent = e.message; return; }
   if (want !== ts.project) return;
   ts.data = d; $('testbox').hidden = false; tsRender();
   if (d.running) ts.timer = setTimeout(tsLoad, 2500);
 }
 const tsBtn = (text, fn, cls) => { const b = el('button', text, cls); b.type = 'button'; b.onclick = async () => { b.disabled = true; $('tsmsg').textContent = ''; try { await fn(); } catch (e) { $('tsmsg').textContent = e.message; } b.disabled = false; }; return b; };
 function tsOutcome(o) {
-  if (!o) return el('span', 'not in this run', 'sub');
-  const c = el('div'); c.append(el('span', TS_WORDS[o.status] || o.status, 'st-' + o.status));
-  if (o.status !== 'not_run' && o.status !== 'not_telling') c.append(el('small', o.rounds + (o.rounds === 1 ? ' round' : ' rounds') + ' sent back · ' + tsTime(o.ms) + ' · ' + tsTokens(o.tokens)));
+  if (!o) return el('span', deckT('projects.not-in-run', 'not in this run'), 'sub');
+  const c = el('div'); c.append(el('span', tsWord(o.status) || o.status, 'st-' + o.status));
+  if (o.status !== 'not_run' && o.status !== 'not_telling') c.append(el('small', (o.rounds === 1 ? deckT('projects.round-one', '1 round') : fill('projects.rounds', '{n} rounds', { n: o.rounds })) + deckT('projects.sent-back', ' sent back') + ' · ' + tsTime(o.ms) + ' · ' + tsTokens(o.tokens)));
   if (o.note) c.append(el('small', o.note));
   return c;
 }
-function tsTasks(passed, total, notRun) { return passed + ' of ' + total + ' tasks passed' + (notRun ? ', ' + notRun + ' not run' : ''); }
-function tsTotals(t) { return tsTasks(t.passed, t.total, t.not_run) + ' · ' + t.rounds + ' rounds · ' + tsTime(t.ms) + ' · ' + (t.tokens == null ? 'tokens not readable' : t.tokens.toLocaleString('en-US') + ' tokens' + (t.tokens_unreadable ? ', ' + t.tokens_unreadable + ' task' + (t.tokens_unreadable === 1 ? '' : 's') + ' not readable' : '')); }
+function tsTasks(passed, total, notRun) { return fill('projects.tasks', '{passed} of {total} tasks passed', { passed, total }) + (notRun ? fill('projects.not-run', ', {n} not run', { n: notRun }) : ''); }
+function tsTotals(t) { return tsTasks(t.passed, t.total, t.not_run) + ' · ' + fill('projects.rounds', '{n} rounds', { n: t.rounds }) + ' · ' + tsTime(t.ms) + ' · ' + (t.tokens == null ? deckT('projects.tokens-unreadable', 'tokens not readable') : fill('projects.tokens', '{n} tokens', { n: t.tokens.toLocaleString('en-US') }) + (t.tokens_unreadable ? (t.tokens_unreadable === 1 ? deckT('projects.unreadable-one', ', 1 task not readable') : fill('projects.unreadable-many', ', {n} tasks not readable', { n: t.tokens_unreadable })) : '')); }
 function tsHarness(h) {
-  const d = el('details'); d.append(el('summary', 'What the harness was'));
+  const d = el('details'); d.append(el('summary', deckT('projects.harness-h', 'What the harness was')));
   const ul = el('ul'); const line = t => ul.append(el('li', t));
-  line('Agent: ' + h.agent + (h.model ? ', model ' + h.model : ', its own model'));
-  line(h.rules.length ? 'Rules files read: ' + h.rules.map(r => r.name + ' (' + r.size + ' bytes, ' + r.sha256.slice(0, 8) + ')').join(', ') : 'No rules file was read.');
-  line('Skills: ' + (h.skills.length ? h.skills.length + ' (' + h.skills.join(', ') + ')' : 'none'));
-  line('Rules and hooks switched on: ' + (h.hooks.length ? h.hooks.join(', ') : 'none'));
-  line('Start load switches that were off: ' + (h.off.length ? h.off.join(', ') : 'none'));
-  line('Automatic rounds: ' + (h.auto_rounds ? 'on' : 'off'));
+  line(h.model ? fill('projects.h-model', 'Agent: {agent}, model {model}', { agent: h.agent, model: h.model }) : fill('projects.h-own', 'Agent: {agent}, its own model', { agent: h.agent }));
+  line(h.rules.length ? deckT('projects.h-rules', 'Rules files read: ') + h.rules.map(r => r.name + ' (' + r.size + deckT('projects.bytes', ' bytes') + ', ' + r.sha256.slice(0, 8) + ')').join(', ') : deckT('projects.h-no-rules', 'No rules file was read.'));
+  line(deckT('projects.h-skills', 'Skills: ') + (h.skills.length ? h.skills.length + ' (' + h.skills.join(', ') + ')' : deckT('projects.none', 'none')));
+  line(deckT('projects.h-hooks', 'Rules and hooks switched on: ') + (h.hooks.length ? h.hooks.join(', ') : deckT('projects.none', 'none')));
+  line(deckT('projects.h-off', 'Start load switches that were off: ') + (h.off.length ? h.off.join(', ') : deckT('projects.none', 'none')));
+  line(deckT('projects.h-auto', 'Automatic rounds: ') + (h.auto_rounds ? deckT('projects.on', 'on') : deckT('projects.off', 'off')));
   d.append(ul); return d;
 }
 function tsRender() {
@@ -297,43 +299,43 @@ function tsRender() {
   $('tstasks').replaceChildren(...d.tasks.map(t => {
     const li = el('li'); li.append(el('i', null, 'mark'), el('b', t.name), el('span', t.task.length > 140 ? t.task.slice(0, 140) + '...' : t.task, 'what'));
     const act = el('span', null, 'act');
-    act.append(tsBtn('Edit', async () => { ts.edit = t.id; $('tsname').value = t.name; $('tstext').value = t.task; tsForm(); $('tsname').focus(); }));
-    act.append(tsBtn('Remove', async () => { if (await hiaiAsk('Remove the task ' + t.name + ' from the test set? Runs already made keep it.', { yes: 'Remove', no: 'Keep it', danger: true })) { await post('/testset/task/remove', { project: ts.project, id: t.id }); await tsLoad(); } }));
+    act.append(tsBtn(deckT('projects.edit', 'Edit'), async () => { ts.edit = t.id; $('tsname').value = t.name; $('tstext').value = t.task; tsForm(); $('tsname').focus(); }));
+    act.append(tsBtn(deckT('projects.remove', 'Remove'), async () => { if (await hiaiAsk(fill('projects.ts-remove-ask', 'Remove the task {name} from the test set? Runs already made keep it.', { name: t.name }), { yes: deckT('projects.remove', 'Remove'), no: deckT('projects.keep', 'Keep it'), danger: true })) { await post('/testset/task/remove', { project: ts.project, id: t.id }); await tsLoad(); } }));
     li.append(act); return li;
   }));
-  if (!d.tasks.length) $('tstasks').append(el('li', 'No task yet. Add a few that show how well the agent works in this project.', 'sub'));
+  if (!d.tasks.length) $('tstasks').append(el('li', deckT('projects.no-task', 'No task yet. Add a few that show how well the agent works in this project.'), 'sub'));
   tsForm();
   const st = $('tsstart'); st.replaceChildren();
   if (d.running) {
-    st.append(tsBtn('Stop the run', async () => { await post('/testset/run/stop', {}); await tsLoad(); }), el('span', ' A run is going on. Each task ends when its check passes, when it runs out of rounds, or when you stop the run.', 'sub'));
+    st.append(tsBtn(deckT('projects.stop-run', 'Stop the run'), async () => { await post('/testset/run/stop', {}); await tsLoad(); }), el('span', deckT('projects.run-going', ' A run is going on. Each task ends when its check passes, when it runs out of rounds, or when you stop the run.'), 'sub'));
   } else if (!d.can_run) {
-    st.append(el('p', d.why || 'A run cannot start here.', 'sub err'));
+    st.append(el('p', d.why || deckT('projects.no-run', 'A run cannot start here.'), 'sub err'));
   } else {
-    st.append(el('p', 'A run starts ' + d.task_count + (d.task_count === 1 ? ' task' : ' tasks') + ', one after another, on ' + d.agent + '. Each task is a full agent session, so it uses tokens and time. Nothing starts until you press the button.', 'tsnote'));
-    const bar = el('div', null, 'tsbar'); const l = el('label', 'Name this run'); l.setAttribute('for', 'tslabel');
-    const inp = el('input'); inp.id = 'tslabel'; inp.maxLength = 60; inp.autocomplete = 'off'; inp.placeholder = 'before, or with the new skill';
-    bar.append(l, inp, tsBtn('Start run', async () => { await post('/testset/run', { project: ts.project, label: inp.value, from: ($('tsfrom') || {}).value || null }); await tsLoad(); }, 'go'));
-    const det = el('details'); det.append(el('summary', 'Start from another commit'));
-    const f = el('input'); f.id = 'tsfrom'; f.autocomplete = 'off'; f.spellcheck = false; f.placeholder = 'Default: the latest commit of the project';
-    det.append(f, el('p', 'Every task of the run starts from this one commit, so two runs on the same commit compare fairly.', 'sub'));
+    st.append(el('p', fill('projects.run-starts', 'A run starts {n} {unit}, one after another, on {agent}. Each task is a full agent session, so it uses tokens and time. Nothing starts until you press the button.', { n: d.task_count, unit: d.task_count === 1 ? deckT('projects.task-one', 'task') : deckT('projects.task-many', 'tasks'), agent: d.agent }), 'tsnote'));
+    const bar = el('div', null, 'tsbar'); const l = el('label', deckT('projects.name-run', 'Name this run')); l.setAttribute('for', 'tslabel');
+    const inp = el('input'); inp.id = 'tslabel'; inp.maxLength = 60; inp.autocomplete = 'off'; inp.placeholder = deckT('projects.ph-run', 'before, or with the new skill');
+    bar.append(l, inp, tsBtn(deckT('projects.start-run', 'Start run'), async () => { await post('/testset/run', { project: ts.project, label: inp.value, from: ($('tsfrom') || {}).value || null }); await tsLoad(); }, 'go'));
+    const det = el('details'); det.append(el('summary', deckT('projects.from-h', 'Start from another commit')));
+    const f = el('input'); f.id = 'tsfrom'; f.autocomplete = 'off'; f.spellcheck = false; f.placeholder = deckT('projects.ph-from', 'Default: the latest commit of the project');
+    det.append(f, el('p', deckT('projects.from-note', 'Every task of the run starts from this one commit, so two runs on the same commit compare fairly.'), 'sub'));
     st.append(bar, det);
   }
   const live = d.runs.find(r => r.state === 'running'); const box = $('tsrunning'); box.replaceChildren();
   if (live) {
-    box.append(el('h2', 'Running now: ' + live.label, 'tsh'));
-    box.append(el('p', live.baseline ? 'The check ran once on the starting commit alone: ' + (live.baseline.ok ? 'it passed, so no task can tell anything.' : 'it failed, as it should.') : 'The check is running on the starting commit alone.', 'sub'));
-    const ul = el('ul', null, 'rows'); const now = live.baseline ? live.tasks.findIndex(o => o.status === 'not_run') : -1; live.tasks.forEach((o, i) => { const li = el('li'); li.append(el('i', null, 'mark'), el('b', o.name)); const w = el('span', null, 'what'); w.append(o.status === 'not_run' ? el('span', i === now ? 'Running now' : 'Waiting', 'sub') : tsOutcome(o)); li.append(w); ul.append(li); }); box.append(ul);
+    box.append(el('h2', fill('projects.running-now', 'Running now: {label}', { label: live.label }), 'tsh'));
+    box.append(el('p', live.baseline ? deckT('projects.base-ran', 'The check ran once on the starting commit alone: ') + (live.baseline.ok ? deckT('projects.base-pass', 'it passed, so no task can tell anything.') : deckT('projects.base-fail', 'it failed, as it should.')) : deckT('projects.base-running', 'The check is running on the starting commit alone.'), 'sub'));
+    const ul = el('ul', null, 'rows'); const now = live.baseline ? live.tasks.findIndex(o => o.status === 'not_run') : -1; live.tasks.forEach((o, i) => { const li = el('li'); li.append(el('i', null, 'mark'), el('b', o.name)); const w = el('span', null, 'what'); w.append(o.status === 'not_run' ? el('span', i === now ? deckT('projects.now', 'Running now') : deckT('projects.waiting', 'Waiting'), 'sub') : tsOutcome(o)); li.append(w); ul.append(li); }); box.append(ul);
   }
   const runs = d.runs.filter(r => r.state !== 'running');
   $('tsruns').replaceChildren(...runs.map(r => {
-    const li = el('li'); li.append(el('i', null, 'mark'), el('b', r.label), el('span', tsWhen(r.started) + ' · ' + (r.state === 'done' ? '' : r.state + ', ') + tsTasks(r.tasks.filter(o => o.status === 'passed').length, r.tasks.length, r.tasks.filter(o => ['not_run', 'not_telling'].includes(o.status)).length) + ' · commit ' + r.from.slice(0, 7), 'what'));
+    const li = el('li'); li.append(el('i', null, 'mark'), el('b', r.label), el('span', tsWhen(r.started) + ' · ' + (r.state === 'done' ? '' : r.state + ', ') + tsTasks(r.tasks.filter(o => o.status === 'passed').length, r.tasks.length, r.tasks.filter(o => ['not_run', 'not_telling'].includes(o.status)).length) + fill('projects.commit', ' · commit {hash}', { hash: r.from.slice(0, 7) }), 'what'));
     const rest = el('div', null, 'chk'); if (r.note) rest.append(el('span', r.note, 'sub')); rest.append(tsHarness(r.harness)); li.append(rest); return li;
   }));
-  if (!runs.length) $('tsruns').append(el('li', 'No run yet.', 'sub'));
+  if (!runs.length) $('tsruns').append(el('li', deckT('projects.no-run-yet', 'No run yet.'), 'sub'));
   $('tspick').hidden = runs.length < 2;
   for (const [id, i] of [['tsa', 1], ['tsb', 0]]) { const s = $(id), old = s.value; s.replaceChildren(...runs.map(r => { const o = el('option', r.label + ' · ' + tsWhen(r.started)); o.value = r.id; return o; })); s.value = runs.some(r => r.id === old) ? old : (runs[i] || runs[0] || {}).id || ''; }
 }
-function tsForm() { $('tssave').textContent = ts.edit ? 'Save task' : 'Add task'; $('tscancel').hidden = !ts.edit; }
+function tsForm() { $('tssave').textContent = ts.edit ? deckT('projects.ts-save', 'Save task') : deckT('projects.ts-add', 'Add task'); $('tscancel').hidden = !ts.edit; }
 $('tscancel').onclick = () => { ts.edit = ''; $('tsname').value = ''; $('tstext').value = ''; tsForm(); };
 $('tssave').onclick = async () => {
   const b = $('tssave'); b.disabled = true; $('tsmsg').textContent = '';
@@ -345,16 +347,17 @@ $('tscmp').onclick = async () => {
   $('tsmsg').textContent = '';
   try {
     const r = await fetch('/testset/compare?project=' + encodeURIComponent(ts.project) + '&a=' + encodeURIComponent($('tsa').value) + '&b=' + encodeURIComponent($('tsb').value));
-    const c = await r.json(); if (!r.ok) throw new Error(c.error || 'The runs could not be compared.');
+    const c = await r.json(); if (!r.ok) throw new Error(c.error || deckT('projects.cmp-fail', 'The runs could not be compared.'));
     const box = el('div', null, 'cmp');
-    box.append(el('h2', 'What differed in the harness'));
-    if (c.differences.length) { const ul = el('ul'); c.differences.forEach(x => ul.append(el('li', x))); box.append(ul); } else box.append(el('p', 'Nothing differed in what hi.ai keeps of the harness. Any difference between the results is then the model\'s own variation.', 'sub'));
-    const head = el('div', null, 'row head'); head.append(el('span', 'Task'), el('span', c.a.label), el('span', c.b.label)); box.append(head);
+    box.append(el('h2', deckT('projects.differed-h', 'What differed in the harness')));
+    if (c.differences.length) { const ul = el('ul'); c.differences.forEach(x => ul.append(el('li', x))); box.append(ul); } else box.append(el('p', deckT('projects.nodiff', 'Nothing differed in what hi.ai keeps of the harness. Any difference between the results is then the model\'s own variation.'), 'sub'));
+    const head = el('div', null, 'row head'); head.append(el('span', deckT('projects.task-col', 'Task')), el('span', c.a.label), el('span', c.b.label)); box.append(head);
     for (const row of c.rows) { const d = el('div', null, 'row'); d.append(el('span', row.name)); const x = el('span'); x.append(tsOutcome(row.a)); const y = el('span'); y.append(tsOutcome(row.b)); d.append(x, y); box.append(d); }
-    const tot = el('div', null, 'row tot'); tot.append(el('span', 'Total')); for (const s of [c.a, c.b]) tot.append(el('span', tsTotals(s.totals))); box.append(tot);
+    const tot = el('div', null, 'row tot'); tot.append(el('span', deckT('projects.total', 'Total'))); for (const s of [c.a, c.b]) tot.append(el('span', tsTotals(s.totals))); box.append(tot);
     $('tscompare').replaceChildren(box);
   } catch (e) { $('tsmsg').textContent = e.message; }
 };
+addEventListener('DOMContentLoaded', () => hiaiDeck.onChange(() => { load(); tsLoad(); }));
 load();
 </script>
 <script src="/ui.js" defer></script>

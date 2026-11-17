@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai brain</title>
+<title data-deck="brain.title">hi.ai brain</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -59,64 +59,64 @@ ol.hits span{color:var(--ink);font-size:14px;line-height:1.5}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="brain.workspace.aria"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Your notes, which agents can read. An agent can only propose a change; nothing is saved without your yes.</p>
+<p class="purpose" data-deck="brain.purpose">Your notes, which agents can read. An agent can only propose a change; nothing is saved without your yes.</p>
   <section class="card">
-    <h2>Vault</h2>
+    <h2 data-deck="brain.vault.heading">Vault</h2>
     <div id="vault"><code id="path"></code></div>
     <p class="sub" id="git"></p>
     <p class="sub" id="backend"></p>
-    <p class="sub" id="msg" role="status">Loading.</p>
+    <p class="sub" id="msg" role="status" data-deck-skip>Loading.</p>
   </section>
   <section class="card" id="connect">
-    <h2>Agents</h2>
-    <p class="sub">An agent reads the brain only when it has the skill that tells it to. One short skill, linked into each agent's own skills folder.</p>
+    <h2 data-deck="brain.agents.heading">Agents</h2>
+    <p class="sub" data-deck="brain.agents.lead">An agent reads the brain only when it has the skill that tells it to. One short skill, linked into each agent's own skills folder.</p>
     <div id="clist"></div>
-    <div class="btns"><button type="button" id="cgo" hidden>Connect agents to the brain</button></div>
+    <div class="btns"><button type="button" id="cgo" hidden data-deck="brain.connect">Connect agents to the brain</button></div>
     <p class="sub" id="cmsg" role="status"></p>
   </section>
   <section class="card" id="search">
-    <h2>Ask the brain</h2>
+    <h2 data-deck="brain.ask.heading">Ask the brain</h2>
     <form id="findform" class="find">
-      <input id="fq" maxlength="300" placeholder="A topic, a decision, a question" aria-label="Search the notes" autocomplete="off">
-      <button type="submit">Search</button>
+      <input id="fq" maxlength="300" placeholder="A topic, a decision, a question" data-deck-placeholder="brain.fq.placeholder" aria-label="Search the notes" data-deck-aria-label="brain.fq.aria" autocomplete="off">
+      <button type="submit" data-deck="brain.search">Search</button>
     </form>
     <p class="sub" id="fby"></p>
     <ol class="hits" id="hits"></ol>
   </section>
   <section class="card" id="props" hidden>
-    <h2>Proposals</h2>
+    <h2 data-deck="brain.props.heading">Proposals</h2>
     <div id="plist"></div>
-    <p class="note">Agents propose, you decide. Nothing reaches the vault without a yes. A yes writes the note and commits it.</p>
+    <p class="note" data-deck="brain.props.note">Agents propose, you decide. Nothing reaches the vault without a yes. A yes writes the note and commits it.</p>
   </section>
   <section class="card" id="saving" hidden>
-    <h2>Saving</h2>
+    <h2 data-deck="brain.saving.heading">Saving</h2>
     <div class="big" id="big"></div>
     <p class="sub" id="small"></p>
   </section>
   <section class="card">
-    <h2>Notes</h2>
+    <h2 data-deck="brain.notes.heading">Notes</h2>
     <div class="wrap"><table>
-      <thead><tr><th>Note</th><th>One line</th><th class="n">L0</th><th class="n">L1</th><th class="n">L2</th><th>Tiers</th></tr></thead>
+      <thead><tr><th data-deck="brain.col.note">Note</th><th data-deck="brain.col.line">One line</th><th class="n">L0</th><th class="n">L1</th><th class="n">L2</th><th data-deck="brain.col.tiers">Tiers</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
     <p class="sub" id="sup" hidden></p>
     <div class="btns" id="fillrow" hidden><button type="button" id="fill"></button></div>
     <p class="sub" id="fillmsg" role="status"></p>
     <p class="sub err" id="skipped" role="status" hidden></p>
-    <p class="note">Tokens per tier: L0 abstract (one line), L1 overview, L2 full text. Click L0, L1 or L2 on a note to open that level. Derived means the one line or the overview was cut from the text, so the note still needs a written one.</p>
+    <p class="note" data-deck="brain.tiers.note">Tokens per tier: L0 abstract (one line), L1 overview, L2 full text. Click L0, L1 or L2 on a note to open that level. Derived means the one line or the overview was cut from the text, so the note still needs a written one.</p>
   </section>
   <section class="card">
-    <h2>Recent reads</h2>
+    <h2 data-deck="brain.reads.heading">Recent reads</h2>
     <div class="wrap"><table>
-      <thead><tr><th>When</th><th>Command</th><th>Path</th><th>Tier</th></tr></thead>
+      <thead><tr><th data-deck="brain.col.when">When</th><th data-deck="brain.col.command">Command</th><th data-deck="brain.col.path">Path</th><th data-deck="brain.col.tier">Tier</th></tr></thead>
       <tbody id="reads"></tbody>
     </table></div>
-    <p class="sub" id="none" hidden>No reads yet. Agents read with <code>hi-ai brain help</code>.</p>
+    <p class="sub" id="none" hidden><span data-deck="brain.none">No reads yet. Agents read with</span> <code data-deck-skip>hi-ai brain help</code>.</p>
   </section>
 </main>
 <script>
@@ -125,45 +125,70 @@ document.getElementById('findform').onsubmit = async e => {
   e.preventDefault();
   const q = document.getElementById('fq').value.trim(), by = document.getElementById('fby'), hits = document.getElementById('hits');
   if (!q) return;
-  by.textContent = 'Searching.'; hits.replaceChildren();
+  by.textContent = deckT('brain.searching', 'Searching.'); hits.replaceChildren();
   try {
     const r = await fetch('/brain/find?q=' + encodeURIComponent(q)); const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'The search failed.');
+    if (!r.ok) throw new Error(d.error || deckT('brain.err.search', 'The search failed.'));
     const rows = d.text.split('\n').map(l => l.match(/^(\S+\.md)\s{2,}(.*)$/)).filter(Boolean);
-    by.textContent = (d.by === 'meaning' ? 'Search by meaning through OpenViking: notes match even when they use other words.' : 'Word search in the vault. The brain server adds search by meaning.') + ' ' + (rows.length ? 'An agent would now read the one line of each match, then open only the notes it needs.' : 'No note matches.');
+    by.textContent = (d.by === 'meaning' ? deckT('brain.find.meaning', 'Search by meaning through OpenViking: notes match even when they use other words.') : deckT('brain.find.word', 'Word search in the vault. The brain server adds search by meaning.')) + ' ' + (rows.length ? deckT('brain.find.hits', 'An agent would now read the one line of each match, then open only the notes it needs.') : deckT('brain.find.none', 'No note matches.'));
     hits.replaceChildren(...rows.slice(0, 8).map(m => { const li = document.createElement('li'); const b = document.createElement('b'); b.textContent = m[1]; const sp = document.createElement('span'); sp.textContent = m[2]; li.append(b, sp); return li; }));
   } catch (x) { by.textContent = x.message; }
 };
 
 const $ = id => document.getElementById(id);
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
+const fill = (key, guidedText, vars) => Object.entries(vars || {}).reduce((t, [k, v]) => t.replace('{' + k + '}', v), deckT(key, guidedText));
+// texts the page builds from the deck: a switch writes them again
+const live = [], keep = f => { live.push(f); f(); }, said = (el, text) => { keep(() => { el.textContent = text(); }); return el; };
+// The server sends a warning as English: "Warning: part; part." Each part is one of a small fixed set (src/notemeta.rs, src/brain.rs).
+// A part that matches none stays as sent.
+const WARN_PARTS = [
+  [/^not checked yet$/, m => deckT('brain.w.unchecked', m[0])],
+  [/^a guess, not a source$/, m => deckT('brain.w.guess', m[0])],
+  [/^a handoff without valid_until$/, m => deckT('brain.w.handoff', m[0])],
+  [/^old: checked (.+), due again (.+)$/, m => fill('brain.w.old', 'old: checked {v}, due again {d}', { v: m[1], d: m[2] })],
+  [/^can change$/, m => deckT('brain.w.change', m[0])],
+  [/^past its valid_until date (.+)$/, m => fill('brain.w.valid', 'past its valid_until date {d}', { d: m[1] })],
+  [/^the source file changed since this note was checked$/, m => deckT('brain.w.source', m[0])],
+  [/^needs a re-check, it depends on (.+), which changed or is gone$/, m => fill('brain.w.dep', 'needs a re-check, it depends on {dep}, which changed or is gone', { dep: m[1] })],
+  [/^not a handoff: no Done or Open part$/, m => deckT('brain.w.nohandoff', m[0])],
+  [/^1 done line without proof$/, m => deckT('brain.w.proof.one', m[0])],
+  [/^(\d+) done lines without proof$/, m => fill('brain.w.proof', '{n} done lines without proof', { n: m[1] })],
+];
+const warnText = w => {
+  const m = /^Warning: (.*)\.$/s.exec(w || '');
+  if (!m) return w;
+  const parts = m[1].split('; ').map(part => { for (const [re, fn] of WARN_PARTS) { const x = re.exec(part); if (x) return fn(x); } return part; });
+  return fill('brain.warn', 'Warning: {parts}.', { parts: parts.join('; ') });
+};
 const num = n => Math.round(n).toLocaleString('en-US');
-const cell = (tr, text, k, cls) => { const td = document.createElement('td'); td.textContent = text; if (k) td.dataset.k = k; if (cls) td.className = cls; tr.append(td); };
-const ago = t => { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
-const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const cell = (tr, text, k, cls) => { const td = document.createElement('td'); if (typeof text === 'function') said(td, text); else td.textContent = text; if (k) td.dataset.k = k; if (cls) td.className = cls; tr.append(td); };
+const ago = t => { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? deckT('brain.ago.now', 'just now') : s < 5400 ? fill('brain.ago.min', '{n} min ago', { n: Math.round(s / 60) }) : s < 129600 ? fill('brain.ago.hours', '{n} h ago', { n: Math.round(s / 3600) }) : fill('brain.ago.days', '{n} days ago', { n: Math.round(s / 86400) }); };
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (typeof text === 'function') said(e, text); else if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 async function answer(id, yes, msg, btns) {
   btns.forEach(b => b.disabled = true);
   try {
     const r = await fetch('/brain/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, yes }) });
     const j = await r.json();
-    if (!r.ok) { msg.className = 'sub err'; msg.textContent = j.error || 'The answer failed.'; btns.forEach(b => b.disabled = false); return; }
+    if (!r.ok) { msg.className = 'sub err'; msg.textContent = j.error || deckT('brain.err.answer', 'The answer failed.'); btns.forEach(b => b.disabled = false); return; }
     location.reload();
-  } catch { msg.className = 'sub err'; msg.textContent = 'hi.ai is not reachable.'; btns.forEach(b => b.disabled = false); }
+  } catch { msg.className = 'sub err'; msg.textContent = deckT('brain.unreachable', 'hi.ai is not reachable.'); btns.forEach(b => b.disabled = false); }
 }
 function proposals(list) {
   $('props').hidden = list.length === 0;
   for (const p of list) {
     const box = el('div', null, 'prop');
     box.append(el('h3', p.why));
-    box.append(el('p', (p.kind === 'batch' ? p.count + ' notes' : p.path) + '  |  ' + p.kind + '  |  ' + (p.agent || 'an agent') + '  |  ' + ago(p.t), 'sub'));
-    if (p.stamp) box.append(el('p', 'The dates are stamped on the day you say yes.', 'sub'));
-    if (p.checked) box.append(el('p', 'This proposal claims the note was checked again. A yes stamps it as checked on the day you answer.', 'sub err'));
-    if (p.stale) box.append(el('p', 'This note changed after the proposal, so a yes is refused. Answer No and ask for a new one.', 'sub err'));
-    if (p.drops_tiers) box.append(el('p', 'This change drops the note\'s one line and overview. Answer No unless that is meant.', 'sub err'));
+    box.append(el('p', () => (p.kind === 'batch' ? fill('brain.prop.notes', '{n} notes', { n: p.count }) : p.path) + '  |  ' + p.kind + '  |  ' + (p.agent || deckT('brain.prop.agent', 'an agent')) + '  |  ' + ago(p.t), 'sub'));
+    if (p.stamp) box.append(el('p', () => deckT('brain.prop.stamp', 'The dates are stamped on the day you say yes.'), 'sub'));
+    if (p.checked) box.append(el('p', () => deckT('brain.prop.checked', 'This proposal claims the note was checked again. A yes stamps it as checked on the day you answer.'), 'sub err'));
+    if (p.stale) box.append(el('p', () => deckT('brain.prop.stale', 'This note changed after the proposal, so a yes is refused. Answer No and ask for a new one.'), 'sub err'));
+    if (p.drops_tiers) box.append(el('p', () => deckT('brain.prop.drops', 'This change drops the note\'s one line and overview. Answer No unless that is meant.'), 'sub err'));
     const d = el('div', null, 'diff');
     for (const [c, l] of p.diff) d.append(el('div', (c === '+' ? '+ ' : c === '-' ? '- ' : '  ') + l, c === '+' ? 'a' : c === '-' ? 'd' : 'c'));
     box.append(d);
     const msg = el('p', '', 'sub'); msg.setAttribute('role', 'status');
-    const yes = el('button', 'Yes, apply', 'yes'), no = el('button', 'No');
+    const yes = el('button', () => deckT('brain.prop.yes', 'Yes, apply'), 'yes'), no = el('button', () => deckT('brain.prop.no', 'No'));
     yes.disabled = p.stale;
     yes.onclick = () => answer(p.id, true, msg, [yes, no]);
     no.onclick = () => answer(p.id, false, msg, [yes, no]);
@@ -172,42 +197,45 @@ function proposals(list) {
     $('plist').append(box);
   }
 }
+// ui.js is deferred: hiaiDeck exists from DOMContentLoaded on
+addEventListener('DOMContentLoaded', () => {
+hiaiDeck.onChange(() => live.forEach(f => f()));
 (async () => {
   try {
     const d = await (await fetch('/brain.json')).json();
     proposals(d.proposals || []);
     $('path').textContent = d.vault;
-    if (!d.exists) { $('msg').className = 'sub err'; $('msg').replaceChildren('No vault yet. Start one in a terminal with: ', Object.assign(document.createElement('code'), { textContent: 'git init ' + d.vault }), '. Or set HI_AI_VAULT to a folder of Markdown notes you already have and restart hi.ai.'); }
-    else { $('msg').textContent = d.notes.length ? '' : 'No notes yet. Add Markdown files to the vault, or let an agent propose one with hi-ai brain propose. It waits here for your yes.'; }
+    if (!d.exists) { $('msg').className = 'sub err'; keep(() => $('msg').replaceChildren(deckT('brain.vault.none', 'No vault yet. Start one in a terminal with:') + ' ', Object.assign(document.createElement('code'), { textContent: 'git init ' + d.vault }), '. ' + deckT('brain.vault.set', 'Or set HI_AI_VAULT to a folder of Markdown notes you already have and restart hi.ai.'))); }
+    else said($('msg'), () => d.notes.length ? '' : deckT('brain.nonotes', 'No notes yet. Add Markdown files to the vault, or let an agent propose one with hi-ai brain propose. It waits here for your yes.'));
     const b = d.backend || {};
-    $('backend').textContent = b.name === 'OpenViking'
-      ? 'Agents read your notes through OpenViking, an open source search server on this computer, with short summaries and meaning search. ' + (b.up ? 'It answers.' : 'It does not answer right now, so ls, find, overview and read fail. Check its service.') + ' A yes also sends the note there.'
-      : 'Agents read your notes straight from the vault folder on this computer. OpenViking, an open source search server for notes, can serve them instead, with short summaries and better search. It is not set up yet: the Setup page shows how.';
+    said($('backend'), () => b.name === 'OpenViking'
+      ? deckT('brain.backend.ov', 'Agents read your notes through OpenViking, an open source search server on this computer, with short summaries and meaning search.') + ' ' + (b.up ? deckT('brain.backend.up', 'It answers.') : deckT('brain.backend.down', 'It does not answer right now, so ls, find, overview and read fail. Check its service.')) + ' ' + deckT('brain.backend.yes', 'A yes also sends the note there.')
+      : [deckT('brain.backend.plain', 'Agents read your notes straight from the vault folder on this computer.'), deckT('brain.backend.offer', 'OpenViking, an open source search server for notes, can serve them instead, with short summaries and better search.'), deckT('brain.backend.notset', 'It is not set up yet: the Setup page shows how.')].join(' '));
     if (b.name === 'OpenViking' && !b.up) $('backend').className = 'sub err';
-    $('git').textContent = !d.exists ? '' : d.git ? 'Git repo. Last commit: ' + (d.commit || 'none yet') : 'Not a git repo. Run git init in the vault so every change is kept.';
+    said($('git'), () => !d.exists ? '' : d.git ? fill('brain.git.repo', 'Git repo. Last commit: {commit}', { commit: d.commit || deckT('brain.git.none', 'none yet') }) : deckT('brain.git.not', 'Not a git repo. Run git init in the vault so every change is kept.'));
     if (d.full > 0) {
       // an agent scans every one line, then opens the overview of the one or two notes it needs
       const lines = d.notes.reduce((a, n) => a + n.t0, 0);
       const pct = Math.round(100 * (1 - lines / d.full));
-      $('big').textContent = pct + '% fewer tokens to find the right note';
-      $('small').textContent = 'Every one line: ' + num(lines) + ' tokens. Every full text: ' + num(d.full) + ' tokens. Then an overview costs about ' + num(Math.round((d.short - lines) / d.notes.length)) + ' tokens a note.';
+      said($('big'), () => fill('brain.saving.big', '{pct}% fewer tokens to find the right note', { pct }));
+      said($('small'), () => [fill('brain.saving.lines', 'Every one line: {n} tokens.', { n: num(lines) }), fill('brain.saving.full', 'Every full text: {n} tokens.', { n: num(d.full) }), fill('brain.saving.overview', 'Then an overview costs about {n} tokens a note.', { n: num(Math.round((d.short - lines) / d.notes.length)) })].join(' '));
       $('saving').hidden = false;
     }
     // notes the fields cannot be added to are named, with why, even when no button shows
-    const skipText = list => 'Left out, because the notes need a hand fix: ' + list.map(s => s.path + ' (' + s.why + ')').join(', ') + '.';
-    if ((d.skipped || []).length) { $('skipped').hidden = false; $('skipped').textContent = skipText(d.skipped); }
+    const skipText = list => fill('brain.skipped', 'Left out, because the notes need a hand fix: {list}.', { list: list.map(s => s.path + ' (' + s.why + ')').join(', ') });
+    if ((d.skipped || []).length) { $('skipped').hidden = false; said($('skipped'), () => skipText(d.skipped)); }
     if (d.unchecked > 0 && !(d.proposals || []).some(p => p.kind === 'batch')) {
       $('fillrow').hidden = false;
-      $('fill').textContent = 'Propose fields for ' + d.unchecked + ' notes';
-      $('fillmsg').textContent = 'One proposal for all of them, with one yes. They get the kind observation and no check date, because nobody has checked them.';
+      said($('fill'), () => fill('brain.fill.label', 'Propose fields for {n} notes', { n: d.unchecked }));
+      $('fillmsg').textContent = deckT('brain.fill.note', 'One proposal for all of them, with one yes. They get the kind observation and no check date, because nobody has checked them.');
       $('fill').onclick = async () => {
         $('fill').disabled = true;
         try {
           const r = await fetch('/brain/backfill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
           const j = await r.json();
-          if (!r.ok) throw new Error(j.error || 'The proposal could not be made.');
+          if (!r.ok) throw new Error(j.error || deckT('brain.err.proposal', 'The proposal could not be made.'));
           if (!j.count) {
-            $('fillmsg').textContent = 'No proposal was made: there was nothing to change.';
+            $('fillmsg').textContent = deckT('brain.fill.none', 'No proposal was made: there was nothing to change.');
             if ((j.skipped || []).length) { $('skipped').hidden = false; $('skipped').textContent = skipText(j.skipped); }
             $('fill').disabled = false;
             return;
@@ -218,48 +246,48 @@ function proposals(list) {
     }
     if ((d.superseded || []).length) {
       $('sup').hidden = false;
-      $('sup').textContent = 'Not listed, because they are superseded: ' + d.superseded.map(s => s.path + (s.by ? ' (now ' + s.by + ')' : '')).join(', ') + '.';
+      said($('sup'), () => fill('brain.sup', 'Not listed, because they are superseded: {list}.', { list: d.superseded.map(s => s.path + (s.by ? ' ' + fill('brain.sup.now', '(now {by})', { by: s.by }) : '')).join(', ') }));
     }
     for (const n of d.notes) {
       const tr = document.createElement('tr'), det = document.createElement('tr'), box = document.createElement('td');
       det.className = 'levels'; det.hidden = true; box.colSpan = 6; det.append(box);
       cell(tr, n.path); cell(tr, n.line);
-      if (n.warn) tr.lastChild.append(el('div', n.warn, 'sub err'));
-      else if (n.unchecked) tr.lastChild.append(el('div', 'not checked yet', 'sub'));
+      if (n.warn) tr.lastChild.append(el('div', () => warnText(n.warn), 'sub err'));
+      else if (n.unchecked) tr.lastChild.append(el('div', () => deckT('brain.notchecked', 'not checked yet'), 'sub'));
       let full = null, loading = null;
       const panes = {};
       const load = async () => {
         if (full) return;
         if (loading) return loading;
-        panes.overview.textContent = panes.body.textContent = 'Loading.';
+        panes.overview.textContent = panes.body.textContent = deckT('brain.loading', 'Loading.');
         loading = (async () => {
           try {
             const r = await fetch('/brain/note?path=' + encodeURIComponent(n.path));
             const j = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(j.error || 'The note could not be read.');
+            if (!r.ok) throw new Error(j.error || deckT('brain.err.note', 'The note could not be read.'));
             full = j;
-            if (j.warning) box.prepend(el('p', j.warning, 'sub err'));
-            panes.overview.textContent = j.overview || '(empty)';
-            panes.body.textContent = j.body || '(empty)';
+            if (j.warning) box.prepend(el('p', () => warnText(j.warning), 'sub err'));
+            panes.overview.textContent = j.overview || deckT('brain.empty', '(empty)');
+            panes.body.textContent = j.body || deckT('brain.empty', '(empty)');
           } catch (x) {
-            panes.overview.textContent = panes.body.textContent = x.message || 'hi.ai is not reachable.';
+            panes.overview.textContent = panes.body.textContent = x.message || deckT('brain.unreachable', 'hi.ai is not reachable.');
           }
           loading = null;
         })();
         return loading;
       };
       const levels = [
-        ['L0', 'L0 abstract', n.t0, 'line'],
-        ['L1', 'L1 overview', n.t1, 'overview'],
-        ['L2', 'L2 full text', n.t2, 'body'],
+        ['L0', () => deckT('brain.level.line', 'L0 abstract'), n.t0, 'line'],
+        ['L1', () => deckT('brain.level.overview', 'L1 overview'), n.t1, 'overview'],
+        ['L2', () => deckT('brain.level.body', 'L2 full text'), n.t2, 'body'],
       ];
-      for (const [k, label, tok, field] of levels) {
+      for (const [k, lab, tok, field] of levels) {
         const td = document.createElement('td'), b = el('button', k + ' · ' + num(tok), 'lvl');
         td.className = 'n'; b.type = 'button'; b.setAttribute('aria-expanded', 'false');
-        b.title = 'Open ' + label + ' (' + num(tok) + ' tokens)';
-        const pane = el('div', null, 'tier'), pre = el('pre', field === 'line' ? (n.line || '(empty)') : '');
+        keep(() => { b.title = fill('brain.level.open', 'Open {label} ({n} tokens)', { label: lab(), n: num(tok) }); });
+        const pane = el('div', null, 'tier'), pre = el('pre', field === 'line' ? (n.line || deckT('brain.empty', '(empty)')) : '');
         panes[field] = pre;
-        pane.hidden = true; pane.append(el('b', label + ' · ' + num(tok) + ' tokens'), pre); box.append(pane);
+        pane.hidden = true; pane.append(el('b', () => fill('brain.level.tokens', '{label} · {n} tokens', { label: lab(), n: num(tok) })), pre); box.append(pane);
         b.onclick = () => {
           pane.hidden = !pane.hidden;
           b.setAttribute('aria-expanded', String(!pane.hidden));
@@ -268,32 +296,33 @@ function proposals(list) {
         };
         td.append(b); tr.append(td);
       }
-      const m = document.createElement('td'); m.dataset.k = 'Tiers'; m.className = n.derived ? 'mark' : 'use'; m.textContent = n.derived ? 'derived' : 'written'; tr.append(m);
+      const m = document.createElement('td'); keep(() => { m.dataset.k = deckT('brain.col.tiers', 'Tiers'); }); m.className = n.derived ? 'mark' : 'use'; said(m, () => n.derived ? deckT('brain.tier.derived', 'derived') : deckT('brain.tier.written', 'written')); tr.append(m);
       $('rows').append(tr, det);
     }
     for (const r of d.reads) {
       const tr = document.createElement('tr');
-      cell(tr, ago(r.t)); cell(tr, r.cmd); cell(tr, r.path || '.'); cell(tr, r.tier);
+      cell(tr, () => ago(r.t)); cell(tr, r.cmd); cell(tr, r.path || '.'); cell(tr, r.tier);
       $('reads').append(tr);
     }
     $('none').hidden = d.reads.length > 0;
-  } catch { $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?'; }
+  } catch { $('msg').className = 'sub err'; $('msg').textContent = deckT('brain.server.down', 'hi.ai is not reachable. Is the server running?'); }
 })();
 (async () => {
   const show = d => {
     const rows = d.agents || [];
-    $('clist').replaceChildren(...rows.map(a => el('div', a.label + ': ' + (a.why ? a.why : a.state), a.why ? 'sub err' : 'sub')));
+    $('clist').replaceChildren(...rows.map(a => el('div', () => a.label + ': ' + (a.why ? a.why : deckT('brain.state.' + a.state.replace(' ', '-'), a.state)), a.why ? 'sub err' : 'sub')));
     const open = rows.some(a => a.state !== 'linked');
     $('cgo').hidden = !open;
-    if (!rows.length) $('cmsg').textContent = 'No agent skills folder was found on this computer.';
+    if (!rows.length) $('cmsg').textContent = deckT('brain.agents.none', 'No agent skills folder was found on this computer.');
   };
-  try { show(await (await fetch('/brain/connect.json')).json()); } catch { $('cmsg').textContent = 'hi.ai is not reachable.'; }
+  try { show(await (await fetch('/brain/connect.json')).json()); } catch { $('cmsg').textContent = deckT('brain.unreachable', 'hi.ai is not reachable.'); }
   $('cgo').onclick = async () => {
     $('cgo').disabled = true;
-    try { show(await (await fetch('/brain/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json()); } catch { $('cmsg').textContent = 'The agents could not be connected.'; }
+    try { show(await (await fetch('/brain/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json()); } catch { $('cmsg').textContent = deckT('brain.err.connect', 'The agents could not be connected.'); }
     $('cgo').disabled = false;
   };
 })();
+});
 </script>
 <script src="/ui.js" defer></script>
 </body>

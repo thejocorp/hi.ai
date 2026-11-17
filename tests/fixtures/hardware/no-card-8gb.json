@@ -1,0 +1,159 @@
+{
+  "profile": {
+    "measured": "2026-11-17T09:00:00Z",
+    "memory": {
+      "total_gb": 7.6,
+      "available_gb": 5.1,
+      "swap_gb": 2.0
+    },
+    "cpu": {
+      "model": "A 4 core laptop CPU (fixture)",
+      "cores": 4,
+      "threads": 8,
+      "features": [
+        "avx2"
+      ]
+    },
+    "gpus": [],
+    "disk": {
+      "path": "~/.local/share/hi.ai/local",
+      "free_gb": 41.0
+    },
+    "bandwidth_gb_s": 12.0,
+    "from": {
+      "bandwidth_gb_s": "copy test, 200 ms",
+      "cpu": "/proc/cpuinfo",
+      "disk": "df -Pk ~/.local/share/hi.ai/local",
+      "gpus": "/sys/class/drm",
+      "memory": "/proc/meminfo"
+    },
+    "unread": {}
+  },
+  "verdict": {
+    "pick": "cloud",
+    "best": "qwen-3.5-2b",
+    "tokens_s": 9.0
+  },
+  "fits": [
+    {
+      "model": "qwen-3.5-2b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 1.34,
+      "needs_gb": 4.0,
+      "gpu": null,
+      "tokens_s": 9.0,
+      "badge": "runs_slowly",
+      "disk_after_gb": 39.66
+    },
+    {
+      "model": "qwen-3.5-4b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 2.74,
+      "needs_gb": 6.0,
+      "gpu": null,
+      "tokens_s": 4.4,
+      "badge": "runs_slowly",
+      "disk_after_gb": 38.26
+    },
+    {
+      "model": "gemma-4-e4b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 4.22,
+      "needs_gb": 6.0,
+      "gpu": null,
+      "tokens_s": 2.8,
+      "badge": "insufficient",
+      "disk_after_gb": 36.78
+    },
+    {
+      "model": "qwen-3.5-9b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 5.68,
+      "needs_gb": 10.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 35.32
+    },
+    {
+      "model": "gemma-4-12b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 6.72,
+      "needs_gb": 8.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 34.28
+    },
+    {
+      "model": "gemma-4-26b-a4b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 14.25,
+      "needs_gb": 16.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 26.75
+    },
+    {
+      "model": "gemma-4-31b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 17.29,
+      "needs_gb": 20.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 23.71
+    },
+    {
+      "model": "qwen-3.8-27b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 17.66,
+      "needs_gb": 20.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 23.34
+    },
+    {
+      "model": "qwen-3.6-35b-a3b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 22.36,
+      "needs_gb": 24.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 18.64
+    },
+    {
+      "model": "devstral-small-2-24b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 14.33,
+      "needs_gb": 23.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 26.67
+    },
+    {
+      "model": "qwen-3-coder-30b-a3b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 18.56,
+      "needs_gb": 27.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 22.44
+    },
+    {
+      "model": "qwen-3-coder-next",
+      "quantisation": "Q4_K_M",
+      "size_gb": 48.53,
+      "needs_gb": 57.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": -7.53
+    }
+  ]
+}

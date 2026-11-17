@@ -1,0 +1,15 @@
+{
+  "pretty_name": "Fedora Linux 42.20260527.1 (Silverblue)",
+  "family_chain": [
+    "fedora"
+  ],
+  "family": "rhel",
+  "package_manager": null,
+  "package_managers": [
+    "dnf",
+    "yum",
+    "flatpak"
+  ],
+  "immutable": true,
+  "environment": "container"
+}

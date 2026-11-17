@@ -1,0 +1,20 @@
+#!/bin/sh
+# Fake curl: serves the file named by the URL's last part from $HIAI_FAKE_RELEASE. No network.
+echo "curl $*" >> "$HIAI_TEST_LOG"
+out= url= want_code=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o) out=$2; shift ;;
+    -w) case $2 in *http_code*) want_code=1 ;; esac; shift ;;
+    -*) ;;
+    *) url=$1 ;;
+  esac
+  shift
+done
+src=$HIAI_FAKE_RELEASE/${url##*/}
+if [ ! -f "$src" ]; then
+  # a status request answers the code the test set (default 404); a download fails as curl does
+  if [ -n "$want_code" ]; then printf '%s' "${HIAI_FAKE_MISSING_CODE:-404}"; exit 0; fi
+  echo "curl: (22) not found: $url" >&2; exit 22
+fi
+if [ -n "$out" ]; then cp "$src" "$out"; else cat "$src"; fi

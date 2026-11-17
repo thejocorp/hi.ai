@@ -29,5 +29,12 @@ for (const f of ['board.html', 'idea.html', 'drawer.js']) {
 }
 n++;
 if (!fs.readFileSync(path.join(dir, 'menu.html'), 'utf8').includes("['Close terminal'")) { bad++; console.log('check-pages: menu.html: the terminal menu lacks Close terminal'); }
+// The Board's pairing link is asked for only when the person clicks Show pairing code (never by phone(), which the refresh runs).
+n++;
+const boardSource = fs.readFileSync(path.join(dir, 'board.html'), 'utf8');
+const phoneBody = (boardSource.match(/async function phone\([\s\S]*?\n}\n/) || [''])[0];
+const showClick = (boardSource.match(/\$\('phoneshow'\)\.onclick = [^\n]*/) || [''])[0];
+if (!phoneBody || phoneBody.includes('/phone/link.json')) { bad++; console.log('check-pages: board.html: phone() must not fetch /phone/link.json'); }
+if (!/id="phoneshow"/.test(boardSource) || !/pairingCard\(/.test(showClick)) { bad++; console.log('check-pages: board.html: the Show pairing code button must exist and call pairingCard()'); }
 console.log(bad ? `check-pages: ${bad} of ${n} page scripts do not parse` : `check-pages: all ${n} page scripts parse`);
 process.exit(bad ? 1 : 0);

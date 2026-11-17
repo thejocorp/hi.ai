@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai research</title>
+<title data-deck="research.page-title">hi.ai research</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -48,78 +48,80 @@ label.one{display:block;font-size:14px;margin-top:10px}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="research.workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Two ways to bring in a research. Either way it is kept in the vault under its project, and every agent of that project sees it in a short index.</p>
+<p class="purpose" data-deck="research.purpose">Two ways to bring in a research. Either way it is kept in the vault under its project, and every agent of that project sees it in a short index.</p>
 <div class="ways">
   <section class="card" id="way-add">
-    <h2>Add a research you made</h2>
-    <p class="sub">Made with Perplexity, ChatGPT, Gemini or any other tool in the browser: paste the text, drop a .md or .txt file on the box, or pick one.</p>
+    <h2 data-deck="research.add-h">Add a research you made</h2>
+    <p class="sub" data-deck="research.add-lead">Made with Perplexity, ChatGPT, Gemini or any other tool in the browser: paste the text, drop a .md or .txt file on the box, or pick one.</p>
     <div class="grid">
-      <label>Title<input id="title" maxlength="200" placeholder="What it is about"></label>
-      <label>Project<select id="project" aria-label="Project"></select></label>
-      <label>Where it came from<input id="source" maxlength="300" placeholder="For example Perplexity, a paper, a talk"></label>
-      <label>Date<input id="date" type="date"></label>
+      <label><span data-deck="research.l-title">Title</span><input id="title" maxlength="200" data-deck-placeholder="research.ph-about" placeholder="What it is about"></label>
+      <label><span data-deck="research.l-project">Project</span><select id="project" data-deck-aria-label="research.aria-project" aria-label="Project"></select></label>
+      <label><span data-deck="research.l-source">Where it came from</span><input id="source" maxlength="300" data-deck-placeholder="research.ph-source" placeholder="For example Perplexity, a paper, a talk"></label>
+      <label><span data-deck="research.l-date">Date</span><input id="date" type="date"></label>
     </div>
-    <textarea id="text" aria-label="Research text" placeholder="Paste the research here as Markdown or text, or drop a .md or .txt file on this box."></textarea>
+    <textarea id="text" data-deck-aria-label="research.aria-text" aria-label="Research text" data-deck-placeholder="research.ph-text" placeholder="Paste the research here as Markdown or text, or drop a .md or .txt file on this box."></textarea>
     <div class="btns">
-      <button type="button" class="go" id="keep">Keep</button>
-      <label class="pick">Pick a file<input type="file" id="file" accept=".md,.markdown,.txt,text/plain,text/markdown"></label>
+      <button type="button" class="go" id="keep" data-deck="research.keep">Keep</button>
+      <label class="pick"><span data-deck="research.pick">Pick a file</span><input type="file" id="file" accept=".md,.markdown,.txt,text/plain,text/markdown"></label>
       <span class="sub" id="msg" role="status"></span>
     </div>
-    <p class="sub">PDF and Word files are not read yet: paste the text or save it as Markdown first.</p>
+    <p class="sub" data-deck="research.pdf-note">PDF and Word files are not read yet: paste the text or save it as Markdown first.</p>
   </section>
   <section class="card" id="way-run">
-    <h2>Run a deep research with your own key</h2>
-    <p class="sub">Pick a provider whose API key you have and type the question. The research runs at the provider for some minutes, so you can leave this page. The finished report is kept like an added one.</p>
+    <h2 data-deck="research.run-h">Run a deep research with your own key</h2>
+    <p class="sub" data-deck="research.run-lead">Pick a provider whose API key you have and type the question. The research runs at the provider for some minutes, so you can leave this page. The finished report is kept like an added one.</p>
     <div class="grid">
-      <label>Provider<select id="prov" aria-label="Provider"></select></label>
-      <label>Project<select id="dproject" aria-label="Project for the deep research"></select></label>
+      <label><span data-deck="research.l-provider">Provider</span><select id="prov" data-deck-aria-label="research.aria-provider" aria-label="Provider"></select></label>
+      <label><span data-deck="research.l-project">Project</span><select id="dproject" data-deck-aria-label="research.aria-dproject" aria-label="Project for the deep research"></select></label>
     </div>
     <p class="sub" id="pinfo"></p>
-    <label class="one">API key<input id="dkey" type="password" autocomplete="off" spellcheck="false"></label>
-    <label class="one">Title, if you want one<input id="dtitle" maxlength="200" placeholder="Else the start of the question"></label>
-    <textarea id="dq" aria-label="Question" maxlength="20000" placeholder="The question, what you already know, and what the report should cover."></textarea>
+    <label class="one"><span data-deck="research.l-key">API key</span><input id="dkey" type="password" autocomplete="off" spellcheck="false"></label>
+    <label class="one"><span data-deck="research.l-dtitle">Title, if you want one</span><input id="dtitle" maxlength="200" data-deck-placeholder="research.ph-dtitle" placeholder="Else the start of the question"></label>
+    <textarea id="dq" data-enhance="research-question" data-deck-aria-label="research.aria-question" aria-label="Question" maxlength="20000" data-deck-placeholder="research.ph-question" placeholder="The question, what you already know, and what the report should cover."></textarea>
     <div class="btns">
-      <button type="button" class="go" id="drun">Start the research</button>
+      <button type="button" class="go" id="drun" data-deck="research.start">Start the research</button>
       <span class="sub" id="dmsg" role="status"></span>
     </div>
-    <ul class="items jobs" id="jobs" aria-label="Deep researches"></ul>
-    <div class="btns"><button type="button" id="dclear" hidden>Clear finished</button></div>
+    <ul class="items jobs" id="jobs" data-deck-aria-label="research.aria-jobs" aria-label="Deep researches"></ul>
+    <div class="btns"><button type="button" id="dclear" hidden data-deck="research.clear-done">Clear finished</button></div>
   </section>
 </div>
   <section class="card">
-    <h2>Your research</h2>
+    <h2 data-deck="research.list-h">Your research</h2>
     <div class="bar">
-      <select id="show" aria-label="Show project"></select>
-      <input id="find" type="search" aria-label="Filter" placeholder="Filter by title, line or source">
+      <select id="show" data-deck-aria-label="research.aria-show" aria-label="Show project"></select>
+      <input id="find" type="search" data-deck-aria-label="research.aria-filter" aria-label="Filter" data-deck-placeholder="research.ph-filter" placeholder="Filter by title, line or source">
     </div>
     <div id="groups"></div>
-    <p class="sub" id="none" hidden>Nothing here yet.</p>
+    <p class="sub" id="none" hidden data-deck="research.none">Nothing here yet.</p>
   </section>
   <section class="card" id="idx" hidden>
-    <h2>What the agents see</h2>
-    <p class="sub">Each project folder gets one index skill, a link to a file hi.ai keeps current. Hermes loads a project's skills only after <code>hermes skills trust</code>.</p>
+    <h2 data-deck="research.agents-h">What the agents see</h2>
+    <p class="sub"><span data-deck="research.agents-lead">Each project folder gets one index skill, a link to a file hi.ai keeps current. Hermes loads a project's skills only after </span><code data-deck-skip>hermes skills trust</code>.</p>
     <div id="agents"></div>
   </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
+const fill = (key, guidedText, vars) => Object.entries(vars || {}).reduce((t, [k, v]) => t.replace('{' + k + '}', v), deckT(key, guidedText));
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
-let data = { projects: [], items: [], indexes: [] };
+let data = { projects: [], items: [], indexes: [] }, loaded = false;
 const say = (t, bad) => { $('msg').className = bad ? 'sub err' : 'sub'; $('msg').textContent = t; };
 async function post(url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || 'That failed.');
+  if (!r.ok) throw new Error(j.error || deckT('research.failed', 'That failed.'));
   return j;
 }
-function fill(sel, withAll, keep) {
+function fillSelect(sel, withAll, keep) {
   const opts = [];
-  const all = el('option', withAll ? 'All projects' : 'All projects (every project sees it)'); all.value = withAll ? '' : 'all'; opts.push(all);
+  const all = el('option', withAll ? deckT('research.all-projects', 'All projects') : deckT('research.all-each', 'All projects (every project sees it)')); all.value = withAll ? '' : 'all'; opts.push(all);
   for (const p of data.projects) { const o = el('option', p.name); o.value = p.name; opts.push(o); }
   sel.replaceChildren(...opts);
   if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
@@ -130,20 +132,20 @@ function row(e) {
   if (e.line && e.line !== e.title) li.append(el('div', e.line, 'sub'));
   li.append(el('div', [e.date, e.source].filter(Boolean).join(', ') + '  ' + e.path, 'm'));
   const b = el('div', null, 'btns');
-  const read = el('button', 'Read'); let pre = null;
+  const read = el('button', deckT('research.read', 'Read')); let pre = null;
   read.onclick = async () => {
-    if (pre) { pre.remove(); pre = null; read.textContent = 'Read'; return; }
+    if (pre) { pre.remove(); pre = null; read.textContent = deckT('research.read', 'Read'); return; }
     try {
       const j = await (await fetch('/research/read?path=' + encodeURIComponent(e.path))).json();
-      pre = el('pre', j.text || j.error || ''); li.append(pre); read.textContent = 'Close';
-    } catch { say('hi.ai is not reachable.', true); }
+      pre = el('pre', j.text || j.error || ''); li.append(pre); read.textContent = deckT('research.close', 'Close');
+    } catch { say(deckT('research.unreachable', 'hi.ai is not reachable.'), true); }
   };
-  const to = el('select'); to.setAttribute('aria-label', 'Move ' + e.title + ' to project'); fill(to, false, e.project);
-  const mv = el('button', 'Move');
+  const to = el('select'); to.setAttribute('aria-label', fill('research.aria-move', 'Move {title} to project', { title: e.title })); fillSelect(to, false, e.project);
+  const mv = el('button', deckT('research.move', 'Move'));
   mv.onclick = async () => { try { const j = await post('/research/move', { path: e.path, project: to.value }); say(j.message); await load(); } catch (x) { say(x.message, true); } };
-  const rm = el('button', 'Remove');
+  const rm = el('button', deckT('research.remove', 'Remove'));
   rm.onclick = async () => {
-    if (!await hiaiAsk('Remove "' + e.title + '"? A copy goes to the trash folder.', { yes: 'Remove', no: 'Keep', danger: true })) return;
+    if (!await hiaiAsk(fill('research.remove-ask', 'Remove "{title}"? A copy goes to the trash folder.', { title: e.title }), { yes: deckT('research.remove', 'Remove'), no: deckT('research.keep', 'Keep'), danger: true })) return;
     try { const j = await post('/research/remove', { path: e.path }); say(j.message); await load(); } catch (x) { say(x.message, true); }
   };
   b.append(read, to, mv, rm);
@@ -157,7 +159,7 @@ function draw() {
   for (const e of items) (by[e.project] = by[e.project] || []).push(e);
   const out = [];
   for (const p of Object.keys(by)) {
-    const h = el('h3', (p === 'all' ? 'All projects' : p) + ' (' + by[p].length + ')');
+    const h = el('h3', (p === 'all' ? deckT('research.all-projects', 'All projects') : p) + ' (' + by[p].length + ')');
     const ul = el('ul', null, 'items'); ul.append(...by[p].map(row));
     out.push(h, ul);
   }
@@ -166,26 +168,27 @@ function draw() {
   $('idx').hidden = !data.indexes.length;
   $('agents').replaceChildren(...data.indexes.map(i => {
     const d = el('div', null, 'sub');
-    d.append(el('b', i.project + ': '), document.createTextNode(i.agents.length ? i.agents.map(a => a.label + ' ' + a.state).join(', ') : 'no agent found on this computer'));
+    d.append(el('b', i.project + ': '), document.createTextNode(i.agents.length ? i.agents.map(a => a.label + ' ' + a.state).join(', ') : deckT('research.no-agent', 'no agent found on this computer')));
     return d;
   }));
 }
 async function load() {
   try {
     data = await (await fetch('/research.json')).json();
+    loaded = true;
     const cur = $('show').value, add = $('project').value;
-    fill($('show'), true, cur); fill($('project'), false, add); fill($('dproject'), false, $('dproject').value);
+    fillSelect($('show'), true, cur); fillSelect($('project'), false, add); fillSelect($('dproject'), false, $('dproject').value);
     draw();
-  } catch { say('hi.ai is not reachable.', true); }
+  } catch { say(deckT('research.unreachable', 'hi.ai is not reachable.'), true); }
 }
 $('show').onchange = draw; $('find').oninput = draw;
 $('date').value = new Date().toISOString().slice(0, 10);
 async function takeFile(f) {
   if (!f) return;
-  if (!/\.(md|markdown|txt)$/i.test(f.name)) { say('Only .md and .txt files are read. For a PDF or Word file, paste the text.', true); return; }
+  if (!/\.(md|markdown|txt)$/i.test(f.name)) { say(deckT('research.only-md', 'Only .md and .txt files are read. For a PDF or Word file, paste the text.'), true); return; }
   $('text').value = await f.text();
   if (!$('title').value.trim()) { const h = /^# (.+)$/m.exec($('text').value); $('title').value = h ? h[1].trim() : f.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '); }
-  say('Read ' + f.name + '.');
+  say(fill('research.read-file', 'Read {name}.', { name: f.name }));
 }
 $('file').onchange = async e => { await takeFile(e.target.files[0]); e.target.value = ''; };
 const t = $('text');
@@ -193,8 +196,8 @@ t.ondragover = e => { e.preventDefault(); t.classList.add('over'); };
 t.ondragleave = () => t.classList.remove('over');
 t.ondrop = async e => { e.preventDefault(); t.classList.remove('over'); await takeFile(e.dataTransfer.files[0]); };
 $('keep').onclick = async () => {
-  if (!$('title').value.trim()) { say('Give it a title first.', true); return; }
-  if (!t.value.trim()) { say('Paste the text or pick a file first.', true); return; }
+  if (!$('title').value.trim()) { say(deckT('research.need-title', 'Give it a title first.'), true); return; }
+  if (!t.value.trim()) { say(deckT('research.need-text', 'Paste the text or pick a file first.'), true); return; }
   $('keep').disabled = true;
   try {
     const j = await post('/research/add', { title: $('title').value, text: t.value, source: $('source').value, date: $('date').value, project: $('project').value });
@@ -205,21 +208,21 @@ $('keep').onclick = async () => {
 };
 // ---- a deep research with the person's own key: the job runs at the provider; this page only asks how it goes ----
 let deep = { providers: [], jobs: [] }, dtimer = 0, doneSeen = null;
-const UNREACHABLE = 'hi.ai is not reachable.';
+const unreachable = () => deckT('research.unreachable', 'hi.ai is not reachable.');
 const dsay = (t, bad) => { $('dmsg').className = bad ? 'sub err' : 'sub'; $('dmsg').textContent = t; };
 const prov = () => deep.providers.find(p => p.id === $('prov').value) || deep.providers[0];
 function drawProv() {
   const p = prov(); if (!p) return;
-  const docs = el('a', p.name + "'s docs"); docs.href = p.docs; docs.target = '_blank'; docs.rel = 'noopener';
-  $('pinfo').replaceChildren(el('b', p.model), document.createTextNode('. Cost: ' + p.cost + ' '), docs, document.createTextNode('.'));
-  $('dkey').placeholder = p.has_key ? 'Kept in the keyring. Type a new key only to replace it.' : 'Your ' + p.name + ' API key';
+  const docs = el('a', fill('research.docs', "{name}'s docs", { name: p.name })); docs.href = p.docs; docs.target = '_blank'; docs.rel = 'noopener';
+  $('pinfo').replaceChildren(el('b', p.model), document.createTextNode(fill('research.cost', '. Cost: {cost} ', { cost: p.cost })), docs, document.createTextNode('.'));
+  $('dkey').placeholder = p.has_key ? deckT('research.ph-kept', 'Kept in the keyring. Type a key only to replace it.') : fill('research.ph-key', 'Your {name} API key', { name: p.name });
 }
 function jobRow(j) {
   const li = el('li'), p = deep.providers.find(x => x.id === j.provider) || { name: j.provider };
   li.append(el('div', j.title, 't'));
-  const line = j.state === 'running' ? 'Running at ' + p.name + ': ' + (j.note || 'started') + '.'
-    : j.state === 'done' ? 'Done. Kept as a research of ' + (j.project && j.project !== 'all' ? j.project : 'all projects') + ': ' + j.path
-    : 'Failed. ' + j.error;
+  const line = j.state === 'running' ? fill('research.job-running', 'Running at {name}: {note}.', { name: p.name, note: j.note || deckT('research.started-note', 'started') })
+    : j.state === 'done' ? fill('research.job-done', 'Done. Kept as a research of {project}: {path}', { project: j.project && j.project !== 'all' ? j.project : deckT('research.job-all', 'all projects'), path: j.path })
+    : fill('research.job-failed', 'Failed. {error}', { error: j.error });
   li.append(el('div', line, j.state === 'failed' ? 'sub err' : 'sub'));
   return li;
 }
@@ -230,7 +233,7 @@ function drawDeep() {
 async function loadDeep(keys) {
   try {
     const d = await (await fetch('/research/deep.json' + (keys ? '?keys=1' : ''))).json();
-    if ($('dmsg').textContent === UNREACHABLE) dsay('');
+    if ($('dmsg').textContent === unreachable()) dsay('');
     if (keys) {
       const was = $('prov').value;
       deep.providers = d.providers || [];
@@ -247,7 +250,7 @@ async function loadDeep(keys) {
     clearTimeout(dtimer);
     if (deep.jobs.some(j => j.state === 'running')) dtimer = setTimeout(() => loadDeep(false), 4000);
   } catch {
-    dsay(UNREACHABLE, true);
+    dsay(unreachable(), true);
     // one failed look must not end the live view of a running job
     clearTimeout(dtimer);
     if (deep.jobs.some(j => j.state === 'running')) dtimer = setTimeout(() => loadDeep(keys), 4000);
@@ -257,17 +260,17 @@ $('prov').onchange = drawProv;
 async function startDeep(fileOk) {
   const p = prov();
   if (!p) return;
-  if (!$('dq').value.trim()) { dsay('Type the question first.', true); return; }
-  if (!p.has_key && !$('dkey').value.trim()) { dsay('Type your ' + p.name + ' API key first.', true); return; }
+  if (!$('dq').value.trim()) { dsay(deckT('research.need-question', 'Type the question first.'), true); return; }
+  if (!p.has_key && !$('dkey').value.trim()) { dsay(fill('research.need-key', 'Type your {name} API key first.', { name: p.name }), true); return; }
   $('drun').disabled = true;
   try {
     const j = await post('/research/deep/start', { provider: p.id, key: $('dkey').value, file_ok: !!fileOk, question: $('dq').value, title: $('dtitle').value, project: $('dproject').value });
     if (j.ask) {
       $('drun').disabled = false;
-      if (await hiaiAsk(j.ask, { yes: 'Keep it in a file', no: 'Cancel' })) await startDeep(true);
+      if (await hiaiAsk(j.ask, { yes: deckT('research.keep-file', 'Keep it in a file'), no: deckT('research.cancel', 'Cancel') })) await startDeep(true);
       return;
     }
-    dsay('Started at ' + p.name + '. You can leave this page.');
+    dsay(fill('research.started', 'Started at {name}. You can leave this page.', { name: p.name }));
     $('dkey').value = ''; $('dq').value = ''; $('dtitle').value = '';
     await loadDeep(true);
   } catch (x) { dsay(x.message, true); }
@@ -275,6 +278,7 @@ async function startDeep(fileOk) {
 }
 $('drun').onclick = () => startDeep(false);
 $('dclear').onclick = async () => { try { await post('/research/deep/clear', {}); await loadDeep(false); } catch (x) { dsay(x.message, true); } };
+addEventListener('DOMContentLoaded', () => hiaiDeck.onChange(() => { if (loaded) draw(); drawProv(); drawDeep(); }));
 load();
 loadDeep(true);
 </script>

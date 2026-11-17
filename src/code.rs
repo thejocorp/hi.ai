@@ -126,7 +126,12 @@ pub fn valid_name(n: &str) -> bool {
 
 /// Ok when the tool starts and names its version.
 pub fn available(tool: &str) -> Result<(), String> {
-    run(tool, &["--version"], QUERY_TIMEOUT).map(|_| ())
+    use crate::verify::{state_at, State};
+    match state_at("codebase-memory-mcp", tool, &std::env::var_os("PATH").unwrap_or_default()) {
+        Some(p) if p.state == State::Installed => Ok(()),
+        Some(p) if p.state == State::Broken => Err(format!("{tool} is not working: {}.", p.error.unwrap_or_default())),
+        _ => Err(MISSING.into()),
+    }
 }
 
 pub fn index(tool: &str, repo: &Path) -> Result<Status, String> {

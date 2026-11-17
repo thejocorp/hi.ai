@@ -1,0 +1,13 @@
+{
+  "pretty_name": "CentOS release 6.10 (Final)",
+  "family_chain": [
+    "centos"
+  ],
+  "family": "rhel",
+  "package_manager": "yum",
+  "package_managers": [
+    "yum"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

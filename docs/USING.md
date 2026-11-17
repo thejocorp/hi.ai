@@ -37,6 +37,8 @@ cp target/release/hi-ai ~/.local/bin/
 
 If `~/.local/bin` is not on your PATH, add `export PATH="$HOME/.local/bin:$PATH"` to the end of `~/.profile`. `cargo test` runs the tests. `tools/package` makes a static archive of the server (see CONTRIBUTING.md).
 
+**Updates.** `hi-ai update` looks for a newer release and asks first; `hi-ai update --yes` does not ask. With the app window, it closes hi.ai when it runs, installs the release and opens hi.ai again. Tasks on the board stop; their work stays in their worktrees. On a server alone, it runs the install line for you.
+
 ## First run
 
 ```sh
@@ -44,6 +46,7 @@ hi-ai doctor
 ```
 
 It lists what this computer has and what is missing: git, a CLI agent, `agents.json`, the usage command, the state and vault folders, the port, and the optional tools, each missing one with the install command for your system. It only reads. It exits 0 when git and the state folder are fine and the port is free. On a new computer most lines say missing; that is fine for a first look.
+`hi-ai doctor --json` prints one JSON object instead: the platform report under `platform` and each check under `checks` (name, status, line).
 
 Then start hi.ai in one of two ways:
 
@@ -76,6 +79,10 @@ Every page works on canned or empty data before you add an agent. To run your ow
 | Setup and health | `/setup` | `hi-ai doctor` |
 | Desktop: app window, tray, menu entry | | `hi-ai`, `hi-ai desktop install` |
 
+### Skills & Hooks and the usage watch
+
+The Skills & Hooks page (`/canvas`) has a switch for each skill that Claude Code loads. The usage watch on the same page sets how an agent watches the one usage limit that your sessions share: Off, Auto (recommended) or Always, with the percentages at which it slows down and parks its helpers.
+
 ### Working modes and the idea box
 
 In the Cockpit (`/idea`) next to the open buttons, and on the Board (`/board`) beside Agent and model, you can pick how an agent starts: `Standard` (default), `plan` (reads and plans, changes nothing), `build` (may edit files; asks before other risky actions) or `review` (read only, for checking someone's work). Each Cockpit terminal pane has a **Write or speak** button that focuses Your idea and targets that terminal with Send; each Board terminal has a **Write or speak** link to the Cockpit for that terminal. Everything sent goes through the terminal send route and is kept in `/requests`.
@@ -100,9 +107,10 @@ Hermes Agent (`hermes` 0.21.6) has no start mode (inside the session `/plan` wri
    `hi-ai brain propose` is the only write path: hi.ai's own tools write to the vault only after your yes. An agent running as your user could still write files directly, so the guard is that it is told to propose and hi.ai offers only that way in. Isolation in a separate user or a sandbox comes later.
    OpenViking can serve the same vault over its HTTP API, as a separate unmodified service (AGPL); see Brain server.
 
-   **Note fields.** A note can say what it is and how far to trust it, in its front matter: `kind` (preference, decision, fact, observation, external or guess), `verified` (the day someone checked it), `check_after` (the day to check it again), `source`, `status` (active or superseded), `superseded_by` and `scope` (a project, or all). `kind` and `status` are read without regard to case.
+   **Note fields.** A note can say what it is and how far to trust it, in its front matter: `kind` (preference, decision, fact, observation, external or guess), `verified` (the day someone checked it), `check_after` (the day to check it again), `source`, `status` (active or superseded), `superseded_by` and `scope` (a project, or all), `valid_until` (the day after which the note is old), `source_file` with `source_hash` (a file in the vault and the sha256 the note was checked against) and `depends_on` (note paths, comma separated). `kind` and `status` are read without regard to case.
 
    **When a line warns.** Before a note that agents or you read, hi.ai puts one line. A note past its `check_after` says when it was checked and when it was due. A note of kind external says it can change. A note of kind guess says it is a guess, not a source, and never goes into a prompt. A note with a kind but no dates says it is not checked yet. A fresh note and a note with no fields get no line; the Brain page marks a note with no fields as "not checked yet". The check times are estimates: preference 180 days, decision 30, fact 14, observation 7, external 3, guess 0.
+**Handoff notes.** A note of kind `handoff` (with `valid_until`) lists its work under `## Done`, `## Failed`, `## Open` and `## Not checked`; only a Done line with proof (a commit id, `path:line` or a command in backticks) may be stated as done, and a Done line without proof gets a warning.
 
    **Dates.** The dates are stamped on the day you say yes, in your local day, and only when a proposal sets or changes a note's kind, or says with `--checked` that the note was checked again. Fixing a typo does not make a note checked. The proposal page shows the note as it will be written. A `verified` date in the future counts as unreadable.
 
@@ -181,7 +189,7 @@ The idea box also takes your voice when [Hex](https://github.com/anomalyco/hex),
 
 ## Setup and health
 
-**Connections** on `/setup` sets which agent and model does each job (idea box, reports and research, web search) and adds a CLI agent found on this computer with its default model. Each change is saved in `agents.json` at once, only when the new file still loads; the step before stays as `agents.json.bak`.
+On `/setup`, the Pick an agent step (Harness) and the Checker judge step (Helper) set which agent and model does each job: the idea box, and the report checks. A CLI agent found on this computer can be added with its default model. Each change is saved in `agents.json` at once, only when the new file still loads; the step before stays as `agents.json.bak`.
 
 `/setup` (or `hi-ai doctor`, plain text, exit 0 when git and the state folder are fine and the port is free; `hi-ai doctor --json` for scripts) checks this computer: git, a CLI agent, `agents.json`, the usage command, the state and vault folders, and the optional tools (codebase-memory-mcp, Hex, Chromium). Each missing tool gets a card: what needs it, what hi.ai does without it, and the install command for your system (Debian or Ubuntu, Arch, Fedora, read from `/etc/os-release`). The Install button asks first, shows the exact command, then runs it in a hi.ai terminal. A command comes only from a table in `src/setup.rs`, each with its source URL in a comment. Where a tool's own docs offer only a script piped to a shell, the card links to the install page instead of showing a command. When `agents.json` is missing and a CLI agent is on PATH, the page offers a starter file and writes it only after a yes, leaving existing files untouched. `HI_AI_SETUP_SHOW=1` makes the terminal print the command instead of running it.
 
@@ -238,9 +246,9 @@ hi.ai runs `start` at startup when OpenViking fails to answer.
 
 ## Models: local, API or subscription
 
-The Setup page starts with **Get started**: subscription agents (CLI agents you sign into), API keys (pay per use), or local models (everything on this computer). Each way shows its three steps, and a table shows what each feature needs and whether it runs fully local.
+The Setup page starts with the choice Express, Manual or Skip for now. Its Models step offers subscriptions (plans that power the CLI agents you sign into), cloud offers with API keys (pay per use), free and credit offers, or local models (everything on this computer). A table shows what each feature needs and whether it runs fully local.
 
-**Models** on the Setup page shows this computer's memory and graphics cards, which model size fits, and the model servers that answer on this computer (Ollama, llama.cpp, LM Studio, vLLM). One click adds a model as an agent; a paid API needs its address, model and key. The key is kept in `~/.config/api-keys/hi-ai-<name>` (mode 600); `agents.json` names the file, never the key.
+**Models** on the Setup page shows this computer's memory and graphics cards, which model size fits, and the model servers that answer on this computer (Ollama, llama.cpp, LM Studio, vLLM). One click adds a model as an agent; a paid API needs its address, model and key. The key goes to the system keyring. Only after a yes, on a computer with no keyring, it is kept in a file only you can read; `agents.json` names where the key is, never the key.
 
 The model list (sizes, memory, licences, cloud offers) is built into hi.ai, so it works offline. Once a day hi.ai also fetches the public list from [thejocorp/hi-ai-models](https://github.com/thejocorp/hi-ai-models) and keeps it only when its ed25519 signature matches the key built into hi.ai and its check day is newer. The fetch sends nothing about you. `HI_AI_CATALOG_URL` and `HI_AI_CATALOG_KEY` (hex public key) point it elsewhere; `HI_AI_CATALOG_URL=` (empty) turns the fetch off.
 
@@ -255,11 +263,11 @@ hi-ai ask --endpoint https://openrouter.ai/api/v1 --key-in keyring:hi-ai-openrou
 
 The whole app runs on local models: the idea box, graphs, reports, the brain server, the code map and dictation. Board tasks need an agent that edits files in a terminal; opencode or aider pointed at a local model server do that. For research reports of good quality, use a model of the 30B class or larger as the judge.
 
-## Guide and Pro Mode
+## Guide and Dragon mode
 
-By default hi.ai is guided. Every page has a guide under its title: what the page is, why it matters, how it works, one thing to try, and the terms it uses. Setup opens with Express, Manual or Skip, and shows notes for what is not set up yet, which model fits your memory and what each missing tool is needed for.
+By default hi.ai is guided. Every page has a guide under its title: what the page is, why it matters, how it works, one thing to try, and the terms it uses. Setup opens with Express, Manual or Skip for now, and shows notes for what is not set up yet, which model fits your memory and what each missing tool is needed for.
 
-The Pro Mode switch in the title bar is on every page. Press it and all of that goes at once, with no reload: the guide cards, the Setup welcome and wizard, the not-set-up notes, the git guide, the model and tool tips, and the first-run line. The terminals, the board, the worktrees, the checks and the token counts stay as they are. Press it again and the guided path is back. The choice is kept in this browser, and the first visit is always guided.
+The dragon in the title bar is on every page: asleep on its book while hi.ai is guided, breathing fire in Dragon mode (the former Pro Mode). Press it and all of that goes at once, with no reload: the guide cards, the Setup chooser and wizard, the not-set-up notes, the git guide, the model and tool tips, and the first-run line. The terminals, the board, the worktrees, the checks and the token counts stay as they are. Setup then shows its nine steps at once, with short text and no chooser. Press it again and the guided path is back. The choice is kept in this browser, and the first visit is always guided.
 
 ## Projects
 
@@ -293,13 +301,14 @@ What is stored:
 What is never stored or logged: the prompt text in the call log (`agent-calls.jsonl`), a call's arguments, the environment, keys and passwords, or what you type straight into a terminal. A model server's key is read from where its `--key-in` points (the system keyring, or a file you named) when a call needs it, and written nowhere.
 
 What leaves this computer:
+- The phone notice is off until you give it an address. When an agent waits for you and the desktop notice fires, hi.ai sends one POST to that address with the title `hi.ai` and the text `<agent> waits for you`, plus ` in <project>` when the card has a project. Nothing else leaves: not the card's text, a prompt, a path or a file name. The address must be https://, or http:// only to this computer or a private network address. A topic in its path works like a password, so the settings page shows only the host name.
 - hi.ai listens on 127.0.0.1 and answers only to local host names (see Run the demo), keeping other machines and other web pages out.
 - Network traffic starts only with you, except the daily check of the public model list (see Models; it can be turned off). Three things send: the demo model call when a key is set (the prompt goes to that service), the report check (it fetches the pages a report cites, public addresses only), a deep research you start (your question goes to the provider you picked), and an Install button on `/setup` (it runs the command it showed you, after your yes).
 - Your CLI agents run as you, in terminals, and send what they always send, keeping their normal network access.
 
 ## Uninstall
 
-Stop hi.ai, remove what `desktop install` wrote (only files that carry hi.ai's mark), then the program:
+Stop hi.ai, remove what `desktop install` wrote (only files that carry hi.ai's mark), then the program. An app from the install line goes with the same tool that put it there: apt for the deb, the AppImage file in `~/.local/bin`, the app in Applications on a Mac, the `hi.ai` folder under `%LOCALAPPDATA%` on Windows. A server alone:
 
 ```sh
 pkill -x hi-ai

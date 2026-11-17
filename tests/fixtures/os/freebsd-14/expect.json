@@ -1,0 +1,11 @@
+{
+  "pretty_name": "FreeBSD 14.2-RELEASE",
+  "family_chain": [
+    "freebsd"
+  ],
+  "family": null,
+  "package_manager": null,
+  "package_managers": [],
+  "immutable": false,
+  "environment": "bare-metal"
+}

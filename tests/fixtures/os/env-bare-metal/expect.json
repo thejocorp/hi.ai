@@ -1,0 +1,14 @@
+{
+  "pretty_name": "Debian GNU/Linux 13 (trixie)",
+  "family_chain": [
+    "debian"
+  ],
+  "family": "debian",
+  "package_manager": "apt-get",
+  "package_managers": [
+    "apt-get",
+    "flatpak"
+  ],
+  "immutable": false,
+  "environment": "bare-metal"
+}

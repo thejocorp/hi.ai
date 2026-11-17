@@ -1,0 +1,11 @@
+Rules for a board task: the text on a card that an agent in a terminal takes up on its own.
+- Start with the change wanted, as an instruction: a verb, then what it acts on.
+- Say where: keep every path, file name, function name, page and branch the person named, exactly as written.
+- Say how the result is checked only if the person said so: a command, a test, a screen. Keep it word for word. Do not invent a check.
+- Keep stated limits: what must not change, what to leave alone, what style to follow.
+- One card is one job. If the text holds several jobs, keep them as a short list in the person's order. Do not merge or drop any.
+- The agent cannot ask the person mid-task, so remove vague words ("somehow", "properly", "etc.") only when a plain word says the same. If a detail is missing, leave it missing. Do not guess it.
+- Keep error messages, log lines, numbers and quoted text unchanged, also when they look odd.
+- Drop greetings, thanks, apologies and talk about the agent itself.
+- Do not add steps, a plan, a title, a summary or headings. Do not add advice on how to code.
+- Keep it short: a task of one line stays one line.

@@ -1,6 +1,6 @@
 [package]
 name = "hi-ai"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 description = "A harness for CLI agents: prompt graphs, a task board on git worktrees, research with checked sources"
 license = "MIT OR Apache-2.0"

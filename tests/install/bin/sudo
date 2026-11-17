@@ -1,0 +1,11 @@
+#!/bin/sh
+# Fake sudo: logs the call, skips its own options and runs the rest as the same user.
+echo "sudo $*" >> "$HIAI_TEST_LOG"
+while [ $# -gt 0 ]; do
+  case $1 in
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+[ $# -eq 0 ] && exit 0
+exec "$@"

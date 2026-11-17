@@ -138,6 +138,9 @@ pub struct Card {
     /// when the run that is going on began
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_since: Option<i64>,
+    /// the span of each finished run on this card, one per round; cards from before this was kept have none
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub round_runs: Vec<RoundRun>,
     /// commit the card's worktree starts from; None means HEAD when it starts
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
@@ -375,6 +378,7 @@ impl Board {
         for c in cards.iter_mut() {
             if let Some(since) = c.work_since.take() {
                 c.work_secs += (saved_at - since).max(0) as u64;
+                c.round_runs.push(RoundRun { start: since, end: saved_at });
             }
         }
         for c in cards.iter_mut().filter(|c| c.column == Column::Running) {
@@ -552,6 +556,7 @@ impl Board {
                 created,
                 work_secs: 0,
                 work_since: None,
+                round_runs: vec![],
                 worktree: None,
                 branch: None,
                 repo: None,
@@ -654,6 +659,13 @@ fn left_out_note(files: &[String]) -> Option<String> {
     Some(format!("Left out of the commit: {}{more}. These look like secrets.", files.iter().take(5).map(|f| work::plain_name(f)).collect::<Vec<_>>().join(", ")))
 }
 
+/// the phone notice for the same moment, when the person set an address (phone.rs); off by default
+fn notice_phone(c: &Card, who: &str) {
+    let Some(address) = crate::phone::notice_address(&crate::agent::config_dir()) else { return };
+    let project = card_project(&projects::load(&projects::path()), c).map(|p| p.name).filter(|n| !n.trim().is_empty());
+    crate::phone::send_notice_in_thread(address, crate::phone::notice_text(who, project.as_deref()));
+}
+
 /// a desktop notice that a card waits for the person
 /// shortcut: Linux only (notify-send); macOS and Windows come with the window for every system (S65)
 fn notice(c: &Card, exe: Option<String>) {
@@ -661,6 +673,7 @@ fn notice(c: &Card, exe: Option<String>) {
         return;
     }
     let who = exe.filter(|e| !e.is_empty()).unwrap_or_else(|| c.agent.trim_start_matches("cli/").split('/').next().unwrap_or_default().to_string());
+    notice_phone(c, &who);
     let place = c.folder.as_deref().and_then(|f| f.rsplit(['/', '\\']).find(|s| !s.is_empty())).map(|f| format!("in {f}")).unwrap_or_default();
     // a thread waits for it, so no finished notice process is left behind
     std::thread::spawn(move || {
@@ -792,7 +805,8 @@ pub(crate) async fn model_env(cfg: &agent::Config, key: &str, claude: bool, rela
         // on an unknown window Claude Code assumes 1M tokens and compacts far too late: it does not start in silence
         let unknown = "Claude Code does not start on an unknown window: it would assume 1M tokens and compact far too late.";
         let (root_own, id_own, token_own) = (root.to_string(), id.clone(), token.clone());
-        let (window, list) = tokio::task::spawn_blocking(move || server_window(&root_own, &id_own, &token_own, WINDOW_WAIT)).await.map_err(|e| e.to_string())?;
+        let extra = header_lines(&crate::keytest::headers_of_command(&spec.command)?);
+        let (window, list) = tokio::task::spawn_blocking(move || server_window(&root_own, &id_own, &token_own, &extra, WINDOW_WAIT)).await.map_err(|e| e.to_string())?;
         let window = match window {
             Window::Known(n) if n < CLAUDE_MIN_WINDOW => {
                 return Err(format!(
@@ -830,6 +844,11 @@ pub(crate) async fn model_env(cfg: &agent::Config, key: &str, claude: bool, rela
     } else {
         vec![("OPENAI_BASE_URL", base), ("OPENAI_API_KEY", token)]
     })
+}
+
+/// a server's saved headers as raw request lines, for the plain socket probe
+fn header_lines(h: &reqwest::header::HeaderMap) -> String {
+    h.iter().filter_map(|(k, v)| Some(format!("{k}: {}\r\n", v.to_str().ok()?))).collect()
 }
 
 /// the value after `f` in a command line
@@ -906,7 +925,7 @@ enum Window {
 
 /// one plain-http request (HTTP/1.0, so the server closes when it has answered): the status and the body, or None
 /// when no answer came before `until`
-fn http(root: &str, method: &str, path: &str, token: &str, body: &str, until: std::time::Instant) -> Option<(u16, String)> {
+fn http(root: &str, method: &str, path: &str, token: &str, extra: &str, body: &str, until: std::time::Instant) -> Option<(u16, String)> {
     use std::{
         io::{Read, Write},
         net::{TcpStream, ToSocketAddrs},
@@ -921,7 +940,7 @@ fn http(root: &str, method: &str, path: &str, token: &str, body: &str, until: st
     s.set_read_timeout(Some(left()?)).ok()?;
     let path = if prefix.is_empty() { path.to_string() } else { format!("{prefix}/{path}") };
     let auth = if token.is_empty() { String::new() } else { format!("Authorization: Bearer {token}\r\nx-api-key: {token}\r\nanthropic-version: 2023-06-01\r\n") };
-    let head = format!("{method} /{path} HTTP/1.0\r\nHost: {host}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len());
+    let head = format!("{method} /{path} HTTP/1.0\r\nHost: {host}\r\n{auth}{extra}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len());
     s.write_all(format!("{head}{body}").as_bytes()).ok()?;
     let mut out = String::new();
     s.read_to_string(&mut out).ok()?;
@@ -958,7 +977,7 @@ pub(crate) fn models_window(base: &str, model: &str) -> Option<u64> {
 
 fn models_window_at(base: &str, model: &str, wait: Duration) -> Option<u64> {
     let until = Instant::now() + wait;
-    let (code, body) = http(base, "GET", "models", "", "", until)?;
+    let (code, body) = http(base, "GET", "models", "", "", "", until)?;
     if code >= 400 {
         return None;
     }
@@ -975,17 +994,17 @@ fn models_window_at(base: &str, model: &str, wait: Duration) -> Option<u64> {
 /// its window only once the model runs: the pane's own first request (Claude Code's /v1/messages, relayed unchanged)
 /// with one token wakes it, then /props is asked each second until the wait is over.
 // shortcut: plain http only; Ollama and LM Studio report it elsewhere, add them when someone uses them
-fn server_window(root: &str, model: &str, token: &str, wait: Duration) -> (Window, String) {
+fn server_window(root: &str, model: &str, token: &str, extra: &str, wait: Duration) -> (Window, String) {
     if !root.starts_with("http://") {
         return (Window::Unsaid, String::new());
     }
     let until = std::time::Instant::now() + wait;
     let json_of = |a: &Option<(u16, String)>| a.as_ref().filter(|(c, _)| *c < 500).and_then(|(_, b)| serde_json::from_str::<Value>(b).ok());
     let n_ctx = |a: &Option<(u16, String)>| json_of(a).and_then(|v| v["default_generation_settings"]["n_ctx"].as_u64()).filter(|n| *n > 0);
-    let listed = http(root, "GET", "v1/models", token, "", until);
+    let listed = http(root, "GET", "v1/models", token, extra, "", until);
     let ids: Vec<String> = json_of(&listed).and_then(|v| v["data"].as_array().map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect())).unwrap_or_default();
     let several = ids.len() > 1 && ids.iter().any(|i| i == model);
-    let first = if several { None } else { http(root, "GET", "props", token, "", until) };
+    let first = if several { None } else { http(root, "GET", "props", token, extra, "", until) };
     if let Some(n) = n_ctx(&first) {
         return (Window::Known(n), String::new());
     }
@@ -997,7 +1016,7 @@ fn server_window(root: &str, model: &str, token: &str, wait: Duration) -> (Windo
     let wake = json!({"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}).to_string();
     // a gate with several models switches on an OpenAI chat request that names one; a Messages request (Claude Code's
     // form) goes to whatever it has loaded
-    let woke = http(root, "POST", if several { "v1/chat/completions" } else { "v1/messages" }, token, &wake, until);
+    let woke = http(root, "POST", if several { "v1/chat/completions" } else { "v1/messages" }, token, extra, &wake, until);
     // a 4xx is a refusal; a 5xx is what llama.cpp answers while it loads ("Loading model"), so the wait goes on
     if let Some((code, body)) = woke.as_ref().filter(|(c, _)| (400..500).contains(c)) {
         let v = serde_json::from_str::<Value>(body).unwrap_or_default();
@@ -1010,7 +1029,7 @@ fn server_window(root: &str, model: &str, token: &str, wait: Duration) -> (Windo
     }
     let mut last = first;
     loop {
-        let now = http(root, "GET", "props", token, "", until);
+        let now = http(root, "GET", "props", token, extra, "", until);
         if let Some(n) = n_ctx(&now) {
             return (Window::Known(n), list);
         }
@@ -1097,7 +1116,16 @@ where
     }
     let cfg_path = app.files.config.clone();
     let name_find = name.clone();
-    let Some(root) = tokio::task::spawn_blocking(move || agent::Config::load(&cfg_path).ok().and_then(|c| server_root(&c, &name_find))).await.ok().flatten() else {
+    // the server's own headers (saved with it in Setup) go on every request, over the agent's
+    let Some((root, own_headers)) = tokio::task::spawn_blocking(move || {
+        let c = agent::Config::load(&cfg_path).ok()?;
+        let root = server_root(&c, &name_find)?;
+        let own = c.agents.iter().find(|a| a.name == name_find).and_then(|a| crate::keytest::headers_of_command(&a.command).ok()).unwrap_or_default();
+        Some((root, own))
+    })
+    .await
+    .ok()
+    .flatten() else {
         return fail(StatusCode::NOT_FOUND, format!("Setup has no model server '{name}'.")).into_response();
     };
     if let Err(e) = ensure_fn(root.clone()).await {
@@ -1117,6 +1145,7 @@ where
     for (k, v) in headers.iter().filter(|(k, _)| !hop.contains(k)) {
         req = req.header(k, v);
     }
+    req = req.headers(own_headers);
     let r = match req.send().await {
         Ok(r) => r,
         Err(e) => return fail(StatusCode::BAD_GATEWAY, format!("The model server {name} at {root} does not answer: {e}")).into_response(),
@@ -1174,7 +1203,7 @@ pub async fn state(State(app): State<Arc<App>>, watch: Option<axum::Extension<cr
     let path = std::env::var_os("PATH").unwrap_or_default();
     for c in crate::catalog::all() {
         let covered = agents.iter().any(|a| a["exe"] == c.bin);
-        if !covered && c.group != crate::catalog::Group::Shell && crate::setup::on_path(c.bin, &path).is_some() {
+        if !covered && c.group != crate::catalog::Group::Shell && crate::verify::installed(c.bin, &path) {
             let key = format!("cli/{}", c.bin);
             let steer = cfg.resolve_interactive(&key).is_ok_and(|s| steers(&s));
             agents.push(json!({"key": key, "ok": true, "why": null, "exe": c.bin, "name": c.name, "steer": steer, "shows": format!("{} · {}", c.bin, crate::names::short(&json!({}))), "about": crate::names::long(&json!({"own": true}))}));
@@ -2559,7 +2588,9 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, projects_path: &FsPath,
             for c in cards.iter_mut().filter(|c| c.id == cid) {
                 (c.column, c.exit, c.note, c.idle) = (done, Some(code), note.clone(), false);
                 if let Some(since) = c.work_since.take() {
-                    c.work_secs += (now_secs() - since).max(0) as u64;
+                    let end = now_secs();
+                    c.work_secs += (end - since).max(0) as u64;
+                    c.round_runs.push(RoundRun { start: since, end });
                 }
                 c.questions.clear();
                 if head.is_some() {
@@ -3619,6 +3650,13 @@ fn read_card_session(src: &SessionSource) -> Result<Result<session::Session, Str
     }
 }
 
+/// the span of one finished run of the builder, in unix seconds
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct RoundRun {
+    pub start: i64,
+    pub end: i64,
+}
+
 /// what one role cost on one card, or summed for a project
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct RoleCost {
@@ -3668,7 +3706,7 @@ fn lead_cost(log: &str, id: &str) -> RoleCost {
 }
 
 /// the builder is the agent in the card's terminal: its time is kept by the board, its tokens are its own session record
-fn builder_cost(card: &Card, now: i64, session: Result<session::Session, String>) -> RoleCost {
+fn builder_cost(card: &Card, now: i64, session: &Result<session::Session, String>) -> RoleCost {
     let live = card.work_since.map_or(0, |s| (now - s).max(0) as u64);
     let mut c = RoleCost { runs: 1, secs: (card.work_secs + live > 0).then_some(card.work_secs + live), ..Default::default() };
     match session {
@@ -3676,9 +3714,54 @@ fn builder_cost(card: &Card, now: i64, session: Result<session::Session, String>
             c.tokens = Some(s.fresh + s.cache_read + s.cache_new + s.output);
             c.estimated = s.estimated.is_some();
         }
-        Err(why) => (c.unknown, c.why) = (1, Some(why)),
+        Err(why) => (c.unknown, c.why) = (1, Some(why.clone())),
     }
     c
+}
+
+/// one round of the builder: one run of the agent on the card, with the time it ran and the tokens its turns used
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct RoundCost {
+    pub secs: u64,
+    /// none when the session record cannot place the round's turns; never a zero for an unknown count
+    pub tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// the counts are estimated, not the agent's own
+    pub estimated: bool,
+}
+
+/// the card's rounds: each kept run span, plus the run that is going on now; the session turns inside a span are its tokens
+fn rounds_cost(card: &Card, now: i64, session: &Result<session::Session, String>) -> Vec<RoundCost> {
+    let mut spans = card.round_runs.clone();
+    if let Some(start) = card.work_since {
+        spans.push(RoundRun { start, end: now });
+    }
+    spans
+        .iter()
+        .map(|r| {
+            let secs = (r.end - r.start).max(0) as u64;
+            match session {
+                Ok(s) => match tokens_between(s, r) {
+                    Some(tokens) => RoundCost { secs, tokens: Some(tokens), why: None, estimated: s.estimated.is_some() },
+                    None => RoundCost { secs, tokens: None, why: Some("A turn in the record has no readable time.".into()), estimated: false },
+                },
+                Err(why) => RoundCost { secs, tokens: None, why: Some(why.clone()), estimated: false },
+            }
+        })
+        .collect()
+}
+
+/// the tokens of the turns answered inside a round; none when a turn's time cannot be read, so no part is left out unseen
+fn tokens_between(s: &session::Session, r: &RoundRun) -> Option<u64> {
+    let mut sum = 0;
+    for t in &s.turns {
+        let at = i64::try_from(crate::usage::parse_iso(&t.time)?).ok()?;
+        if (r.start..=r.end).contains(&at) {
+            sum += t.fresh + t.cache_read + t.cache_new + t.output;
+        }
+    }
+    Some(sum)
 }
 
 /// per card and per project: what the lead and the builders cost; `read` gives a card's session record
@@ -3688,7 +3771,9 @@ fn costs_in(cards: &[Card], store: &projects::Store, log: &str, now: i64, read: 
     for c in cards.iter().filter(|c| !c.session && c.test.is_none()) {
         let lead = lead_cost(log, &c.id);
         let started = !matches!(c.column, Column::Backlog | Column::ContextReady);
-        let builder = started.then(|| builder_cost(c, now, read(c)));
+        let session = started.then(|| read(c));
+        let builder = session.as_ref().map(|s| builder_cost(c, now, s));
+        let rounds = session.as_ref().map(|s| rounds_cost(c, now, s)).unwrap_or_default();
         let proj = card_project(store, c);
         if let Some(p) = &proj {
             let i = per_project.iter().position(|x| x.0 == p.id).unwrap_or_else(|| {
@@ -3701,7 +3786,7 @@ fn costs_in(cards: &[Card], store: &projects::Store, log: &str, now: i64, read: 
             }
         }
         if lead.runs > 0 || builder.is_some() {
-            per_card.insert(c.id.clone(), json!({"lead": lead, "builder": builder}));
+            per_card.insert(c.id.clone(), json!({"lead": lead, "builder": builder, "rounds": rounds}));
         }
     }
     let projects: Vec<Value> = per_project.into_iter().map(|(id, name, lead, builder)| json!({"id": id, "name": name, "lead": lead, "builder": builder})).collect();
@@ -4340,6 +4425,11 @@ async fn pump(mut s: WebSocket, app: Arc<App>, t: Arc<Term>, from_phone: bool, i
 
 #[cfg(test)]
 mod tests {
+    // board.html plus its copy deck: the visible words moved to web/deck.json (guided text)
+    fn board_src(web: &FsPath) -> String {
+        fs::read_to_string(web.join("board.html")).unwrap() + &fs::read_to_string(web.join("deck.json")).unwrap()
+    }
+
     use super::*;
 
     #[tokio::test]
@@ -4534,6 +4624,56 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// a provider that answers only a request that carries its gateway header: the relay and the model listing send it
+    #[tokio::test]
+    async fn saved_headers_reach_the_relay_and_the_model_listing() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}/v1", l.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut buf = [0u8; 8192];
+                let n = std::io::Read::read(&mut c, &mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let body = if !head.contains("x-gateway: g-1") {
+                    ("403 Forbidden", String::new())
+                } else if head.starts_with("get /props") {
+                    ("200 OK", r#"{"default_generation_settings":{"n_ctx":65536}}"#.into())
+                } else {
+                    ("200 OK", r#"{"data":[{"id":"model-a"}],"relayed":true}"#.into())
+                };
+                let _ = std::io::Write::write_all(&mut c, format!("HTTP/1.0 {}\r\nContent-Type: application/json\r\n\r\n{}", body.0, body.1).as_bytes());
+            }
+        });
+        let d = crate::agent::tests::tmp("board-relay-headers");
+        let cfg_path = d.join("agents.json");
+        crate::setup::add_model_server(&cfg_path, "gated", &base, "model-a", "model-a", None).unwrap();
+        fs::write(d.join("headers"), "X-Gateway: g-1\n").unwrap();
+        crate::setup::set_headers_arg(&cfg_path, "gated", &d.join("headers").display().to_string()).unwrap();
+        // adding another model to the server keeps its headers
+        crate::setup::add_model_server(&cfg_path, "gated", &base, "model-b", "model-b", None).unwrap();
+        let cfg = agent::Config::load(&cfg_path).unwrap();
+        let env = model_env(&cfg, "gated/model-a", true, "http://127.0.0.1:1/relay/t0").await.unwrap().into_iter().collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "65536");
+
+        let board = Arc::new(Board::load(d.join("board.json"), "127.0.0.1:1"));
+        board.tokens.lock().unwrap().insert("t0".into(), "secret-tok".into());
+        let app = Arc::new(crate::App {
+            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
+            brain: crate::Brain::Dry(Duration::ZERO),
+            run: Default::default(),
+            files: agent::Files { config: cfg_path, log: d.join("calls.jsonl") },
+            usage: Default::default(),
+            board,
+            phone: Default::default(),
+        });
+        let req = RelayReq { tok: "secret-tok".into(), name: "gated".into(), rest: "v1/models".into(), q: None, method: Method::GET, headers: HeaderMap::new(), body: Body::empty() };
+        let resp = relay_with(app, req, |_| async { Ok(()) }).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 16).await.unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("relayed"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn hermes_gets_the_picked_profile_and_model_and_other_agents_are_not_steered() {
         let cmd = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
@@ -4561,7 +4701,7 @@ mod tests {
         let models: Vec<&str> = models.split(',').collect();
         for m in models.iter().rev() {
             let at = std::time::Instant::now();
-            let (w, list) = server_window(&root, m, "local", Duration::from_secs(60));
+            let (w, list) = server_window(&root, m, "local", "", Duration::from_secs(60));
             eprintln!("{m}: {w:?}{list} in {:.1} s", at.elapsed().as_secs_f32());
             assert!(matches!(w, Window::Known(_)), "{m}: {w:?}");
         }
@@ -4978,8 +5118,13 @@ mod tests {
 
         let res = wait_check_done(&board, &card.id).await;
         assert!(!res.ok && res.timed_out && !res.stopped, "{res:?}");
-        let alive = std::process::Command::new("kill").args(["-0", &child_pid]).status().is_ok_and(|s| s.success());
-        assert!(!alive, "child sleep {child_pid} should have been killed with the process group");
+        // the signal lands a moment after the check reports: until the orphan is reaped `kill -0` still finds it
+        let alive = || std::process::Command::new("kill").args(["-0", &child_pid]).status().is_ok_and(|s| s.success());
+        let gone_by = Instant::now() + Duration::from_secs(5);
+        while alive() && Instant::now() < gone_by {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(!alive(), "child sleep {child_pid} should have been killed with the process group");
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -5371,7 +5516,56 @@ mod tests {
         assert_eq!((p["builder"]["secs"].as_u64(), p["builder"]["tokens"].as_u64(), p["builder"]["unknown"].as_u64()), (Some(165), Some(343), Some(1)));
         // a card from before the time was kept shows no time, not a zero
         let old = Card { work_secs: 0, work_since: None, ..b.cards().remove(0) };
-        assert_eq!(builder_cost(&old, 5, Err("x".into())).secs, None);
+        assert_eq!(builder_cost(&old, 5, &Err("x".into())).secs, None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn round_costs_add_up_to_the_builder_total() {
+        let dir = agent::tests::tmp("round-cost");
+        let rec = dir.join("builder.jsonl");
+        // two answers: the first at 10:00:30 falls in round 1, the second at 10:05:30 in round 2
+        let lines = [
+            r#"{"type":"assistant","timestamp":"2026-11-17T10:00:30Z","message":{"id":"m1","content":[],"usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":5,"output_tokens":20}}}"#,
+            r#"{"type":"assistant","timestamp":"2026-11-17T10:05:30Z","message":{"id":"m2","content":[],"usage":{"input_tokens":1,"cache_read_input_tokens":200,"cache_creation_input_tokens":0,"output_tokens":7}}}"#,
+        ];
+        fs::write(&rec, lines.join("\n")).unwrap();
+        let at = |s: &str| crate::usage::parse_iso(s).unwrap() as i64;
+        let runs = vec![RoundRun { start: at("2026-11-17T10:00:00Z"), end: at("2026-11-17T10:01:00Z") }, RoundRun { start: at("2026-11-17T10:05:00Z"), end: at("2026-11-17T10:06:00Z") }];
+        let b = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        b.add("t", "shell/default", None, false);
+        b.edit(|cs| {
+            cs[0].column = Column::Review;
+            cs[0].work_secs = 120;
+            cs[0].round_runs = runs;
+        });
+        let card = b.cards().remove(0);
+        let session = session::read(&rec);
+        let rounds = rounds_cost(&card, 0, &session);
+        let builder = builder_cost(&card, 0, &session);
+        // 60 + 60 s and 135 + 208 tokens: the rounds add up to the builder's total
+        assert_eq!(rounds.iter().map(|r| r.secs).collect::<Vec<_>>(), vec![60, 60]);
+        assert_eq!(rounds.iter().map(|r| r.tokens).collect::<Vec<_>>(), vec![Some(135), Some(208)]);
+        assert_eq!(rounds.iter().map(|r| r.secs).sum::<u64>(), builder.secs.unwrap());
+        assert_eq!(rounds.iter().filter_map(|r| r.tokens).sum::<u64>(), builder.tokens.unwrap());
+        // a record that cannot be read gives no token count for any round, and says why
+        let failed = rounds_cost(&card, 0, &Err("The agent keeps no record.".into()));
+        assert!(failed.iter().all(|r| r.tokens.is_none() && r.why.as_deref() == Some("The agent keeps no record.")));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_card_without_round_runs_reads_as_not_recorded() {
+        let dir = agent::tests::tmp("round-old");
+        let b = Board::load(dir.join("board.json"), "127.0.0.1:1");
+        b.add("t", "shell/default", None, false);
+        let card = b.cards().remove(0);
+        // a card written before rounds were kept has no field in the data file, and it reads back with no rounds
+        let v = serde_json::to_value(&card).unwrap();
+        assert!(v.get("round_runs").is_none());
+        let old: Card = serde_json::from_value(v).unwrap();
+        assert!(old.round_runs.is_empty());
+        assert!(rounds_cost(&old, 100, &Ok(session::Session::default())).is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -5911,7 +6105,7 @@ mod tests {
         ] {
             assert!(projects.contains(need), "projects.html lacks {need}");
         }
-        let board = fs::read_to_string(web.join("board.html")).unwrap();
+        let board = board_src(&web);
         for need in [
             "Run check",
             "Stop check",
@@ -5920,7 +6114,7 @@ mod tests {
             "/check/stop",
             "/round",
             "/projects#check-",
-            "Round ",
+            "\"board.round\"",
             "Three rounds did not fix it. A person should look.",
             "Check passed",
             "Check failed",
@@ -5939,7 +6133,7 @@ mod tests {
             "time not kept",
             "/preview/stop",
             "Start preview",
-            "Open preview ",
+            "\"Open preview\"",
             "/links",
             "Does not open",
         ] {
@@ -6802,7 +6996,7 @@ mod tests {
     #[test]
     fn board_page_has_brief_ui() {
         let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
-        let board = fs::read_to_string(web.join("board.html")).unwrap();
+        let board = board_src(&web);
         for need in [
             "Brief",
             "The lead writes this: the goal, the files and when the task is done. You can edit it. The builder gets exactly this text.",
@@ -6813,7 +7007,7 @@ mod tests {
             "brief_writing",
             "briefDrafts",
             "briefWaiting",
-            "hiaiAsk('Write a new brief?",
+            "Write a new brief?",
             "c.column === 'backlog' || c.column === 'context_ready'",
         ] {
             assert!(board.contains(need), "board.html lacks {need}");
@@ -7040,7 +7234,7 @@ mod tests {
         ] {
             assert!(projects.contains(need), "projects.html lacks {need}");
         }
-        let board = fs::read_to_string(web.join("board.html")).unwrap();
+        let board = board_src(&web);
         for need in ["Builder of this project.", "agent-role", "project.roles", "syncAgentRole", "is not in Your agents.", "shownProject", "Pick another one on the Projects page."] {
             assert!(board.contains(need), "board.html lacks {need}");
         }
@@ -7065,7 +7259,7 @@ mod tests {
         assert!(!marker.exists() && !b.check_running(&id) && c.check.is_none() && c.column == Column::Running && c.rounds == 0);
         assert!(work::worktree_dirty(&wt), "nothing was committed");
         // the card says so in one line
-        assert!(include_str!("../web/board.html").contains("so you start the check with Run check"));
+        assert!(board_src(&FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web")).contains("so you start the check with Run check"));
         t.stop().await;
         let _ = fs::remove_dir_all(r);
     }
@@ -7727,7 +7921,7 @@ mod tests {
             }
         }
         assert!(web_text("web/menu.html").contains(">Open tasks</a>"));
-        assert!(web_text("web/idea.html").contains("btn('Review session'") && web_text("web/board.html").contains("act('Review session'"));
+        assert!(web_text("web/idea.html").contains("'idea.review.btn', 'Review session'") && (web_text("web/board.html") + &web_text("web/deck.json")).contains("act('Review session'"));
     }
 
     #[test]
@@ -7744,7 +7938,7 @@ mod tests {
     fn cockpit_terminal_has_no_close_button_and_every_tab_has_an_x_that_can_move() {
         let idea = web_text("web/idea.html");
         assert!(!idea.contains("h('button', '', 'Close')"), "the pane head has a Close button again");
-        for need in ["'tabx'", "'Close ' + label(c)", "hiaiTermClose(c.id", "draggable = true", "w.ondrop", "e.altKey", "'ArrowLeft'", "'hi.ai.ws.order'", "keep[0]"] {
+        for need in ["'tabx'", "deckT('idea.close.tab', 'Close') + ' ' + label(c)", "hiaiTermClose(c.id", "draggable = true", "w.ondrop", "e.altKey", "'ArrowLeft'", "'hi.ai.ws.order'", "keep[0]"] {
             assert!(idea.contains(need), "idea.html lacks {need}");
         }
     }
@@ -7771,7 +7965,7 @@ mod tests {
     fn idea_and_board_pages_have_modes_and_idea_box_ui() {
         let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
         let idea = fs::read_to_string(web.join("idea.html")).unwrap();
-        let board = fs::read_to_string(web.join("board.html")).unwrap();
+        let board = board_src(&web);
         for need in [
             "start as",
             "Standard",
@@ -7790,7 +7984,7 @@ mod tests {
             "may edit files; asks before other risky actions",
             "read only, for checking someone",
             "modechip",
-            "c.mode + ' mode'",
+            "'board.mode.word'",
             "Write or speak",
             "/idea?term=",
         ] {
@@ -8448,7 +8642,7 @@ mod tests {
     #[test]
     fn board_page_has_tasks_view() {
         let web = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("web");
-        let board = fs::read_to_string(web.join("board.html")).unwrap();
+        let board = board_src(&web);
         for need in [
             ">Board<",
             ">Tasks<",

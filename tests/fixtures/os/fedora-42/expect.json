@@ -1,0 +1,14 @@
+{
+  "pretty_name": "Fedora Linux 42 (Container Image)",
+  "family_chain": [
+    "fedora"
+  ],
+  "family": "rhel",
+  "package_manager": "dnf",
+  "package_managers": [
+    "dnf",
+    "yum"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

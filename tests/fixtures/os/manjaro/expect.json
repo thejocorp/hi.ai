@@ -1,0 +1,14 @@
+{
+  "pretty_name": "Manjaro Linux",
+  "family_chain": [
+    "manjaro",
+    "arch"
+  ],
+  "family": "arch",
+  "package_manager": "pacman",
+  "package_managers": [
+    "pacman"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

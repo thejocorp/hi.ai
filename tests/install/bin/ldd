@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fake ldd: every library resolves, except $HIAI_FAKE_MISSING_LIBRARY until the fake package manager has run.
+[ -z "${HIAI_FAKE_MISSING_LIBRARY:-}" ] || [ -e "$HIAI_ROOT/libraries-installed" ] || printf '\t%s => not found\n' "$HIAI_FAKE_MISSING_LIBRARY"

@@ -1,0 +1,14 @@
+{
+  "pretty_name": "Parrot Security 7.4 (echo)",
+  "family_chain": [
+    "parrot",
+    "debian"
+  ],
+  "family": "debian",
+  "package_manager": "apt-get",
+  "package_managers": [
+    "apt-get"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

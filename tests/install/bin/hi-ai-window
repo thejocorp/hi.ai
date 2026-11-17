@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fake window program: the install only checks that it is there and that its libraries resolve.
+exit 0

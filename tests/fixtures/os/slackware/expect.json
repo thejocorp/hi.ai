@@ -1,0 +1,13 @@
+{
+  "pretty_name": "Slackware 15.0 x86_64",
+  "family_chain": [
+    "slackware"
+  ],
+  "family": "slackware",
+  "package_manager": "slackpkg",
+  "package_managers": [
+    "slackpkg"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

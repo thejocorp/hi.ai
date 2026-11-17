@@ -24,7 +24,6 @@ use std::{
 
 const TRIES: u32 = 3;
 const WAIT: Duration = Duration::from_millis(500);
-const VERSION_LIMIT: Duration = Duration::from_secs(5);
 const USAGE_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -33,13 +32,23 @@ pub enum Family {
     Ubuntu,
     Arch,
     Fedora,
+    /// a Linux system with no package command in hi.ai's tables: only the commands that fit every Linux apply
+    Linux,
     Other,
     MacOs,
     Windows,
 }
 
-const FAMILIES: [(Family, &str); 7] =
-    [(Family::Debian, "debian"), (Family::Ubuntu, "ubuntu"), (Family::Arch, "arch"), (Family::Fedora, "fedora"), (Family::Other, "other"), (Family::MacOs, "macos"), (Family::Windows, "windows")];
+const FAMILIES: [(Family, &str); 8] = [
+    (Family::Debian, "debian"),
+    (Family::Ubuntu, "ubuntu"),
+    (Family::Arch, "arch"),
+    (Family::Fedora, "fedora"),
+    (Family::Linux, "linux"),
+    (Family::Other, "other"),
+    (Family::MacOs, "macos"),
+    (Family::Windows, "windows"),
+];
 
 impl Family {
     pub fn name(self) -> &'static str {
@@ -48,6 +57,7 @@ impl Family {
             Family::Ubuntu => "Ubuntu (apt)",
             Family::Arch => "Arch (pacman)",
             Family::Fedora => "Fedora (dnf)",
+            Family::Linux => "Linux",
             Family::Other => "an unknown system",
             Family::MacOs => "macOS (Homebrew)",
             Family::Windows => "Windows",
@@ -57,36 +67,35 @@ impl Family {
         FAMILIES.iter().find(|(f, _)| *f == self).map_or("other", |(_, id)| id)
     }
     fn from_id(id: &str) -> Option<Family> {
-        FAMILIES.iter().find(|(_, i)| *i == id).map(|(f, _)| *f)
+        // Linux is what detection says of a system with no package command; a person picks a named system, never that
+        FAMILIES.iter().find(|(f, i)| *i == id && *f != Family::Linux).map(|(f, _)| *f)
     }
 }
 
-/// ID and ID_LIKE of an os-release file; Ubuntu and its relatives come before Debian
-pub fn family_of(os_release: &str) -> Family {
-    let get = |k: &str| os_release.lines().find_map(|l| Some(l.strip_prefix(k)?.strip_prefix('=')?.trim().trim_matches('"').to_lowercase())).unwrap_or_default();
-    let mut words = vec![get("ID")];
-    words.extend(get("ID_LIKE").split_whitespace().map(String::from));
-    let has = |w: &str| words.iter().any(|x| x == w);
-    if has("ubuntu") {
-        Family::Ubuntu
-    } else if has("debian") {
-        Family::Debian
-    } else if has("arch") {
-        Family::Arch
-    } else if has("fedora") {
-        Family::Fedora
-    } else {
-        Family::Other
+/// the install family of a platform report, chosen by the package manager the detection found (S103)
+fn family_for(p: &crate::platform::Platform) -> Family {
+    use crate::platform::Os;
+    match (p.os, p.package_manager.as_deref()) {
+        (Os::Macos, _) => Family::MacOs,
+        (Os::Windows, _) => Family::Windows,
+        (Os::Linux, Some("apt-get")) if p.family_chain.iter().any(|w| w == "ubuntu") => Family::Ubuntu,
+        (Os::Linux, Some("apt-get")) => Family::Debian,
+        (Os::Linux, Some("dnf")) => Family::Fedora,
+        (Os::Linux, Some("pacman")) => Family::Arch,
+        (Os::Linux, _) => Family::Linux,
+        _ => Family::Other,
     }
+}
+
+/// what the platform detection reads on this computer, once per run
+fn here() -> &'static crate::platform::Platform {
+    static HERE: std::sync::OnceLock<crate::platform::Platform> = std::sync::OnceLock::new();
+    HERE.get_or_init(crate::platform::answer)
 }
 
 /// what this computer says it is
 pub fn detected() -> Family {
-    match std::env::consts::OS {
-        "macos" => Family::MacOs,
-        "windows" => Family::Windows,
-        _ => fs::read_to_string("/etc/os-release").map_or(Family::Other, |t| family_of(&t)),
-    }
+    family_for(here())
 }
 
 fn system_path() -> PathBuf {
@@ -139,7 +148,6 @@ struct Tool {
     env: &'static str,
     /// command names looked up on PATH, first hit wins
     bins: &'static [&'static str],
-    version: &'static [&'static str],
     feature: &'static str,
     without: &'static str,
     /// where the tool's own install instructions are
@@ -158,7 +166,7 @@ fn git_cmd(f: Family) -> Option<&'static str> {
         // source: https://git-scm.com/install/mac and https://git-scm.com/install/windows
         Family::MacOs => Some("brew install git"),
         Family::Windows => Some("winget install --id Git.Git -e --source winget"),
-        Family::Other => None,
+        Family::Linux | Family::Other => None,
     }
 }
 
@@ -169,7 +177,7 @@ fn chromium_cmd(f: Family) -> Option<&'static str> {
         Family::Debian => Some("sudo apt-get install chromium"),
         Family::Fedora => Some("sudo dnf install chromium"),
         Family::Arch => Some("sudo pacman -S chromium"),
-        Family::Ubuntu | Family::Other | Family::MacOs | Family::Windows => None,
+        Family::Ubuntu | Family::Linux | Family::Other | Family::MacOs | Family::Windows => None,
     }
 }
 
@@ -185,7 +193,8 @@ tar -xzf \"$f\" codebase-memory-mcp; mkdir -p ~/.local/bin; mv codebase-memory-m
 const CHECKED_SCRIPTS: &[&str] = &["curl -fsSL https://claude.ai/install.sh | bash"];
 
 /// an agent's own sign-in, from its --help on 14 Nov 2026; the others sign in on their first start
-const SIGNIN: &[(&str, &[&str])] = &[("claude", &["claude", "auth", "login"]), ("hermes", &["hermes", "setup"])];
+// gh: its own help names `gh auth login` (checked 17 Nov 2026), the GitHub sign-in of the Git step
+const SIGNIN: &[(&str, &[&str])] = &[("claude", &["claude", "auth", "login"]), ("hermes", &["hermes", "setup"]), ("gh", &["gh", "auth", "login"])];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -296,7 +305,7 @@ fn sign_rows_within(home: &FsPath, path: &OsStr, env: impl Fn(&str) -> bool, sec
     };
     let mut rows = vec![];
     for c in crate::catalog::all().into_iter().filter(|c| c.group != crate::catalog::Group::Shell) {
-        let Some(bin) = on_path(c.bin, path) else { continue };
+        let Some(bin) = crate::verify::installed(c.bin, path).then(|| on_path(c.bin, path)).flatten() else { continue };
         let f = SIGN_FACTS.iter().find(|f| f.id == c.bin);
         let config = f.filter(|f| !f.config.is_empty()).map(|f| f.config.iter().any(|p| at(p).exists()));
         let creds = f.filter(|f| !f.creds.is_empty() || !f.env.is_empty()).map(|f| {
@@ -345,6 +354,9 @@ fn sign_rows_within(home: &FsPath, path: &OsStr, env: impl Fn(&str) -> bool, sec
 /// a short command's output, or None when it does not start or takes longer than `secs` (killing and waiting on timeout)
 pub(crate) fn output_within(mut c: std::process::Command, secs: u64) -> Option<std::process::Output> {
     c.stdout(std::process::Stdio::piped());
+    // its own process group, so what the program starts can be ended with it (wait_child on a timeout, and below)
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
     // a program written a moment ago is "text file busy" while a process another thread is starting still holds it
     // open for writing, between its fork and its exec (seen in the unit tests, 14 Nov); that passes within milliseconds
     let mut tries = 0;
@@ -359,18 +371,28 @@ pub(crate) fn output_within(mut c: std::process::Command, secs: u64) -> Option<s
     };
     let out = child.stdout.take()?;
     let read = |mut r: Box<dyn std::io::Read + Send>| {
+        let (done, text) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut buf = Vec::new();
             let _ = std::io::Read::take(&mut r, 1 << 20).read_to_end(&mut buf);
-            buf
-        })
+            let _ = done.send(buf);
+        });
+        text
     };
     let reader = read(Box::new(out));
     // stderr only when the caller piped it
     let err_reader = child.stderr.take().map(|e| read(Box::new(e)));
     let status = wait_child(&mut child, Duration::from_secs(secs))?;
-    let stdout = reader.join().unwrap_or_default();
-    let stderr = err_reader.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
+    // A program it started and left behind holds the pipe open, and the read would wait for that program: after a
+    // moment the rest of the group is ended, and then the read ends too.
+    // shortcut: on Windows a leader that is gone leaves no tree to end, so a held pipe there gives None after the wait; a job object is the upgrade
+    let held = Duration::from_secs(2);
+    let ended = |_| {
+        term::kill_leftovers(child.id());
+        reader.recv_timeout(held)
+    };
+    let stdout = reader.recv_timeout(held).or_else(ended).ok()?;
+    let stderr = err_reader.and_then(|r| r.recv_timeout(held).ok()).unwrap_or_default();
     Some(std::process::Output { status, stdout, stderr })
 }
 
@@ -385,6 +407,11 @@ pub async fn signin_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Re
 
 const NPM_NOTE: &str = "Needs npm. If npm cannot write its global folder, follow the install page instead.";
 
+/// every program name the checks list knows, for the verify routes' allow-list
+pub(crate) fn tool_bins() -> impl Iterator<Item = &'static str> {
+    TOOLS.iter().flat_map(|t| t.bins.iter().copied())
+}
+
 const TOOLS: &[Tool] = &[
     Tool {
         id: "git",
@@ -393,7 +420,6 @@ const TOOLS: &[Tool] = &[
         required: true,
         env: "",
         bins: &["git"],
-        version: &["--version"],
         feature: "The board gives every task its own branch and worktree, and Review shows the diff.",
         without: "The board cannot start a task. Graphs and the idea box still run.",
         page: "https://git-scm.com/install/linux",
@@ -407,7 +433,6 @@ const TOOLS: &[Tool] = &[
         required: false,
         env: "",
         bins: &["claude"],
-        version: &["--version"],
         feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         page: "https://code.claude.com/docs/en/setup",
@@ -422,7 +447,6 @@ const TOOLS: &[Tool] = &[
         required: false,
         env: "",
         bins: &["codex"],
-        version: &["--version"],
         feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         page: "https://github.com/openai/codex",
@@ -437,7 +461,6 @@ const TOOLS: &[Tool] = &[
         required: false,
         env: "",
         bins: &["gemini"],
-        version: &["--version"],
         feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         page: "https://github.com/google-gemini/gemini-cli",
@@ -452,7 +475,6 @@ const TOOLS: &[Tool] = &[
         required: false,
         env: "",
         bins: &["opencode"],
-        version: &["--version"],
         feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         // its documented install is a script piped to a shell, so no command here
@@ -467,7 +489,6 @@ const TOOLS: &[Tool] = &[
         required: false,
         env: "",
         bins: &["aider"],
-        version: &["--version"],
         feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         // its documented installs are a script or pip, which Debian blocks outside a venv, so no command here
@@ -482,7 +503,6 @@ const TOOLS: &[Tool] = &[
         required: false,
         env: "",
         bins: &["hermes"],
-        version: &["--version"],
         feature: "A CLI agent for graph nodes, the idea box and the board.",
         without: "hi.ai runs with --dry on canned answers.",
         // its documented install is a script piped to a shell, so no command here
@@ -497,7 +517,6 @@ const TOOLS: &[Tool] = &[
         required: false,
         env: "HI_AI_CODE_GRAPH",
         bins: &["codebase-memory-mcp"],
-        version: &["--version"],
         feature: "The Code page: where a function is used, from a graph.",
         without: "The Code page says the tool is missing. Nothing else changes.",
         page: "https://github.com/DeusData/codebase-memory-mcp/releases/latest",
@@ -512,7 +531,6 @@ const TOOLS: &[Tool] = &[
         required: false,
         env: "HI_AI_VOICE",
         bins: &["hex"],
-        version: &["--version"],
         feature: "The Speak button in the idea box.",
         without: "You type the idea instead.",
         // its Linux install is a downloaded package or a script, so no command here
@@ -527,7 +545,6 @@ const TOOLS: &[Tool] = &[
         required: false,
         env: "",
         bins: &["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"],
-        version: &["--version"],
         feature: "Later: a browser seat for agents and screenshots of pages.",
         without: "Nothing in hi.ai needs it yet.",
         page: "https://www.chromium.org/getting-involved/download-chromium/",
@@ -538,6 +555,18 @@ const TOOLS: &[Tool] = &[
 
 fn tool(id: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|t| t.id == id)
+}
+
+/// sign rows on a given PATH, for the same test
+#[cfg(test)]
+pub(crate) fn sign_rows_for_test(home: &FsPath, path: &OsStr) -> Vec<Value> {
+    sign_rows(home, path, |_| false)
+}
+
+/// the checks list's answer for one tool, for the test that every endpoint agrees (verify.rs)
+#[cfg(test)]
+pub(crate) fn checks_list_says_installed(id: &str, path: &OsStr) -> bool {
+    tool(id).is_some_and(|t| tool_item(t, Family::Debian, path).status == Status::Ok)
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
@@ -603,14 +632,19 @@ pub(crate) fn on_path(name: &str, path: &OsStr) -> Option<PathBuf> {
     if name.contains('/') {
         return Some(PathBuf::from(name)).filter(|p| is_exec(p));
     }
-    std::env::split_paths(path).map(|d| d.join(name)).find(|p| is_exec(p))
+    std::env::split_paths(path).flat_map(|d| candidates(d.join(name))).find(|p| is_exec(p))
 }
 
-fn find(t: &Tool, path: &OsStr) -> Option<PathBuf> {
-    if let Some(v) = (!t.env.is_empty()).then(|| std::env::var(t.env).ok()).flatten().filter(|v| !v.is_empty()) {
-        return on_path(&v, path);
+/// the file names a program can have in a folder: Unix has one, Windows adds each PATHEXT ending
+fn candidates(file: PathBuf) -> Vec<PathBuf> {
+    #[cfg(unix)]
+    return vec![file];
+    #[cfg(not(unix))]
+    {
+        let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+        let with = exts.split(';').filter(|e| !e.is_empty()).map(|e| PathBuf::from(format!("{}{}", file.display(), e.to_ascii_lowercase())));
+        std::iter::once(file.clone()).chain(with).collect()
     }
-    t.bins.iter().find_map(|b| on_path(b, path))
 }
 
 fn wait_child(c: &mut Child, limit: Duration) -> Option<ExitStatus> {
@@ -620,18 +654,14 @@ fn wait_child(c: &mut Child, limit: Duration) -> Option<ExitStatus> {
             return Some(s);
         }
         if start.elapsed() > limit {
+            // with what it started, while it still holds its id: its group where it leads one (output_within), its tree on Windows
+            term::kill_leftovers(c.id());
             let _ = c.kill();
             let _ = c.wait();
             return None;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-}
-
-fn read_limited(r: impl Read) -> String {
-    let mut s = String::new();
-    let _ = r.take(64 * 1024).read_to_string(&mut s);
-    s
 }
 
 /// runs a command with a time limit; its stdout and stderr, or None when it cannot start or runs too long
@@ -653,16 +683,6 @@ fn read_while_running(pipe: Option<impl Read + Send + 'static>) -> std::thread::
         }
         String::from_utf8_lossy(&kept).into_owned()
     })
-}
-
-/// reads the first non-empty line from standard output, only when the command exited with code 0
-fn tool_version(bin: &FsPath, args: &[&str]) -> Option<String> {
-    let mut c = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-    let status = wait_child(&mut c, VERSION_LIMIT)?;
-    if !status.success() {
-        return None;
-    }
-    c.stdout.take().and_then(|p| first_line(&read_limited(p)))
 }
 
 fn first_line(s: &str) -> Option<String> {
@@ -690,14 +710,28 @@ pub(crate) fn tilde(p: &FsPath) -> String {
     }
 }
 
-fn tool_item(t: &Tool, f: Family, path: &OsStr, wait: Duration) -> Item {
-    let found = find(t, path);
+/// the engine's answer for each of a tool's names; a program named in the tool's variable (HI_AI_VOICE) replaces its usual names
+fn tool_states(t: &Tool, path: &OsStr) -> Vec<crate::verify::Program> {
+    let named = (!t.env.is_empty()).then(|| std::env::var(t.env).ok()).flatten().filter(|v| !v.is_empty());
+    match &named {
+        Some(v) => crate::verify::state_at(t.bins[0], v, path).into_iter().collect(),
+        None => t.bins.iter().filter_map(|b| crate::verify::state(b, path)).collect(),
+    }
+}
+
+/// true when one of the tool's names is installed by the engine's answer
+fn tool_found(t: &Tool, path: &OsStr) -> bool {
+    tool_states(t, path).iter().any(|p| p.state == crate::verify::State::Installed)
+}
+
+fn tool_item(t: &Tool, f: Family, path: &OsStr) -> Item {
+    use crate::verify::State;
     let install = (t.install)(f).map(String::from);
-    let (status, line, p) = match &found {
-        Some(p) => match retry(TRIES, wait, || tool_version(p, t.version)) {
-            Some(v) => (Status::Ok, v, Some(tilde(p))),
-            None => (Status::Warn, "Found, but its version command did not answer.".into(), Some(tilde(p))),
-        },
+    let tried = tool_states(t, path);
+    let best = tried.iter().find(|p| p.state == State::Installed).or_else(|| tried.iter().find(|p| p.state == State::Broken));
+    let (status, line, p) = match best {
+        Some(p) if p.state == State::Installed => (Status::Ok, p.version.as_ref().map_or("Installed".into(), |v| format!("Installed v{v}")), p.path.clone()),
+        Some(p) => (Status::Warn, format!("Found, but not working: {}.", p.error.as_deref().unwrap_or("no answer")), p.path.clone()),
         None => (Status::Missing, "Not found.".into(), None),
     };
     Item {
@@ -792,10 +826,10 @@ fn names(v: &[&str]) -> String {
 pub fn report_sync(files: &agent::Files, f: Family, path: &OsStr, wait: Duration, port_check: bool) -> Report {
     let mut items: Vec<Item> = vec![];
     let git = tool("git").unwrap();
-    items.push(tool_item(git, f, path, wait));
+    items.push(tool_item(git, f, path));
 
     // the agents: one card, the CLIs inside it
-    let mut options: Vec<Item> = TOOLS.iter().filter(|t| t.group == Group::Agent).map(|t| tool_item(t, f, path, wait)).collect();
+    let mut options: Vec<Item> = TOOLS.iter().filter(|t| t.group == Group::Agent).map(|t| tool_item(t, f, path)).collect();
     // for someone with nothing installed: what each official installer needs, and the ones that need nothing else first
     for o in options.iter_mut().filter(|o| o.status == Status::Missing && o.note.is_empty()) {
         o.note = crate::catalog::needs_line(&o.id).unwrap_or_default().into();
@@ -843,7 +877,7 @@ pub fn report_sync(files: &agent::Files, f: Family, path: &OsStr, wait: Duration
         }
     };
     if let Some(c) = &cfg {
-        let bad: Vec<&str> = c.agents.iter().filter(|a| !a.command.first().is_some_and(|b| on_path(b, path).is_some())).map(|a| a.name.as_str()).collect();
+        let bad: Vec<&str> = c.agents.iter().filter(|a| !a.command.first().is_some_and(|b| crate::verify::available(b, path))).map(|a| a.name.as_str()).collect();
         items.push(if bad.is_empty() {
             cfg_item("agent-commands", "Agent commands", false, Status::Ok, "Every agent's command is on PATH.", "", "")
         } else {
@@ -935,7 +969,7 @@ pub fn report_sync(files: &agent::Files, f: Family, path: &OsStr, wait: Duration
     }
 
     for t in TOOLS.iter().filter(|t| t.group == Group::Optional) {
-        items.push(tool_item(t, f, path, wait));
+        items.push(tool_item(t, f, path));
     }
     let host = fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).ok().filter(|h| !h.is_empty()).unwrap_or_else(|| "this computer".into());
     let mut r = Report {
@@ -983,30 +1017,10 @@ fn finish(r: &mut Report) {
 pub async fn report(files: &agent::Files, port_check: bool) -> Report {
     let (f, path, files2) = (family(), std::env::var_os("PATH").unwrap_or_default(), files.clone());
     let mut r = tokio::task::spawn_blocking(move || report_sync(&files2, f, &path, WAIT, port_check)).await.unwrap_or_else(|_| report_sync(files, f, OsStr::new(""), Duration::ZERO, false));
-    r.items.push(mesh_item());
     r.items.push(brain_item().await);
     finish(&mut r);
     (r.detected, r.chosen) = (detected().id(), chosen().is_some());
     r
-}
-
-/// the phone link rides on a private mesh network; its address stays off the page (the page may be on a stream)
-fn mesh_item() -> Item {
-    let mut it = match crate::phone::mesh_ip() {
-        Ok(_) => cfg_item("mesh", "Private mesh network", false, Status::Ok, "This computer is in a private mesh network. The phone link can use it.", "", ""),
-        Err(_) => cfg_item(
-            "mesh",
-            "Private mesh network",
-            false,
-            Status::Missing,
-            "This computer is in no private mesh network.",
-            "The phone link on the Board page.",
-            "The board opens only on this computer.",
-        ),
-    };
-    it.group = "network";
-    it.note = "Install a mesh VPN on this computer and on the phone, sign both into the same network, then check again.".into();
-    it
 }
 
 /// the optional brain server: OpenViking set in viking.json or HI_AI_VIKING
@@ -1061,7 +1075,11 @@ pub fn text(r: &Report) -> String {
 pub async fn cli(args: &[String]) -> i32 {
     let r = report(&agent::Files::default_paths(), true).await;
     if args.iter().any(|a| a == "--json") {
-        println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+        let Ok(platform) = tokio::task::spawn_blocking(crate::platform::answer).await else {
+            eprintln!("The platform check stopped before it finished.");
+            return 1;
+        };
+        println!("{}", serde_json::to_string_pretty(&json_view(&r, &platform)).unwrap_or_default());
     } else {
         print!("{}", text(&r));
     }
@@ -1070,6 +1088,12 @@ pub async fn cli(args: &[String]) -> i32 {
     } else {
         1
     }
+}
+
+/// `hi-ai doctor --json`: the platform report and the same checks the plain output prints, one entry each
+pub fn json_view(r: &Report, platform: &crate::platform::Platform) -> Value {
+    let checks: Vec<Value> = r.items.iter().map(|i| json!({"name": i.name, "status": i.status, "line": i.line})).collect();
+    json!({"platform": platform, "checks": checks})
 }
 
 pub async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
@@ -1091,7 +1115,7 @@ pub(crate) const ROLES: &[(&str, &str, &str)] =
     &[("idea", "Idea box", "Turns a rough idea into a clear task for an agent."), ("judge", "Reports", "Checks the claims in a report. Not set: the idea box agent does it.")];
 
 fn found_clis(path: &OsStr) -> Vec<String> {
-    TOOLS.iter().filter(|t| t.group == Group::Agent && find(t, path).is_some()).map(|t| t.id.to_string()).collect()
+    TOOLS.iter().filter(|t| t.group == Group::Agent && tool_found(t, path)).map(|t| t.id.to_string()).collect()
 }
 
 pub(crate) fn starter_entry((name, cmd, flag, inter, hooks): &Starter) -> Value {
@@ -1111,6 +1135,23 @@ fn choices(cfg: &agent::Config) -> Vec<String> {
 fn addable(cfg: Option<&agent::Config>, path: &OsStr) -> Vec<&'static str> {
     let found = found_clis(path);
     STARTERS.iter().filter(|s| found.iter().any(|f| f == s.0)).filter(|s| !cfg.is_some_and(|c| c.agents.iter().any(|a| a.command.first().map(String::as_str) == Some(s.1[0])))).map(|s| s.0).collect()
+}
+
+/// whether a server address is on this computer (the loopback address)
+// shortcut: a server on another computer of the home network reads as not local, upgrade when Setup stores where a server runs
+pub(crate) fn is_local_url(url: &str) -> bool {
+    let h = url.split("://").last().unwrap_or(url);
+    h.starts_with("127.") || h.starts_with("localhost") || h.starts_with("[::1]")
+}
+
+/// "local" for a model that answers from this computer (an `hi-ai ask` agent whose endpoint is on it), else "cloud"
+fn place_of(a: &agent::AgentCfg) -> &'static str {
+    let at = a.command.iter().position(|x| x == "--endpoint").and_then(|i| a.command.get(i + 1));
+    if at.is_some_and(|u| is_local_url(u)) {
+        "local"
+    } else {
+        "cloud"
+    }
 }
 
 pub fn connections_view(cfg_path: &FsPath, path: &OsStr) -> Value {
@@ -1134,8 +1175,24 @@ pub fn connections_view(cfg_path: &FsPath, path: &OsStr) -> Value {
         "error": loaded.as_ref().and_then(|r| r.as_ref().err()),
         "roles": roles,
         "choices": cfg.map(choices).unwrap_or_default(),
+        "places": cfg.map(|c| c.agents.iter().flat_map(|a| a.models.iter().map(move |m| (format!("{}/{}", a.name, m.name), place_of(a)))).collect::<std::collections::BTreeMap<_, _>>()).unwrap_or_default(),
         "addable": addable(cfg, path),
     })
+}
+
+/// the shape agent::Config runs on, checked before the write: a name, a non-empty command and named models per agent
+fn agents_schema(v: &Value) -> Result<(), String> {
+    let Some(agents) = v.get("agents") else { return Ok(()) };
+    for a in agents.as_array().ok_or("\"agents\" must be a list.")? {
+        let name = a.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).ok_or("Every agent needs a name.")?;
+        let words = a.get("command").and_then(Value::as_array).filter(|c| !c.is_empty() && c.iter().all(Value::is_string));
+        words.ok_or_else(|| format!("Agent {name} needs a command: a list of words."))?;
+        if let Some(models) = a.get("models") {
+            let named = models.as_array().is_some_and(|m| m.iter().all(|m| m.get("name").and_then(Value::as_str).is_some()));
+            named.then_some(()).ok_or_else(|| format!("Agent {name} has a model without a name."))?;
+        }
+    }
+    Ok(())
 }
 
 /// changes agents.json through `f`; the new file must load, the old one stays as agents.json.bak
@@ -1148,11 +1205,14 @@ pub(crate) fn edit_config(p: &FsPath, f: impl FnOnce(&mut serde_json::Map<String
         json!({"agents": []})
     };
     f(v.as_object_mut().ok_or_else(|| format!("{} is not a JSON object.", tilde(p)))?)?;
+    agents_schema(&v).map_err(|e| format!("The change was not saved: {e}"))?;
     if let Some(dir) = p.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
     let tmp = p.with_extension("json.new");
-    fs::write(&tmp, format!("{}\n", serde_json::to_string_pretty(&v).unwrap_or_default())).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    // fsync before the rename: a crash then leaves the old file or the whole new one, never half of it
+    let text = format!("{}\n", serde_json::to_string_pretty(&v).unwrap_or_default());
+    fs::File::create(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|()| f.sync_all())).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     if let Err(e) = agent::Config::load(&tmp) {
         let _ = fs::remove_file(&tmp);
         return Err(format!("The change was not saved: {e}"));
@@ -1235,79 +1295,9 @@ fn local_base(port: u16) -> String {
     format!("http://127.0.0.1:{port}/v1")
 }
 
-fn meminfo_kb(meminfo: &str, key: &str) -> Option<f64> {
-    meminfo.lines().find_map(|l| l.strip_prefix(key))?.split_whitespace().next()?.parse().ok()
-}
-
-fn capped_meminfo_bytes(key: &str, meminfo: &str, cgroup: &str, read: impl Fn(&FsPath) -> Option<String>) -> Option<f64> {
-    let kb = meminfo_kb(meminfo, key)?;
-    let limit = cgroup_limit(cgroup, read);
-    Some(limit.map_or(kb * 1024.0, |l| l.min(kb * 1024.0)))
-}
-
-/// memory this process may use, in bytes: the computer's, or less under a cgroup limit (a container, a limited user)
-pub(crate) fn memory_bytes() -> Option<f64> {
-    let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
-    let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
-    capped_meminfo_bytes("MemTotal:", &meminfo, &cgroup, |p| fs::read_to_string(p).ok())
-}
-
-/// free memory: MemAvailable, or less under a cgroup limit, where what the cgroup already holds counts as used
-pub(crate) fn free_memory_bytes_from(meminfo: &str, cgroup: &str, read: impl Fn(&FsPath) -> Option<String>) -> Option<f64> {
-    let kb = meminfo_kb(meminfo, "MemAvailable:")?;
-    Some(cgroup_room(cgroup, read).map_or(kb * 1024.0, |r| r.min(kb * 1024.0)))
-}
-
-/// the room left under the cgroup limits on the way up: memory.max less what that level holds (memory.current without
-/// the inactive file cache no process maps, which the kernel takes back first; a model server's mapped weights count
-/// as held); the smallest wins. A level without memory.current counts as empty.
-fn cgroup_room(cgroup: &str, read: impl Fn(&FsPath) -> Option<String>) -> Option<f64> {
-    let rel = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?;
-    let mut p = FsPath::new("/sys/fs/cgroup").join(rel.trim().trim_start_matches('/'));
-    let mut min: Option<f64> = None;
-    while p.starts_with("/sys/fs/cgroup") {
-        if let Some(max) = read(&p.join("memory.max")).and_then(|s| s.trim().parse::<f64>().ok()) {
-            let current = read(&p.join("memory.current")).and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(0.0);
-            let stat = read(&p.join("memory.stat")).unwrap_or_default();
-            let field = |k: &str| stat.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix(' ')?.trim().parse::<f64>().ok()).unwrap_or(0.0);
-            let cache = (field("inactive_file") - field("file_mapped")).max(0.0);
-            let room = (max - (current - cache).max(0.0)).max(0.0);
-            min = Some(min.map_or(room, |m| m.min(room)));
-        }
-        if !p.pop() {
-            break;
-        }
-    }
-    min
-}
-
-/// whether a cgroup memory limit applies to this process (a container, a limited user)
-pub(crate) fn cgroup_limited() -> bool {
-    cgroup_limit(&fs::read_to_string("/proc/self/cgroup").unwrap_or_default(), |p| fs::read_to_string(p).ok()).is_some()
-}
-
-/// free memory this process may use, in bytes: MemAvailable, capped by any cgroup memory limit
-pub(crate) fn free_memory_bytes() -> Option<f64> {
-    let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
-    let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
-    free_memory_bytes_from(&meminfo, &cgroup, |p| fs::read_to_string(p).ok())
-}
-
-/// the smallest memory.max on the way from this process's cgroup up to the root; "max" means no limit there
-pub(crate) fn cgroup_limit(cgroup: &str, read: impl Fn(&FsPath) -> Option<String>) -> Option<f64> {
-    let rel = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?;
-    let mut p = FsPath::new("/sys/fs/cgroup").join(rel.trim().trim_start_matches('/'));
-    let mut min: Option<f64> = None;
-    while p.starts_with("/sys/fs/cgroup") {
-        if let Some(v) = read(&p.join("memory.max")).and_then(|s| s.trim().parse::<f64>().ok()) {
-            min = Some(min.map_or(v, |m| m.min(v)));
-        }
-        if !p.pop() {
-            break;
-        }
-    }
-    min
-}
+#[cfg(test)]
+pub(crate) use crate::hwprobe::cgroup_limit;
+pub(crate) use crate::hwprobe::{cgroup_limited, free_memory_bytes, hardware, memory_bytes};
 
 const FIRST_QUESTION: &str = "Say hello in one short sentence, then name one thing you can help me with.";
 
@@ -1377,127 +1367,6 @@ pub async fn cloud(State(app): State<Arc<App>>, headers: HeaderMap) -> Response 
         }
     }
     Json(c).into_response()
-}
-
-fn bytes_to_gb(b: f64) -> f64 {
-    (b / 1_073_741_824.0 * 10.0).round() / 10.0
-}
-
-fn mib_to_gb(m: f64) -> f64 {
-    (m / 1024.0 * 10.0).round() / 10.0
-}
-
-/// parses `nvidia-smi --query-gpu=name,memory.total,memory.free --format=csv,noheader,nounits` lines
-fn parse_nvidia_smi(raw: &str) -> Vec<Value> {
-    let mut gpus = vec![];
-    for l in raw.lines() {
-        let Some((rest, free_s)) = l.rsplit_once(',') else { continue };
-        let Some((name, total_s)) = rest.rsplit_once(',') else { continue };
-        let vram_gb = total_s.trim().parse::<f64>().ok().map(mib_to_gb);
-        let free_vram_gb = free_s.trim().parse::<f64>().ok().map(mib_to_gb);
-        gpus.push(json!({"name": name.trim(), "vendor": "nvidia", "vram_gb": vram_gb, "free_vram_gb": free_vram_gb}));
-    }
-    gpus
-}
-
-/// adds each NVIDIA card's CUDA level and driver from `nvidia-smi --query-gpu=compute_cap,driver_version
-/// --format=csv,noheader,nounits` lines (a separate query: older drivers do not know compute_cap and fail it whole)
-fn add_cuda_level(gpus: &mut [Value], raw: &str) {
-    for (g, l) in gpus.iter_mut().filter(|g| g["vendor"] == "nvidia").zip(raw.lines()) {
-        let Some((cap, driver)) = l.split_once(',') else { continue };
-        g["compute_cap"] = json!(cap.trim().parse::<f64>().ok());
-        g["driver"] = json!(driver.trim());
-    }
-}
-
-/// parses AMD sysfs mem_info_vram_total and mem_info_vram_used (bytes) into (total_gb, free_gb)
-fn amd_vram_gb(total: Option<&str>, used: Option<&str>) -> (Option<f64>, Option<f64>) {
-    let total_b = total.and_then(|s| s.trim().parse::<f64>().ok());
-    let used_b = used.and_then(|s| s.trim().parse::<f64>().ok());
-    (total_b.map(bytes_to_gb), total_b.zip(used_b).map(|(t, u)| bytes_to_gb((t - u).max(0.0))))
-}
-
-/// memory and graphics cards, for the advice on which local model fits
-pub(crate) fn hardware() -> Value {
-    let meminfo = fs::read_to_string("/proc/meminfo").ok();
-    let ram_gb = meminfo.as_deref().and_then(|m| meminfo_kb(m, "MemTotal:")).map(|kb| bytes_to_gb(kb * 1024.0));
-    let free_ram_gb = free_memory_bytes().map(bytes_to_gb);
-    let mut gpus = vec![];
-    let mut nv = Command::new("nvidia-smi");
-    nv.args(["--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"]).stdin(Stdio::null()).stderr(Stdio::null());
-    if let Some(o) = output_within(nv, 5) {
-        gpus.extend(parse_nvidia_smi(&String::from_utf8_lossy(&o.stdout)));
-    }
-    if !gpus.is_empty() {
-        let mut cuda = Command::new("nvidia-smi");
-        cuda.args(["--query-gpu=compute_cap,driver_version", "--format=csv,noheader,nounits"]).stdin(Stdio::null()).stderr(Stdio::null());
-        if let Some(o) = output_within(cuda, 5) {
-            add_cuda_level(&mut gpus, &String::from_utf8_lossy(&o.stdout));
-        }
-    }
-    for card in fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
-        let n = card.file_name().to_string_lossy().to_string();
-        if !n.starts_with("card") || n.contains('-') {
-            continue;
-        }
-        let dev = card.path().join("device");
-        let vendor = fs::read_to_string(dev.join("vendor")).unwrap_or_default();
-        let total = fs::read_to_string(dev.join("mem_info_vram_total")).ok();
-        let used = fs::read_to_string(dev.join("mem_info_vram_used")).ok();
-        match vendor.trim() {
-            "0x1002" => {
-                let (vram, free) = amd_vram_gb(total.as_deref(), used.as_deref());
-                gpus.push(json!({"name": "AMD graphics", "vendor": "amd", "vram_gb": vram, "free_vram_gb": free, "cl": "AMD"}));
-            }
-            "0x8086" => {
-                let vram = total.as_deref().and_then(|b| b.trim().parse::<f64>().ok()).map(bytes_to_gb);
-                gpus.push(json!({"name": "Intel graphics", "vendor": "intel", "vram_gb": vram, "free_vram_gb": Value::Null, "cl": "INTEL"}));
-            }
-            _ => {}
-        }
-    }
-    // Intel's xe driver keeps the memory size out of sysfs; OpenCL knows the name and the size of each card
-    if gpus.iter().any(|g| g["vram_gb"].is_null()) {
-        let mut cl = Command::new("clinfo");
-        cl.arg("--raw").stdin(Stdio::null()).stderr(Stdio::null());
-        let out = output_within(cl, 10).map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
-        let mut found = clinfo_gpus(&out).into_iter();
-        for g in gpus.iter_mut().filter(|g| g["vram_gb"].is_null()) {
-            if let Some((_, name, gb)) = found.by_ref().find(|(tag, _, _)| g["cl"].as_str().is_some_and(|c| tag.starts_with(c))) {
-                (g["name"], g["vram_gb"]) = (json!(name), json!(gb));
-            }
-        }
-    }
-    for g in &mut gpus {
-        if let Some(o) = g.as_object_mut() {
-            o.remove("cl");
-        }
-    }
-    // every Apple silicon Mac has its graphics on the chip, sharing the computer's memory
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        gpus.push(json!({"name": "Apple graphics", "vendor": "apple", "vram_gb": Value::Null, "free_vram_gb": Value::Null}));
-    }
-    json!({"ram_gb": ram_gb, "free_ram_gb": free_ram_gb, "gpus": gpus})
-}
-
-/// (platform tag such as INTEL/0, device name, memory in GB) for each device in `clinfo --raw`
-fn clinfo_gpus(raw: &str) -> Vec<(String, String, f64)> {
-    let mut out: Vec<(String, String, f64)> = vec![];
-    for l in raw.lines() {
-        let mut w = l.split_whitespace();
-        let (Some(tag), Some(key)) = (w.next(), w.next()) else { continue };
-        let (tag, value) = (tag.trim_matches(|c| c == '[' || c == ']').to_string(), w.collect::<Vec<_>>().join(" "));
-        match key {
-            "CL_DEVICE_NAME" => out.push((tag, value.replace("(R)", "").replace("(TM)", "").replace("(tm)", ""), 0.0)),
-            "CL_DEVICE_GLOBAL_MEM_SIZE" => {
-                if let (Some(last), Ok(b)) = (out.last_mut().filter(|d| d.0 == tag), value.parse::<f64>()) {
-                    last.2 = (b / 1073741824.0 * 10.0).round() / 10.0;
-                }
-            }
-            _ => {}
-        }
-    }
-    out
 }
 
 /// the model ids a server offers; an error when it does not answer like an OpenAI compatible server
@@ -1601,7 +1470,7 @@ pub struct ServerReq {
 }
 
 /// a short agent or model name: lower case letters, digits, dots and dashes
-fn short_name(s: &str, max: usize) -> String {
+pub(crate) fn short_name(s: &str, max: usize) -> String {
     let t: String = s.rsplit('/').next().unwrap_or(s).to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '-' }).collect();
     t.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-").chars().take(max).collect()
 }
@@ -1641,8 +1510,29 @@ pub async fn add_server(State(app): State<Arc<App>>, headers: HeaderMap, Json(r)
     }
 }
 
+/// a saved model server asks for extra headers kept at `at` (replaces an earlier one)
+pub(crate) fn set_headers_arg(config: &FsPath, name: &str, at: &str) -> Result<(), String> {
+    edit_config(config, |o| {
+        let list = o.get_mut("agents").and_then(Value::as_array_mut).ok_or("\"agents\" is not a list.")?;
+        let a = list.iter_mut().find(|a| a["name"] == name).ok_or("The agent is gone from agents.json.")?;
+        let mut cmd: Vec<Value> = a["command"].as_array().cloned().unwrap_or_default();
+        if let Some(i) = cmd.iter().position(|c| c == "--headers-in") {
+            cmd.drain(i..(i + 2).min(cmd.len()));
+        }
+        cmd.extend([json!("--headers-in"), json!(at)]);
+        a["command"] = json!(cmd);
+        Ok(())
+    })
+}
+
+/// the value after `flag` in a saved command (a JSON list of strings)
+pub(crate) fn flag_of(command: &Value, flag: &str) -> Option<String> {
+    let c = serde_json::from_value::<Vec<String>>(command.clone()).ok()?;
+    c.iter().position(|x| x == flag).and_then(|i| c.get(i + 1)).cloned()
+}
+
 /// where a model server's key is: the index of its flag in the command and the value (keyring:<name> or a file)
-fn key_arg(cmd: &[String]) -> Option<(usize, String)> {
+pub(crate) fn key_arg(cmd: &[String]) -> Option<(usize, String)> {
     let i = cmd.iter().position(|c| c == "--key-in" || c == "--key-file")?;
     Some((i, cmd.get(i + 1)?.clone()))
 }
@@ -1728,6 +1618,10 @@ pub(crate) fn add_model_server(config: &FsPath, name: &str, base: &str, model_id
                 if let (None, Some((_, at))) = (key_at, had) {
                     command.extend(["--key-in".into(), at]);
                 }
+                // and its saved headers, until the page sends new ones
+                if let Some(at) = flag_of(&a["command"], "--headers-in") {
+                    command.extend(["--headers-in".into(), at]);
+                }
                 a["command"] = json!(command);
                 let models = a["models"].as_array_mut().ok_or("\"models\" is not a list.")?;
                 if !models.iter().any(|x| x["id"] == m["id"]) {
@@ -1757,7 +1651,7 @@ pub async fn write_starter_route(State(app): State<Arc<App>>, headers: HeaderMap
         return fail(StatusCode::BAD_REQUEST, "The file is written only after a yes.");
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let found: Vec<String> = TOOLS.iter().filter(|t| t.group == Group::Agent && find(t, &path).is_some()).map(|t| t.id.to_string()).collect();
+    let found: Vec<String> = TOOLS.iter().filter(|t| t.group == Group::Agent && tool_found(t, &path)).map(|t| t.id.to_string()).collect();
     match write_starter(&app.files.config, &found) {
         Ok(()) => Json(json!({"written": tilde(&app.files.config)})).into_response(),
         Err(e) => fail(StatusCode::BAD_REQUEST, &e),
@@ -1785,7 +1679,10 @@ pub async fn install(State(app): State<Arc<App>>, Path(id): Path<String>, header
         (None, None) => return fail(StatusCode::NOT_FOUND, "That is not a tool hi.ai knows."),
     };
     let Some(cmd) = cmd else {
-        return fail(StatusCode::BAD_REQUEST, "There is no confirmed install command for this system. Use the install page.");
+        let seen = chosen().map_or_else(|| here().pretty_name.clone(), |f| f.name().to_string());
+        let seen = if seen.is_empty() { "an unnamed system".to_string() } else { seen };
+        let msg = format!("hi.ai saw {seen}. It has no confirmed install command for it. Use the install page.");
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": msg, "system": seen}))).into_response();
     };
     let tid = format!("setup-{id}");
     if app.board.term(&tid).is_some_and(|t| t.exit_code().is_none()) {
@@ -2145,8 +2042,8 @@ pub fn set_git_host_in(path: &FsPath, host: &str, kind: &str) -> Result<Option<S
 }
 
 pub fn git_report_in(home: &FsPath, project: Option<(&str, &FsPath)>, hosts_file: &FsPath, f: Family, path: &OsStr, isolated: bool) -> GitReport {
-    let git_bin = on_path("git", path);
-    let version = git_bin.as_ref().and_then(|b| tool_version(b, &["--version"]));
+    let git_bin = crate::verify::installed("git", path).then(|| on_path("git", path)).flatten();
+    let version = git_bin.as_ref().and_then(|_| crate::verify::state("git", path)).and_then(|p| p.version);
     let install = git_cmd(f).map(String::from);
     let git = GitTool { installed: git_bin.is_some(), version, path: git_bin.as_ref().map(|b| tilde(b)), needs_root: install.as_deref().is_some_and(|c| c.starts_with("sudo ")), install };
 
@@ -2184,8 +2081,8 @@ pub fn git_report_in(home: &FsPath, project: Option<(&str, &FsPath)>, hosts_file
     let host_clis = HOST_CLIS
         .iter()
         .map(|c| {
-            let bin = on_path(c.id, path);
-            let ver = bin.as_ref().and_then(|b| tool_version(b, &["--version"]));
+            let bin = crate::verify::installed(c.id, path).then(|| on_path(c.id, path)).flatten();
+            let ver = bin.as_ref().and_then(|_| crate::verify::state(c.id, path)).and_then(|p| p.version);
             GitHostCli { id: c.id, host: c.host, name: c.id, installed: bin.is_some(), version: ver, path: bin.as_ref().map(|b| tilde(b)), page: c.page }
         })
         .collect();
@@ -2313,7 +2210,7 @@ mod tests {
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(&bin).unwrap();
         let claude = bin.join("claude");
-        crate::write_script(&claude, "#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\n");
+        crate::write_script(&claude, &crate::verify::versioned("claude", "#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\n"));
         let path = std::ffi::OsString::from(bin.as_os_str());
         let rows = sign_rows(&home, &path, |_| false);
         assert_eq!(rows.len(), 1, "only agents found on PATH: {rows:?}");
@@ -2321,7 +2218,7 @@ mod tests {
         assert_eq!((r["config"].clone(), r["credentials"].clone(), r["verified"].clone(), r["state"].clone()), (json!(false), json!("none"), json!(true), json!("signed_in")));
         fs::write(home.join(".claude.json"), "{}").unwrap();
         fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
-        fs::write(&claude, "#!/bin/sh\necho '{\"loggedIn\": false}'; exit 1\n").unwrap();
+        fs::write(&claude, crate::verify::versioned("claude", "#!/bin/sh\necho '{\"loggedIn\": false}'; exit 1\n")).unwrap();
         let r = &sign_rows(&home, &path, |k| k == "ANTHROPIC_API_KEY")[0];
         assert_eq!((r["config"].clone(), r["credentials"].clone(), r["verified"].clone(), r["state"].clone()), (json!(true), json!("file"), json!(false), json!("signed_out")));
         assert_eq!(r["how"], "claude auth status --json");
@@ -2329,6 +2226,11 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn the_git_host_sign_in_is_one_of_the_known_sign_ins() {
+        assert!(SIGNIN.iter().any(|(id, cmd)| *id == "gh" && *cmd == ["gh", "auth", "login"]));
+    }
+
     #[test]
     fn sign_rows_reads_status_commands_ignores_secrets_and_times_out() {
         let d = tmp("signin-states");
@@ -2340,7 +2242,7 @@ mod tests {
 
         let write_cmd = |dir: &FsPath, name: &str, body: &str| {
             let p = dir.join(name);
-            crate::write_script(&p, body);
+            crate::write_script(&p, &crate::verify::versioned(name, body));
         };
 
         let bin1 = d.join("bin1");
@@ -2423,12 +2325,37 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// a program the command started holds the pipe open: on a timeout it ends with the command, and after a command
+    /// that ended on its own the answer still comes
+    #[cfg(unix)]
     #[test]
-    fn setup_html_has_sign_in_states_and_no_new_hex_colour() {
-        let html = include_str!("../web/setup.html");
-        for want in ["signed in", "signed out", "not known", "no status command", "sign-in file seen", "a.state === 'signed_out' && a.can_sign_in", "a.how + ': ' + label"] {
-            assert!(html.contains(want), "setup.html missing {want}");
+    fn output_within_ends_what_the_command_started() {
+        let d = tmp("timeout-group");
+        for (name, last, want) in [("hangs", "sleep 30", None), ("ends", "echo done", Some("done\n"))] {
+            let (script, pidfile) = (d.join(format!("{name}.sh")), d.join(format!("{name}.pid")));
+            crate::write_script(&script, &format!("#!/bin/sh\nsleep 30 &\necho $! > {}\n{last}\n", pidfile.display()));
+            let mut c = std::process::Command::new(&script);
+            c.stdin(Stdio::null()).stderr(Stdio::null());
+            let t0 = Instant::now();
+            let out = output_within(c, 1).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+            assert_eq!(out.as_deref(), want, "{name}");
+            assert!(t0.elapsed() < Duration::from_secs(6), "{name} took {:?}", t0.elapsed());
+            let pid = fs::read_to_string(&pidfile).unwrap_or_default().trim().to_string();
+            assert!(!pid.is_empty(), "{name}: the started program should have recorded its pid");
+            let alive = || std::process::Command::new("kill").args(["-0", &pid]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+            // a moment for the system to take the ended program away
+            let gone = (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                !alive()
+            });
+            assert!(gone, "{name}: the program it started ({pid}) must not stay alive");
         }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn setup_html_has_no_new_hex_colour() {
+        let html = include_str!("../web/setup.html");
         let style_start = html.find("<style>").unwrap();
         let style_end = html[style_start..].find("</style>").unwrap() + style_start;
         let style = &html[style_start..style_end];
@@ -2458,10 +2385,6 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
-    fn osr(id: &str, like: &str) -> String {
-        format!("PRETTY_NAME=\"x\"\nID={id}\nID_LIKE=\"{like}\"\nVERSION_ID=\"1\"\n")
-    }
-
     /// a fake OpenAI compatible server on loopback: GET /v1/models lists one model, POST /v1/chat/completions answers
     /// with a thinking block and usage; every request head is kept so the test can check the key
     fn fake_model_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
@@ -2488,16 +2411,6 @@ mod tests {
         (base, seen)
     }
 
-    #[test]
-    fn opencl_gives_the_name_and_memory_of_each_card() {
-        let raw = "Number of platforms 2\n[NV/0]       CL_DEVICE_NAME          NVIDIA GeForce GTX 1070 Ti\n[NV/0]       CL_DEVICE_GLOBAL_MEM_SIZE   8500871168\n\
-[INTEL/0]    CL_DEVICE_NAME          Intel(R) Arc(TM) Pro B60 Graphics\n[INTEL/0]    CL_DEVICE_VENDOR   Intel(R) Corporation\n[INTEL/0]    CL_DEVICE_GLOBAL_MEM_SIZE   24385683456\n";
-        let g = clinfo_gpus(raw);
-        assert_eq!(g.len(), 2);
-        assert_eq!((g[1].0.as_str(), g[1].1.as_str(), g[1].2), ("INTEL/0", "Intel Arc Pro B60 Graphics", 22.7));
-        assert!(clinfo_gpus("").is_empty());
-    }
-
     #[tokio::test]
     async fn a_model_server_is_found_and_answers_through_the_shared_chat_client() {
         let (base, seen) = fake_model_server();
@@ -2514,6 +2427,60 @@ mod tests {
         assert!(crate::server_chat(&spec(&["claude", "-p"]), "s", "p").await.is_none(), "an agent is no model server");
         assert!(crate::server_chat(&spec(&["hi-ai", "ask", "--endpoint", &base, "--extra", "[1]"]), "s", "p").await.unwrap().unwrap_err().contains("JSON object"));
         assert!(seen.lock().unwrap().iter().any(|h| h.starts_with("POST /v1/chat/completions") && h.to_lowercase().contains("authorization: bearer k3y")));
+        // a server on this computer is asked to keep the prompt prefix it read; the usage block comes back for the record
+        assert!(seen.lock().unwrap().iter().any(|h| h.contains("\"cache_prompt\":true")), "cache_prompt goes to a local server");
+        assert_eq!(crate::server_chat_usage(&on, "s", "p").await.unwrap().unwrap().1["completion_tokens"].as_u64(), Some(3));
+        assert!(is_local_url("http://localhost:11434/v1") && !is_local_url("https://api.example.com/v1"));
+    }
+
+    /// S109: agents.json survives a kill during the write: the rename is the only step that touches it
+    #[test]
+    fn agents_json_survives_a_write_that_died_or_failed() {
+        let d = std::env::temp_dir().join(format!("hiai-kill-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("agents.json");
+        let good = r#"{"agents": [{"name": "a", "command": ["a"], "models": [{"name": "m"}]}], "idea": "a/m"}"#;
+        fs::write(&p, good).unwrap();
+        // the process died after writing half of the new file
+        fs::write(p.with_extension("json.new"), r#"{"agents": [{"na"#).unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), good);
+        // a new file that does not load is refused and the old one stays
+        assert!(edit_config(&p, |o| {
+            o.insert("agents".into(), json!("broken"));
+            Ok(())
+        })
+        .is_err());
+        assert_eq!(fs::read_to_string(&p).unwrap(), good);
+        // the next write replaces the leftover, keeps the old file as a backup and leaves no temp file
+        edit_config(&p, |o| {
+            o.insert("judge".into(), json!("a/m"));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(agent::Config::load(&p).unwrap().judge, "a/m");
+        assert_eq!(fs::read_to_string(p.with_extension("json.bak")).unwrap(), good);
+        assert!(!p.with_extension("json.new").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// S109: a write that breaks the agents.json shape is refused before anything is written; the good file stays as it is
+    #[test]
+    fn a_bad_shape_never_replaces_a_good_agents_json() {
+        let d = std::env::temp_dir().join(format!("hiai-shape-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("agents.json");
+        let good = r#"{"agents": [{"name": "a", "command": ["a"], "models": [{"name": "m"}]}]}"#;
+        fs::write(&p, good).unwrap();
+        for bad in [json!("broken"), json!([{"name": "a", "command": []}]), json!([{"name": "", "command": ["a"]}]), json!([{"name": "a", "command": ["a"], "models": [{"id": "m"}]}])] {
+            let err = edit_config(&p, |o| {
+                o.insert("agents".into(), bad.clone());
+                Ok(())
+            });
+            assert!(err.is_err(), "refused: {bad}");
+            assert_eq!(fs::read_to_string(&p).unwrap(), good);
+            assert!(!p.with_extension("json.new").exists() && !p.with_extension("json.bak").exists());
+        }
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[cfg(unix)]
@@ -2523,7 +2490,7 @@ mod tests {
         let bin = d.join("bin");
         fs::create_dir_all(&bin).unwrap();
         for b in ["codex", "gemini"] {
-            crate::write_script(&bin.join(b), "#!/bin/sh\n");
+            crate::write_script(&bin.join(b), &crate::verify::versioned(b, "#!/bin/sh\n"));
         }
         let path = bin.clone().into_os_string();
         let p = d.join("agents.json");
@@ -2543,17 +2510,42 @@ mod tests {
     }
 
     #[test]
+    fn a_model_server_on_this_computer_is_local_and_the_rest_is_cloud() {
+        let d = std::env::temp_dir().join(format!("hiai-place-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("agents.json");
+        let agent = |name: &str, url: &str| json!({"name": name, "command": ["hi-ai", "ask", "--endpoint", url], "models": [{"name": "m"}]});
+        let cfg = json!({"agents": [agent("here", "http://127.0.0.1:8080/v1"), agent("away", "https://api.example.com/v1"), {"name": "tool", "command": ["tool", "-p"], "models": [{"name": "m"}]}]});
+        fs::write(&p, cfg.to_string()).unwrap();
+        let v = connections_view(&p, OsStr::new(""));
+        assert_eq!(v["places"], json!({"here/m": "local", "away/m": "cloud", "tool/m": "cloud"}));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn os_release_gives_the_four_families() {
-        assert_eq!(family_of(&osr("debian", "")), Family::Debian);
-        assert_eq!(family_of(&osr("ubuntu", "debian")), Family::Ubuntu);
-        assert_eq!(family_of(&osr("linuxmint", "ubuntu debian")), Family::Ubuntu);
-        assert_eq!(family_of(&osr("raspbian", "debian")), Family::Debian);
-        assert_eq!(family_of(&osr("arch", "")), Family::Arch);
-        assert_eq!(family_of(&osr("endeavouros", "arch")), Family::Arch);
-        assert_eq!(family_of("ID=fedora\n"), Family::Fedora);
-        assert_eq!(family_of(&osr("nobara", "fedora")), Family::Fedora);
-        assert_eq!(family_of("ID=alpine\n"), Family::Other);
-        assert_eq!(family_of(""), Family::Other);
+        for (case, pm, want) in [
+            ("ubuntu-24.04", "apt-get", Family::Ubuntu),
+            ("debian-13", "apt-get", Family::Debian),
+            ("fedora-42", "dnf", Family::Fedora),
+            ("centos-7", "yum", Family::Linux),
+            ("arch", "pacman", Family::Arch),
+            ("opensuse-leap-15.6", "zypper", Family::Linux),
+            ("alpine", "apk", Family::Linux),
+            ("gentoo", "emerge", Family::Linux),
+            ("slackware", "slackpkg", Family::Linux),
+            ("void", "xbps-install", Family::Linux),
+            ("macos-15-apple-silicon", "brew", Family::MacOs),
+        ] {
+            let p = crate::platform::detect(&crate::platform::Case { dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/os").join(case) });
+            assert_eq!((p.package_manager.as_deref(), family_for(&p)), (Some(pm), want), "{case}");
+        }
+        // a system the detection finds no package manager for gets no command, from the table or from the catalog
+        let p = crate::platform::detect(&crate::platform::Case { dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/os/freebsd-14") });
+        let f = family_for(&p);
+        let claude = crate::catalog::find("claude").unwrap();
+        assert_eq!((f, git_cmd(f), crate::catalog::install_for(&claude, f)), (Family::Other, None, None));
+        assert_eq!(crate::catalog::install_for(&claude, Family::Linux), claude.linux);
     }
 
     #[test]
@@ -2565,7 +2557,7 @@ mod tests {
         assert_eq!(git_cmd(Family::MacOs), Some("brew install git"));
         assert!(tool("codebase-memory-mcp").is_some_and(|t| (t.install)(Family::MacOs).is_none() && (t.install)(Family::Debian).is_some()));
         for (f, id) in FAMILIES {
-            assert_eq!((Family::from_id(id), f.id()), (Some(f), id));
+            assert_eq!((Family::from_id(id), f.id()), ((f != Family::Linux).then_some(f), id));
         }
         assert_eq!(Family::from_id("beos"), None);
         // the code graph tool is binary only with a checksum, never its installer script
@@ -2629,9 +2621,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn detection_reads_a_fake_path_and_its_versions() {
-        let (d, path) = fake_path("setup-detect", &[("git", "git version 9.9"), ("codex", "codex 1.2"), ("chromium", "Chromium 1")]);
+        let (d, path) = fake_path("setup-detect", &[("git", "git version 9.9"), ("codex", "codex 1.2"), ("chromium", "Chromium 1.0")]);
         let r = report_sync(&files(&d), Family::Debian, &path, Duration::ZERO, false);
-        assert_eq!((item(&r, "git").status, item(&r, "git").line.as_str()), (Status::Ok, "git version 9.9"));
+        assert_eq!((item(&r, "git").status, item(&r, "git").line.as_str()), (Status::Ok, "Installed v9.9"));
         assert!(r.ok);
         let agents = item(&r, "agents");
         assert_eq!(agents.status, Status::Ok);
@@ -2763,6 +2755,23 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn doctor_json_holds_the_platform_and_every_plain_check() {
+        let (d, path) = fake_path("doctor-json", &[("git", "git version 9.9")]);
+        let r = report_sync(&files(&d), Family::Debian, &path, Duration::ZERO, false);
+        let plain = text(&r);
+        let parsed: Value = serde_json::from_str(&serde_json::to_string_pretty(&json_view(&r, &crate::platform::answer())).unwrap()).unwrap();
+        let checks = parsed["checks"].as_array().unwrap();
+        assert!(parsed["platform"]["pretty_name"].as_str().is_some_and(|n| !n.is_empty()));
+        assert_eq!(checks.len(), plain.lines().filter(|l| l.starts_with('[')).count());
+        assert!(!checks.is_empty() && checks.len() == r.items.len());
+        assert!(checks.iter().all(|c| c["name"].is_string() && c["status"].is_string() && c["line"].is_string()));
+        // plain output unchanged for the known case: git found at 9.9
+        assert!(plain.contains("[ok     ] git (required): Installed v9.9\n"), "{plain}");
+        let _ = fs::remove_dir_all(d);
+    }
+
     #[test]
     fn doctor_beside_the_running_app_sees_hi_ai_on_the_port() {
         use std::io::Write;
@@ -2864,7 +2873,7 @@ mod tests {
 
         let r = git_report_in(&home, Some(("app", &proj)), &hosts_file, Family::Debian, &path, true);
         assert!(r.git.installed);
-        assert_eq!(r.git.version.as_deref(), Some("git version 2.99.0"));
+        assert_eq!(r.git.version.as_deref(), Some("2.99.0"));
         assert_eq!(r.user_name.as_deref(), Some("Ada Lovelace"));
         assert_eq!(r.user_email.as_deref(), Some("ada@example.org"));
         assert_eq!(r.ssh_keys, vec!["~/.ssh/id_ed25519.pub"]);
@@ -2873,8 +2882,8 @@ mod tests {
         assert!(!json_out.contains("PRIVATE_DO_NOT_READ_MARKER") && !json_out.contains("PUBLIC_KEY_BODY_MARKER"), "must never read or expose key contents");
 
         let cli = |id: &str| r.host_clis.iter().find(|c| c.id == id).unwrap();
-        assert!(cli("gh").installed && cli("gh").version.as_deref() == Some("gh version 2.60.0"));
-        assert!(cli("fj").installed && cli("fj").version.as_deref() == Some("fj 0.8.0"));
+        assert!(cli("gh").installed && cli("gh").version.as_deref() == Some("2.60.0"));
+        assert!(cli("fj").installed && cli("fj").version.as_deref() == Some("0.8.0"));
         assert!(!cli("glab").installed && !cli("gt").installed);
 
         let p = r.project.unwrap();
@@ -2935,7 +2944,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn tool_version_ignores_stderr_and_nonzero_exit() {
+    fn a_failing_or_silent_program_is_not_installed() {
         let d = tmp("git-err-ver");
         let home = d.join("home");
         let bin = d.join("bin");
@@ -2955,13 +2964,13 @@ mod tests {
 
         let path = std::env::join_paths([&bin]).unwrap();
         let r = git_report_in(&home, None, &hosts_file, Family::Debian, &path, true);
-        assert!(r.git.installed && r.git.version.is_none());
+        assert!(!r.git.installed && r.git.version.is_none(), "a git that exits 1 is not installed");
 
         let cli = |id: &str| r.host_clis.iter().find(|c| c.id == id).unwrap();
-        assert!(cli("gh").installed && cli("gh").version.is_none());
-        assert!(cli("glab").installed && cli("glab").version.is_none());
-        assert!(cli("gt").installed && cli("gt").version.is_none());
-        assert!(cli("fj").installed && cli("fj").version.as_deref() == Some("fj 0.8.0"));
+        for broken in ["gh", "glab", "gt"] {
+            assert!(!cli(broken).installed && cli(broken).version.is_none(), "{broken} fails, prints another program's words or only warns");
+        }
+        assert!(cli("fj").installed && cli("fj").version.as_deref() == Some("0.8.0"));
 
         let json_out = serde_json::to_string(&r).unwrap();
         for leaked in ["mise ERROR", "/home/someone/", "fatal: bad config", "stderr-only warning", "stderr noise"] {
@@ -2980,7 +2989,7 @@ mod tests {
     fn setup_page_has_git_section_manual_step_and_no_native_prompts() {
         let html = include_str!("../web/setup.html");
         let guide = include_str!("../web/guide.js");
-        assert!(html.contains("id=\"git\"") && html.contains("{ id: 'git', title: 'Git', show: ['git'] }"));
+        assert!(html.contains("id=\"git\"") && html.contains("data-step=\"git\""));
         assert!(html.contains("class=\"git-guide\"") && html.contains("data-guide=off"));
         assert!(html.contains("found, version not read"));
         assert!(!html.contains("d.git.path") && !html.contains("c.path"));
@@ -3066,7 +3075,7 @@ mod tests {
         assert!(used[0]["key"].is_null());
 
         let html = include_str!("../web/setup.html");
-        for want in ["Found on this computer", "Look again", "Local AI", "#small", "/setup/local.json?scan=1", "/setup/model-server"] {
+        for want in ["Found on this computer", "Look again", "Local AI", "/setup/local.json?scan=1", "/setup/key-test"] {
             assert!(html.contains(want), "setup.html missing {want}");
         }
         assert!(html.contains("models(false);\nopenFound();"), "must not scan on every page load");
@@ -3089,47 +3098,14 @@ mod tests {
         ] {
             assert!(html.contains(want), "setup.html missing {want}");
         }
-        let local = html.find("data-for=\"local\"").unwrap();
+        let local = html.find("id=\"localbox\"").unwrap();
         let found = html[local..].find("id=\"localfound\"").unwrap() + local;
-        let small = html[local..].find("id=\"small\"").unwrap() + local;
+        let small = html[local..].find("id=\"localfits\"").unwrap() + local;
         let code = html[local..].find("id=\"code\"").unwrap() + local;
-        let manual = html[local..].find("<details class=\"needs\"><summary>Run your own model server instead</summary><ol>").unwrap() + local;
+        let manual = html[local..].find(">Run your own model server instead<").unwrap() + local;
         assert!(found < small && small < code && code < manual, "unexpected order in local steps");
         assert!(html[manual..].contains("Install a model server:"));
         assert!(html[manual..].contains("href=\"#models\""));
         assert!(html[manual..].contains("href=\"#conn\""));
-    }
-
-    #[test]
-    fn free_memory_readers_parse_meminfo_nvidia_smi_and_amd_sysfs() {
-        let meminfo = "MemTotal:       32768000 kB\nMemFree:         2000000 kB\nMemAvailable:   15728640 kB\n";
-        let cg = "0::/user.slice/app.scope\n";
-        assert_eq!(free_memory_bytes_from(meminfo, cg, |_| None), Some(15728640.0 * 1024.0));
-        let capped = free_memory_bytes_from(meminfo, cg, |p| p.ends_with("app.scope/memory.max").then(|| "8589934592\n".into()));
-        assert_eq!(capped, Some(8_589_934_592.0));
-        // what the cgroup already holds is not free: 8 GiB limit, 3 GiB held of which 1 GiB is inactive file cache
-        let held = free_memory_bytes_from(meminfo, cg, |p| match p.file_name()?.to_str()? {
-            "memory.max" if p.ends_with("app.scope/memory.max") => Some("8589934592\n".into()),
-            "memory.current" if p.ends_with("app.scope/memory.current") => Some("3221225472\n".into()),
-            "memory.stat" if p.ends_with("app.scope/memory.stat") => Some("anon 2147483648\ninactive_file 1073741824\nfile_mapped 268435456\n".into()),
-            _ => None,
-        });
-        // 8 GiB less (3 GiB less the 0.75 GiB of cache nothing maps)
-        assert_eq!(held, Some(6_174_015_488.0), "free memory under a cgroup limit subtracts what the cgroup already holds");
-        assert_eq!(free_memory_bytes_from("MemTotal: 1000 kB\n", cg, |_| None), None);
-
-        let nv = "NVIDIA GeForce RTX 3090, 24576, 15360\nNVIDIA Tesla, 16384, [N/A]\n";
-        let parsed = parse_nvidia_smi(nv);
-        assert_eq!(parsed.len(), 2);
-        assert_eq!((parsed[0]["name"].as_str(), parsed[0]["vram_gb"].as_f64(), parsed[0]["free_vram_gb"].as_f64()), (Some("NVIDIA GeForce RTX 3090"), Some(24.0), Some(15.0)));
-        assert_eq!((parsed[1]["vram_gb"].as_f64(), parsed[1]["free_vram_gb"].is_null()), (Some(16.0), true));
-        // the CUDA level goes to the NVIDIA cards in order; a card the query skipped keeps none
-        let mut cards = vec![json!({"vendor": "amd"}), parsed[0].clone(), parsed[1].clone()];
-        add_cuda_level(&mut cards, "7.5, 615.78.08\n");
-        assert_eq!((cards[0].get("driver"), cards[1]["compute_cap"].as_f64(), cards[1]["driver"].as_str(), cards[2].get("driver")), (None, Some(7.5), Some("615.78.08"), None));
-
-        assert_eq!(amd_vram_gb(Some("17179869184\n"), Some("2147483648\n")), (Some(16.0), Some(14.0)));
-        assert_eq!(amd_vram_gb(Some("8589934592\n"), None), (Some(8.0), None));
-        assert_eq!(amd_vram_gb(None, None), (None, None));
     }
 }

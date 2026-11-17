@@ -1,0 +1,14 @@
+{
+  "pretty_name": "Kali GNU/Linux Rolling",
+  "family_chain": [
+    "kali",
+    "debian"
+  ],
+  "family": "debian",
+  "package_manager": "apt-get",
+  "package_managers": [
+    "apt-get"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

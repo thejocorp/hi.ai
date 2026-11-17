@@ -1,0 +1,2 @@
+kimi, version 1.52.0
+kimi-cli is no longer maintained. Please use the new Kimi Code CLI. Install: curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash

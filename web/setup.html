@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai setup</title>
+<title data-deck="setup.t.16">hi.ai setup</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -26,8 +26,9 @@ dl{margin:10px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
 dt{color:var(--ink);font-size:14px}dd{margin:0;overflow-wrap:anywhere}
 pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.4 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:10px 12px;max-height:240px;overflow:auto}
 .btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
-body.first main > :not(#first):not(.keep), body.first #start > :not(.steps), body.first #cards > :not(#fix-agents), body.first [data-for="local"] > .needs{display:none}
-body.first #small{border:0;margin-top:0;padding-top:0}
+#phonepair{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}
+#phonepair[hidden]{display:none}
+#phoneqr{max-width:100%;height:auto}
 .small{margin-top:14px;padding-top:12px}
 .small h3{margin:0;font-size:15px}
 .small progress{width:100%;margin-top:10px}
@@ -54,15 +55,23 @@ button{font:inherit;border-radius:10px;padding:8px 18px;min-height:40px;display:
 .embed-box [hidden]{display:none}
 .embed-box .pickrow{flex-wrap:wrap}
 .embed-box .pickrow select{max-width:100%}
-.wizbar{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 14px;padding:0;list-style:none;font:13px/1.4 var(--mono);color:var(--ink);counter-reset:s}
-.wizbar li{counter-increment:s}.wizbar li::before{content:counter(s) " "}
-.wizbar li[aria-current]{border-bottom:2px solid var(--mark);font-weight:500}
-#wizhead{margin:0 0 6px}
 ul.plan{margin:6px 0 14px;padding-left:20px;line-height:1.6}
-#express progress,#answerbox progress{width:100%;margin-top:10px}
 #answer{margin:12px 0 0;padding:10px 14px;border-left:2px solid var(--ink);color:var(--ink)}
-#wiznav{justify-content:flex-end;margin:0 0 20px}
-#wiznav[hidden],#later[hidden],#first [hidden],#wiznav [hidden]{display:none}
+#wiznav{position:sticky;bottom:var(--status);margin:16px 0 0;padding:10px 16px;z-index:2}
+#wiznav .btns{margin:0;justify-content:space-between}
+#wiznav [hidden],#express [hidden],#chooser [hidden]{display:none}
+body[data-setup-view=chooser] .guide,body[data-setup-view=express] .guide,body[data-setup-view=manual] .guide{display:none}
+.off{display:none!important}
+#steps.manual .stephead .skip{display:none}
+.xrows{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:10px}
+.xrows li{border:1px solid var(--ink);border-radius:12px;padding:10px 14px;display:grid;gap:4px}
+.xrows li.needs{border-left:4px solid var(--mark)}
+.xrows .xhead{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
+.xrows .xhead b{font:500 14px/1.4 var(--mono)}
+.xrows .xst{font:12px var(--mono);letter-spacing:.06em;text-transform:uppercase}
+.xrows .facts{display:grid;gap:2px;font:12px/1.45 var(--mono)}
+.wiz3{grid-template-columns:1fr;gap:2px 0}.wiz3 dt{margin-top:10px;font:500 13px var(--mono)}
+#reopen button{background:none;border:0;padding:0;min-height:0;text-decoration:underline;color:var(--ink);cursor:pointer}
 a.path{text-decoration:none}
 .offer{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;overflow-wrap:anywhere;padding:14px 16px;border:1px solid var(--ink);border-radius:12px;background:var(--ground)}
 .offer b{font:500 14px/1.3 var(--mono);color:var(--ink)}
@@ -72,6 +81,13 @@ a.path{text-decoration:none}
 .offer a{color:var(--ink);font-size:14px}
 .offer .when{font:12px/1.45 var(--mono);color:var(--ink)}
 #cloudlist .paths{margin-top:8px}
+#subs #planmap{width:100%;border-collapse:collapse;margin-top:16px;font-size:14px;border:1px solid var(--ink)}
+#subs #planmap[hidden]{display:none}
+#subs #planmap caption{text-align:left;font:500 13px/1.4 var(--mono);color:var(--ink);padding:0 0 8px}
+#subs #planmap th{text-align:left;font:500 12px/1.4 var(--mono);color:var(--ink);padding:6px 10px}
+#subs #planmap td{padding:8px 10px;vertical-align:top;color:var(--ink);overflow-wrap:anywhere}
+#subs .facts span{overflow-wrap:anywhere}
+#subs a{color:var(--ink)}
 .steps ol{margin:14px 0 0;padding-left:22px;color:var(--ink);line-height:1.6}
 .steps li::marker{font:500 13px var(--mono);color:var(--ink)}
 .steps a,.lead a{color:var(--ink)}
@@ -103,6 +119,16 @@ form.srv{display:grid;grid-template-columns:1fr 2fr 2fr 1.5fr auto;gap:10px;alig
 form.srv.one{grid-template-columns:minmax(0,1fr) auto}
 form.srv.three{grid-template-columns:2fr 1.5fr 1.5fr;margin-bottom:12px}
 form.srv[hidden]{display:none}
+button[hidden]{display:none}
+form.srv.free{grid-template-columns:minmax(0,1fr);max-width:420px}
+form.srv select{font:14px/1.3 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0}
+.flist{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:12px}
+.flist[hidden]{display:none}
+.offer .warnline,.offer form{align-self:stretch}
+.offer em{font-style:normal}
+.keynotes{grid-column:1/-1;display:flex;flex-direction:column;gap:2px;font:12px/1.4 var(--mono);color:var(--ink);min-width:0;overflow-wrap:anywhere}
+form.srv label.wide{grid-column:1/-1}
+form.srv textarea{font:14px/1.3 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 10px;min-width:0;resize:vertical}
 form.srv label{min-width:0;display:flex;flex-direction:column;gap:4px;font:12px/1.4 var(--mono);color:var(--ink)}
 form.srv input{font:14px/1.3 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0}
 @media (max-width:900px){.paths{grid-template-columns:1fr}form.srv{grid-template-columns:1fr 1fr}.srvlist li,.srvlist li.found-row{grid-template-columns:minmax(0,1fr)}}
@@ -132,6 +158,9 @@ ul.checks li{display:grid;grid-template-columns:8px minmax(110px,180px) 1fr auto
 ul.checks .mark{margin-top:6px}
 ul.checks b{font:500 13px/20px var(--mono);color:var(--ink);overflow-wrap:anywhere}
 ul.checks .what{color:var(--ink);overflow-wrap:anywhere;min-width:0}
+#dirbox .dir [hidden]{display:none}
+ul.checks i.rec{font:500 12px/20px var(--mono);font-style:normal;margin-left:6px}
+ul.checks .btns{margin-top:6px}
 ul.checks .st{font:12px/20px var(--mono);color:var(--ink)}
 ul.checks li.missing .st,ul.checks li.warn .st{padding-left:6px;border-left:2px solid var(--mark)}
 ul.checks a{color:inherit;text-decoration:none}ul.checks a:hover b,ul.checks a:focus-visible b{text-decoration:underline}
@@ -156,415 +185,411 @@ ul.git-rem li{padding:10px 0;display:flex;flex-direction:column;gap:6px}
 .git-steps li::marker{font:500 13px var(--mono);color:var(--ink)}
 .git-steps .sub{margin-top:4px}
 @media (max-width:620px){.git-explain{grid-template-columns:1fr}.cmdrow{flex-wrap:wrap}}
+.git-form{grid-template-columns:1fr 1fr auto;margin-top:8px}
+.git-forge{grid-template-columns:minmax(0,1fr) 2fr 2fr auto}
+form.srv select{font:14px/1.3 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:10px;padding:8px 10px;min-height:40px;min-width:0}
+@media (max-width:620px){.git-form,.git-forge{grid-template-columns:minmax(0,1fr)}}
 .logo{display:block;width:371px;max-width:100%;height:auto}
 @media (max-width:520px){dl{grid-template-columns:1fr}dt{margin-top:6px}}
+.stepbar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0;padding:0;list-style:none;counter-reset:s}
+.stepbar li{counter-increment:s}
+.stepbar a{display:flex;gap:6px;align-items:baseline;border:1px solid var(--ink);border-radius:999px;padding:4px 12px;font:13px/1.4 var(--mono);text-decoration:none}
+.stepbar a::before{content:counter(s)}
+.stepbar [aria-current]{border-color:var(--mark);border-width:2px;font-weight:500}
+.stepbar .st{font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+.stepbar .skipped .st,.stepbar .blocked .st{text-decoration:underline}
+.stephead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
+.stephead .st{font:12px var(--mono);letter-spacing:.06em;text-transform:uppercase;border:1px solid var(--ink);border-radius:999px;padding:0 8px}
+.stephead .skip{margin-left:auto;min-height:32px;padding:4px 12px;font-size:13px}
+.fits{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:4px;font:13px/1.4 var(--mono)}
+.fits li{display:flex;flex-wrap:wrap;gap:4px 14px}
+.sysline{margin:10px 0 0;font:500 15px/1.4 var(--mono);overflow-wrap:anywhere}
+#computerdetail dd small{display:block;color:var(--ink);font:12px/1.4 var(--mono)}
+.fits li b{overflow-wrap:anywhere}
+.warnline{border-left:4px solid var(--mark);padding-left:10px;margin-top:10px}
+@media (max-width:520px){.paths{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="setup.a.1"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Check that this computer has what hi.ai needs, and choose which agent does which job.</p>
-  <section class="card" id="first" hidden>
-    <h2>Welcome to hi.ai</h2>
-    <div id="firstq">
-      <p class="lead">How do you want to set up? You can skip any step; what you skip waits on this page as a card.</p>
-      <p class="sub">An agent started here has your rights on this computer: hi.ai is not a sandbox. <a href="https://github.com/thejocorp/hi.ai-releases/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">What it protects and what not</a></p>
-      <div class="paths" role="group" aria-label="How to set up">
-        <button type="button" class="path" data-mode="express"><b>Express</b><span>One summary of what fits this computer and one yes. hi.ai does the rest and ends with its first answer.</span></button>
-        <button type="button" class="path" data-mode="manual"><b>Manual</b><span>One step at a time: your computer, cloud and subscriptions, agent, local AI, voice, git, brain, first answer.</span></button>
-        <button type="button" class="path" data-mode="skip"><b>Skip for now</b><span>Show the whole page and set things up yourself.</span></button>
-      </div>
-    </div>
-    <div id="express" hidden>
-      <p class="lead">Express on this computer. Nothing downloads before your yes.</p>
-      <ul class="plan" id="explan"></ul>
-      <div class="btns"><button type="button" class="go" id="exgo" disabled>Checking this computer</button><button type="button" id="exback">Back</button></div>
-      <progress id="exbar" hidden></progress>
-      <p class="sub" id="exmsg" role="status"></p>
-    </div>
-    <div id="wiz" hidden>
-      <ol class="wizbar" id="wizbar" aria-label="Steps"></ol>
-      <h3 id="wizhead" tabindex="-1"></h3>
-      <div id="wizbrain" hidden>
-        <p class="sub">The brain is the folder of notes your agents read; it works without anything more. <a href="https://github.com/volcengine/OpenViking" target="_blank" rel="noopener noreferrer">OpenViking</a> adds a one line summary of each note and search by meaning. It is optional and open source under AGPL-3.0. The Brain card installs it with one click into hi.ai's own folder, after the embedding model, and one click removes it again.</p>
-      </div>
-    </div>
-    <div id="answerbox" hidden>
-      <p class="sub" id="answerq"></p>
-      <div class="btns"><button type="button" class="go" id="askgo">Ask hi.ai</button></div>
-      <blockquote id="answer" hidden></blockquote>
-      <p class="sub" id="answermsg" role="status"></p>
-      <div class="btns" id="answerdone" hidden><button type="button" class="go" id="tocockpit">Open the Cockpit</button><button type="button" id="tofull">Show the whole page</button></div>
-    </div>
-    <p class="lead" id="firstdone" hidden>hi.ai can think now. <a href="/idea">Open the Cockpit</a> and ask it something. The rest of this page is below.</p>
+<p class="purpose" data-deck="setup.t.17">Check that this computer has what hi.ai needs, and choose which agent does which job.</p>
+<ol class="stepbar" id="stepbar" aria-label="Setup steps" data-deck-aria-label="setup.bar.label"></ol>
+<p class="vh" id="live" role="status" aria-live="polite" data-deck-skip></p>
+<p class="sub" id="reopen" hidden><button type="button" id="reopenbtn" data-deck="setup.choose.again">Choose how to set up</button></p>
+<section class="card" id="chooser" hidden tabindex="-1" aria-labelledby="chooser-h">
+  <h2 id="chooser-h" data-deck="setup.choose.title">How do you want to set up?</h2>
+  <p class="lead" data-deck="setup.choose.lead">hi.ai has nine steps. You can let it do the easy ones for you, go through them one at a time, or leave it for later. Nothing is lost if you leave it: this question comes back until the steps are done.</p>
+  <div class="paths" role="group" aria-label="How to set up" data-deck-aria-label="setup.choose.group">
+    <button type="button" class="path" id="pick-express"><b data-deck="setup.choose.express">Express</b><span data-deck="setup.choose.express.what">hi.ai takes the choice it recommends for this computer at each step. You read one summary first and say yes once.</span><i data-deck="setup.choose.express.note">One yes · steps that need you stay open</i></button>
+    <button type="button" class="path" id="pick-manual"><b data-deck="setup.choose.manual">Manual</b><span data-deck="setup.choose.manual.what">You go through the nine steps one at a time. Each one explains itself first, and you can skip it.</span><i data-deck="setup.choose.manual.note">You choose · Back, Skip and Next</i></button>
+    <button type="button" class="path" id="pick-skip"><b data-deck="setup.choose.skip">Skip for now</b><span data-deck="setup.choose.skip.what">Go straight to the app. Every step stays open and Setup shows what is left.</span><i data-deck="setup.choose.skip.note">Nothing changes on this computer</i></button>
+  </div>
+  <p class="sub" id="chooser-left"></p>
+</section>
+<section class="card" id="express" hidden tabindex="-1" aria-labelledby="express-h">
+  <h2 id="express-h" data-deck="setup.ex.title">Express</h2>
+  <p class="lead" id="xlead" data-deck-skip>This is what hi.ai will do on this computer. Nothing starts until you say yes.</p>
+  <ol class="xrows" id="xrows"></ol>
+  <div class="btns"><button type="button" class="go" id="xyes" data-deck="setup.ex.yes">Yes, start Express</button><button type="button" id="xback" data-deck="setup.nav.back">Back</button></div>
+  <progress id="xbar" hidden aria-label="Download" data-deck-aria-label="setup.ex.bar"></progress>
+  <div id="xanswer" hidden>
+    <h3 data-deck="setup.ex.answer">Your first answer</h3>
+    <p class="sub" id="xquestion"></p>
+    <p id="answer"></p>
+  </div>
+  <p class="sub err" id="xerr" role="alert" hidden></p>
+  <div class="btns" id="xdone" hidden><a class="path" id="xopen" href="/idea" data-deck="setup.ex.open">Open hi.ai</a><button type="button" id="xmanual" data-deck="setup.ex.rest">Do the rest by hand</button></div>
+</section>
+<section class="card" id="wizard" hidden tabindex="-1" aria-labelledby="wiz-h">
+  <div class="stephead"><h2 id="wiz-h"></h2><span class="st" id="wizst"></span></div>
+  <dl class="wiz3"><dt data-deck="setup.wiz.what">What it is</dt><dd id="wiz-what"></dd><dt data-deck="setup.wiz.why">Why it matters</dt><dd id="wiz-why"></dd><dt data-deck="setup.wiz.skip">If you skip it</dt><dd id="wiz-skip"></dd></dl>
+  <p class="warnline" id="wizblock" hidden></p>
+</section>
+<div id="steps">
+  <section class="card" id="step-computer" data-step="computer">
+    <div class="stephead"><h2 data-deck="setup.computer.title">This computer</h2><span class="st" id="computerst"></span></div>
+    <p class="lead" data-deck="setup.computer.lead">hi.ai looked at this computer by itself. It never asks you what it is.</p>
+    <p class="warnline" id="rootwarn" role="alert" hidden data-deck="setup.computer.root">hi.ai runs as the administrator account. Agents then act with full rights on this computer. Start it as your normal user.</p>
+    <p class="sysline" id="computerline"></p>
+    <dl id="computerfacts"></dl>
+    <p class="sub" id="computerverdict" role="status"></p>
+    <details class="needs" id="computerfitbox" hidden><summary data-deck="setup.computer.fits">Models this computer could run</summary><ul class="fits" id="computerfits"></ul></details>
+    <details class="needs" id="computerdetails" hidden><summary data-deck="setup.computer.details">Details and where each answer came from</summary><dl id="computerdetail"></dl></details>
+    <div class="btns"><button type="button" id="computerrefresh" data-deck="setup.computer.refresh">Check again</button></div>
+    <p class="sub err" id="computererr" role="alert" hidden></p>
+    <div class="items" data-items="computer"></div>
   </section>
-  <section class="card" id="later" hidden>
-    <h2>Not set up yet</h2>
-    <p class="sub">Each card opens its part of this page.</p>
-    <div class="paths" id="laterlist"></div>
+  <section class="card" id="start" data-step="models">
+    <h2 data-deck="setup.models.title">Models</h2>
+    <p class="lead" data-deck="setup.models.lead">hi.ai needs a model to think with. Pick one way below; you can mix them later, one job at a time.</p>
+    <dl class="wiz3" id="modelwords">
+      <dt data-deck="setup.models.w.model">Model</dt><dd data-deck="setup.models.w.model.d">A model is the AI that writes the answers.</dd>
+      <dt data-deck="setup.models.w.key">Key</dt><dd data-deck="setup.models.w.key.d">A key is a long secret code from a provider. It lets hi.ai use your account, and it can spend your money or quota like a password.</dd>
+      <dt data-deck="setup.models.w.local">Local</dt><dd data-deck="setup.models.w.local.d">Local means the model runs on this computer. It is private and costs nothing to run.</dd>
+      <dt data-deck="setup.models.w.cloud">Cloud</dt><dd data-deck="setup.models.w.cloud.d">Cloud means the model runs on the provider's computers. You need an account, and often a key.</dd>
+    </dl>
+    <p class="sub" id="mverdict" role="status"></p>
   </section>
-  <section class="card" id="os">
-    <h2>Your system</h2>
-    <p class="lead">Which system is this computer? Install commands on this page follow your choice.</p>
-    <div class="paths" role="group" aria-label="Your system">
-      <button type="button" class="path" data-os="linux" aria-pressed="false"><b>Linux</b><span>Debian, Ubuntu, Arch, Fedora and their relatives.</span><i>apt · dnf · pacman</i></button>
-      <button type="button" class="path" data-os="macos" aria-pressed="false"><b>macOS</b><span>Apple computers. Install commands use Homebrew.</span><i>brew</i></button>
-      <button type="button" class="path" data-os="windows" aria-pressed="false"><b>Windows</b><span>hi.ai terminals need a Linux shell. Run hi.ai inside WSL, then pick Linux here.</span><i>winget · WSL</i></button>
-    </div>
-    <div class="distros" id="distros" role="group" aria-label="Which Linux" hidden>
-      <button type="button" data-os="debian" aria-pressed="false">Debian</button><button type="button" data-os="ubuntu" aria-pressed="false">Ubuntu</button><button type="button" data-os="arch" aria-pressed="false">Arch</button><button type="button" data-os="fedora" aria-pressed="false">Fedora</button><button type="button" data-os="other" aria-pressed="false">Other Linux</button>
-    </div>
-    <p class="sub" id="osmsg" role="status"></p>
-  </section>
-  <section class="card" id="start">
-    <h2>Get started</h2>
-    <p class="lead">hi.ai needs a model to think with. Pick the way that suits you; you can mix them later, one job at a time.</p>
-    <div class="paths" role="group" aria-label="How hi.ai thinks">
-      <button type="button" class="path" data-path="sub" aria-pressed="false"><b>Subscription agents</b><span>AI coding agents you already pay for and sign into.</span><i>Any computer · a monthly plan</i></button>
-      <button type="button" class="path" data-path="api" aria-pressed="false"><b>API keys</b><span>Pay per use through any OpenAI compatible API.</span><i>Any computer · cents per task</i></button>
-      <button type="button" class="path" data-path="local" aria-pressed="false"><b>Local models</b><span>Everything runs on this computer. Private, no account, no running cost.</span><i>Sized for this computer</i></button>
-    </div>
-    <div class="steps" data-for="sub" hidden><ol>
-      <li>Install one agent from the list under <a href="#checks">Agents</a> below, with its install button.</li>
-      <li>Sign in once. When hi.ai finds Claude Code or Hermes it offers a Sign in button that opens a terminal here; other agents ask on their first start.</li>
-      <li>Press Check again, add it under <a href="#conn">Connections</a>, and pick it for each job. Board tasks need an agent like this.</li>
-    </ol></div>
-    <div class="steps" data-for="api" hidden><ol>
-      <li>Get a key from a provider with an OpenAI compatible API. One account such as OpenRouter reaches many models.</li>
-      <li>Under <a href="#models">Models</a>, pick the preset or type the address, then the model and the key. The key is kept in its own file that only you can read.</li>
-      <li>Pick the model for each job under <a href="#conn">Connections</a>.</li>
-    </ol></div>
-    <div class="steps" data-for="local" hidden>
-    <div class="small" id="localfound"></div>
-    <div class="small" id="small">
-      <h3>One click, nothing to install first</h3>
-      <div class="sub">hi.ai downloads llama.cpp and an open model, checks both against the checksums their publishers list, and runs it on this computer's processor. No account, no graphics card.</div>
-      <p class="sub" id="smallcount" hidden></p>
-      <p class="sub" id="smallfree" hidden></p>
-      <div class="paths" id="smallpicks" role="group" aria-label="Which model"></div>
-      <p class="sub" id="smallsrc"></p>
-      <p class="sub" id="smalldisk" hidden></p>
-      <div class="btns"><button type="button" class="go" id="smallgo" hidden style="display:none">Set up the small model</button></div>
-      <progress id="smallbar" max="1" value="0" hidden></progress>
-      <div class="sub" id="smallmsg" role="status"></div>
-    </div>
-    <div class="small" id="code">
-      <h3>Coding model</h3>
-      <div class="sub">A local coding model for a Claude Code pane on the Board, running on this computer's processor with an estimated window of 32,768 tokens.</div>
-      <p class="sub" id="codefree" hidden></p>
-      <div class="paths" id="codepicks" role="group" aria-label="Which coding model"></div>
-      <p class="sub" id="codesrc"></p>
-      <p class="sub" id="codedisk" hidden></p>
-      <div class="btns"><button type="button" class="go" id="codego" hidden style="display:none">Set up the coding model</button></div>
-      <progress id="codebar" max="1" value="0" hidden></progress>
-      <div class="sub" id="codemsg" role="status"></div>
-    </div>
-    <details class="needs"><summary>Run your own model server instead</summary><ol>
-      <li>Install a model server: Ollama is the easiest start, llama.cpp gives the most control; LM Studio and vLLM work too.</li>
-      <li>Download a model that fits your memory: the picks below are sized for this computer's free memory.</li>
-      <li>Open <a href="#models">Found on this computer</a>, add the model, and pick it under <a href="#conn">Connections</a>.</li>
-    </ol></details></div>
-    <details class="needs"><summary>What each feature needs</summary>
-      <table>
-        <thead><tr><th scope="col">Feature</th><th scope="col">Needs</th><th scope="col">Fully local</th></tr></thead>
-        <tbody>
-          <tr><td>Idea box</td><td>Any model.</td><td>Yes</td></tr>
-          <tr><td>Graph Canvas</td><td>A model for each step; cheap models do simple steps well.</td><td>Yes</td></tr>
-          <tr><td>Board tasks</td><td>An agent that edits files and runs commands in a terminal.</td><td>Yes, with an agent such as opencode or aider pointed at your model server</td></tr>
-          <tr><td>Reports</td><td>The judge model.</td><td>Yes</td></tr>
-          <tr><td>Brain server</td><td>OpenViking with an embedding model and a summary model.</td><td>Yes</td></tr>
-          <tr><td>Code map</td><td>codebase-memory-mcp; no model.</td><td>Yes</td></tr>
-          <tr><td>Dictation</td><td>Hex, a speech model that runs on this computer.</td><td>Yes</td></tr>
-        </tbody>
-      </table>
-    </details>
-  </section>
-  <section class="card" id="cloud">
-    <h2>Cloud and subscriptions</h2>
-    <p class="lead">Offers that think in the cloud: what each is good for, in plain words, with the price from its official page.</p>
-    <div class="paths" role="group" aria-label="What you have">
-      <button type="button" class="path" data-cloud="have" aria-pressed="false"><b>I have one</b><span>See what to install or set up for it.</span></button>
-      <button type="button" class="path" data-cloud="choose" aria-pressed="false"><b>Help me choose</b><span>Every offer, what it is good for and what it costs.</span></button>
-      <button type="button" class="path" data-cloud="free" aria-pressed="false"><b>Only local and free</b><span>What costs nothing, on this computer and in the cloud.</span></button>
+  <section class="card" id="cloud" data-step="models">
+    <h2 data-deck="setup.t.71">Cloud and subscriptions</h2>
+    <p class="lead" data-deck="setup.t.72">Offers that think in the cloud: what each is good for, in plain words, with the price from its official page.</p>
+    <div class="paths" role="group" aria-label="What you have" data-deck-aria-label="setup.a.5">
+      <button type="button" class="path" data-cloud="have" aria-pressed="false"><b data-deck="setup.t.73">I have one</b><span data-deck="setup.t.74">See what to install or set up for it.</span></button>
+      <button type="button" class="path" data-cloud="choose" aria-pressed="false"><b data-deck="setup.t.75">Help me choose</b><span data-deck="setup.t.76">Every offer, what it is good for and what it costs.</span></button>
+      <button type="button" class="path" data-cloud="free" aria-pressed="false"><b data-deck="setup.t.77">Only local and free</b><span data-deck="setup.t.78">What costs nothing, on this computer and in the cloud.</span></button>
     </div>
     <div id="cloudlist" hidden></div>
     <p class="sub" id="cloudmsg" role="status"></p>
   </section>
-  <section class="card" id="here">
-    <h2>This computer</h2>
-    <div class="head">
-      <dl><dt>Host name</dt><dd id="host">Checking.</dd><dt>System</dt><dd id="sys"></dd><dt>Address</dt><dd id="addr"></dd></dl>
-      <div class="side">
-        <div class="counts" id="counts" aria-hidden="true"></div>
-        <button id="again" type="button">Check again</button>
-      </div>
+  <section class="card" id="subs" data-step="models" aria-labelledby="subs-h">
+    <h2 id="subs-h" data-deck="setup.plans.title">Subscriptions</h2>
+    <p class="lead" data-deck="setup.plans.lead">If you pay for a plan, it can power some agents. This shows what each plan includes, which agents may use it, how to sign in, and its price and limits from the provider's page. You can skip this step.</p>
+    <p class="sub" id="planempty" hidden data-deck="setup.plans.empty">No plan is in the catalog yet. An agent's own sign-in still works in the Harness step.</p>
+    <ul class="flist" id="planlist"></ul>
+    <table id="planmap" hidden>
+      <caption data-deck="setup.plans.map.title">Which plan serves which job</caption>
+      <thead><tr><th scope="col" data-deck="setup.plans.map.plan">Plan</th><th scope="col" data-deck="setup.plans.map.agents">Agents that can use it</th><th scope="col" data-deck="setup.plans.map.jobs">hi.ai jobs it can serve</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="sub" id="planmsg" role="status"></p>
+  </section>
+  <section class="card" id="free" data-step="models">
+    <h2 data-deck="setup.models.free.title">Free and credits</h2>
+    <p class="lead" data-deck="setup.models.free.lead">Providers that let you use some models at no cost. Free offers change often. The date on each row is when it was last checked.</p>
+    <p class="warnline" role="note" id="freewarn" data-deck="setup.models.free.warn">Free tiers often pay with your data. Many providers may use what you send to train their models. Read the data badge on each row before you paste a key.</p>
+    <p class="sub" id="freecallout" data-deck="setup.models.free.callout">If a provider listed as free no longer offers free models or changed its limits, report it as a bug with one click so we can update the catalog. Use Report outdated on its row.</p>
+    <ul class="flist" id="freelist"></ul>
+    <p class="sub" id="freemsg" role="status"></p>
+  </section>
+  <section class="card" id="local" data-step="models">
+    <h2 data-deck="setup.models.local.title">Local models</h2>
+    <details class="needs" id="localbox" open>
+      <summary id="localsum"></summary>
+      <p class="lead" data-deck="setup.models.local.lead">These run on this computer. Each row shows the download size, the disk space left after it and how well it should run here.</p>
+      <div class="small" id="localfound"></div>
+      <ul class="flist" id="localfits"></ul>
+      <p class="btns"><button type="button" id="localmore" aria-expanded="false" aria-controls="localhidden" hidden></button></p>
+      <ul class="flist" id="localhidden" hidden></ul>
+      <progress id="localbar" max="1" value="0" hidden aria-label="Download progress" data-deck-aria-label="setup.models.local.bar"></progress>
+      <p class="sub" id="localmsg" role="status"></p>
+    <div class="small" id="code">
+      <h3 data-deck="setup.t.43">Coding model</h3>
+      <div class="sub" data-deck="setup.t.44">A local coding model for a Claude Code pane on the Board, running on this computer's processor with an estimated window of 32,768 tokens.</div>
+      <p class="sub" id="codefree" hidden></p>
+      <div class="paths" id="codepicks" role="group" aria-label="Which coding model" data-deck-aria-label="setup.a.4"></div>
+      <p class="sub" id="codesrc"></p>
+      <p class="sub" id="codedisk" hidden></p>
+      <div class="btns"><button type="button" class="go" id="codego" hidden style="display:none" data-deck-skip>Set up the coding model</button></div>
+      <progress id="codebar" max="1" value="0" hidden></progress>
+      <div class="sub" id="codemsg" role="status"></div>
     </div>
-    <div class="sub" id="sum" role="status">Checking. Some checks wait a few seconds and try again.</div>
-    <div class="sub err" id="err" role="alert"></div>
+    <details class="needs"><summary data-deck="setup.t.45">Run your own model server instead</summary><ol>
+      <li data-deck="setup.t.46">Install a model server: Ollama is the easiest start, llama.cpp gives the most control; LM Studio and vLLM work too.</li>
+      <li data-deck="setup.t.47">Download a model that fits your memory: the picks below are sized for this computer's free memory.</li>
+      <li><span data-deck="setup.t.48">Open</span> <a href="#models" data-deck="setup.t.49">Found on this computer</a><span data-deck="setup.t.50">, add the model, and pick it under</span> <a href="#conn" data-deck="setup.t.34">Use for</a>.</li>
+    </ol></details>
+    </details>
+    <details class="needs"><summary data-deck="setup.t.51">What each feature needs</summary>
+      <table>
+        <thead><tr><th scope="col" data-deck="setup.t.52">Feature</th><th scope="col" data-deck="setup.t.53">Needs</th><th scope="col" data-deck="setup.t.54">Fully local</th></tr></thead>
+        <tbody>
+          <tr><td data-deck="setup.t.55">Idea box</td><td data-deck="setup.t.56">Any model.</td><td data-deck="setup.t.57">Yes</td></tr>
+          <tr><td data-deck="setup.t.58">Graph Canvas</td><td data-deck="setup.t.59">A model for each step; cheap models do simple steps well.</td><td data-deck="setup.t.57">Yes</td></tr>
+          <tr><td data-deck="setup.t.60">Board tasks</td><td data-deck="setup.t.61">An agent that edits files and runs commands in a terminal.</td><td data-deck="setup.t.62">Yes, with an agent such as opencode or aider pointed at your model server</td></tr>
+          <tr><td data-deck="setup.t.63">Reports</td><td data-deck="setup.t.64">The judge model.</td><td data-deck="setup.t.57">Yes</td></tr>
+          <tr><td data-deck="setup.t.65">Brain server</td><td data-deck="setup.t.66">OpenViking with an embedding model and a summary model.</td><td data-deck="setup.t.57">Yes</td></tr>
+          <tr><td data-deck="setup.t.67">Code map</td><td data-deck="setup.t.68">codebase-memory-mcp; no model.</td><td data-deck="setup.t.57">Yes</td></tr>
+          <tr><td data-deck="setup.t.69">Dictation</td><td data-deck="setup.t.70">Hex, a speech model that runs on this computer.</td><td data-deck="setup.t.57">Yes</td></tr>
+        </tbody>
+      </table>
+    </details>
   </section>
-  <section class="card" id="signins" hidden>
-    <h2>Sign-in</h2>
-    <p class="sub lead">What hi.ai can see of each agent's sign-in: its own status command, its program, its settings, and whether a sign-in file is there. hi.ai never reads a sign-in file.</p>
-    <ul class="checks" id="signrows"></ul>
-    <div id="signbar"></div>
-  </section>
-  <section class="card" id="conn" hidden>
-    <h2>Connections</h2>
-    <p class="sub lead">Which agent and model does each job in hi.ai. A change is saved at once in <span id="cfile"></span>; the step before stays as agents.json.bak.</p>
-    <div id="roles"></div>
-    <div id="addbox" hidden>
-      <h3 class="minor">Agents on this computer that hi.ai does not use yet</h3>
-      <div class="btns" id="adds"></div>
-      <p class="sub">An agent you add starts with its default model. If it asks you to log in, open it once in a terminal.</p>
-    </div>
-    <p class="sub" id="connmsg" role="status"></p>
-  </section>
-  <section class="card" id="models">
-    <h2>Models</h2>
-    <p class="lead">Use a model from a server on this computer or from a paid API as an agent. Once added, it can do any job under Connections.</p>
-    <p class="hw" id="hw">Reading this computer's memory.</p>
+  <section class="card" id="models" data-step="models">
+    <h2 data-deck="setup.t.38">Models</h2>
+    <p class="lead" data-deck="setup.t.83">Use a model from a server on this computer or from a paid API as an agent. Once added, it can do any job under Use for.</p>
+    <p class="hw" id="hw" data-deck-skip>Reading this computer's memory.</p>
     <details class="needs" id="found">
-      <summary>Found on this computer</summary>
-      <div id="servers"><p class="sub">Open this part to check 127.0.0.1 for running model servers.</p></div>
-      <div class="btns"><button type="button" id="scan">Look again</button></div>
+      <summary data-deck="setup.t.49">Found on this computer</summary>
+      <div id="servers" data-deck-skip><p class="sub">Open this part to check 127.0.0.1 for running model servers.</p></div>
+      <div class="btns"><button type="button" id="scan" data-deck="setup.t.84">Look again</button></div>
     </details>
     <div id="added-servers"></div>
-    <h3 class="minor">Add a model server or an API</h3>
+    <h3 class="minor" data-deck="setup.t.85">Add a model server or an API</h3>
     <div class="btns presets" id="presets"></div>
     <form id="addsrv" class="srv">
-      <label>Name<input id="srvname" required maxlength="24" placeholder="local" autocomplete="off"></label>
-      <label>Address<input id="srvbase" required placeholder="http://127.0.0.1:11434/v1" autocomplete="off"></label>
-      <label>Model<input id="srvmodel" required placeholder="the model id the server lists" autocomplete="off"></label>
-      <label>Key<input id="srvkey" type="password" placeholder="only for a paid API" autocomplete="off"></label>
-      <button type="submit" class="go">Add model</button>
+      <label><span data-deck="setup.t.86">Name</span><input id="srvname" required maxlength="24" placeholder="local" autocomplete="off" data-deck-placeholder="setup.a.6"></label>
+      <label><span data-deck="setup.t.87">Address</span><input id="srvbase" required placeholder="http://127.0.0.1:11434/v1" autocomplete="off" data-deck-placeholder="setup.a.7"></label>
+      <label><span data-deck="setup.t.88">Model</span><input id="srvmodel" required placeholder="the model id the server lists" autocomplete="off" data-deck-placeholder="setup.a.8"></label>
+      <label><span data-deck="setup.t.89">Key</span><input id="srvkey" type="password" placeholder="only for a paid API" autocomplete="off" data-deck-placeholder="setup.a.9"></label>
+      <small class="keynotes" id="srvkeynotes"></small>
+      <label class="wide"><span data-deck="setup.models.headers">Extra headers (optional), one per line as Name: value</span><textarea id="srvheaders" rows="2" spellcheck="false" autocomplete="off" aria-describedby="srvheadershelp"></textarea></label>
+      <small class="keynotes" id="srvheadershelp" data-deck="setup.models.headers.help">Headers are kept like a key and never shown again.</small>
+      <button type="submit" class="go" data-deck="setup.t.90">Add model</button>
     </form>
     <p class="sub" id="srvmsg" role="status"></p>
   </section>
-  <section class="card" id="voice">
-    <h2>Voice</h2>
-    <p class="lead">Speak into any prompt box instead of typing. Pick how your speech becomes text. You can change it here later.</p>
-    <p class="hw" id="voicehw">Reading this computer.</p>
-    <div class="paths" id="voiceopts" role="group" aria-label="How speech becomes text"></div>
+  <section class="card" id="conn" hidden>
+    <h2 data-deck="setup.t.34">Use for</h2>
+    <p class="sub lead"><span data-deck="setup.t.79">Which agent and model does each job in hi.ai. A change is saved at once in</span> <span id="cfile" data-deck-skip></span><span data-deck="setup.t.80">; the step before stays as agents.json.bak.</span></p>
+    <div id="roles" data-deck-skip></div>
+    <p class="sub" id="connmsg" role="status"></p>
+  </section>
+  <section class="card" id="voice" data-step="voice">
+    <h2 data-deck="setup.t.91">Voice</h2>
+    <p class="lead" data-deck="setup.t.92">Speak into any prompt box instead of typing. Pick how your speech becomes text. You can change it here later.</p>
+    <div class="paths" id="voiceask" role="group" aria-labelledby="voiceq">
+      <p class="sub" id="voiceq" data-deck="setup.voice.ask">Want to speak?</p>
+      <button type="button" class="path" id="voiceyes" aria-pressed="false" data-deck="setup.voice.yes">Yes</button>
+      <button type="button" class="path" id="voiceno" aria-pressed="false" data-deck="setup.voice.no">No</button>
+    </div>
+    <p class="sub" id="voiceoff" role="status" hidden data-deck="setup.voice.off">Voice is off. Speak is hidden in every box. Choose Yes any time to turn it on.</p>
+    <div id="voicebody" hidden>
+    <p class="hw" id="voicehw" data-deck-skip>Reading this computer.</p>
+    <div class="paths" id="voiceopts" role="group" aria-label="How speech becomes text" data-deck-aria-label="setup.a.10"></div>
     <form class="srv three" id="voicecloud" hidden>
-      <label>Address<input id="vcbase" placeholder="https://your-service/v1" autocomplete="off"></label>
-      <label>Model<input id="vcmodel" placeholder="its speech to text model" autocomplete="off"></label>
-      <label>Key<input id="vckey" type="password" placeholder="kept in your keyring" autocomplete="off"></label>
+      <label><span data-deck="setup.t.87">Address</span><input id="vcbase" placeholder="https://your-service/v1" autocomplete="off" data-deck-placeholder="setup.a.11"></label>
+      <label><span data-deck="setup.t.88">Model</span><input id="vcmodel" placeholder="its speech to text model" autocomplete="off" data-deck-placeholder="setup.a.12"></label>
+      <label><span data-deck="setup.t.89">Key</span><input id="vckey" type="password" placeholder="kept in your keyring" autocomplete="off" data-deck-placeholder="setup.a.13"></label>
     </form>
-    <label class="pickrow" id="voicelang" hidden>Language <select id="voicelangs"><option value="">Found by itself</option><option value="ar">Arabic</option><option value="zh">Chinese</option><option value="nl">Dutch</option><option value="en">English</option><option value="fr">French</option><option value="de">German</option><option value="hi">Hindi</option><option value="it">Italian</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="pl">Polish</option><option value="pt">Portuguese</option><option value="ro">Romanian</option><option value="ru">Russian</option><option value="es">Spanish</option><option value="tr">Turkish</option><option value="uk">Ukrainian</option></select></label>
-    <div class="btns"><button type="button" class="go" id="voicego" disabled>Pick one above</button></div>
+    <label class="pickrow" id="voicelang" hidden><span data-deck="setup.t.93">Language</span> <select id="voicelangs" data-deck-skip><option value="">Found by itself</option><option value="ar">Arabic</option><option value="zh">Chinese</option><option value="nl">Dutch</option><option value="en">English</option><option value="fr">French</option><option value="de">German</option><option value="hi">Hindi</option><option value="it">Italian</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="pl">Polish</option><option value="pt">Portuguese</option><option value="ro">Romanian</option><option value="ru">Russian</option><option value="es">Spanish</option><option value="tr">Turkish</option><option value="uk">Ukrainian</option></select></label>
+    <div class="btns"><button type="button" class="go" id="voicego" disabled data-deck-skip>Pick one above</button></div>
     <progress id="voicebar" hidden></progress>
     <p class="sub" id="voicemsg" role="status"></p>
+    <div class="btns"><button type="button" id="voicemic" data-deck="setup.voice.mic">Allow the microphone</button></div>
+    <p class="sub" id="voicemicst" role="status" data-deck-skip></p>
+    <details class="needs"><summary data-deck="setup.hex.title">Speak button</summary>
+    <p class="sub" data-deck="setup.hex.line">The Speak button in the idea box needs the hex program. Optional.</p>
+    <p class="sub" data-deck="setup.hex.remove">hi.ai does not remove the hex program. Remove it the way its own page says; hi.ai has no uninstall button for it yet.</p>
+    <p class="sub" id="hexst" role="status" data-deck-skip></p>
+    <div id="hexinstall"></div>
+    </details>
+    </div>
+    <div class="items" data-items="voice"></div>
   </section>
-  <section class="card" id="brainchoice">
-    <h2>Brain</h2>
-    <p class="lead">The brain is the folder of notes your agents read. Pick how they read it. You can change it here later.</p>
-    <p class="hw" id="brainhw">Reading this computer.</p>
-    <div class="paths" id="brainopts" role="group" aria-label="How agents read your notes"></div>
-    <div class="btns"><button type="button" class="go" id="braingo" disabled>Pick one above</button></div>
+  <section class="card" id="brainchoice" data-step="brain">
+    <h2 data-deck="setup.t.94">Brain</h2>
+    <p class="lead" data-deck="setup.t.95">The brain is the folder of notes your agents read. Pick how they read it. You can change it here later.</p>
+    <p class="sub" data-deck="setup.brain.stale">Each note has a date, its source and a check-again date. After that date, or when its source changes, agents see a warning and check the note before they use it.</p>
+    <p class="hw" id="brainhw" data-deck-skip>Reading this computer.</p>
+    <div class="paths" id="brainopts" role="group" aria-label="How agents read your notes" data-deck-aria-label="setup.a.14"></div>
+    <div class="btns"><button type="button" class="go" id="braingo" disabled data-deck-skip>Pick one above</button></div>
     <p class="sub" id="brainmsg" role="status"></p>
   </section>
-  <section class="card" id="checkerjudge">
-    <h2>Checker judge</h2>
-    <p class="lead">The Checker checks your agents in code, free, and you judge each finding. A judge model is an option for what code cannot tell. It is off until you pick one. Its claims show only with a quote of a fact from the finding's proof, and it is never the agent whose work is checked. <a href="/checker">Open the Checker</a>.</p>
-    <div id="jopts"></div>
-    <div class="btns"><button type="button" id="jsave">Save</button></div>
+  <section class="card" id="checkerjudge" data-step="helper">
+    <h2 data-deck="setup.helper.title">Helper</h2>
+    <p class="lead" data-deck="setup.helper.lead">The helper is a model that tidies your words. The star on a text box asks it to improve what you wrote, and the idea box uses it to write tasks. Pick where it runs. If you skip this, nothing changes.</p>
+    <p class="sub" data-deck="setup.helper.uses">Used by: the enhance stars and the idea box.</p>
+    <div class="paths" id="helpermode" role="group" aria-label="Where the helper runs" data-deck-aria-label="setup.helper.group">
+      <button type="button" class="path" data-helper="off" aria-pressed="false"><b data-deck="setup.helper.off">Off</b><span data-deck="setup.helper.off.what">No helper. The stars and the idea box do nothing.</span></button>
+      <button type="button" class="path" data-helper="local" aria-pressed="false"><b data-deck="setup.helper.local">Local</b><span data-deck="setup.helper.local.what">A model on this computer. Free, and your text stays here.</span></button>
+      <button type="button" class="path" data-helper="cloud" aria-pressed="false"><b data-deck="setup.helper.cloud">Cloud</b><span data-deck="setup.helper.cloud.what">A model from a provider or your own agent. Your text goes to them.</span></button>
+    </div>
+    <label class="pickrow" id="helpermodelrow" hidden><span data-deck="setup.helper.model">Model</span> <select id="helpermodel"></select></label>
+    <p class="sub" id="helpermsg" role="status" data-deck-skip></p>
+    <h3 class="minor" data-deck="setup.t.96">Checker judge</h3>
+    <p class="lead"><span data-deck="setup.t.97">The Checker checks your agents in code, free, and you judge each finding. A judge model is an option for what code cannot tell. It is off until you pick one. Its claims show only with a quote of a fact from the finding's proof, and it is never the agent whose work is checked.</span> <a href="/checker" data-deck="setup.t.98">Open the Checker</a>.</p>
+    <div id="jopts" data-deck-skip></div>
+    <div class="btns"><button type="button" id="jsave" data-deck="setup.t.99">Save</button></div>
     <p class="sub" id="jnote" role="status"></p>
   </section>
-  <section class="card" id="git">
-    <h2>Git and hosts</h2>
-    <p class="lead">What hi.ai finds on this computer and in the open project. Copy any command you need into your own terminal; hi.ai runs none of them.</p>
-    <ul class="checks" id="gitrows"></ul>
-    <h3 class="minor">Open project remotes</h3>
-    <div id="gitremotes"><p class="sub">Checking.</p></div>
+  <section class="card" id="git" data-step="git">
+    <h2 data-deck="setup.t.100">Git and hosts</h2>
+    <p class="lead" data-deck="setup.t.101">What hi.ai finds on this computer and in the open project. Copy any command you need into your own terminal; hi.ai runs none of them.</p>
+    <ul class="checks" id="gitrows" data-deck-skip></ul>
+    <h3 class="minor" data-deck="setup.t.102">Open project remotes</h3>
+    <div id="gitremotes" data-deck-skip><p class="sub">Checking.</p></div>
     <p class="sub" id="gitmsg" role="status"></p>
+    <h3 class="minor" data-deck="setup.git.id.title">Your name and email for git</h3>
+    <p class="sub" data-deck="setup.git.id.why">Git needs both to save the work your agents do. Without them it refuses commits and worktrees. Pick the name and email your commits show.</p>
+    <form id="gitid" class="srv git-form">
+      <label><span data-deck="setup.git.id.name">Name</span><input id="gitname" required maxlength="200" autocomplete="name"></label>
+      <label><span data-deck="setup.git.id.email">Email</span><input id="gitemail" type="email" required maxlength="200" autocomplete="email"></label>
+      <button type="submit" class="go" data-deck="setup.git.id.save">Save</button>
+    </form>
+    <p class="sub" data-deck="setup.git.id.tip">Recommended: use your host's private noreply address, so your real email stays out of public history. Most hosts show one in their email settings. This sets git's global setting for this computer; a project can still use its own.</p>
+    <p class="sub" id="gitidmsg" role="status"></p>
+    <h3 class="minor" data-deck="setup.git.fg.title">Connect a forge</h3>
+    <p class="sub" data-deck="setup.git.fg.why">A forge is the site that holds your code online. hi.ai checks your token once with the forge and keeps it in the key store, never on screen again. hi.ai does not push for you: agents on board cards cannot push, so you push or merge yourself. You can skip this.</p>
+    <p class="sub" data-deck="setup.git.fg.uses">hi.ai uses the forge in two places. It reads your project's remote to name the host above, and it stops agents on cards from pushing, so you push or merge yourself. No feature reads the saved token yet.</p>
+    <p class="sub git-gh"><span data-deck="setup.git.fg.gh">Recommended for GitHub: sign in with gh in the terminal drawer, no token to paste.</span></p>
+    <div id="gitgh" data-deck-skip></div>
+    <form id="gitforge" class="srv git-form git-forge">
+      <label><span data-deck="setup.git.fg.kind">Forge</span><select id="forgekind" data-deck-skip><option value="forgejo">Forgejo</option><option value="gitea">Gitea</option><option value="gitlab">GitLab</option><option value="github">GitHub</option></select></label>
+      <label><span data-deck="setup.git.fg.address">Address</span><input id="forgeaddr" placeholder="https://git.example.org" autocomplete="off" data-deck-placeholder="setup.git.fg.addr-ph"></label>
+      <label><span data-deck="setup.git.fg.token">Token</span><input id="forgetoken" type="password" required autocomplete="off" spellcheck="false"></label>
+      <button type="submit" class="go" data-deck="setup.git.fg.check">Check and keep</button>
+    </form>
+    <p class="sub" id="forgemsg" role="status"></p>
+    <div class="items" data-items="git"></div>
     <div class="git-guide" id="gitguide">
-      <h3 class="minor">Guide: git and code hosts</h3>
+      <h3 class="minor" data-deck="setup.t.103">Guide: git and code hosts</h3>
       <div class="git-explain">
         <div>
-          <h4>What git is</h4>
-          <p class="sub">Git tracks every change you save to a folder as a history of commits. hi.ai uses it so each board task gets its own branch and working copy, and agents never overwrite your files.</p>
+          <h4 data-deck="setup.t.104">What git is</h4>
+          <p class="sub" data-deck="setup.t.105">Git tracks every change you save to a folder as a history of commits. hi.ai uses it so each board task gets its own branch and working copy, and agents never overwrite your files.</p>
         </div>
         <div>
-          <h4>What a host is</h4>
-          <p class="sub">A git host is a server that holds a copy of your project so you can back it up, share it, and review pull requests. GitHub and GitLab are public hosts; GitLab, Gitea and Forgejo also run on your own server.</p>
+          <h4 data-deck="setup.t.106">What a host is</h4>
+          <p class="sub" data-deck="setup.t.107">A git host is a server that holds a copy of your project so you can back it up, share it, and review pull requests. GitHub and GitLab are public hosts; GitLab, Gitea and Forgejo also run on your own server.</p>
         </div>
       </div>
-      <h3 class="minor">Connect to a host</h3>
-      <p class="sub">Pick a host to see the three steps to connect with SSH.</p>
-      <div class="distros" id="githosts" role="tablist" aria-label="Git host"></div>
-      <div id="githoststeps" role="tabpanel"></div>
+      <h3 class="minor" data-deck="setup.t.108">Connect to a host</h3>
+      <p class="sub" data-deck="setup.t.109">Pick a host to see the three steps to connect with SSH.</p>
+      <div class="distros" id="githosts" role="tablist" aria-label="Git host" data-deck-aria-label="setup.a.15"></div>
+      <div id="githoststeps" role="tabpanel" data-deck-skip></div>
     </div>
   </section>
-  <div id="starter"></div>
-  <div id="cards"></div>
-  <section class="card" id="checks" hidden></section>
-  <nav class="btns" id="wiznav" aria-label="Setup steps" hidden><button type="button" id="wizback">Back</button><button type="button" id="wizskip">Skip this step</button><button type="button" class="go" id="wiznext">Next</button></nav>
-  <section class="card" id="agentdir">
-    <h2>Agents for the terminal</h2>
-    <p class="sub">Every CLI agent hi.ai knows. Install one here; it then opens in the Cockpit with one click. Most need a sign-in the first time you start them.</p>
-    <div id="dirbox"><p class="sub">Loading.</p></div>
+  <section class="card" id="agentdir" data-step="harness">
+    <h2 data-deck="setup.harness.title">Pick an agent</h2>
+    <p class="lead" data-deck="setup.harness.lead">An agent is the program that does the work for you in a terminal. Pick the one that fits the models you chose. If you skip this step, nothing changes.</p>
+    <div id="pickbox">
+      <h3 class="minor" id="usehead" data-deck="setup.harness.use">Which models will you use?</h3>
+      <div class="btns" id="usebtns" role="group" aria-labelledby="usehead">
+        <button type="button" class="path" data-use="free" aria-pressed="false"><b data-deck="setup.harness.use.free">Free or local models</b><span data-deck="setup.harness.use.free.what">No plan to pay for. Needs your own key or a model server.</span><i class="rec" data-deck="setup.harness.rec">Recommended</i></button>
+        <button type="button" class="path" data-use="plan" aria-pressed="false"><b data-deck="setup.harness.use.plan">A subscription</b><span data-deck="setup.harness.use.plan.what">A plan you already pay for and sign into.</span></button>
+      </div>
+      <div id="planrow" hidden><label for="planpick" data-deck="setup.harness.plan.label">Your plan</label> <select id="planpick"></select></div>
+      <h3 class="minor" data-deck="setup.harness.rank.title">Fits your choice</h3>
+      <p class="sub" id="ranklead" role="status" data-deck-skip></p>
+      <ul class="checks" id="rankrows" data-deck-skip></ul>
+      <p class="sub" id="rankmsg" role="status" data-deck-skip></p>
+    </div>
+    <details id="alldir">
+      <summary data-deck="setup.harness.all">All CLI agents</summary>
+      <p class="sub" data-deck="setup.t.111">Every CLI agent hi.ai knows. Install one here; it then opens in the Cockpit with one click. Most need a sign-in the first time you start them.</p>
+      <label for="dirsearch" data-deck="setup.harness.search">Search the list</label>
+      <input type="search" id="dirsearch" autocomplete="off">
+      <p class="sub" id="dirnone" role="status" hidden data-deck="setup.harness.none">No agent matches.</p>
+      <div id="dirbox" data-deck-skip><p class="sub">Loading.</p></div>
+    </details>
+    <div id="addbox" hidden>
+      <h3 class="minor" data-deck="setup.harness.found">Agents found on this computer</h3>
+      <div class="btns" id="adds"></div>
+      <p class="sub" data-deck="setup.t.82">An agent you add starts with its default model. If it asks you to log in, open it once in a terminal.</p>
+    </div>
+    <div id="signbox" hidden>
+      <h3 class="minor" data-deck="setup.harness.signin">Sign in to an agent</h3>
+      <p class="sub" data-deck="setup.harness.signin.lead">What hi.ai can see of each agent: its own status command and whether it is signed in. hi.ai never reads a sign-in file.</p>
+      <ul class="checks" id="signrows" data-deck-skip></ul>
+      <div id="signbar"></div>
+    </div>
+    <p data-deck="setup.codemap.line">Code map: agents look up where things are in your code instead of reading whole files. Saves usage. Optional.</p>
+    <p class="sub" id="codemapst" role="status" data-deck-skip></p>
+    <div id="codemapinstall"></div>
+    <details class="needs" id="codemapdetails" hidden><summary data-deck="setup.codemap.details">Details</summary><dl id="codemapfacts" data-deck-skip></dl></details>
+    <p class="sub err" id="err" role="alert" data-deck-skip></p>
+    <div class="items" data-items="harness"></div>
   </section>
+  <section class="card" id="step-phone" data-step="phone">
+    <h2 data-deck="setup.phone.title">Phone and network</h2>
+    <p class="lead" data-deck="setup.phone.lead">The phone opens hi.ai in its browser through a private network. This is whether this computer is in one.</p>
+    <p class="sub" id="meshst" role="status"></p>
+    <div id="meshhelp" hidden>
+      <p class="sub" data-deck="setup.phone.mesh.why">The phone opens hi.ai in its browser over a private network. Any phone works.</p>
+      <p class="sub" data-deck="setup.phone.mesh.how">Install Tailscale or ZeroTier on this computer and on the phone. Sign both into the same network, then Check again.</p>
+      <p class="sub" id="meshlinks"></p>
+    </div>
+    <div class="btns"><button type="button" id="meshcheck" data-deck="setup.phone.mesh.recheck">Check again</button></div>
+    <div id="phonebox" hidden>
+      <p class="sub" id="phonestate" role="status"></p>
+      <p class="sub" data-deck="setup.phone.switch.rec">Recommended: leave the phone link off until you want to use a phone. Off means nothing listens for a phone.</p>
+      <div class="btns"><button type="button" id="phoneon" data-deck="setup.phone.switch.on">Switch on</button><button type="button" id="phoneoff" hidden data-deck="setup.phone.switch.off">Switch off</button></div>
+      <div id="phoneshowbox" hidden>
+        <div class="btns"><button type="button" id="phoneshow" aria-expanded="false" data-deck="setup.phone.code.show">Show pairing code</button></div>
+        <p class="sub" data-deck="setup.phone.code.hint">Keep it off a stream or a shared screen. The code hides by itself after 60 seconds and when you leave this step.</p>
+      </div>
+      <div id="phonepair" hidden>
+        <img id="phoneqr" width="240" height="240">
+        <p class="sub" data-deck="setup.phone.code.line">Scan it with the phone's camera. The phone must be on the same network as this computer. The code works once, for 10 minutes.</p>
+      </div>
+    </div>
+    <div id="noticebox">
+      <h3 data-deck="setup.phone.notice.title">Phone notice</h3>
+      <p class="sub" data-deck="setup.phone.notice.lead">x</p>
+      <p class="sub" data-deck="setup.phone.notice.rec">x</p>
+      <label><span data-deck="setup.phone.notice.label">Notice address</span><input id="noticeaddr" type="url" autocomplete="off" spellcheck="false" data-deck-placeholder="setup.phone.notice.ph"></label>
+      <p class="sub" data-deck="setup.phone.notice.rule">x</p>
+      <p class="sub" data-deck="setup.phone.notice.sends">x</p>
+      <div class="btns"><button type="button" id="noticesave" data-deck="setup.phone.notice.save">Save address</button><button type="button" id="noticetest" data-deck="setup.phone.notice.test">Send a test notice</button><button type="button" id="noticeremove" data-deck="setup.phone.notice.remove">Remove address</button></div>
+      <p class="sub" id="noticest" role="status" data-deck-skip></p>
+    </div>
+  </section>
+  <section class="card" id="step-updates" data-step="updates">
+    <h2 data-deck="setup.updates.title">Updates</h2>
+    <p class="lead" data-deck="setup.updates.lead">hi.ai looks for a newer version and tells you. It installs one only when you say so.</p>
+    <div id="updbox" aria-live="polite"></div>
+    <h3 data-deck="setup.updates.community">Community</h3>
+    <p class="sub" data-deck="setup.updates.community.note">The AI field changes fast. The team keeps up as best it can.</p>
+    <p class="btns" id="updlinks"></p>
+  </section>
+</div>
+<nav class="card" id="wiznav" hidden aria-label="Step navigation" data-deck-aria-label="setup.wiz.nav"><div class="btns"><button type="button" id="wizback" data-deck="setup.nav.back">Back</button><button type="button" id="wizskip"></button><button type="button" class="go" id="wiznext"></button></div></nav>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const WORD = { ok: 'ok', warn: 'check', missing: 'missing' };
-const GROUPS = [['core', 'Core'], ['agent', 'Agents'], ['network', 'Network'], ['config', 'Settings'], ['optional', 'Extras']];
+const installFail = x => x.system ? fill('setup.install.nocommand', 'hi.ai saw {system}. It has no confirmed install command for it. Use the install page.', { system: x.system }) : x.message;
 async function post(url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || 'The request failed.');
+  if (!r.ok) throw Object.assign(new Error(j.error || 'The request failed.'), { system: j.system });
   return j;
 }
 function field(dl, k, v) { if (v) { dl.append(el('dt', k), el('dd', v)); } }
 function link(href, text) { const a = el('a', text); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
 
-// first run (no agents.json yet): Express, Manual or Skip (S73). Manual shows one step's part of this page at a
-// time; skipped steps come back as calm cards once the wizard ends.
-let wasFirst = false, wizMode = null, wizAt = 0, lastSetup = null;
-const skipped = new Set();
-function looked() { try { return sessionStorage.getItem('hi.ai.look') === '1'; } catch { return false; } }
-function firstMode(first) {
-  const pro = document.documentElement.dataset.guide === 'off'; // Pro Mode: no welcome, no wizard, the whole page
-  if (pro) { wizMode = null; ['express', 'wiz', 'answerbox', 'wiznav'].forEach(id => { $(id).hidden = true; }); }
-  const on = !pro && ((first && !looked()) || wizMode !== null), done = !pro && wasFirst && !first && wizMode === null;
-  $('first').hidden = !(on || done); $('firstq').hidden = done || wizMode !== null; $('firstdone').hidden = !done;
-  document.body.classList.toggle('first', on);
-  wasFirst = wasFirst || on;
-  renderLater();
-}
-function endWizard() {
-  try { sessionStorage.setItem('hi.ai.look', '1'); } catch { /* private window */ }
-  wizMode = null; ['express', 'wiz', 'answerbox'].forEach(id => { $(id).hidden = true; }); $('wiznav').hidden = true;
-  document.querySelectorAll('main > .keep').forEach(x => x.classList.remove('keep'));
-  firstMode(false); $('first').hidden = true; window.scrollTo(0, 0);
-}
-const STEPS = [
-  { id: 'computer', title: 'Your computer', show: ['os', 'here'] },
-  { id: 'cloud', title: 'Cloud and subscriptions', show: ['cloud'] },
-  { id: 'agent', title: 'Agent', show: ['agentdir', 'starter', 'cards'] },
-  { id: 'local', title: 'Local AI', show: ['start'] },
-  { id: 'voice', title: 'Voice', show: ['voice'] },
-  { id: 'git', title: 'Git', show: ['git'] },
-  { id: 'brain', title: 'Brain', show: ['brainchoice'] },
-  { id: 'answer', title: 'First answer', show: [] },
-];
-function wizShow() {
-  const st = STEPS[wizAt], last = wizAt === STEPS.length - 1;
-  document.querySelectorAll('main > .keep').forEach(x => x.classList.remove('keep'));
-  st.show.forEach(id => $(id).classList.add('keep'));
-  $('wiznav').classList.add('keep'); $('wiznav').hidden = false;
-  if (st.id === 'local') pick('local');
-  if (st.id === 'cloud' && !document.querySelector('[data-cloud][aria-pressed="true"]')) showCloud('choose');
-  $('wizbar').replaceChildren(...STEPS.map((x, i) => {
-    const li = el('li', x.title + (skipped.has(x.id) ? ' (skipped)' : ''));
-    if (i === wizAt) li.setAttribute('aria-current', 'step');
-    return li;
-  }));
-  $('wizhead').textContent = 'Step ' + (wizAt + 1) + ' of ' + STEPS.length + ': ' + st.title;
-  $('wizbrain').hidden = st.id !== 'brain'; $('answerbox').hidden = st.id !== 'answer';
-  if (st.id === 'answer') {
-    const none = !lastSetup || lastSetup.first;
-    $('askgo').disabled = none;
-    $('answerq').textContent = none ? 'hi.ai has no model to ask yet. Set one up under Local AI, or with a cloud offer, then come back to this step.' : 'hi.ai asks its model one short question, so you see it answer.';
-  }
-  $('wizback').disabled = wizAt === 0; $('wizskip').hidden = last; $('wiznext').textContent = last ? 'Finish' : 'Next';
-  window.scrollTo(0, 0); $('wizhead').focus({ preventScroll: true });
-}
-$('wizback').onclick = () => { if (wizAt > 0) { wizAt--; wizShow(); } };
-$('wizskip').onclick = () => { skipped.add(STEPS[wizAt].id); wizAt++; wizShow(); };
-$('wiznext').onclick = () => { skipped.delete(STEPS[wizAt].id); if (wizAt === STEPS.length - 1) endWizard(); else { wizAt++; wizShow(); } };
-
-// Express: one summary from this computer's facts, one yes; the recommended model is set up, then the first answer
-let exPick = null;
-async function express() {
-  $('express').hidden = false; $('exgo').disabled = true; $('exmsg').textContent = '';
-  let d;
-  try { d = await (await fetch('/setup/local-picks.json')).json(); } catch { $('exmsg').textContent = 'hi.ai does not answer.'; return; }
-  exPick = d.picks.find(m => m.id === d.recommended) || null;
-  const later = 'Left for later, as cards on this page: a CLI agent, cloud offers, voice, and the brain server.';
-  if (!exPick) {
-    const msg = d.free_ram_gb == null
-      ? "This computer's free memory cannot be read here."
-      : 'Free RAM is ' + gb(d.free_ram_gb) + ', too little for a local model.';
-    $('explan').replaceChildren(el('li', msg), el('li', 'Express cannot set one up here. Manual, step Cloud and subscriptions, shows offers that think in the cloud.'));
-    $('exgo').textContent = 'Nothing to set up'; return;
-  }
-  $('explan').replaceChildren(
-    el('li', 'This computer: ' + d.ram_gb + ' GB of memory.'),
-    el('li', 'Local AI: ' + exPick.name + ', a ' + gb(exPick.size_gb) + ' download from Hugging Face, checked against its published checksum. It runs on the processor, needs no account, and nothing leaves this computer. Licence ' + exPick.licence + '.'),
-    el('li', 'Then hi.ai asks it one short question, so you see it answer.'),
-    el('li', later));
-  $('exgo').textContent = 'Yes: download ' + gb(exPick.size_gb) + ' and set it up'; $('exgo').disabled = false;
-}
-$('exgo').onclick = async () => {
-  $('exgo').disabled = true; $('exback').disabled = true;
-  try {
-    await post('/setup/small-model', { id: exPick.id }); smallSel = exPick.id; followSmall();
-    // the same job, step by step, in the terminal drawer
-    post('/setup/small-model/term').then(j => showTerm(exPick.name, j.term, 'Set up')).catch(() => {});
-  }
-  catch (x) { $('exmsg').textContent = x.message; $('exmsg').className = 'sub err'; $('exgo').disabled = false; $('exback').disabled = false; }
-};
-$('exback').onclick = () => { wizMode = null; $('express').hidden = true; firstMode(lastSetup ? lastSetup.first : true); };
-// the small model job mirrored into Express; when it ends well, the first answer follows
-function exFollow(j) {
-  if (wizMode !== 'express') return;
-  $('exbar').hidden = smallBar.hidden; $('exbar').max = smallBar.max; $('exbar').value = smallBar.value;
-  $('exmsg').textContent = smallMsg.textContent; $('exmsg').className = smallMsg.className;
-  if (j.running) return;
-  if (j.error) { $('exgo').textContent = 'Try again'; $('exgo').disabled = false; $('exback').disabled = false; return; }
-  if (j.set_up && j.answers) { $('exgo').hidden = true; $('exback').hidden = true; $('answerbox').hidden = false; ask(); }
-}
-
-// the first answer: hi.ai asks the Idea box's model one question through the connection it will use from now on
-async function ask() {
-  $('askgo').disabled = true; $('answer').hidden = true; $('answerdone').hidden = true;
-  $('answermsg').className = 'sub'; $('answermsg').textContent = 'Asking. A local model can take a minute the first time.';
-  try {
-    const j = await post('/setup/first-answer');
-    $('answerq').textContent = 'hi.ai asked ' + j.agent + (j.model && j.model !== '-' ? '/' + j.model : '') + ': ' + j.question;
-    $('answer').textContent = j.answer || '(an empty answer)'; $('answer').hidden = false;
-    $('answermsg').textContent = ''; $('answerdone').hidden = false;
-  } catch (x) { $('answermsg').className = 'sub err'; $('answermsg').textContent = x.message; }
-  $('askgo').disabled = false; $('askgo').textContent = 'Ask again'; $('askgo').classList.toggle('go', $('answer').hidden);
-}
-$('askgo').onclick = ask;
-$('tofull').onclick = endWizard;
-$('tocockpit').onclick = () => { try { sessionStorage.setItem('hi.ai.look', '1'); } catch { /* private window */ } location.href = '/idea'; };
-
-document.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => {
-  if (b.dataset.mode === 'skip') { endWizard(); return; }
-  wizMode = b.dataset.mode; firstMode(true);
-  if (wizMode === 'express') express();
-  else { wizAt = 0; $('wiz').hidden = false; wizShow(); }
-}; });
-
-// calm cards for what is not set up yet, from this computer's facts; none while the wizard runs
-function renderLater() {
-  const d = lastSetup, card = (href, title, line) => { const a = el('a', null, 'path'); a.href = href; a.append(el('b', title), el('span', line)); return a; };
-  if (!d || document.body.classList.contains('first')) { $('later').hidden = true; return; }
-  const item = id => (d.items || []).find(i => i.id === id) || {};
-  const cards = [];
-  if (d.first) cards.push(card('#start', 'A model to think with', 'hi.ai needs one model: a subscription agent, an API key, or a free model on this computer.'));
-  if (item('agents').status && item('agents').status !== 'ok') cards.push(card('#agentdir', 'A CLI agent', 'Board tasks need one that edits files and runs commands.'));
-  if (voiceData && !voiceData.choice) cards.push(card('#voice', 'Voice', 'Speak instead of typing. Off until you pick how speech becomes text.'));
-  if (gitData && (!gitData.git.installed || !gitData.user_name || !gitData.user_email)) cards.push(card('#git', 'Git', 'Name, email, SSH key and host remotes for your projects.'));
-  if (brainData && !brainData.choice) cards.push(card('#brainchoice', 'Brain', 'Pick how agents read your notes: the folder alone, or with search by meaning.'));
-  $('laterlist').replaceChildren(...cards); $('later').hidden = !cards.length;
-}
-
 // the no-account path: hi.ai fetches, checks and starts a small or coding model; the page follows its steps
-const smallGo = document.getElementById('smallgo'), smallBar = document.getElementById('smallbar'), smallMsg = document.getElementById('smallmsg');
+// the chat model's progress shows under the local list; followJob wants a button to enable and disable, which here is not on the page
+const localGo = document.createElement('button');
 const codeGo = document.getElementById('codego'), codeBar = document.getElementById('codebar'), codeMsg = document.getElementById('codemsg');
-const smallShow = on => { smallGo.hidden = !on; smallGo.style.display = on ? '' : 'none'; };
 const codeShow = on => { codeGo.hidden = !on; codeGo.style.display = on ? '' : 'none'; };
-smallShow(false);
 codeShow(false);
 function mb(n) { return Math.round(n / 1e6).toLocaleString() + ' MB'; }
 function showJob(j, go, bar, msg, readyMsg, onState) {
@@ -590,15 +615,8 @@ async function followJob(url, go, bar, msg, readyMsg, onState) {
     await new Promise(r => setTimeout(r, 1000));
   }
 }
-function followSmall() { return followJob('/setup/small-model.json', smallGo, smallBar, smallMsg, 'The small model runs on this computer.', exFollow); }
+function followSmall() { return followJob('/setup/small-model.json', localGo, $('localbar'), $('localmsg'), 'The model runs on this computer.', j => document.querySelectorAll('#localfits .go,#localhidden .go').forEach(b => { b.disabled = j.running || b.dataset.nodisk === '1'; })); }
 function followCode() { return followJob('/setup/local/code.json', codeGo, codeBar, codeMsg, 'The coding model runs on this computer.', j => { codeRunning = !!j.running; }); }
-smallGo.onclick = async () => {
-  const picked = smallData && (smallData.picks || []).find(x => x.id === smallSel && canPick(x, smallData.in_use));
-  if (!picked) return;
-  smallGo.disabled = true;
-  try { await post('/setup/small-model', { id: picked.id }); followSmall(); }
-  catch (x) { smallMsg.textContent = x.message; smallMsg.className = 'sub err'; smallGo.disabled = false; }
-};
 codeGo.onclick = async () => {
   const picked = smallData && ((smallData.code && smallData.code.models) || []).find(x => x.id === codeSel && canPick(x, smallData.code && smallData.code.in_use));
   if (!picked) return;
@@ -610,8 +628,7 @@ followSmall();
 followCode();
 
 // the three model picks and coding models for this computer (S73): the button names the download, a card what was measured here
-let smallSel = null, smallData = null, codeSel = null, codeRunning = false;
-const ROLE = { fast: 'Fast: the smallest that runs well here.', balanced: 'Balanced: the best all-rounder for this computer.', quality: 'Quality: the biggest that runs comfortably here.' };
+let smallData = null, codeSel = null, codeRunning = false;
 const day = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 function freeMemoryLine(d) {
   if (d.free_ram_gb == null) return "This computer's free memory cannot be read here.";
@@ -642,58 +659,7 @@ function diskLine(m, d) {
   const disk = d.free_disk_gb != null ? gb(d.free_disk_gb) + ' free disk here.' : 'Free disk space cannot be read here.';
   return 'Download size: about ' + gb(m.size_gb) + '. ' + disk;
 }
-function showPicks(d) {
-  smallData = d;
-  const freeLine = freeMemoryLine(d);
-  $('smallfree').textContent = freeLine;
-  $('smallfree').hidden = !freeLine;
-  const fitCount = (d.picks || []).filter(m => m.runs_on === 'processor').length;
-  const fitText = fitCount === 1 ? 'One model fits this computer.' : fitCount > 1 ? fitCount + ' models fit this computer; pick one.' : '';
-  $('smallcount').textContent = fitText;
-  $('smallcount').hidden = !fitText;
-  if (!d.picks.length) {
-    $('smallpicks').replaceChildren();
-    $('smalldisk').hidden = true;
-    smallShow(false); smallGo.disabled = true;
-    $('smallsrc').textContent = d.free_ram_gb == null
-      ? "This computer's free memory cannot be read here. Cloud offers and found servers still work below."
-      : 'No model fits in free RAM on this computer. A cloud offer works instead.';
-    return;
-  }
-  if (!d.picks.some(m => m.id === smallSel && canPick(m, d.in_use))) {
-    const rec = d.picks.find(m => m.id === d.recommended && canPick(m, d.in_use));
-    smallSel = d.picks.some(m => m.id === d.in_use) ? d.in_use : (rec ? rec.id : null);
-  }
-  $('smallpicks').replaceChildren(...d.picks.map(m => {
-    const b = el('button', null, 'path'); b.type = 'button';
-    b.setAttribute('aria-pressed', String(m.id === smallSel));
-    b.append(el('b', m.name));
-    const { over } = appendModelStatus(b, m, d.recommended, d.in_use);
-    const pickable = canPick(m, d.in_use);
-    const roleText = m.roles.map(r => ROLE[r]).filter(Boolean).join(' ');
-    b.append(el('span', (roleText ? roleText + ' ' : '') + m.about));
-    const memNote = memorySentence(m, d);
-    if (memNote) b.append(el('span', memNote));
-    const facts = ['Download: ' + gb(m.size_gb) + ' from Hugging Face', 'Memory estimate: about ' + gb(m.need_gb) + ' of RAM (file plus window estimate; runs well with ' + m.ram_gb + ' GB)'];
-    if (m.here) facts.push('On this computer: ' + m.here.tok_s + ' tokens a second' + (m.here.ram_gb ? ', ' + gb(m.here.ram_gb) + ' at most' : ''));
-    facts.push('Licence: ' + m.licence + '. Free. Nothing leaves this computer.');
-    const f = el('span', null, 'facts'); f.append(...facts.map(t => el('span', t))); b.append(f);
-    if (!pickable) {
-      b.disabled = true;
-      b.setAttribute('aria-label', m.name + ': ' + cantPickReason(over));
-    } else {
-      b.onclick = () => { smallSel = m.id; showPicks(smallData); };
-    }
-    return b;
-  }));
-  $('smallsrc').replaceChildren('Picked from ', link('https://github.com/AtomicBot-ai/atomic-agent', 'Atomic Agent\'s list'), ' (MIT). Sizes, licences and checksums from Hugging Face, checked ' + day(d.checked) + '.' + (stale(d.checked) ? ' That is more than 30 days ago; the sources have the current facts.' : '') + ' The memory figures are estimates and do not follow the download size: a smaller file can need more memory. The cards go from least to most memory.');
-  const m = d.picks.find(x => x.id === smallSel && canPick(x, d.in_use));
-  const dl = diskLine(m, d);
-  $('smalldisk').textContent = dl; $('smalldisk').hidden = !dl;
-  smallShow(!!m);
-  if (m && !smallGo.disabled) smallGo.textContent = m.id === d.in_use ? 'Check it again' : 'Download ' + gb(m.size_gb) + ' and set it up';
-  else if (!m) smallGo.disabled = true;
-}
+function showPicks(d) { smallData = d; renderLocal(); }
 function showCode(d) {
   const c = d.code || {}, freeLine = freeMemoryLine(d);
   const models = c.models || [];
@@ -788,13 +754,85 @@ function showCloud(mode) {
     p.append('On this computer, a model and voice cost nothing: see ', Object.assign(el('a', 'Local models'), { href: '#start' }), ' and ', Object.assign(el('a', 'Voice'), { href: '#voice' }), '. In the cloud, these have a free start:');
     parts.push(p);
   }
-  parts.push(...group('Subscriptions', cloud.subscriptions, true), ...group('Pay as you go', cloud.pay_as_you_go, false));
+  parts.push(...group('Pay as you go', cloud.pay_as_you_go, false)); // subscriptions: the Subscriptions part below (S107) reads the plans
   $('cloudlist').replaceChildren(...parts); $('cloudlist').hidden = false;
 }
 document.querySelectorAll('[data-cloud]').forEach(b => { b.onclick = () => showCloud(b.dataset.cloud); });
 fetch('/setup/cloud.json').then(r => r.json()).then(d => { cloud = d; if (cloudWanted) showCloud(cloudWanted); }).catch(x => { $('cloudmsg').textContent = x.message; });
 
-function loadPicks() { fetch('/setup/local-picks.json').then(r => r.json()).then(d => { showPicks(d); showCode(d); if (typeof updateEmbedBox === 'function') updateEmbedBox(); }).catch(x => { $('smallsrc').textContent = x.message; $('codesrc').textContent = x.message; }); }
+// Subscriptions (S107): each paid plan in the catalog with what it includes, the agents that may use it and how, its sign-in, and its price and limits with their check day
+// subs:start
+// shortcut: price and limits show the catalog's own words and number, with no currency change, upgrade when a plan lists a second currency
+const planHow = h => ({ runs_own_cli: deckT('setup.plans.how.own', 'Runs its own program on this plan.'), plan_sign_in: deckT('setup.plans.how.sign', 'Signs in with this plan.'), plan_key: deckT('setup.plans.how.key', "Uses the plan's key.") })[h.how];
+function planTerms(h) {
+  if (h.provider_terms === 'allowed') return deckT('setup.plans.terms.allowed', 'Allowed by the provider.');
+  if (h.provider_terms === 'not_allowed') return has(h.quote) ? fill('setup.plans.terms.no', 'Not allowed by the provider: {quote}', { quote: h.quote }) : deckT('setup.plans.terms.no0', 'The provider does not allow this.');
+  return deckT('setup.plans.terms.none', 'Provider terms: not stated.');
+}
+const checkedWords = d => stale(d) ? fill('setup.plans.checked.stale', 'Checked {d}. More than 30 days ago: the official page has the current facts.', { d: day(d) }) : fill('setup.plans.checked', 'Checked {d}.', { d: day(d) });
+// the words of one plan as plain text; names maps a program to its agent's name, signs is this computer's sign-in list
+function planWords(p, names, signs) {
+  const price = p.price || {}, ns = deckT('setup.plans.ns', 'not stated'), signRow = p.agent && signs.find(r => r.id === p.agent && r.can_sign_in);
+  const signText = signRow ? '' : !p.agent ? deckT('setup.plans.signin.none0', 'This plan has no agent to sign in.') : p.sign_in ? fill('setup.plans.signin.cmd', 'hi.ai has no sign-in button for this agent yet. Its sign-in command is {cmd}, typed in a terminal.', { cmd: p.sign_in }) : deckT('setup.plans.signin.nocmd', 'hi.ai has no sign-in button for this agent yet. Open it once in a terminal.');
+  return {
+    title: p.provider + ' ' + p.name,
+    includes: deckT('setup.plans.inc.' + p.includes, ''),
+    agent: p.agent ? fill('setup.plans.agent', 'Agent: {name}', { name: names[p.agent] || p.agent }) : deckT('setup.plans.agent.none', 'No agent program in this plan.'),
+    rows: p.harnesses.map(h => ({ text: (names[h.bin] || h.bin) + ': ' + planHow(h) + ' ' + planTerms(h), checked: checkedWords(h.checked), source: h.source_url })),
+    usable: p.harnesses.filter(h => h.provider_terms !== 'not_allowed').map(h => names[h.bin] || h.bin),
+    jobs: p.jobs.map(j => deckT('setup.plans.job.' + j, j)),
+    price: has(price.usd_month) ? fill('setup.plans.price', 'Price: {p} a month', { p: '$' + price.usd_month }) : fill('setup.plans.price.ns', 'Price: {p}', { p: ns }),
+    limits: fill('setup.plans.limits', 'Limits: {l}', { l: has(price.limits) ? price.limits : ns }),
+    checked: checkedWords(price.checked || p.checked),
+    priceSource: price.source_url, source: p.source_url, signText
+  };
+}
+// subs:end
+let subsPlans = null, subsNames = {}, subsSigns = [];
+function signButton(p) {
+  const row = p.agent && subsSigns.find(r => r.id === p.agent && r.can_sign_in);
+  if (!row) return null;
+  const b = el('button', fill('setup.plans.signin.btn', 'Sign in to {name}', { name: row.name })); b.type = 'button';
+  b.onclick = async () => { b.disabled = true; try { const j = await post('/setup/signin/' + encodeURIComponent(p.agent)); showTerm(row.name, j.term, deckT('setup.sign.verb', 'Sign in')); } catch (x) { $('planmsg').textContent = x.message; } b.disabled = false; };
+  return b;
+}
+function planRow(p, w) {
+  const li = el('li', null, 'offer'), facts = el('span', null, 'facts');
+  li.dataset.plan = p.id;
+  li.append(el('b', w.title));
+  facts.append(el('span', w.includes), el('span', w.agent), el('span', w.price), el('span', w.limits));
+  for (const r of w.rows) { const s = el('span', r.text + ' ' + r.checked); if (has(r.source)) s.append(' ', link(r.source, deckT('setup.plans.source.terms', 'Terms page'))); facts.append(s); }
+  const btns = el('p', null, 'btns'), sign = signButton(p);
+  if (sign) btns.append(sign); else btns.append(el('span', w.signText, 'sub'));
+  li.append(facts, btns, el('span', w.checked, 'when'));
+  const links = el('p', null, 'btns');
+  links.append(link(w.source, deckT('setup.plans.source', 'Plan page')));
+  if (has(w.priceSource)) links.append(link(w.priceSource, deckT('setup.plans.price.source', 'Price page')));
+  li.append(links);
+  return li;
+}
+function mapRow(w) {
+  const none = deckT('setup.plans.map.none', 'none listed'), tr = el('tr');
+  tr.append(el('td', w.title), el('td', w.usable.length ? w.usable.join(', ') : none), el('td', w.jobs.length ? w.jobs.join(', ') : none));
+  return tr;
+}
+function renderSubs() {
+  if (!subsPlans) return;
+  const empty = !subsPlans.length, words = subsPlans.map(p => [p, planWords(p, subsNames, subsSigns)]);
+  $('planempty').hidden = !empty; $('planlist').hidden = empty; $('planmap').hidden = empty;
+  $('planlist').replaceChildren(...words.map(([p, w]) => planRow(p, w)));
+  $('planmap').querySelector('tbody').replaceChildren(...words.map(([, w]) => mapRow(w)));
+}
+async function loadSubs() {
+  const get = async u => { try { const r = await fetch(u); return r.ok ? await r.json() : null; } catch { return null; } };
+  const [off, cat, signs] = await Promise.all([get('/setup/offers.json'), get('/catalog.json'), get('/setup/signin.json')]);
+  if (!off) { $('planmsg').textContent = deckT('setup.plans.fail', 'The plans could not be loaded.'); return; }
+  subsPlans = off.plans || []; subsNames = Object.fromEntries(((cat && cat.agents) || []).map(a => [a.bin, a.name])); subsSigns = (signs && signs.agents) || [];
+  renderSubs();
+}
+addEventListener('DOMContentLoaded', () => { hiaiDeck.onChange(renderSubs); loadSubs(); });
+
+function loadPicks() { fetch('/setup/local-picks.json').then(r => r.json()).then(d => { showPicks(d); showCode(d); if (typeof updateEmbedBox === 'function') updateEmbedBox(); }).catch(x => { $('codesrc').textContent = x.message; }); }
 loadPicks();
 
 // one install block: the fixed command, a confirm that shows it, then the terminal
@@ -817,7 +855,7 @@ function installBlock(it) {
       yes.onclick = async () => {
         yes.disabled = true;
         try { const j = await post('/setup/install/' + encodeURIComponent(it.id)); ask.hidden = true; b.disabled = false; showTerm(it.name, j.term); }
-        catch (x) { ask.append(el('div', x.message, 'sub err')); yes.disabled = false; }
+        catch (x) { ask.append(el('div', installFail(x), 'sub err')); yes.disabled = false; }
       };
     };
     box.append(bar, ask);
@@ -830,12 +868,10 @@ function installBlock(it) {
   return box;
 }
 
-// an optional extra that is not set up is a choice, not a fault: a calm card, not a red one
-const isExtra = i => !i.required && i.group === 'optional' && i.status === 'missing';
 function card(it) {
-  const st = isExtra(it) ? 'extra' : it.status;
+  const st = it.status;
   const c = el('section', null, 'card ' + st); c.id = 'fix-' + it.id;
-  const h = el('h3', it.name); h.append(el('span', isExtra(it) ? 'optional' : WORD[it.status], 'chip ' + st));
+  const h = el('h3', it.name); h.append(el('span', WORD[it.status], 'chip ' + st));
   if (it.required) h.append(el('span', 'required', 'chip'));
   c.append(h, el('div', it.line));
   const dl = el('dl', null, 'dep'); field(dl, 'Needed for', it.feature); field(dl, 'Without it', it.without); if (dl.children.length) c.append(dl);
@@ -848,7 +884,7 @@ function card(it) {
       c.append(d);
     }
     c.append(el('div', 'After the install, log in once: open the agent in a terminal and follow its login steps. Then check again.', 'sub'));
-  } else if (it.group === 'network') { if (it.note) c.append(el('div', it.note, 'sub')); }
+  }
   else if (it.group !== 'config' && it.status === 'missing') c.append(installBlock(it));
   return c;
 }
@@ -858,100 +894,60 @@ function signinBar(opts) {
   const bar = el('div', null, 'btns');
   for (const o of opts) {
     const b = el('button', 'Sign in to ' + o.id); b.type = 'button'; bar.append(b);
-    b.onclick = async () => { b.disabled = true; try { const j = await post('/setup/signin/' + encodeURIComponent(o.id)); showTerm(o.name, j.term, 'Sign in'); } catch (x) { $('err').textContent = x.message; } b.disabled = false; };
+    b.onclick = async () => { b.disabled = true; try { const j = await post('/setup/signin/' + encodeURIComponent(o.id)); showTerm(o.name, j.term, deckT('setup.sign.verb', 'Sign in')); } catch (x) { $('err').textContent = x.message; } b.disabled = false; };
   }
   return bar;
 }
-function starterCard(cfg, where, signable) {
-  const c = el('section', null, 'card missing');
-  c.append(el('h3', 'First run: a starter agents.json'), el('div', 'hi.ai found CLI agents on this computer. This file lists them. It will be written to ' + where + ' only after you say yes, and never over a file that exists.', 'sub'), el('pre', JSON.stringify(cfg, null, 2)));
-  if (signable.length) c.append(el('div', 'Sign in once first, in the terminal that opens below:', 'sub'), signinBar(signable));
-  const bar = el('div', null, 'btns'); const b = el('button', 'Yes, write it', 'go'); b.type = 'button'; bar.append(b); c.append(bar);
-  b.onclick = async () => { b.disabled = true; try { await post('/setup/starter', { yes: true }); load(); conn(); } catch (x) { $('err').textContent = x.message; b.disabled = false; } };
-  return c;
-}
-
-// step 1: the system; Linux opens its families, the found one is preselected until the person picks
-const LINUX = ['debian', 'ubuntu', 'arch', 'fedora', 'other'], NAMES = {debian: 'Debian', ubuntu: 'Ubuntu', arch: 'Arch', fedora: 'Fedora', other: 'another Linux', macos: 'macOS', windows: 'Windows'};
-let found = 'other', picks = 0;
-function showOs(d) {
-  found = d.detected;
-  const os = LINUX.includes(d.system_id) ? 'linux' : d.system_id;
-  document.querySelectorAll('[data-os]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.os === os || b.dataset.os === d.system_id)));
-  $('distros').hidden = os !== 'linux';
-  $('osmsg').textContent = (d.chosen ? 'Your choice: ' + d.system + '.' : 'Found ' + d.system + '. Press it to confirm, or pick another.') +
-    (d.chosen && d.detected !== d.system_id ? ' This computer says it is ' + NAMES[d.detected] + '.' : '') +
-    (d.system_id === 'windows' ? ' Windows follows after the first release.' : '');
-}
-// Windows and macOS are not offered until after the first release; the code for them stays
-document.querySelectorAll('[data-os="macos"], [data-os="windows"]').forEach(b => b.remove());
-document.querySelectorAll('[data-os]').forEach(b => b.onclick = async () => {
-  const id = b.dataset.os === 'linux' ? (LINUX.includes(found) ? found : 'debian') : b.dataset.os;
-  try {
-    const j = await post('/setup/system', {system: id}); picks++;
-    showOs({system_id: j.system, system: j.name, detected: found, chosen: true}); $('sys').textContent = j.name;
-    load(); loadGit();
-  } catch (x) { $('osmsg').textContent = x.message; }
-});
-
 let busy = false, again = false;
+// every check that is not ok shows in the step that owns it; the code map and the speak button show their own status
+const ITEM_HOME = { 'state-dir': 'computer', port: 'computer', vault: 'computer', git: 'git', agents: 'harness', 'agents-json': 'harness', 'agent-commands': 'harness', 'agent-keys': 'harness', usage: 'harness' };
+const TOOLS = { 'codebase-memory-mcp': ['codemapst', 'codemapinstall', 'codemapdetails'], hex: ['hexst', 'hexinstall'] };
+function toolState(p) {
+  if (!p) return deckT('setup.tool.checking', 'Checking');
+  if (p.state === 'installed') return fill('setup.tool.installed', 'Installed {v}', { v: p.version || '' }).trim();
+  if (p.state === 'broken') return fill('setup.tool.broken', 'Found but not working: {e}', { e: p.error || '' });
+  return deckT('setup.tool.missing', 'Not installed');
+}
+function showTool(id, item, program) {
+  const [st, box, fold] = TOOLS[id];
+  $(st).textContent = toolState(program);
+  $(box).replaceChildren(...(item && (!program || program.state !== 'installed') ? [installBlock(item)] : []));
+  if (fold && item) {
+    const dl = $('codemapfacts'); dl.replaceChildren();
+    const row = (k, t, v) => { if (!has(v)) return; const dt = el('dt'); hiaiDeck.mark(dt, k); dt.textContent = t; dl.append(dt, el('dd', v)); };
+    row('setup.tool.needed', deckT('setup.tool.needed', 'Needed for'), item.feature); row('setup.tool.without', deckT('setup.tool.without', 'Without it'), item.without); row('setup.tool.where', deckT('setup.tool.where', 'Install notes'), item.note);
+    $(fold).hidden = !dl.children.length;
+  }
+}
 async function load() {
   // a request while a check runs is not lost: it runs once that check ends
-  if (busy) { again = true; return; } busy = true; $('err').textContent = '';
-  try {
-    const seen = picks, r = await fetch('/setup.json'), d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'The check failed.');
-    $('host').textContent = d.host; $('addr').textContent = d.addr;
-    if (seen === picks) { $('sys').textContent = d.system; showOs(d); }  // a check that began before the last pick shows nothing old
-    const n = s => d.items.filter(i => i.status === s && !isExtra(i)).length;
-    $('counts').replaceChildren(...[['ok', 'ok'], ['warn', 'to check'], ['missing', 'missing']].map(([s, w]) => { const sp = el('span'); sp.append(el('i', null, 'mark ' + s), el('b', String(n(s))), document.createTextNode(w)); return sp; }));
-    $('sum').textContent = d.ok ? '' : 'Something hi.ai needs is missing. Its fix is below.';
-    $('again').setAttribute('aria-label', 'Check again. ' + d.summary);
-    const signable = (d.items.find(i => i.id === 'agents')?.options || []).filter(o => o.status !== 'missing' && (d.signin || []).includes(o.id));
-    $('starter').replaceChildren(...(d.starter ? [starterCard(d.starter, d.config, signable)] : []));
-    lastSetup = d; firstMode(d.first);
-    const bad = d.items.filter(i => i.status !== 'ok');
-    bad.sort((a, b) => (b.required - a.required) || (a.status === b.status ? 0 : a.status === 'missing' ? -1 : 1));
-    $('cards').replaceChildren(...bad.map(card));
-    // every check, in its group; a row that needs you links to its fix above
-    const known = GROUPS.map(g => g[0]), rest = [...new Set(d.items.map(i => i.group))].filter(g => !known.includes(g)).map(g => [g, g]);
-    const parts = [];
-    for (const [g, label] of [...GROUPS, ...rest]) {
-      const its = d.items.filter(i => i.group === g); if (!its.length) continue;
-      const ul = el('ul', null, 'checks');
-      ul.append(...its.map(i => {
-        const li = el('li', null, i.status), name = el('b', i.name);
-        li.append(el('i', null, 'mark'));
-        if (i.status === 'ok') li.append(name); else { const a = el('a'); a.href = '#fix-' + i.id; a.append(name); li.append(a); }
-        li.append(el('span', i.line, 'what'), el('span', WORD[i.status], 'st'));
-        return li;
-      }));
-      parts.push(el('h2', label), ul);
-    }
-    $('checks').replaceChildren(...parts); $('checks').hidden = !parts.length;
-  } catch (x) { $('err').textContent = x.message; $('sum').textContent = 'The check did not finish.'; }
+  if (busy) { again = true; return; } busy = true;
+  const get = async url => { try { const r = await fetch(url); return r.ok ? await r.json() : null; } catch { return null; } };
+  const [d, v] = await Promise.all([get('/setup.json'), get('/agents/verify.json?bins=' + Object.keys(TOOLS).join(','))]);
+  const programs = (v && v.programs) || [];
+  for (const id of Object.keys(TOOLS)) showTool(id, d && (d.items || []).find(i => i.id === id), programs.find(p => p.bin === id) || (v ? { state: 'missing' } : null));
+  document.querySelectorAll('[data-items]').forEach(box => {
+    const mine = d ? d.items.filter(i => i.status !== 'ok' && ITEM_HOME[i.id] === box.dataset.items) : [];
+    box.replaceChildren(...mine.map(card));
+  });
+  if (!d) $('err').textContent = deckT('setup.checks.fail', 'hi.ai could not run its checks.'); else $('err').textContent = '';
   busy = false;
   if (again) { again = false; load(); }
 }
-$('again').onclick = load;
 
-// sign-in: status command state and facts per agent found (S64, E16)
+// sign-in, now in the harness step: what hi.ai can see of each agent found, and a button where it can open the agent's own sign-in
 async function signins() {
   let d; try { const r = await fetch('/setup/signin.json'); d = await r.json(); if (!r.ok) return; } catch (x) { return; }
-  $('signins').hidden = !d.agents.length;
-  const yes = (v, y, n, u) => v === true ? y : v === false ? n : u;
-  const CLS = { signed_in: 'ok', signed_out: 'missing', not_known: 'unknown' };
-  const LABEL = { signed_in: 'signed in', signed_out: 'signed out', not_known: 'not known' };
-  $('signrows').replaceChildren(...d.agents.map(a => {
-    const state = LABEL[a.state] ? a.state : yes(a.verified, 'signed_in', 'signed_out', 'not_known');
-    const label = LABEL[state], li = el('li', null, CLS[state]);
-    const saved = { file: 'sign-in file seen', variable: 'sign-in variable set', none: 'no sign-in file seen' }[a.credentials] || 'sign-in place not known to hi.ai';
-    const cmd = a.how ? a.how + ': ' + label : 'no status command';
-    const facts = [cmd, 'program ' + a.binary, yes(a.config, 'settings found', 'no settings yet', 'settings place not known to hi.ai'), saved];
-    li.append(el('i', null, 'mark'), el('b', a.name), el('span', facts.join(' · '), 'what'), el('span', label, 'st'));
+  const agents = d.agents || [];
+  $('signbox').hidden = !agents.length;
+  const LABEL = { signed_in: deckT('setup.sign.in', 'signed in'), signed_out: deckT('setup.sign.out', 'signed out'), not_known: deckT('setup.sign.unknown', 'not known') }, CLS = { signed_in: 'ok', signed_out: 'missing', not_known: 'unknown' };
+  $('signrows').replaceChildren(...agents.map(a => {
+    const state = LABEL[a.state] ? a.state : a.verified === true ? 'signed_in' : a.verified === false ? 'signed_out' : 'not_known';
+    const li = el('li', null, CLS[state]), word = LABEL[state];
+    li.append(el('i', null, 'mark'), el('b', a.name), el('span', a.state === 'not_known' || !a.how ? deckT('setup.sign.nocheck', 'hi.ai has no status command for this agent. Open it once in a terminal.') : a.how, 'what'), el('span', word, 'st'));
     return li;
   }));
-  const out = d.agents.filter(a => a.state === 'signed_out' && a.can_sign_in);
+  const out = agents.filter(a => a.state === 'signed_out' && a.can_sign_in);
   $('signbar').replaceChildren(...(out.length ? [signinBar(out)] : []));
 }
 signins();
@@ -965,7 +961,7 @@ async function conn(d) {
     const row = el('div', null, 'role'), lab = el('label'), sel = el('select');
     sel.id = 'role-' + ro.key; lab.htmlFor = sel.id; lab.append(el('b', ro.name), el('span', ro.what, 'what'));
     const opt = (v, t) => { const o = el('option', t); o.value = v; return o; };
-    sel.append(opt('', ro.key === 'judge' ? 'Same as the idea box' : 'Not set'), ...d.choices.map(c => opt(c, c)));
+    sel.append(opt('', ro.key === 'judge' ? deckT('setup.conn.same', 'Same as the idea box') : deckT('setup.conn.choose', 'Choose one')), ...d.choices.map(c => opt(c, c)));
     if (ro.value && ![...sel.options].some(o => o.value === ro.value)) sel.append(opt(ro.value, ro.value + ' (not in the file)'));
     sel.value = ro.value;
     sel.onchange = async () => {
@@ -985,22 +981,14 @@ async function conn(d) {
 }
 conn();
 
-// get started: the chosen way shows its steps; the choice stays in this browser
+// the local list's own button looks for a model server
 let lastServers = null, lastAgents = [], scanning = false;
 function showLocalScanButton() {
   const b = el('button', 'Look for a model server on this computer'); b.type = 'button';
   b.onclick = () => models(true);
   $('localfound').replaceChildren(b);
 }
-const paths = document.querySelectorAll('.path[data-path]');
-const pick = p => {
-  paths.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.path === p)));
-  document.querySelectorAll('.steps').forEach(d => { d.hidden = d.dataset.for !== p; });
-  if (p === 'local' && lastServers === null && !scanning) showLocalScanButton();
-  try { localStorage.setItem('hi.ai.path', p); } catch (x) { /* private window */ }
-};
-paths.forEach(b => { b.onclick = () => { pick(b.dataset.path); if (b.dataset.path === 'local') models(true); }; });
-try { const p = localStorage.getItem('hi.ai.path'); if (p) pick(p); } catch (x) { /* private window */ }
+if (lastServers === null && !scanning) showLocalScanButton();
 
 // models: this computer's memory, the servers found, and adding a model as an agent
 const PRESETS = [['Ollama', 'ollama', 'http://127.0.0.1:11434/v1'], ['llama.cpp', 'llamacpp', 'http://127.0.0.1:8080/v1'], ['LM Studio', 'lmstudio', 'http://127.0.0.1:1234/v1'], ['vLLM', 'vllm', 'http://127.0.0.1:8000/v1'], ['OpenRouter', 'openrouter', 'https://openrouter.ai/api/v1']];
@@ -1009,21 +997,7 @@ $('presets').replaceChildren(...PRESETS.map(([t, n, b]) => {
   x.onclick = () => { $('srvname').value = n; $('srvbase').value = b; $('srvmodel').focus(); };
   return x;
 }));
-async function addModel(name, base, model, key, fileOk) {
-  try {
-    const r = await post('/setup/model-server', { name, base, model, key, file_ok: !!fileOk });
-    // S64: no keyring here; a key file only after this yes
-    if (r.no_keyring) {
-      const b = el('button', 'Keep it in a file'); b.type = 'button';
-      b.onclick = async () => { b.disabled = true; if (await addModel(name, base, model, key, true)) $('srvkey').value = ''; else b.disabled = false; };
-      $('srvmsg').replaceChildren(r.ask + ' ', b);
-      return false;
-    }
-    $('srvmsg').textContent = r.added + ' added' + (r.writer ? ' and writes your prompts now.' : '.') + ' Pick it for any job under Connections.' + (r.key_note ? ' ' + r.key_note : '');
-    conn(); models(false); load();
-    return true;
-  } catch (x) { $('srvmsg').textContent = x.message; return false; }
-}
+const addModel = (name, base, model, key, headers = '') => testKey({ name, base, model, key, headers }, $('srvmsg'), $('srvkey'));
 const normBase = u => (u || '').replace(/\/+$/, '');
 const shortId = m => m.split('/').pop().toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 function renderLocalInfo(d) {
@@ -1135,7 +1109,7 @@ document.querySelectorAll('a[href="#models"]').forEach(a => a.addEventListener('
 $('addsrv').onsubmit = async e => {
   e.preventDefault();
   const b = e.submitter; if (b) b.disabled = true;
-  if (await addModel($('srvname').value, $('srvbase').value, $('srvmodel').value, $('srvkey').value)) $('srvkey').value = '';
+  if (await addModel($('srvname').value, $('srvbase').value, $('srvmodel').value, $('srvkey').value, $('srvheaders').value)) { $('srvkey').value = ''; $('srvheaders').value = ''; }
   if (b) b.disabled = false;
 };
 models(false);
@@ -1143,14 +1117,14 @@ openFound();
 
 // the terminal: the server owns it, the drawer at the bottom shows it (web/drawer.js); when it ends Setup checks again
 function showTerm(name, id, verb = 'Install') {
-  window.hiDrawer.attach(verb + ': ' + name, id, () => load());
+  window.hiDrawer.attach(verb + ': ' + name, id, () => { post('/agents/verify', { bins: Object.keys(TOOLS) }).catch(() => 0).finally(() => { load(); signins(); if (window.harnessRefresh) harnessRefresh(); }); });
 }
 load();
 </script>
 <script src="/catalog.js"></script>
 <script>
 // an install from the directory: the command shows first, it runs only after a yes, in the terminal drawer
-agentDirectory(document.getElementById('dirbox'), {install(a, ask, b) {
+function askInstall(a, ask, b) {
   ask.hidden = false; b.disabled = true;
   const yes = el('button', 'Yes, run it', 'go'); yes.type = 'button';
   const no = el('button', 'Cancel'); no.type = 'button';
@@ -1160,9 +1134,94 @@ agentDirectory(document.getElementById('dirbox'), {install(a, ask, b) {
   yes.onclick = async () => {
     yes.disabled = true;
     try { const j = await post('/setup/install/' + encodeURIComponent(a.bin)); ask.hidden = true; b.disabled = false; showTerm(a.name, j.term); }
-    catch (x) { ask.append(el('div', x.message, 'sub err')); yes.disabled = false; }
+    catch (x) { ask.append(el('div', installFail(x), 'sub err')); yes.disabled = false; }
   };
-}});
+}
+agentDirectory(document.getElementById('dirbox'), { install: askInstall });
+
+// Harness (S109): the agents that fit the models the person chose, best first; the full list stays folded and searchable
+// harness-rank:start
+// shortcut: an agent counts as open source by its licence text, and a plan the catalog does not list is chosen by its maker's agent; when the catalog carries plans (S107) the plan rows decide
+function harnessRank(track, pickId, agents, harnesses, plans) {
+  const OPEN = /^(MIT|Apache|BSD|GPL|AGPL|LGPL|MPL)/, byBin = bin => agents.find(a => a.bin === bin);
+  const endpoints = a => (harnesses.find(h => h.bin === a.bin) || {}).endpoints;
+  const tier = a => a.group === 'shell' ? 4 : a.bin === 'hermes' ? 1 : a.group === 'open' && OPEN.test(a.licence) && (!endpoints(a) || endpoints(a).includes('openai')) ? 0 : 2;
+  const rest = agents.filter(a => a.group !== 'maker' || track === 'free').map(a => ({ a, why: tier(a) === 1 ? 'both' : tier(a) === 0 ? 'open' : '' }));
+  const byTier = (x, y) => tier(x.a) - tier(y.a) || (y.a.installed ? 1 : 0) - (x.a.installed ? 1 : 0);
+  if (track === 'free') return agents.map((a, i) => ({ a, i, why: tier(a) === 1 ? 'both' : tier(a) === 0 ? 'open' : '' })).sort((x, y) => byTier(x, y) || x.i - y.i);
+  const plan = plans.find(p => p.id === pickId);
+  if (plan) { // the plan's own agent, then the rows its catalog entry allows, the ones it forbids last
+    const order = { runs_own_cli: 0, plan_sign_in: 1 }, rows = plan.harnesses.filter(h => byBin(h.bin)).map(h => ({ a: byBin(h.bin), why: h.bin === plan.agent ? 'own' : 'listed', terms: h.provider_terms, quote: h.quote, o: h.provider_terms === 'not_allowed' ? 9 : h.bin === plan.agent ? 0 : 1 + (order[h.how] || 0) }));
+    return rows.sort((x, y) => x.o - y.o);
+  }
+  const own = byBin(pickId);
+  if (!own) return [];
+  return [{ a: own, why: 'own' }, ...rest.filter(r => r.a.bin !== pickId).sort(byTier)];
+}
+// harness-rank:end
+let hState = { track: null, pick: '', agents: [], harnesses: [], plans: [], conn: null, verified: [] };
+function hStore(k, v) { try { if (v === undefined) return localStorage.getItem('hi.ai.harness.' + k); localStorage.setItem('hi.ai.harness.' + k, v); } catch (x) { return null; } }
+function hProgram(a) { return hState.verified.find(p => p.bin === a.bin) || { state: a.installed ? 'installed' : 'missing', version: '' }; }
+function hRow(r) {
+  const a = r.a, pr = hProgram(a), ok = pr.state === 'installed', li = el('li', null, ok ? 'ok' : pr.state === 'broken' ? 'warn' : 'missing');
+  const why = { open: fill('setup.harness.why.open', 'Open source ({licence}).', { licence: a.licence }), own: deckT('setup.harness.why.own', 'Its own agent for this plan.'), listed: deckT('setup.harness.why.listed', 'Listed for this plan.'), both: deckT('setup.harness.why.both', 'Can use free models and a plan.'), '': a.maker }[r.why];
+  const what = el('span', null, 'what'), line = [why, a.best].filter(Boolean).join(' ');
+  what.append(line);
+  if (r.terms === 'not_allowed') what.append(' ', r.quote ? fill('setup.harness.why.no', 'The provider does not allow this: {quote}', { quote: r.quote }) : deckT('setup.harness.why.no0', 'The provider does not allow this.'));
+  const bin = a.bin, inUse = hState.conn && hState.conn.choices.some(c => c.startsWith(bin + '/')), addable = hState.conn && hState.conn.addable.includes(bin);
+  const act = el('div', null, 'btns');
+  if (r.terms !== 'not_allowed') {
+    if (inUse) act.append(el('span', deckT('setup.harness.inuse', 'In use'), 'sub'));
+    else if (ok && addable) { const b = el('button', fill('setup.harness.use.btn', 'Use {name}', { name: a.name })); b.type = 'button'; b.onclick = () => hUse(b, a); act.append(b); }
+    else if (ok) act.append(el('span', deckT('setup.harness.manual', 'hi.ai cannot add this one to agents.json for you yet. Add it by hand.'), 'sub'));
+    else if (a.install) { const b = el('button', fill('setup.harness.install.btn', 'Install {name}', { name: a.name })), ask = el('div', null, 'ask'); b.type = 'button'; ask.hidden = true; b.onclick = () => askInstall(a, ask, b); act.append(b, ask); }
+  }
+  if (act.children.length) what.append(act);
+  li.append(el('i', null, 'mark'), el('b', a.name), what, el('span', toolState(pr), 'st'));
+  return li;
+}
+async function hUse(b, a) {
+  b.disabled = true;
+  try { hState.conn = await post('/setup/connection', { name: a.bin }); $('rankmsg').textContent = fill('setup.harness.added', '{name} added to agents.json.', { name: a.name }); load(); conn(hState.conn); }
+  catch (x) { $('rankmsg').textContent = x.message; b.disabled = false; return; }
+  hDraw();
+}
+function hDraw() {
+  const h = hState, list = h.track ? harnessRank(h.track, h.pick, h.agents, h.harnesses, h.plans) : [];
+  $('ranklead').textContent = h.track === 'free' ? deckT('setup.harness.rank.free', 'Open source agents come first. They take your own key or a model server, so they fit free and local models.') : h.pick ? deckT('setup.harness.rank.plan', 'The plan\'s own agent comes first, then the others it works with.') : deckT('setup.harness.rank.pick', 'Choose your plan above to see the agents that fit it.');
+  $('rankrows').replaceChildren(...list.slice(0, 5).map(hRow));
+  const top = $('rankrows').querySelector('li b'); if (top) top.append(' ', el('i', deckT('setup.harness.rec', 'Recommended'), 'rec'));
+}
+async function hLoad(verify) {
+  const get = async url => { try { const r = await fetch(url); return r.ok ? await r.json() : null; } catch { return null; } };
+  const [cat, off, conn0] = await Promise.all([get('/catalog.json'), get('/setup/offers.json'), get('/setup/connections.json')]);
+  hState.agents = (cat && cat.agents) || []; hState.harnesses = (off && off.harnesses) || []; hState.plans = (off && off.plans) || []; hState.conn = conn0;
+  const bins = hState.agents.map(a => a.bin).join(',');
+  if (verify) await post('/agents/verify', { bins: hState.agents.map(a => a.bin) }).catch(() => 0);
+  const v = await get('/agents/verify.json?bins=' + bins); hState.verified = (v && v.programs) || [];
+  const sel = $('planpick'), opts = hState.plans.length ? hState.plans.map(p => [p.id, p.provider + ' ' + p.name]) : hState.agents.filter(a => a.group === 'maker').map(a => [a.bin, a.name + ', ' + a.maker]);
+  const first = el('option', deckT('setup.harness.plan.choose', 'Choose one')); first.value = '';
+  sel.replaceChildren(first, ...opts.map(([v2, t]) => { const o = el('option', t); o.value = v2; return o; }));
+  sel.value = opts.some(o => o[0] === hState.pick) ? hState.pick : '';
+  hDraw();
+}
+function hTrack(t) {
+  hState.track = t; hStore('track', t);
+  document.querySelectorAll('[data-use]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.use === t)));
+  $('planrow').hidden = t !== 'plan';
+  hDraw();
+}
+document.querySelectorAll('[data-use]').forEach(b => { b.onclick = () => hTrack(b.dataset.use); });
+$('planpick').onchange = e => { hState.pick = e.target.value; hStore('pick', hState.pick); hDraw(); };
+$('dirsearch').oninput = e => {
+  const q = e.target.value.trim().toLowerCase(); let shown = 0;
+  document.querySelectorAll('#dirbox .dir li').forEach(li => { const on = !q || li.textContent.toLowerCase().includes(q); li.hidden = !on; shown += on; });
+  document.querySelectorAll('#dirbox .dir h3').forEach(h => { h.hidden = !!q && ![...h.nextElementSibling.children].some(li => !li.hidden); });
+  $('dirnone').hidden = !q || shown > 0;
+};
+window.harnessRefresh = () => hLoad(true);
+hState.pick = hStore('pick') || '';
+hLoad(false).then(() => hTrack(hStore('track') === 'plan' ? 'plan' : 'free'));
 
 // Voice (S70b): each option with its facts and the one that fits this computer; nothing downloads before the
 // person picks one and presses the button, which names the size
@@ -1193,7 +1252,6 @@ function voiceBtn() {
 }
 function showVoice(d) {
   voiceData = d;
-  renderLater();
   const cards = d.cards || [];
   $('voicehw').textContent = 'hi.ai may use ' + (d.ram_gb ? d.ram_gb + ' GB of memory and ' : '') + d.cpus + ' processor threads here. ' + (cards.length ? 'Graphics card: ' + cards.join(', ') + '.' : 'No graphics card found, so speech to text writes on the processor.');
   if (!d.options.some(o => o.id === voiceSel)) voiceSel = d.choice || d.recommended;
@@ -1212,7 +1270,30 @@ function showVoice(d) {
     return b;
   }));
   voiceBtn();
+  showAsk(d.choice === 'off' ? false : d.choice ? true : voiceYes);
 }
+// the first question: nothing is chosen until the person answers; a saved pick shows as its answer
+let voiceYes = null;
+function showAsk(yes) {
+  voiceYes = yes;
+  $('voiceyes').setAttribute('aria-pressed', String(yes === true));
+  $('voiceno').setAttribute('aria-pressed', String(yes === false));
+  $('voicebody').hidden = yes !== true;
+  $('voiceoff').hidden = yes !== false;
+}
+$('voiceyes').onclick = () => showAsk(true);
+$('voiceno').onclick = async () => {
+  showAsk(false);
+  try { showVoice(await post('/voice/choose', { choice: 'off', language: null })); showAsk(false); }
+  catch (x) { $('voiceoff').textContent = x.message; }
+};
+// the microphone is asked for here, on this click only, and released at once: speaking itself starts it again
+$('voicemic').onclick = async () => {
+  const st = $('voicemicst'); st.className = 'sub';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { st.textContent = deckT('setup.voice.mic.none', 'This window cannot use a microphone.'); return; }
+  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); st.textContent = deckT('setup.voice.mic.ok', 'The microphone is allowed.'); }
+  catch (x) { st.className = 'sub err'; st.textContent = deckT('setup.voice.mic.no', 'The microphone was not allowed. Allow it in the window or system settings, then press the button again.'); }
+};
 async function followVoice() {
   const bar = $('voicebar'), msg = $('voicemsg');
   for (;;) {
@@ -1240,7 +1321,7 @@ async function voicePick(fileOk) {
       msg.replaceChildren(j.ask + ' ', b); go.disabled = false; return;
     }
     if (o.id === 'cloud') $('vckey').value = '';
-    if (j.options) { msg.textContent = o.id === 'off' ? 'Voice is off. Speak is hidden in every box.' : 'Saved: ' + o.name + '.'; showVoice(j); }
+    if (j.options) { msg.textContent = o.id === 'off' ? deckT('setup.voice.off', 'Voice is off. Speak is hidden in every box.') : 'Saved: ' + o.name + '.'; showVoice(j); }
     else await followVoice();
   } catch (x) { msg.textContent = x.message; msg.className = 'sub err'; $('voicebar').hidden = true; voiceBtn(); }
 }
@@ -1341,6 +1422,7 @@ vikBox.append(vikFacts, vikGo, vikBar, vikMsg, vikWriter, vikWhy, vikOff);
 embedBox.append(vikBox);
 let vikData = null;
 function showVik(j) {
+  if (!j || j.error) return; // an answer with no OpenViking facts changes nothing
   vikData = j;
   const mine = j.state === 'managed', own = j.state === 'own';
   vikGo.hidden = mine || own; vikOff.hidden = !mine || j.running; vikWriter.hidden = !mine; vikWhy.hidden = !mine;
@@ -1386,33 +1468,50 @@ vikOff.onclick = async ev => {
 };
 followVik();
 
+// The server sends English with the option id. Fixed texts take a deck key built from the id; the few lines that carry a
+// number or a state are matched by their shape. A text that matches nothing stays as the server sent it.
+const BRAIN_LINES = [
+  [/^This computer has ([\d.]+) GB of memory and OpenViking answers here\.$/, m => fill('setup.brain.reason.meaning', 'This computer has {ram} GB of memory and OpenViking answers here.', { ram: m[1] })],
+  [/^This computer has ([\d.]+) GB of memory\. Search by meaning needs (\d+) GB, so notes only is kept\.$/, m => fill('setup.brain.reason.low', 'This computer has {ram} GB of memory. Search by meaning needs {min} GB, so notes only is kept.', { ram: m[1], min: m[2] })],
+  [/^OpenViking is not set up or does not answer yet, so notes only is kept\.$/, m => deckT('setup.brain.reason.noviking', m[0])],
+  [/^The memory of this computer is not known, so notes only is kept\.$/, m => deckT('setup.brain.reason.unknown', m[0])],
+  [/^Search by meaning needs OpenViking running here and answering, and enough memory\. It is recommended once it is\.$/, m => deckT('setup.brain.mneeds', m[0])],
+  [/^OpenViking on this computer, open source under AGPL-3\.0, run unmodified\. Not set up yet: install it below with one click, after the embedding model\.$/, m => deckT('setup.brain.need.viking.none', m[0])],
+  [/^OpenViking on this computer, open source under AGPL-3\.0, run unmodified\. It answers now\.$/, m => deckT('setup.brain.need.viking.up', m[0])],
+  [/^OpenViking on this computer, open source under AGPL-3\.0, run unmodified\. It is set up but does not answer\.$/, m => deckT('setup.brain.need.viking.down', m[0])],
+  [/^An embedding model: (.+), (\d+) MB\.$/, m => fill('setup.brain.need.embed', 'An embedding model: {name}, {mb} MB.', { name: m[1], mb: m[2] })],
+  [/^A writer for the short line of each note: .* A model server is set up\.$/, m => deckT('setup.brain.need.writer.yes', m[0])],
+  [/^A writer for the short line of each note: .* None is set up yet\.$/, m => deckT('setup.brain.need.writer.no', m[0])],
+];
+const brainLine = text => { for (const [re, fn] of BRAIN_LINES) { const m = re.exec(text || ''); if (m) return fn(m); } return text; };
 function brainBtn() {
   const d = brainData, go = $('braingo'), o = d.options.find(x => x.id === brainSel);
   go.disabled = !o || o.id === d.choice;
-  go.textContent = !o ? 'Pick one above' : o.id === d.choice ? 'In use' : 'Use it';
+  go.textContent = !o ? deckT('setup.brain.go.none', 'Pick one above') : o.id === d.choice ? deckT('setup.brain.go.in', 'In use') : deckT('setup.brain.go.use', 'Use it');
 }
 function showBrain(d) {
   brainData = d;
-  renderLater();
-  $('brainhw').textContent = 'hi.ai may use ' + (d.ram_gb ? gb(d.ram_gb) : 'an unknown amount') + ' of memory here.' + (d.meaning_needs ? ' ' + d.meaning_needs : '');
+  $('brainhw').textContent = fill('setup.brain.hw', 'hi.ai may use {ram} of memory here.', { ram: d.ram_gb ? gb(d.ram_gb) : deckT('setup.brain.hw.unk', 'an unknown amount') }) + (d.meaning_needs ? ' ' + brainLine(d.meaning_needs) : '');
   if (!d.options.some(o => o.id === brainSel && o.offered)) brainSel = d.choice || d.recommended;
   $('brainopts').replaceChildren(...d.options.map(o => {
     const selected = o.offered && o.id === brainSel;
     const b = el('div', null, 'offer path');
     if (o.offered) b.setAttribute('aria-pressed', String(selected));
-    b.append(el('b', o.name));
-    if (o.id === d.recommended) b.append(el('em', 'Recommended for this computer', 'rec'));
-    if (o.id === d.choice) b.append(el('em', 'In use now', 'rec now'));
-    b.append(el('span', o.about));
+    b.append(el('b', deckT('setup.brain.o.' + o.id + '.name', o.name)));
+    if (o.id === d.recommended) { b.append(el('em', deckT('setup.brain.rec', 'Recommended for this computer'), 'rec')); b.append(el('span', brainLine(d.reason))); }
+    if (o.id === d.choice) b.append(el('em', deckT('setup.brain.now', 'In use now'), 'rec now'));
+    if (!o.offered) {
+      b.append(el('em', deckT('setup.brain.dev', 'In development'), 'rec'));
+      b.append(el('span', deckT('setup.brain.dev.line', 'More will be added beside OpenViking.')));
+      b.append(el('span', fill('setup.brain.dev.names', 'On the list: {names}', { names: o.tools.map(t => t.name).join(', ') })));
+    } else b.append(el('span', deckT('setup.brain.o.' + o.id + '.about', o.about)));
     const f = el('span', null, 'facts');
-    f.append(...o.needs.map(t => el('span', 'Needs: ' + t)));
-    if (o.leaves) f.append(el('span', 'What leaves this computer: ' + o.leaves));
-    for (const t of o.tools || []) f.append(el('span', t.name + ': ' + t.why));
-    if (o.tools) f.append(el('span', 'Taken from a research report of 15 Nov 2026. hi.ai has not tested these.'));
+    f.append(...o.needs.map(t => el('span', fill('setup.brain.needs', 'Needs: {t}', { t: brainLine(t) }))));
+    if (o.leaves) f.append(el('span', fill('setup.brain.leaves', 'What leaves this computer: {t}', { t: deckT('setup.brain.o.' + o.id + '.leaves', o.leaves) })));
     b.append(f);
     if (o.id === 'meaning') b.append(embedBox);
     if (o.offered) {
-      const pickBtn = el('button', selected ? 'Picked' : 'Pick');
+      const pickBtn = el('button', selected ? deckT('setup.brain.picked', 'Picked') : deckT('setup.brain.pick', 'Pick'));
       pickBtn.type = 'button';
       pickBtn.setAttribute('aria-pressed', String(selected));
       pickBtn.onclick = ev => { ev.stopPropagation(); brainSel = o.id; showBrain(brainData); };
@@ -1429,10 +1528,11 @@ $('braingo').onclick = async () => {
   go.disabled = true; msg.className = 'sub'; msg.textContent = '';
   try {
     const j = await post('/brain/choose', { choice: brainSel });
-    msg.textContent = 'Saved: ' + o.name + '.' + (o.id === 'meaning' && !o.ready ? ' Until OpenViking runs, agents read the vault folder.' : '');
+    msg.textContent = fill('setup.brain.saved', 'Saved: {name}.', { name: deckT('setup.brain.o.' + o.id + '.name', o.name) }) + (o.id === 'meaning' && !o.ready ? ' ' + deckT('setup.brain.saved.wait', 'Until OpenViking runs, agents read the vault folder.') : '');
     showBrain(j);
   } catch (x) { msg.textContent = x.message; msg.className = 'sub err'; brainBtn(); }
 };
+hiaiDeck.onChange(() => { if (brainData) showBrain(brainData); });
 fetch('/brain/options.json').then(r => r.json()).then(showBrain).catch(x => { $('brainmsg').textContent = x.message; $('brainmsg').className = 'sub err'; });
 fetch('/voice/options.json').then(r => r.json()).then(d => {
   showVoice(d);
@@ -1444,7 +1544,6 @@ fetch('/voice/options.json').then(r => r.json()).then(d => {
 // and the plain-language guide (hidden by Pro Mode).
 try { document.documentElement.dataset.guide = localStorage.getItem('hi.ai.guide') === 'off' ? 'off' : 'on'; } catch {}
 // Pro Mode flips the welcome at once; before /setup has answered there is nothing to flip (an early call would mark a returning person as first)
-addEventListener('hiai-guide', () => { if (lastSetup) firstMode(lastSetup.first); });
 let gitData = null, gitHostTab = null;
 const HOST_GUIDE = {
   github: {
@@ -1537,10 +1636,11 @@ function renderGitGuide(d) {
   const s3 = el('li');
   s3.append(el('strong', 'Test the connection'), copyRow(sshTestFor(gitHostTab, d)), el('div', 'Optional host CLI (' + g.cli + '):', 'sub'), copyRow(cliLoginFor(gitHostTab, d)));
   ol.append(s1, s2, s3);
+  if (gitHostTab === 'forgejo') { const s4 = el('li'); s4.append(el('strong', deckT('setup.git.runner.t', 'Optional: run automation on your own machine')), el('div', deckT('setup.git.runner.d', 'Forgejo runs its automation jobs on a runner you install yourself. '), 'sub').appendChild(link('https://forgejo.org/docs/latest/admin/actions/runner-installation/', deckT('setup.git.runner.l', 'Forgejo runner guide'))).parentNode); ol.append(s4); }
   $('githoststeps').replaceChildren(ol);
 }
 function renderGit(d) {
-  gitData = d; renderLater();
+  gitData = d;
   const row = (markCls, name, what, stText, cmd, extraNode) => {
     const li = el('li', null, markCls);
     const w = el('span', null, 'what');
@@ -1551,24 +1651,26 @@ function renderGit(d) {
     return li;
   };
   const rows = [];
+  const FOUND = deckT('setup.git.found', 'found'), MISSING = deckT('setup.git.missing', 'missing'), NOVER = deckT('setup.git.nover', 'found, version not read');
   rows.push(d.git.installed
-    ? row('ok', 'git', d.git.version || 'found, version not read', 'found')
-    : row('missing', 'git', d.git.install ? 'not found' : 'not found · see git-scm.com', 'missing', d.git.install || null));
+    ? row('ok', 'git', d.git.version || NOVER, FOUND)
+    : row('missing', 'git', d.git.install ? deckT('setup.git.notfound', 'not found') : deckT('setup.git.notfound.see', 'not found · see git-scm.com'), MISSING, d.git.install || null));
   rows.push(d.user_name
-    ? row('ok', 'user.name', d.user_name, 'found')
-    : row('missing', 'user.name', 'not set', 'missing', 'git config --global user.name "Your Name"'));
+    ? row('ok', 'user.name', d.user_name, FOUND)
+    : row('missing', 'user.name', deckT('setup.git.notset', 'not set'), MISSING, 'git config --global user.name "Your Name"'));
   rows.push(d.user_email
-    ? row('ok', 'user.email', d.user_email, 'found')
-    : row('missing', 'user.email', 'not set', 'missing', 'git config --global user.email "you@example.com"'));
+    ? row('ok', 'user.email', d.user_email, FOUND)
+    : row('missing', 'user.email', deckT('setup.git.notset', 'not set'), MISSING, 'git config --global user.email "you@example.com"'));
   rows.push(d.ssh_keys.length
-    ? row('ok', 'SSH public key', d.ssh_keys.join(', '), 'found')
-    : row('missing', 'SSH public key', 'no .pub file in ~/.ssh', 'missing', 'ssh-keygen -t ed25519 -C "you@example.com"'));
+    ? row('ok', deckT('setup.git.sshkey', 'SSH public key'), d.ssh_keys.join(', '), FOUND)
+    : row('missing', deckT('setup.git.sshkey', 'SSH public key'), deckT('setup.git.nopub', 'no .pub file in ~/.ssh'), MISSING, 'ssh-keygen -t ed25519 -C "you@example.com"'));
   for (const c of d.host_clis) {
+    const nm = fill('setup.git.cli', '{name} ({host} CLI)', { name: c.name, host: c.host });
     if (c.installed) {
-      rows.push(row('ok', c.name + ' (' + c.host + ' CLI)', c.version || 'found, version not read', 'found'));
+      rows.push(row('ok', nm, c.version || NOVER, FOUND));
     } else {
-      const info = el('span'); info.append('optional · ', link(c.page, c.page.replace(/^https:\/\//, '').replace(/\/$/, '')));
-      rows.push(row('unknown', c.name + ' (' + c.host + ' CLI)', null, 'missing', null, info));
+      const info = el('span'); info.append(deckT('setup.git.optional', 'optional') + ' · ', link(c.page, c.page.replace(/^https:\/\//, '').replace(/\/$/, '')));
+      rows.push(row('unknown', nm, null, MISSING, null, info));
     }
   }
   $('gitrows').replaceChildren(...rows);
@@ -1617,9 +1719,71 @@ async function loadGit() {
   try {
     const r = await fetch('/setup/git.json'), d = await r.json();
     if (!r.ok) throw new Error(d.error || 'The git check failed.');
-    renderGit(d);
+    renderGit(d); prefillGitId(d); gitHubSignIn(d);
   } catch (x) { $('gitmsg').textContent = x.message; $('gitmsg').className = 'sub err'; }
 }
+// Git identity and a forge token (S112): the name and email git needs, and one live check of a forge token
+const gitT = (key, guided) => hiaiDeck.t(key, guided);
+function prefillGitId(d) {
+  if (d.user_name && !$('gitname').value) $('gitname').value = d.user_name;
+  if (d.user_email && !$('gitemail').value) $('gitemail').value = d.user_email;
+}
+$('gitid').onsubmit = async e => {
+  e.preventDefault();
+  const msg = $('gitidmsg');
+  try {
+    const r = await post('/setup/git-identity', { name: $('gitname').value, email: $('gitemail').value });
+    msg.textContent = deckT('setup.git.id.saved', 'Saved for this computer: ') + r.user_name + ' <' + r.user_email + '>';
+    msg.className = 'sub';
+    loadGit();
+  } catch (x) { msg.textContent = x.message; msg.className = 'sub err'; }
+};
+// the GitHub sign-in: a button when gh is installed (it opens in the terminal drawer, as the agent sign-ins do), else its command
+function gitHubSignIn(d) {
+  const gh = (d.host_clis || []).find(c => c.id === 'gh');
+  if (!gh || !gh.installed) { $('gitgh').replaceChildren(copyRow('gh auth login')); return; }
+  const b = el('button', deckT('setup.git.fg.gh.btn', 'Sign in to GitHub'));
+  b.type = 'button'; b.className = 'go';
+  b.onclick = async () => {
+    b.disabled = true;
+    try { const j = await post('/setup/signin/gh'); showTerm('GitHub', j.term, deckT('setup.sign.verb', 'Sign in')); }
+    catch (x) { $('gitmsg').textContent = x.message; $('gitmsg').className = 'sub err'; }
+    b.disabled = false;
+  };
+  $('gitgh').replaceChildren(b);
+}
+gitHubSignIn({});
+const FORGE_NAME = { github: 'GitHub', forgejo: 'Forgejo', gitea: 'Gitea', gitlab: 'GitLab' };
+function forgeCause(r, kind) {
+  const word = { token: deckT('setup.git.fg.e-token', 'The forge refused the token. Check that you copied all of it, that it has not expired and that it may read your user.'),
+    quota: deckT('setup.git.fg.e-quota', 'The forge says too many requests. Wait a minute and try again.'),
+    address: deckT('setup.git.fg.e-address', 'The address answered, but not as this kind of forge. Check the address and the forge kind: '),
+    network: deckT('setup.git.fg.e-network', 'Nothing answered at that address. Check the address and your network.') }[r.cause];
+  if (!word) return deckT('setup.git.fg.e-other', 'The forge answered with an error. Try again later. HTTP status: ') + (r.status || 'none');
+  return word + (r.cause === 'address' ? FORGE_NAME[kind] : '');
+}
+function forgeResult(r, kind) {
+  const msg = $('forgemsg');
+  if (r.no_keyring) {
+    const b = el('button', deckT('setup.git.fg.file', 'Keep it in a file')); b.type = 'button';
+    b.onclick = () => { b.disabled = true; sendForge(true); };
+    msg.className = 'sub'; msg.replaceChildren(r.ask + ' ', b);
+    return;
+  }
+  msg.className = r.ok ? 'sub' : 'sub err';
+  if (!r.ok) { msg.textContent = forgeCause(r, kind); return; }
+  const scopes = r.scopes ? deckT('setup.git.fg.scopes', 'Scopes: ') + (r.scopes.join(', ') || deckT('setup.git.fg.none', 'none')) + '.' : deckT('setup.git.fg.noscopes', 'This forge does not report scopes.');
+  msg.textContent = deckT('setup.git.fg.ok', 'Works. Signed in as ') + r.account + '. ' + scopes + ' ' + (r.key_note || '');
+  $('forgetoken').value = '';
+}
+async function sendForge(fileOk) {
+  const kind = $('forgekind').value;
+  try {
+    forgeResult(await post('/setup/forge-test', { kind, address: $('forgeaddr').value, token: $('forgetoken').value, file_ok: !!fileOk }), kind);
+  } catch (x) { $('forgemsg').textContent = x.message; $('forgemsg').className = 'sub err'; }
+}
+$('gitforge').onsubmit = e => { e.preventDefault(); sendForge(false); };
+$('forgekind').onchange = () => { $('forgeaddr').placeholder = $('forgekind').value === 'github' ? deckT('setup.git.fg.addr-gh', 'Empty for github.com') : deckT('setup.git.fg.addr-ph', 'https://git.example.org'); };
 loadGit();
 (async () => {
   const jx = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -1636,6 +1800,573 @@ loadGit();
     document.getElementById('jnote').textContent = res.ok ? 'Saved. Press "Ask the judge" on a finding in the Checker.' : d.error;
   };
 })();
+
+// the Helper step: Off, Local or Cloud, and the model; it is the idea box's writer in agents.json, saved at once
+async function helperStep() {
+  let d; try { const r = await fetch('/setup/connections.json'); d = await r.json(); if (!r.ok) return; } catch (x) { return; }
+  const role = d.roles.find(r => r.key === 'idea'), places = d.places || {}, sel = $('helpermodel');
+  const where = v => (v ? (places[v] === 'local' ? 'local' : 'cloud') : 'off');
+  let mode = where(role.value);
+  const recommended = d.choices.some(c => places[c] === 'local') ? 'local' : d.choices.length ? 'cloud' : 'off';
+  document.querySelectorAll('[data-helper]').forEach(b => {
+    if (b.dataset.helper === recommended && !b.querySelector('.rec')) b.append(el('i', deckT('setup.helper.rec', 'Recommended for this computer'), 'rec'));
+  });
+  const show = () => {
+    document.querySelectorAll('[data-helper]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.helper === mode)));
+    const list = d.choices.filter(c => places[c] === mode);
+    $('helpermodelrow').hidden = mode === 'off' || !list.length;
+    sel.replaceChildren(...[el('option', deckT('setup.helper.pick', 'Choose one'))].concat(list.map(c => el('option', c))));
+    sel.options[0].value = ''; list.forEach((c, i) => { sel.options[i + 1].value = c; });
+    sel.value = role.value && list.includes(role.value) ? role.value : '';
+    $('helpermsg').textContent = mode === 'off' ? '' : list.length ? '' : (mode === 'local' ? deckT('setup.helper.nolocal', 'No model server is set up on this computer yet. Add one in Models.') : deckT('setup.helper.nocloud', 'No cloud model or agent is set up yet. Add one in Models.'));
+  };
+  const save = async v => {
+    try { await post('/setup/connection', { key: 'idea', value: v }); role.value = v; $('helpermsg').textContent = (v ? deckT('setup.helper.saved', 'Saved. The stars and the idea box use this model now.') : deckT('setup.helper.saved.off', 'Saved. The helper is off.')); }
+    catch (x) { $('helpermsg').textContent = x.message; }
+  };
+  document.querySelectorAll('[data-helper]').forEach(b => { b.onclick = () => { mode = b.dataset.helper; show(); if (mode === 'off') save(''); }; });
+  sel.onchange = () => { if (sel.value) save(sel.value); };
+  show();
+}
+helperStep();
+
+// the nine steps (S105 to S118): GET /setup/flow.json says which is current; Skip is POST /setup/skip, and a skipped step stays
+const STEP_ORDER = ['computer', 'models', 'brain', 'harness', 'helper', 'voice', 'git', 'phone', 'updates'];
+const STEP_NAME = { computer: 'This computer', models: 'Models', brain: 'Brain', harness: 'Harness', helper: 'Helper', voice: 'Voice', git: 'Git', phone: 'Phone', updates: 'Updates' };
+const STATE_WORD = { todo: 'To do', done: 'Done', skipped: 'Skipped', blocked: 'Blocked' };
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
+let verifying = true, flow = null, view = null, forced = false, cur = 'computer';
+const byStep = () => Object.fromEntries((flow ? flow.steps : []).map(x => [x.step, x]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const say = t => { $('live').textContent = t; };
+const guided = () => hiaiDeck.mode() === 'guided';
+const hasOpen = () => !!flow && flow.steps.some(x => x.state === 'todo');
+const fill = (key, guidedText, vars) => Object.entries(vars || {}).reduce((t, [k, v]) => t.replace('{' + k + '}', v), deckT(key, guidedText));
+const stateKey = x => x.step === 'harness' && verifying && x.state === 'todo' ? 'checking' : x.state;
+const stateWord = x => deckT('setup.state.' + stateKey(x), stateKey(x) === 'checking' ? 'Checking' : STATE_WORD[x.state]);
+const stepName = k => deckT('setup.step.' + k, STEP_NAME[k]);
+
+// Phone step: the mesh line (each tool answers for itself), the phone link switch and the pairing code. The code is asked
+// for only on a click, and it hides itself after 60 seconds and whenever the person changes step or leaves the page.
+var pairTimer = 0;
+const PAIR_SHOWN_MS = 60000;
+function hidePairing() {
+  clearTimeout(pairTimer); pairTimer = 0;
+  const box = $('phonepair'); if (!box || box.hidden) return;
+  box.hidden = true; $('phoneqr').removeAttribute('src');
+  $('phoneshow').textContent = deckT('setup.phone.code.show', 'Show pairing code'); $('phoneshow').setAttribute('aria-expanded', 'false');
+}
+async function showPairing() {
+  let j = null; try { const r = await fetch('/phone/link.json'); j = r.ok ? await r.json() : null; } catch { j = null; }
+  if (!j || !j.link) { $('phonestate').textContent = deckT('setup.phone.code.ran', 'This code ran out. Press New pairing code.'); return; }
+  $('phoneqr').alt = deckT('setup.phone.code.alt', 'QR code that pairs a phone');
+  $('phoneqr').src = '/phone/qr.svg?' + Date.now();
+  $('phonepair').hidden = false;
+  $('phoneshow').textContent = deckT('setup.phone.code.hide', 'Hide pairing code'); $('phoneshow').setAttribute('aria-expanded', 'true');
+  clearTimeout(pairTimer); pairTimer = setTimeout(hidePairing, PAIR_SHOWN_MS);
+}
+function meshLine(m) {
+  if (!m.connected) return fill('setup.phone.mesh.off', '{name} is set up on this computer but not connected. Connect it, then press Check again.', { name: m.name });
+  return m.device ? fill('setup.phone.mesh.found', 'This computer is connected to {name} as {device}. A phone on the same network can reach hi.ai.', { name: m.name, device: m.device })
+    : fill('setup.phone.mesh.found.nodevice', 'This computer is connected to {name}. A phone on the same network can reach hi.ai.', { name: m.name });
+}
+async function loadPhone() {
+  let j = null; try { const r = await fetch('/phone.json'); j = r.ok ? await r.json() : null; } catch { j = null; }
+  if (!j) { $('phonestate').textContent = deckT('setup.checks.fail', 'hi.ai could not run its checks.'); return; }
+  $('phonestate').textContent = j.on ? deckT('setup.phone.switch.online', 'The phone link is on. Show a pairing code to link a phone.') : deckT('setup.phone.switch.offline', 'The phone link is off. Nothing listens for a phone.');
+  $('phoneon').textContent = j.on ? deckT('setup.phone.code.new', 'New pairing code') : deckT('setup.phone.switch.on', 'Switch on');
+  $('phoneoff').hidden = !j.on; $('phoneshowbox').hidden = !j.on;
+  if (!j.on) hidePairing();
+}
+async function phoneSwitch(path) {
+  $('phoneon').disabled = true; $('phoneoff').disabled = true;
+  try { await post(path); if (path === '/phone/on') await showPairing(); } catch (x) { $('phonestate').textContent = x.message; }
+  $('phoneon').disabled = false; $('phoneoff').disabled = false;
+  await loadPhone();
+}
+async function loadMesh() {
+  $('meshst').textContent = deckT('setup.phone.mesh.checking', 'Checking the private network.');
+  let j = null; try { const r = await fetch('/setup/mesh.json'); j = r.ok ? await r.json() : null; } catch { j = null; }
+  const m = j && j.mesh;
+  if (!j) $('meshst').textContent = deckT('setup.checks.fail', 'hi.ai could not run its checks.');
+  else $('meshst').textContent = m ? meshLine(m) : deckT('setup.phone.mesh.none', 'No private network found. A phone cannot reach hi.ai yet.');
+  $('meshhelp').hidden = !!(m && m.connected);
+  $('phonebox').hidden = !(m && m.connected);
+  if (m && m.connected) await loadPhone();
+}
+$('meshcheck').onclick = loadMesh;
+$('phoneon').onclick = () => phoneSwitch('/phone/on');
+$('phoneoff').onclick = () => phoneSwitch('/phone/off');
+$('phoneshow').onclick = () => { if ($('phonepair').hidden) showPairing(); else hidePairing(); };
+window.addEventListener('pagehide', hidePairing);
+document.addEventListener('visibilitychange', () => { if (document.hidden) hidePairing(); });
+$('meshlinks').replaceChildren(link('https://tailscale.com/download', deckT('setup.phone.mesh.tailscale', 'Tailscale setup')), document.createTextNode(' '), link('https://www.zerotier.com', deckT('setup.phone.mesh.zerotier', 'ZeroTier setup')));
+loadMesh();
+// the phone notice: the address is never read back, only its host (GET /phone.json); the server checks it
+let noticeSet = false;
+function noticeSay(text, bad) { const s = $('noticest'); s.className = bad ? 'sub err' : 'sub'; s.textContent = text; }
+async function loadNotice() {
+  let j = null; try { const r = await fetch('/phone.json'); j = r.ok ? await r.json() : null; } catch { j = null; }
+  const n = j && j.notice; if (!n) return noticeSay(deckT('setup.checks.fail', 'hi.ai could not run its checks.'), true);
+  noticeSet = !!n.set; $('noticetest').disabled = !noticeSet; $('noticeremove').disabled = !noticeSet;
+  noticeSay(n.set ? fill('setup.phone.notice.on', 'Notices go to {host}. The rest of the address stays on this computer.', { host: n.host }) : deckT('setup.phone.notice.off', 'No address is saved. No phone notice is sent.'));
+}
+async function noticeSave(address) {
+  try { const n = await post('/phone/notice', { address }); $('noticeaddr').value = ''; await loadNotice(); noticeSay(n.set ? fill('setup.phone.notice.saved', 'Saved. Notices go to {host}.', { host: n.host }) : deckT('setup.phone.notice.removed', 'Removed. No phone notice is sent.')); }
+  catch (x) { noticeSay(x.message, true); }
+}
+$('noticesave').onclick = () => { const a = $('noticeaddr').value.trim(); if (!a) return noticeSay(deckT('setup.phone.notice.empty', 'Type an address first, or press Remove address to switch the notice off.'), true); noticeSave(a); };
+$('noticeremove').onclick = () => noticeSave('');
+$('noticetest').onclick = async () => {
+  if (!noticeSet) return noticeSay(deckT('setup.phone.notice.test.none', 'Save an address first, then send a test.'), true);
+  $('noticetest').disabled = true;
+  try { await post('/phone/notice/test'); noticeSay(deckT('setup.phone.notice.test.ok', 'The test notice was sent. Check your phone. The text is: This is a test notice from hi.ai')); } catch (x) { noticeSay(x.message, true); }
+  $('noticetest').disabled = !noticeSet;
+};
+loadNotice();
+// the person decides in the chooser; a step bar click opens that step by hand in Guided and scrolls to it in Dragon
+function goStep(k) { if (guided() && flow) showView('manual', k); else { const c = document.querySelector('[data-step="' + k + '"]'); if (c) c.scrollIntoView(); } }
+function renderFlow() {
+  if (!flow) return;
+  const by = byStep(), here = view === 'manual' ? cur : flow.current;
+  $('stepbar').replaceChildren(...STEP_ORDER.filter(k => by[k]).map(k => {
+    const x = by[k], li = el('li', null, x.state), a = el('a'); a.href = '#step-' + k;
+    if (here === k) a.setAttribute('aria-current', 'step');
+    a.onclick = ev => { ev.preventDefault(); goStep(k); };
+    a.append(el('b', stepName(k)), el('span', stateWord(x), 'st'));
+    li.append(a); return li;
+  }));
+  document.querySelectorAll('[data-step]').forEach(card => {
+    const k = card.dataset.step, x = by[k]; if (!x) return;
+    let head = card.querySelector(':scope > .stephead');
+    if (!head) { head = el('div', null, 'stephead'); head.append(el('span', null, 'st')); if (k !== 'computer') { const b = el('button', null, 'skip'); b.type = 'button'; head.append(b); } card.prepend(head); }
+    if (card.id.startsWith('step-')) head.classList.add('own');
+    head.querySelector('.st').textContent = stateWord(x);
+    const b = head.querySelector('.skip');
+    if (b) { b.textContent = x.state === 'skipped' ? deckT('setup.skip.open', 'Open again') : deckT('setup.skip.skip', 'Skip'); b.onclick = async () => { b.disabled = true; try { await setSkip(k, x.state !== 'skipped'); } catch (e) { b.disabled = false; } }; }
+    card.classList.toggle('skipped', x.state === 'skipped');
+  });
+  renderView();
+}
+async function setSkip(k, skip) { flow = await post('/setup/skip', { step: k, skip }); renderFlow(); }
+// the harness step says Checking until the check answers; nothing waits for it
+fetch('/agents/verify.json').catch(() => 0).finally(() => { verifying = false; renderFlow(); });
+async function loadFlow() { try { flow = await (await fetch('/setup/flow.json')).json(); if (!flow.steps) flow = null; } catch { flow = null; } renderFlow(); }
+
+// the views: the chooser (Guided, while a step is open), Express, Manual, and the whole page (always in Dragon mode)
+function showView(v, k) {
+  const was = view; view = v; if (k) cur = k;
+  renderFlow();
+  const target = { chooser: 'chooser', express: 'express', manual: 'wizard' }[v];
+  if (target && (was !== v || k)) { $(target).focus(); say(v === 'manual' ? $('wiz-h').textContent : $(target).querySelector('h2').textContent); }
+  if (v === 'express' && was !== 'express') loadExpress();
+  hidePairing();
+  if (v === 'manual' && k === 'phone') loadMesh();
+}
+function renderView() {
+  if (!flow) return;
+  if (!guided()) { view = 'page'; forced = true; }
+  else if (!view || forced) { view = hasOpen() ? 'chooser' : 'page'; forced = false; }
+  document.body.dataset.setupView = view; // the guide card steps aside while a choice or a step is open
+  $('chooser').hidden = view !== 'chooser'; $('express').hidden = view !== 'express'; $('wizard').hidden = $('wiznav').hidden = view !== 'manual';
+  $('reopen').hidden = !(view === 'page' && guided());
+  $('steps').classList.toggle('manual', view === 'manual');
+  [...$('steps').children].forEach(n => n.classList.toggle('off', view === 'chooser' || view === 'express' || (view === 'manual' && (n.dataset.step || (n.id === 'conn' ? 'models' : '')) !== cur)));
+  if (view === 'chooser') {
+    const open = flow.steps.filter(x => x.state === 'todo').map(x => stepName(x.step));
+    $('chooser-left').textContent = open.length ? fill('setup.choose.left', 'Still open: {list}.', { list: open.join(', ') }) : '';
+  }
+  if (view === 'manual') renderWizard();
+}
+$('pick-express').onclick = () => showView('express');
+// a person who has not been through Setup starts at step 1 and sees what hi.ai found first; blocked counts as untouched
+const manualStart = () => flow.steps.slice(1).every(x => x.state === 'todo' || x.state === 'blocked') ? flow.steps[0].step : (flow.steps.find(x => x.state === 'todo') || flow.steps[0]).step;
+$('pick-manual').onclick = () => showView('manual', manualStart());
+// the idea page sends a first run back here unless the person said to look around (hi.ai.look)
+const toApp = () => { try { sessionStorage.setItem('hi.ai.look', '1'); } catch { /* private window: the app may send the person back */ } location.href = '/idea'; };
+$('pick-skip').onclick = toApp;
+$('reopenbtn').onclick = () => showView('chooser');
+$('xback').onclick = () => showView('chooser');
+$('xmanual').onclick = () => showView('manual', manualStart());
+
+// Manual: one step at a time, opened by its three plain parts
+function renderWizard() {
+  const i = STEP_ORDER.indexOf(cur), x = byStep()[cur], last = i === STEP_ORDER.length - 1;
+  $('wiz-h').textContent = fill('setup.wiz.step', 'Step {n} of {t}: {name}', { n: i + 1, t: STEP_ORDER.length, name: stepName(cur) });
+  $('wizst').textContent = stateWord(x);
+  for (const part of ['what', 'why', 'skip']) $('wiz-' + part).textContent = deckT('setup.manual.' + cur + '.' + part, '');
+  const why = x.state === 'blocked' && x.reason ? deckT('setup.blocked.' + x.reason.replace('_', '-'), '') : '';
+  $('wizblock').textContent = why; $('wizblock').hidden = !why;
+  $('wizskip').hidden = cur === 'computer' || x.state === 'done';
+  $('wizskip').textContent = x.state === 'skipped' ? deckT('setup.skip.open', 'Open again') : deckT('setup.skip.skip', 'Skip');
+  $('wiznext').textContent = last ? deckT('setup.nav.finish', 'Finish') : deckT('setup.nav.next', 'Next');
+}
+const manualMove = d => {
+  const i = STEP_ORDER.indexOf(cur) + d;
+  if (i < 0) return showView('chooser');
+  if (i >= STEP_ORDER.length) { toApp(); return; }
+  showView('manual', STEP_ORDER[i]);
+};
+$('wizback').onclick = () => manualMove(-1);
+$('wiznext').onclick = () => manualMove(1);
+$('wizskip').onclick = async () => {
+  const x = byStep()[cur]; $('wizskip').disabled = true;
+  try { await setSkip(cur, x.state !== 'skipped'); if (x.state !== 'skipped') manualMove(1); } catch (e) { $('wizblock').textContent = e.message; $('wizblock').hidden = false; }
+  $('wizskip').disabled = false;
+};
+
+// Express: the recommended choice at each step, one summary, one yes. What needs a person (a sign-in, typed words) is listed and never done silently.
+let plan = [], expressRunning = false;
+let leadKey = ['setup.ex.lead', ''];
+const setLead = (key, guidedText) => { leadKey = [key, guidedText]; $('xlead').textContent = deckT(key, guidedText); };
+const XFACTS = ['does', 'installs', 'cost', 'leaves'];
+async function loadExpress() {
+  setLead('setup.ex.lead', 'This is what hi.ai will do on this computer. Nothing starts until you say yes.');
+  $('xrows').replaceChildren(); $('xyes').hidden = false; $('xyes').disabled = true; $('xdone').hidden = $('xanswer').hidden = $('xerr').hidden = true;
+  let brainRec = 'notes';
+  try { await loadFlow(); const rs = await Promise.all([fetch('/hardware.json'), fetch('/brain/options.json')]); if (rs[0].ok) hardware = await rs[0].json(); if (rs[1].ok) brainRec = (await rs[1].json()).recommended || 'notes'; } catch (e) { /* the plan then stays careful: no download, notes only */ }
+  const by = byStep(), v = hardware && hardware.verdict, fit = v && v.pick === 'local' && (hardware.fits || []).find(f => f.model === v.best);
+  const recipe = {
+    computer: { kind: 'auto', v: 'computer' },
+    models: fit ? { kind: 'auto', v: 'models.local', vars: { m: fit.model, s: fit.size_gb }, run: () => runModel(fit.model) } : { kind: 'needs', v: 'models.cloud' },
+    brain: { kind: 'auto', v: 'brain.notes', later: brainRec === 'meaning', run: () => post('/brain/choose', { choice: 'notes' }) },
+    harness: { kind: 'needs', v: 'harness' }, helper: { kind: 'off', v: 'helper' },
+    voice: { kind: 'off', v: 'voice' }, git: { kind: 'needs', v: 'git' }, phone: { kind: 'off', v: 'phone' },
+    updates: { kind: 'auto', v: 'updates', run: () => post('/updates/check', {}) },
+  };
+  plan = STEP_ORDER.filter(k => by[k]).map(k => {
+    const st = by[k].state, r = recipe[k];
+    return st === 'done' ? { step: k, kind: 'done', v: 'done', vars: {} } : st === 'skipped' ? { step: k, kind: 'kept', v: 'kept', vars: {} } : { step: k, vars: {}, ...r };
+  });
+  renderPlan(); $('xyes').disabled = false; $('xyes').focus();
+}
+const KIND_WORD = { auto: ['setup.ex.k.auto', 'Express does this'], needs: ['setup.ex.k.needs', 'Needs you'], off: ['setup.ex.k.off', 'Stays off'], done: ['setup.state.done', 'Done'], kept: ['setup.state.skipped', 'Skipped'] };
+const RUN_WORD = { run: ['setup.ex.s.run', 'Working'], ok: ['setup.ex.s.ok', 'Done'], fail: ['setup.ex.s.fail', 'Did not finish'] };
+function renderPlan() {
+  $('xrows').replaceChildren(...plan.map(row => {
+    const li = el('li', null, row.kind === 'needs' ? 'needs' : ''), head = el('div', null, 'xhead'), w = row.status ? RUN_WORD[row.status] : KIND_WORD[row.kind];
+    head.append(el('b', stepName(row.step)), el('span', deckT(w[0], w[1]), 'xst'));
+    li.append(head);
+    if (row.status === 'fail') li.append(el('span', row.error || '', 'sub err'));
+    const f = el('div', null, 'facts');
+    if (row.kind === 'done' || row.kind === 'kept') f.append(el('span', deckT('setup.ex.' + row.v + '.does', '')));
+    else for (const q of XFACTS) f.append(el('span', (q === 'does' ? '' : deckT('setup.ex.f.' + q, q) + ': ') + fill('setup.ex.' + row.v + '.' + q, '', row.vars)));
+    li.append(f);
+    if (row.later) li.append(el('span', deckT('setup.ex.brain.later', ''), 'sub'));
+    return li;
+  }));
+}
+async function runModel(id) {
+  await post('/setup/small-model', { id });
+  for (;;) {
+    const j = await (await fetch('/setup/small-model.json')).json();
+    $('xbar').hidden = !(j.running && j.total); if (j.total) { $('xbar').max = j.total; $('xbar').value = j.done; }
+    if (j.error) throw new Error(j.error);
+    if (!j.running) { if (j.set_up && j.answers) return; throw new Error(deckT('setup.ex.nomodel', 'The model did not start.')); }
+    await sleep(700);
+  }
+}
+$('xyes').onclick = async () => {
+  if (expressRunning) return; expressRunning = true; $('xyes').hidden = true; $('xback').hidden = true; $('xerr').hidden = true;
+  setLead('setup.ex.running', 'Express is running. Each step shows here as it goes.');
+  for (const row of plan) {
+    if (row.kind !== 'auto') continue;
+    if (!row.run) { row.status = 'ok'; continue; }
+    row.status = 'run'; renderPlan(); say(stepName(row.step) + ': ' + deckT(RUN_WORD.run[0], RUN_WORD.run[1]));
+    try { await row.run(); row.status = 'ok'; } catch (e) { row.status = 'fail'; row.error = e.message; }
+    $('xbar').hidden = true; renderPlan(); say(stepName(row.step) + ': ' + deckT(RUN_WORD[row.status][0], RUN_WORD[row.status][1]));
+  }
+  await loadFlow(); view = 'express'; renderView();
+  const models = byStep().models;
+  if (models && models.state === 'done') {
+    try { const a = await post('/setup/first-answer', {}); $('xquestion').textContent = a.question; $('answer').textContent = a.answer; $('xanswer').hidden = false; }
+    catch (e) { $('xerr').textContent = fill('setup.ex.noanswer', 'No first answer yet: {why}', { why: e.message }); $('xerr').hidden = false; }
+  } else { $('xerr').textContent = deckT('setup.ex.needmodel', 'A first answer needs a model, and the Models step still needs you.'); $('xerr').hidden = false; }
+  setLead('setup.ex.finished', 'Express is finished. What still needs you is listed above.');
+  $('xdone').hidden = false; $('xback').hidden = false; $('xopen').focus(); expressRunning = false; say($('xlead').textContent);
+};
+
+// step 1: only what /platform.json and /hardware.json report, never a question. A part that did not answer is left out, never shown empty.
+let platform = null, hardware = null;
+const gbs = x => x.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' GB';
+const has = v => v != null && v !== '' && !(Array.isArray(v) && !v.length);
+const word = (kind, token) => deckT('setup.computer.word.' + kind + '.' + String(token).replace('_', '-'), '');
+// the native name first, then what it runs on when that is not a plain computer, then the rest of the one line
+function systemLine(p) {
+  const env = p.environment && p.environment !== 'bare-metal' ? fill('setup.computer.env.' + p.environment, '', { d: p.environment_detail ? ' (' + p.environment_detail + ')' : '' }) : '';
+  const pm = p.package_manager || (p.package_managers || [])[0];
+  return [p.pretty_name || p.line, env, has(p.arch) ? p.arch + (p.translated ? ' ' + deckT('setup.computer.translated', 'translated') : '') : '', pm, p.session && p.session !== 'native' ? word('session', p.session) : ''].filter(has).join(' · ');
+}
+function whyLine(h) {
+  const pr = h.profile || {}, m = pr.memory || {}, cards = pr.gpus || [], g = cards.slice().sort((x, y) => (y.memory_gb || 0) - (x.memory_gb || 0))[0];
+  const card = !g ? deckT('setup.computer.why.nogpu', 'no graphics card') : g.name + (g.memory_gb != null ? ' ' + (g.unified ? fill('setup.computer.why.shared', '', { g: gbs(g.memory_gb) }) : fill('setup.computer.why.mem', '', { g: gbs(g.memory_gb) })) : '');
+  const parts = [card, m.total_gb != null ? fill('setup.computer.why.ram', '', { g: gbs(m.total_gb) }) : '', pr.bandwidth_gb_s != null ? fill('setup.computer.why.speed', '', { s: pr.bandwidth_gb_s }) : ''];
+  return parts.filter(has).join(', ');
+}
+function hardwareRows(dl, h) {
+  const pr = h.profile || {}, m = pr.memory || {}, c = pr.cpu || {}, d = pr.disk || {}, cards = pr.gpus || [];
+  // one value block per fact, so a second graphics card stays beside its label
+  const deckRow = (key, label, ...vals) => { vals = vals.filter(has); if (!vals.length) return; const t = el('dt'); hiaiDeck.mark(t, key); t.textContent = deckT(key, label); const dd = el('dd'); dd.append(...vals.map(v => el('div', v))); dl.append(t, dd); };
+  deckRow('setup.computer.ram', 'Memory', m.total_gb != null ? fill('setup.computer.ram.v', '', { t: gbs(m.total_gb), a: gbs(m.available_gb || 0), s: gbs(m.swap_gb || 0) }) : '');
+  deckRow('setup.computer.gpu', 'Graphics', ...(cards.length ? cards.map(g => [g.name, g.memory_gb != null ? gbs(g.memory_gb) + (g.unified ? ' ' + deckT('setup.computer.shared', 'shared with the system') : '') : deckT('setup.computer.nosize', 'memory size not read'), g.free_gb == null && g.memory_gb != null ? deckT('setup.computer.nofree', 'free memory not reported by the driver') : '', (g.paths || []).map(x => deckT('setup.computer.path.' + x, x)).join(', ')].filter(has).join(' · ')) : [deckT('setup.computer.nogpu', 'No graphics card found')]));
+  deckRow('setup.computer.cpu', 'Processor', c.model ? [c.model, c.cores ? fill('setup.computer.cores', '', { c: c.cores, t: c.threads || c.cores }) : '', (c.features || []).map(f => f.toUpperCase().replace('_', '-')).join(' ')].filter(has).join(' · ') : '');
+  deckRow('setup.computer.speed', 'Memory speed', pr.bandwidth_gb_s != null ? pr.bandwidth_gb_s + ' GB/s' : '');
+  deckRow('setup.computer.disk', 'Free disk for models', d.free_gb != null ? gbs(d.free_gb) : '');
+}
+// every field of both answers with where it was read; a field that could not be read says why
+const PLATFORM_FIELDS = ['pretty_name', 'id', 'version', 'codename', 'variant', 'build', 'family_chain', 'family', 'arch', 'translated', 'kernel', 'environment', 'environment_detail', 'package_manager', 'package_managers', 'session', 'immutable', 'package', 'runs_as_root'];
+function detailValue(k, v) {
+  if (k === 'environment' || k === 'session' || k === 'package') return has(v) ? word(k, v) : (k === 'package' ? deckT('setup.computer.word.package.none', 'none for this system') : '');
+  if (k === 'family_chain' || k === 'package_managers') return (v || []).join(', ');
+  if (typeof v === 'boolean') return (v ? deckT('setup.computer.yes', 'yes') : deckT('setup.computer.no', 'no'));
+  if (k === 'package_manager' && !has(v)) return deckT('setup.computer.pm.none', 'none');
+  return has(v) ? String(v) : '';
+}
+function renderDetails(p, h) {
+  const dl = $('computerdetail'); dl.replaceChildren();
+  const add = (label, value, source) => { const dd = el('dd', value); if (source) dd.append(el('small', source)); dl.append(el('dt', label), dd); };
+  if (p) for (const k of PLATFORM_FIELDS) {
+    const label = deckT('setup.computer.f.' + k.replaceAll('_', '-'), k), v = detailValue(k, p[k]), reason = (p.unread || {})[k];
+    if (v) add(label, v, (p.from || {})[k] ? fill('setup.computer.from', '', { s: p.from[k] }) : '');
+    else if (reason) add(label, fill('setup.computer.unread', '', { r: reason }));
+  }
+  const pr = h && h.profile;
+  if (pr) {
+    for (const [k, src] of Object.entries(pr.from || {})) if (has(src)) add(deckT('setup.computer.h.' + k.replaceAll('_', '-'), k), fill('setup.computer.from', '', { s: src }));
+    for (const [k, why] of Object.entries(pr.unread || {})) if (has(why)) add(k.replaceAll('.', ' '), fill('setup.computer.unread', '', { r: why }));
+  }
+  $('computerdetails').hidden = !dl.children.length;
+}
+function renderComputer() {
+  const p = platform, h = hardware, dl = $('computerfacts'); dl.replaceChildren();
+  $('computerline').textContent = p ? systemLine(p) : ''; $('computerline').hidden = !p;
+  if (h) hardwareRows(dl, h);
+  const v = h && h.verdict, fits = (h && h.fits) || [];
+  $('computerverdict').textContent = verdictText(h);
+  $('computerfits').replaceChildren(...fits.map(f => {
+    const li = el('li'), after = f.disk_after_gb != null && f.disk_after_gb < 0 ? deckT('setup.computer.nodisk', 'not enough disk') : '';
+    li.append(el('b', f.model), el('span', f.quantisation), el('span', gbs(f.size_gb)), el('span', f.tokens_s != null ? fill('setup.computer.tps', '', { t: f.tokens_s }) : deckT('setup.computer.notps', 'speed not estimated')), el('span', deckT('setup.badge.' + String(f.badge).replace('_', '-'), f.badge)));
+    if (after) li.append(el('span', after));
+    return li;
+  }));
+  $('computerfitbox').hidden = !fits.length; $('computerfitbox').open = !!(v && v.pick === 'local');
+  renderDetails(p, h);
+  $('rootwarn').hidden = !(p && p.runs_as_root === true);
+  renderModels();
+}
+// Models step: the step 1 verdict, local models by what fits here, free and credit offers, and a key test with one real call
+const nf = () => deckT('setup.models.free.ns', 'not stated');
+const outdatedLink = (url, row, version, checked) => {
+  const u = new URL(url), q = { provider: row.id, version, catalog: checked };
+  for (const [k, v] of Object.entries(q)) if (has(v)) u.searchParams.set(k, v);
+  return u.toString();
+};
+function verdictText(h) {
+  const v = h && h.verdict; if (!v) return '';
+  const best = v.pick === 'local' && has(v.best) ? ' ' + fill('setup.computer.best', '', { m: v.best, t: v.tokens_s != null ? v.tokens_s : '?' }) : '';
+  return (v.pick === 'local' ? fill('setup.computer.local', '', { why: whyLine(h) }) : fill('setup.computer.cloud', '', { why: whyLine(h) })) + best;
+}
+// local models: the fits of step 1, chat models first; Insufficient stays behind Show anyway
+let localAsked = false, shownAll = false;
+function localCard(f, d) {
+  const li = el('li', null, 'offer'), inUse = d && d.in_use === f.model, noDisk = f.disk_after_gb < 0;
+  const badge = deckT('setup.badge.' + String(f.badge).replace('_', '-'), f.badge);
+  li.append(el('b', f.model), el('span', badge));
+  const facts = el('span', null, 'facts');
+  facts.append(el('span', fill('setup.models.row.size', '', { s: gbs(f.size_gb) })),
+    el('span', noDisk ? deckT('setup.computer.nodisk', 'not enough disk') : fill('setup.models.row.disk', '', { d: gbs(f.disk_after_gb) })),
+    el('span', f.tokens_s != null ? fill('setup.models.row.speed', '', { t: f.tokens_s }) : deckT('setup.models.row.nospeed', 'no speed estimate')));
+  li.append(facts);
+  if (inUse) { li.append(el('span', deckT('setup.models.row.inuse', 'In use now'), 'when')); return li; }
+  const go = el('button', deckT('setup.models.row.get', 'Download')); go.type = 'button'; go.className = 'go'; go.dataset.nodisk = noDisk ? '1' : '0'; go.disabled = noDisk;
+  go.setAttribute('aria-label', fill('setup.models.row.get.aria', '', { m: f.model }));
+  const msg = el('p', null, 'sub'); msg.setAttribute('role', 'status');
+  const start = async () => { go.disabled = true; try { await post('/setup/small-model', { id: f.model }); followSmall(); } catch (x) { go.disabled = false; $('localmsg').textContent = x.message; $('localmsg').className = 'sub err'; } };
+  go.onclick = () => {
+    if (f.badge === 'recommended') return start();
+    // below Recommended: say what to expect before anything downloads
+    const yes = el('button', deckT('setup.models.row.yes', 'Download anyway')), no = el('button', deckT('setup.models.row.no', 'Cancel'));
+    yes.type = no.type = 'button';
+    const q = el('p', (f.tokens_s != null ? fill('setup.models.row.confirm', '', { s: gbs(f.size_gb), t: f.tokens_s }) : fill('setup.models.row.confirm.none', '', { s: gbs(f.size_gb) })), 'warnline');
+    const row = el('p', null, 'btns'); row.append(yes, no);
+    const box = el('div'); box.append(q, row); li.append(box); go.hidden = true; yes.focus();
+    yes.onclick = () => { box.remove(); go.hidden = false; start(); };
+    no.onclick = () => { box.remove(); go.hidden = false; go.focus(); };
+  };
+  li.append(go, msg);
+  return li;
+}
+function renderLocal() {
+  if (!hardware || !$('localfits')) return;
+  const v = hardware.verdict, code = new Set(((smallData && smallData.code && smallData.code.models) || []).map(m => m.id));
+  const fits = (hardware.fits || []).filter(f => !code.has(f.model)), good = fits.filter(f => f.badge !== 'insufficient'), bad = fits.filter(f => f.badge === 'insufficient');
+  $('localsum').textContent = v && v.pick === 'cloud' ? deckT('setup.models.local.sum.cloud', 'Local models, folded: this computer is better suited to the cloud') : deckT('setup.models.local.sum.local', 'Local models');
+  if (!localAsked) { localAsked = true; $('localbox').open = !!(v && v.pick === 'local'); }
+  $('localfits').replaceChildren(...good.map(f => localCard(f, smallData)));
+  if (!good.length) $('localfits').replaceChildren(el('li', deckT('setup.models.local.none', 'No local model runs well on this computer. The cloud is the better way.'), 'sub'));
+  $('localhidden').replaceChildren(...bad.map(f => localCard(f, smallData)));
+  const more = $('localmore'); more.hidden = !bad.length;
+  more.textContent = shownAll ? deckT('setup.models.local.less', 'Hide these') : fill('setup.models.local.more', '', { n: bad.length });
+  more.setAttribute('aria-expanded', String(shownAll)); $('localhidden').hidden = !shownAll;
+  more.onclick = () => { shownAll = !shownAll; renderLocal(); };
+}
+// the care line and where the key lives, under every field that takes a key
+const keyNotes = () => [el('span', deckT('setup.models.key.care', 'A key spends your money or quota like a password. Never paste it in chats, screenshots or repos. If it leaks, revoke it at the provider.')), el('span', deckT('setup.models.key.store', 'In the system keyring. If this computer has none, hi.ai asks first and then keeps it in a file only you can read.'))];
+const fillKeyNotes = () => document.querySelectorAll('.keynotes').forEach(n => n.replaceChildren(...keyNotes()));
+// the result of one key test, in plain words; never the key, never the provider's own error text
+function keyResult(r) {
+  if (r.ok) return fill('setup.models.key.ok', '', { m: r.added || '', ms: r.ms }) + (r.key_note ? ' ' + r.key_note : '');
+  return fill('setup.models.key.' + (r.cause || 'other'), '', { s: has(r.status) ? r.status : '' });
+}
+async function testKey(body, out, keyInput) {
+  out.className = 'sub'; out.textContent = deckT('setup.models.key.testing', 'Testing with one small request…');
+  try {
+    const r = await post('/setup/key-test', body);
+    if (r.ask) {
+      const b = el('button', deckT('setup.models.key.file', 'Keep it in a file')); b.type = 'button';
+      b.onclick = async () => { b.disabled = true; await testKey({ ...body, file_ok: true }, out, keyInput); };
+      out.replaceChildren(r.ask + ' ', b); return false;
+    }
+    out.textContent = keyResult(r); out.className = r.ok ? 'sub' : 'sub err';
+    if (r.ok) { keyInput.value = ''; conn(); models(false); load(); }
+    return !!r.ok;
+  } catch (x) { out.textContent = x.message; out.className = 'sub err'; return false; }
+}
+// free and credit offers: only what the catalog row holds
+let offersData = null, updatesData = null, catalogData = null;
+function limitsLine(l) {
+  const n = x => has(x) ? x.toLocaleString() : nf();
+  return [fill('setup.models.free.rpm', '', { n: n(l && l.requests_per_minute) }), fill('setup.models.free.rpd', '', { n: n(l && l.requests_per_day) }), fill('setup.models.free.tpm', '', { n: n(l && l.tokens_per_minute) }), fill('setup.models.free.tpd', '', { n: n(l && l.tokens_per_day) })].join(' · ');
+}
+function freeTerms(row, li, keyForm) {
+  const t = row.data_terms || {}, says = ['may_train', 'no_training'].includes(t.says) ? t.says : 'unknown';
+  const p = el('p', deckT('setup.models.free.terms.' + says.replace('_', '-'), ''), says === 'may_train' ? 'warnline' : 'sub');
+  p.dataset.terms = says;
+  if (says === 'may_train') { p.setAttribute('role', 'note'); if (has(t.quote)) p.append(el('br'), el('em', fill('setup.models.free.quote', '', { q: t.quote }))); }
+  if (t.source_url) p.append(' ', link(t.source_url, deckT('setup.models.free.terms.src', 'Terms page')));
+  return p;
+}
+function freeKeyForm(row) {
+  const f = el('form', null, 'srv free'), models = row.models || [], acct = (row.base_url || '').includes('ACCOUNT_ID');
+  const lab = (text, input) => { const l = el('label', text); l.append(input); return l; };
+  const sel = el('select'); sel.append(...models.map(m => Object.assign(el('option', m.id), { value: m.id })));
+  const key = el('input'); key.type = 'password'; key.autocomplete = 'off'; key.spellcheck = false; key.required = true; key.name = 'key-' + row.id;
+  const parts = [lab(deckT('setup.models.free.model', 'Model'), sel), lab(deckT('setup.models.free.key', 'Key'), key)]
+  const notes = el('small', null, 'keynotes'); notes.append(...keyNotes()); parts.push(notes);
+  let acc = null;
+  if (acct) { acc = el('input'); acc.autocomplete = 'off'; acc.required = true; parts.push(lab(deckT('setup.models.free.account', 'Account ID'), acc), el('small', fill('setup.models.free.account.help', '', { n: row.name }))); }
+  const go = el('button', deckT('setup.models.free.test', 'Test and save')); go.type = 'submit';
+  const out = el('p', null, 'sub'); out.setAttribute('role', 'status');
+  f.append(...parts, go);
+  f.onsubmit = async e => {
+    e.preventDefault(); go.disabled = true;
+    await testKey({ name: row.id, base: row.base_url, model: sel.value, key: key.value, account_id: acc ? acc.value : '' }, out, key);
+    go.disabled = false;
+  };
+  return [f, out];
+}
+function freeRow(row) {
+  const li = el('li', null, 'offer'), withdrawn = row.state === 'withdrawn', facts = el('span', null, 'facts');
+  li.dataset.row = row.id;
+  li.append(el('b', row.name));
+  const cr = row.credit;
+  facts.append(el('span', row.kind === 'credit' ? fill('setup.models.free.kind.credit', '', { a: cr && cr.amount || nf(), d: cr && cr.expires_days != null ? cr.expires_days : nf() }) : deckT('setup.models.free.kind.renewing', 'Free, renews with limits')),
+    el('span', row.needs_card ? deckT('setup.models.free.card.yes', '') : deckT('setup.models.free.card.no', '')));
+  if (has(row.region)) facts.append(el('span', fill('setup.models.free.region', '', { r: row.region })));
+  li.append(facts);
+  if (withdrawn) li.append(el('p', fill('setup.models.free.withdrawn', '', { d: day(row.checked) }), 'sub err'));
+  else {
+    for (const m of row.models || []) {
+      const mf = el('span', null, 'facts');
+      mf.append(el('span', m.id + (has(m.good_for) ? ': ' + m.good_for : '')), el('span', fill('setup.models.free.ctx', '', { n: has(m.context_tokens) ? fill('setup.models.free.tokens', '', { n: m.context_tokens.toLocaleString() }) : nf() })), el('span', limitsLine(m.limits)));
+      li.append(mf);
+    }
+    li.append(freeTerms(row));
+    const links = el('p', null, 'btns');
+    if (row.key_url) links.append(link(row.key_url, deckT('setup.models.free.keylink', 'Get a key')));
+    if (row.sign_up_url) links.append(link(row.sign_up_url, deckT('setup.models.free.signup', 'Sign up')));
+    li.append(links);
+    if ((row.models || []).length && row.base_url) li.append(...freeKeyForm(row));
+  }
+  li.append(el('span', stale(row.checked) ? fill('setup.models.free.stale', '', { d: day(row.checked) }) : fill('setup.models.free.checked', '', { d: day(row.checked) }), 'when'));
+  const url = offersData.community && offersData.community.outdated_url;
+  if (url) { const a = link(outdatedLink(url, row, updatesData && updatesData.version, catalogData && catalogData.checked), deckT('setup.models.free.report', 'Report outdated')); a.setAttribute('aria-label', fill('setup.models.free.report.aria', '', { n: row.name })); li.append(a); }
+  return li;
+}
+function renderFree() {
+  const list = $('freelist'); if (!offersData) return;
+  const rows = offersData.free || [];
+  list.replaceChildren(...(rows.length ? rows.map(freeRow) : [el('li', deckT('setup.models.free.empty', 'No free offer is listed.'), 'sub')]));
+}
+async function loadFree() {
+  const get = async u => { try { const r = await fetch(u); return r.ok ? await r.json() : null; } catch { return null; } };
+  [offersData, updatesData, catalogData] = await Promise.all([get('/setup/offers.json'), get('/updates.json'), get('/catalog.json')]);
+  if (!offersData) { $('freemsg').textContent = deckT('setup.models.free.fail', 'The list of free offers could not be loaded.'); return; }
+  renderFree();
+}
+function renderModels() {
+  $('mverdict').textContent = verdictText(hardware); $('mverdict').hidden = !$('mverdict').textContent;
+  renderLocal();
+  if (offersData) renderFree();
+}
+async function loadComputer(refresh) {
+  const err = $('computererr'); err.hidden = true;
+  const get = async url => { try { const r = await fetch(url, url === '/hardware/refresh' ? { method: 'POST' } : undefined); return r.ok ? await r.json() : null; } catch { return null; } };
+  const [p, h] = await Promise.all([get('/platform.json'), get(refresh ? '/hardware/refresh' : '/hardware.json')]);
+  platform = p || platform; hardware = h || hardware; renderComputer();
+  if (!p || !h) { err.textContent = deckT('setup.computer.fail', 'hi.ai could not read this computer.'); err.hidden = false; }
+}
+$('computerrefresh').onclick = () => loadComputer(true);
+// Updates and Community (S114, S119): reads /updates.json, Check now is POST /updates/check; Update now only inside the window
+let updState = null, updBusy = false;
+function renderUpdates() {
+  const box = $('updbox'), u = updState; if (!box) return;
+  const rows = [];
+  if (!u) { box.replaceChildren(el('p', deckT('setup.updates.failed.try', 'The check did not work.'), 'sub err')); return; }
+  rows.push(el('p', fill('setup.updates.version', '', { v: u.version })));
+  rows.push(el('p', u.checked ? fill('setup.updates.checked', '', { t: new Date(u.checked).toLocaleString() }) : deckT('setup.updates.never', 'Not checked yet.'), 'sub'));
+  if (u.state === 'failed') rows.push(el('p', fill('setup.updates.failed', '', { e: u.error || '' }), 'sub err'));
+  else if (u.state === 'current') rows.push(el('p', deckT('setup.updates.current', 'This is the newest version.'), 'sub'));
+  else if (u.state === 'waiting') rows.push(el('p', fill('setup.updates.out', '', { v: u.newest }), 'sub'));
+  if (u.state === 'waiting' && u.notes) { rows.push(el('h3', fill('setup.updates.notes', '', { v: u.newest }))); rows.push(el('pre', u.notes)); }
+  const bar = el('p', null, 'btns'), check = el('button', updBusy ? deckT('setup.updates.checking', 'Looking for a newer version.') : deckT('setup.updates.check', 'Check now'));
+  check.type = 'button'; check.disabled = updBusy; check.onclick = checkUpdates; bar.append(check);
+  const inWindow = !!window.hiaiStart && u.install === 'window';
+  if (u.state === 'waiting' && inWindow) {
+    const go = el('button', deckT('setup.updates.now', 'Update now')); go.type = 'button'; go.className = 'go';
+    // the app's own sheet shows the notes, asks yes, then shows every phase
+    go.onclick = () => window.hiaiUpdateProgress({ phase: 'offer', version: u.newest, notes: u.notes });
+    bar.append(go);
+  }
+  rows.push(bar);
+  if (u.state === 'waiting' && !inWindow) {
+    if (u.install === 'command') { rows.push(el('p', deckT('setup.updates.command', 'To update, type this in a terminal on that computer:'), 'sub')); rows.push(el('pre', 'hi-ai update')); }
+    else if (u.install === 'window') rows.push(el('p', deckT('setup.updates.in-window', 'To update, use the hi.ai window on that computer.'), 'sub'));
+    else rows.push(el('p', deckT('setup.updates.none', 'This build cannot update itself.'), 'sub'));
+  }
+  box.replaceChildren(...rows);
+}
+async function checkUpdates() {
+  updBusy = true; renderUpdates();
+  try { updState = await post('/updates/check', {}); } catch (e) { updState = null; }
+  updBusy = false; renderUpdates();
+}
+function renderCommunity(c) {
+  const links = [];
+  if (c && c.share_url) links.push(link(c.share_url, deckT('setup.updates.share', 'Share an update')));
+  if (c && c.bug_url) links.push(link(c.bug_url, deckT('setup.updates.bug', 'Report a bug')));
+  for (const d of (c && c.donate) || []) links.push(link(d.url, fill('setup.updates.donate', '', { n: d.name })));
+  $('updlinks').replaceChildren(...links);
+}
+let communityData = null;
+async function loadUpdates() {
+  const get = async u => { try { const r = await fetch(u); return r.ok ? await r.json() : null; } catch { return null; } };
+  [updState, communityData] = await Promise.all([get('/updates.json'), get('/setup/offers.json').then(o => o && o.community)]);
+  renderUpdates(); renderCommunity(communityData);
+}
+addEventListener('DOMContentLoaded', () => { hiaiDeck.onChange(() => { renderUpdates(); renderCommunity(communityData); }); loadUpdates(); });
+// ui.js is deferred: hiaiDeck exists from DOMContentLoaded on
+addEventListener('DOMContentLoaded', () => { hiaiDeck.onChange(() => { if (gitData) renderGit(gitData); fillKeyNotes(); renderFlow(); renderComputer(); if (!$('express').hidden) { renderPlan(); setLead(...leadKey); } }); fillKeyNotes(); loadFlow(); loadComputer(false); loadFree(); });
 </script>
 <script src="/ui.js" defer></script>
 </body>

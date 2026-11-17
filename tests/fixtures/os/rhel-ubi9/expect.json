@@ -1,0 +1,15 @@
+{
+  "pretty_name": "Red Hat Enterprise Linux 9.9 (Plow)",
+  "family_chain": [
+    "rhel",
+    "fedora"
+  ],
+  "family": "rhel",
+  "package_manager": "dnf",
+  "package_managers": [
+    "dnf",
+    "yum"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

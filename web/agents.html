@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai agents</title>
+<title data-deck="agents.title">hi.ai agents</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -72,69 +72,72 @@ td.n,th.n{text-align:right}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="agents.workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Your agents and models, what each entry runs, and how fast it answers.</p>
+<p class="purpose" data-deck="agents.purpose">Your agents and models, what each entry runs, and how fast it answers.</p>
   <section class="card" id="yours">
-    <h2>Your agents</h2>
-    <p class="sub" id="cfgline">Reading your agents.</p>
+    <h2 data-deck="agents.heading">Your agents</h2>
+    <p class="sub" id="cfgline" data-deck-skip>Reading your agents.</p>
     <p class="sub" id="editmsg" role="status"></p>
     <div id="entries"></div>
     <div class="addbox" id="catbox" hidden>
-      <h3>Add from the catalogue</h3>
+      <h3 data-deck="agents.catalogue.add">Add from the catalogue</h3>
       <div class="btns" id="catbtns"></div>
-      <details id="catmore" hidden><summary>More agents from the catalogue</summary><div class="btns" id="catrest"></div></details>
+      <details id="catmore" hidden><summary data-deck="agents.catalogue.more">More agents from the catalogue</summary><div class="btns" id="catrest"></div></details>
     </div>
     <details class="addbox" id="custombox">
-      <summary>Add your own command</summary>
+      <summary data-deck="agents.custom.add">Add your own command</summary>
       <form class="cform" id="customform">
-        <label>Short name<input id="cname" required maxlength="40" placeholder="my-agent" autocomplete="off"></label>
-        <label>One-shot command<input id="ccmd" required maxlength="1000" placeholder="tool -p" autocomplete="off"></label>
-        <label>Terminal command (optional)<input id="cterm" maxlength="1000" placeholder="tool" autocomplete="off"></label>
-        <label>Model flag (optional)<input id="cflag" maxlength="40" placeholder="--model" autocomplete="off"></label>
-        <div class="act"><button type="submit" class="go">Add command</button></div>
+        <label><span data-deck="agents.short.name">Short name</span><input id="cname" required maxlength="40" placeholder="my-agent" data-deck-placeholder="agents.custom.name.ph" autocomplete="off"></label>
+        <label><span data-deck="agents.custom.oneshot">One-shot command</span><input id="ccmd" required maxlength="1000" placeholder="tool -p" data-deck-placeholder="agents.custom.oneshot.ph" autocomplete="off"></label>
+        <label><span data-deck="agents.custom.terminal">Terminal command (optional)</span><input id="cterm" maxlength="1000" placeholder="tool" data-deck-placeholder="agents.custom.terminal.ph" autocomplete="off"></label>
+        <label><span data-deck="agents.custom.flag">Model flag (optional)</span><input id="cflag" maxlength="40" placeholder="--model" data-deck-placeholder="agents.custom.flag.ph" autocomplete="off"></label>
+        <div class="act"><button type="submit" class="go" data-deck="agents.custom.submit">Add command</button></div>
       </form>
     </details>
   </section>
   <section class="card">
-    <h2>Calls and cost</h2>
+    <h2 data-deck="agents.calls.heading">Calls and cost</h2>
     <div class="wrap"><table>
-      <thead><tr><th>Agent</th><th>Model</th><th class="n">Calls</th><th class="n">Seconds per call</th><th class="n">Tokens per call</th><th class="n">Cost per call</th><th>Usage</th></tr></thead>
+      <thead><tr><th data-deck="agents.th.agent">Agent</th><th data-deck="agents.th.model">Model</th><th class="n" data-deck="agents.th.calls">Calls</th><th class="n" data-deck="agents.th.seconds">Seconds per call</th><th class="n" data-deck="agents.th.tokens">Tokens per call</th><th class="n" data-deck="agents.th.cost">Cost per call</th><th data-deck="agents.th.usage">Usage</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
-    <p class="sub" id="msg" role="status">Loading.</p>
-    <p class="note">Seconds and tokens are the median of the last 20 calls in the call log. Cost needs prices in the config. The usage line says how much of its limit each agent has used and when that resets. It costs no tokens to read. Where hi.ai cannot read it, the line says so.</p>
+    <p class="sub" id="msg" role="status" data-deck-skip>Loading.</p>
+    <p class="note" data-deck="agents.calls.note">Seconds and tokens are the median of the last 20 calls in the call log. Cost needs prices in the config. The usage line says how much of its limit each agent has used and when that resets. It costs no tokens to read. Where hi.ai cannot read it, the line says so.</p>
   </section>
   <section class="card" id="directory">
-    <h2>Every CLI agent</h2>
-    <p class="sub">The coding agents you can run in a hi.ai terminal, with what each one is best at and how it takes a prompt. Install them on <a href="/setup#agentdir">Setup</a>; an installed one gets its own open button in the Cockpit.</p>
-    <div id="dirbox"><p class="sub">Loading.</p></div>
+    <h2 data-deck="agents.cli.heading">Every CLI agent</h2>
+    <p class="sub"><span data-deck="agents.cli.intro">The coding agents you can run in a hi.ai terminal, with what each one is best at and how it takes a prompt. Install them on</span> <a href="/setup#agentdir" data-deck="agents.cli.setup">Setup</a><span data-deck="agents.cli.intro2">; an installed one gets its own open button in the Cockpit.</span></p>
+    <div id="dirbox"><p class="sub" data-deck="agents.loading">Loading.</p></div>
   </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const dash = '–';
-const OWN_DEFAULT = "the agent's own default";
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
+const fill = (key, guidedText, vars) => Object.entries(vars || {}).reduce((t, [k, v]) => t.replace('{' + k + '}', v), deckT(key, guidedText));
+// ui.js is deferred: hiaiDeck exists from DOMContentLoaded on, so this is a function, not a constant
+const ownDefault = () => deckT('agents.own.default', "the agent's own default");
 const sayEdit = (text, bad) => { $('editmsg').className = 'sub' + (bad ? ' err' : ''); $('editmsg').textContent = text; };
 const cell = (tr, text, k, cls) => { const td = el('td', cls, text); if (k) td.dataset.k = k; tr.append(td); };
 const inp = (val, ph, label, max) => { const i = el('input'); i.type = 'text'; i.value = val || ''; i.placeholder = ph || ''; i.setAttribute('aria-label', label); if (max) i.maxLength = max; i.autocomplete = 'off'; return i; };
 const field = (title, input) => { const l = el('label', '', title); l.append(input); return l; };
 
 async function sendChange(body, okText) {
-  sayEdit('Saving.');
+  sayEdit(deckT('agents.saving', 'Saving.'));
   try {
     const r = await fetch('/agents/change', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { sayEdit(d.error || 'The change was not saved.', true); return false; }
+    if (!r.ok) { sayEdit(d.error || deckT('agents.change.notsaved', 'The change was not saved.'), true); return false; }
     draw(d);
-    sayEdit(okText || 'Saved.');
+    sayEdit(okText || deckT('agents.saved', 'Saved.'));
     return true;
   } catch {
-    sayEdit('hi.ai is not reachable. Is the server running?', true);
+    sayEdit(deckT('agents.unreachable', 'hi.ai is not reachable. Is the server running?'), true);
     return false;
   }
 }
@@ -145,16 +148,17 @@ const noneBy = new Map();
 async function askModels(bin, dl, btn, status) {
   btn.disabled = true;
   status.className = 'sub';
-  status.textContent = 'Asking ' + bin + '.';
+  status.textContent = fill('agents.asking', 'Asking {bin}.', { bin });
   try {
     const r = await fetch('/agents/models.json?bin=' + encodeURIComponent(bin));
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
       status.className = 'sub err';
-      status.textContent = d.error || ('Could not ask ' + bin + ' for its models.');
+      status.textContent = d.error || fill('agents.models.ask.error', 'Could not ask {bin} for its models.', { bin });
     } else if (Array.isArray(d.ids)) {
       dl.replaceChildren(...d.ids.map(x => { const o = el('option'); o.value = x; return o; }));
-      status.replaceChildren('From ', el('code', '', d.command || bin), ' on this computer: ' + d.count + ' ' + (d.count === 1 ? 'model' : 'models') + '.');
+      const count = d.count === 1 ? deckT('agents.models.one', 'on this computer: 1 model.') : fill('agents.models.count', 'on this computer: {count} models.', { count: d.count });
+      status.replaceChildren(deckT('agents.models.from', 'From') + ' ', el('code', '', d.command || bin), ' ' + count);
     } else if (d.error) {
       status.className = 'sub err';
       status.textContent = d.command ? (bin + ': ' + d.error) : d.error;
@@ -162,35 +166,35 @@ async function askModels(bin, dl, btn, status) {
       status.textContent = d.none;
     } else {
       status.className = 'sub err';
-      status.textContent = 'Could not ask ' + bin + ' for its models.';
+      status.textContent = fill('agents.models.ask.error', 'Could not ask {bin} for its models.', { bin });
     }
   } catch {
     status.className = 'sub err';
-    status.textContent = 'hi.ai is not reachable. Is the server running?';
+    status.textContent = deckT('agents.unreachable', 'hi.ai is not reachable. Is the server running?');
   }
   btn.disabled = false;
 }
 
 function modelForm(agentName, oldModel, curName, curId, onCancel, askInfo, efforts, curEffort) {
   const f = el('form', 'mform');
-  const n = inp(curName, 'short name', 'Model short name', 40);
-  const id = inp(curId, "blank = agent's own default", 'Real model id', 200);
+  const n = inp(curName, deckT('agents.model.short.ph', 'short name'), deckT('agents.model.short.aria', 'Model short name'), 40);
+  const id = inp(curId, deckT('agents.model.id.ph', "blank = agent's own default"), deckT('agents.model.id', 'Real model id'), 200);
   // only agents whose --effort flag hi.ai has checked get the pick; hi.ai passes it when it starts them
-  const eff = el('select'); eff.setAttribute('aria-label', 'Effort for ' + agentName);
-  eff.append(Object.assign(el('option', '', "its own default"), { value: '' }), ...(efforts || []).map(x => Object.assign(el('option', '', x), { value: x })));
+  const eff = el('select'); eff.setAttribute('aria-label', fill('agents.effort.for', 'Effort for {name}', { name: agentName }));
+  eff.append(Object.assign(el('option', '', deckT('agents.effort.own', 'its own default')), { value: '' }), ...(efforts || []).map(x => Object.assign(el('option', '', x), { value: x })));
   eff.value = curEffort || '';
   if (askInfo) id.setAttribute('list', askInfo.listId);
-  const save = el('button', 'go', oldModel ? 'Save' : 'Add model'); save.type = 'submit';
-  f.append(field('Short name', n), field('Real model id', id));
-  if (efforts && efforts.length) f.append(field('Effort', eff));
+  const save = el('button', 'go', oldModel ? deckT('agents.save', 'Save') : deckT('agents.model.add', 'Add model')); save.type = 'submit';
+  f.append(field(deckT('agents.short.name', 'Short name'), n), field(deckT('agents.model.id', 'Real model id'), id));
+  if (efforts && efforts.length) f.append(field(deckT('agents.effort', 'Effort'), eff));
   f.append(save);
   if (onCancel) {
-    const cancel = el('button', '', 'Cancel'); cancel.type = 'button'; cancel.onclick = onCancel;
+    const cancel = el('button', '', deckT('agents.cancel', 'Cancel')); cancel.type = 'button'; cancel.onclick = onCancel;
     f.append(cancel);
   }
   if (askInfo) {
     const help = el('div', 'mhelp');
-    const ask = el('button', '', 'Ask ' + askInfo.bin + ' for its models'); ask.type = 'button';
+    const ask = el('button', '', fill('agents.models.ask', 'Ask {bin} for its models', { bin: askInfo.bin })); ask.type = 'button';
     const status = el('span', 'sub'); status.setAttribute('role', 'status');
     ask.onclick = () => askModels(askInfo.bin, askInfo.dl, ask, status);
     help.append(ask, status);
@@ -199,7 +203,7 @@ function modelForm(agentName, oldModel, curName, curId, onCancel, askInfo, effor
   f.onsubmit = async ev => {
     ev.preventDefault();
     save.disabled = true;
-    const ok = await sendChange({ op: 'set_model', agent: agentName, model: oldModel || '', name: n.value, id: id.value, effort: eff.value }, oldModel ? 'Model saved.' : 'Model added.');
+    const ok = await sendChange({ op: 'set_model', agent: agentName, model: oldModel || '', name: n.value, id: id.value, effort: eff.value }, oldModel ? deckT('agents.model.saved', 'Model saved.') : deckT('agents.model.added', 'Model added.'));
     save.disabled = false;
     if (ok && !oldModel) { n.value = ''; id.value = ''; }
   };
@@ -219,32 +223,35 @@ function renderEntry(e) {
   if (sub.length) title.append(el('span', 'meta', sub.join(' · ')));
 
   const pills = el('div', 'epills');
-  pills.append(el('span', 'chip ' + (e.found ? 'ok' : 'warn'), e.found ? 'on PATH' : 'not found on PATH'));
-  if (e.terminal) pills.append(el('span', 'chip', 'terminal'));
-  if (e.jobs && e.jobs.length) pills.append(el('span', 'chip ok', 'for ' + e.jobs.join(', ')));
-  const rm = el('button', 'danger', 'Remove'); rm.type = 'button';
+  pills.append(el('span', 'chip ' + (e.found ? 'ok' : 'warn'), e.found ? deckT('agents.chip.found', 'on PATH') : deckT('agents.chip.missing', 'not found on PATH')));
+  if (e.terminal) pills.append(el('span', 'chip', deckT('agents.chip.terminal', 'terminal')));
+  if (e.jobs && e.jobs.length) pills.append(el('span', 'chip ok', fill('agents.jobs', 'for {jobs}', { jobs: e.jobs.join(', ') })));
+  const rm = el('button', 'danger', deckT('agents.remove', 'Remove')); rm.type = 'button';
   rm.onclick = async () => {
     const label = e.real ? `${e.real} (${e.name})` : e.name;
-    if (!await hiaiAsk(`Remove ${label} from agents.json?`, { yes: 'Remove', no: 'Keep', danger: true })) return;
-    await sendChange({ op: 'remove_agent', agent: e.name }, `Removed ${label}.`);
+    if (!await hiaiAsk(fill('agents.remove.q', 'Remove {label} from agents.json?', { label }), { yes: deckT('agents.remove', 'Remove'), no: deckT('agents.keep', 'Keep'), danger: true })) return;
+    await sendChange({ op: 'remove_agent', agent: e.name }, fill('agents.removed', 'Removed {label}.', { label }));
   };
   pills.append(rm);
   head.append(title, pills);
   box.append(head);
 
   const cmd = el('div', 'cmdrow');
-  cmd.textContent = 'Command: ' + (e.command || []).join(' ') + (e.interactive && e.interactive.length ? ' · Terminal: ' + e.interactive.join(' ') : '');
+  const cmdText = (e.command || []).join(' ');
+  cmd.textContent = e.interactive && e.interactive.length
+    ? fill('agents.command.term', 'Command: {command} · Terminal: {terminal}', { command: cmdText, terminal: e.interactive.join(' ') })
+    : fill('agents.command.only', 'Command: {command}', { command: cmdText });
   box.append(cmd);
 
   const ff = el('form', 'flagform');
-  const fi = inp(e.flag, 'none (e.g. --model or -m)', 'Model flag for ' + e.name, 40);
-  const fs = el('button', '', 'Save flag'); fs.type = 'submit';
-  ff.append(field('Model flag', fi), fs);
-  if (!e.flag) ff.append(el('span', 'sub', 'No model flag set; every model runs ' + OWN_DEFAULT + '.'));
+  const fi = inp(e.flag, deckT('agents.flag.ph', 'none (e.g. --model or -m)'), fill('agents.flag.for', 'Model flag for {name}', { name: e.name }), 40);
+  const fs = el('button', '', deckT('agents.flag.save', 'Save flag')); fs.type = 'submit';
+  ff.append(field(deckT('agents.flag.label', 'Model flag'), fi), fs);
+  if (!e.flag) ff.append(el('span', 'sub', fill('agents.flag.none.set', 'No model flag set; every model runs {default}.', { default: ownDefault() })));
   ff.onsubmit = async ev => {
     ev.preventDefault();
     fs.disabled = true;
-    await sendChange({ op: 'set_flag', agent: e.name, flag: fi.value }, 'Model flag saved.');
+    await sendChange({ op: 'set_flag', agent: e.name, flag: fi.value }, deckT('agents.flag.saved', 'Model flag saved.'));
     fs.disabled = false;
   };
   box.append(ff);
@@ -253,19 +260,19 @@ function renderEntry(e) {
   for (const m of e.models || []) {
     const li = el('li');
     const main = el('div', 'mmain');
-    main.append(el('b', '', m.shows || m.runs || OWN_DEFAULT));
-    if (m.runs && m.runs !== m.shows) main.append(el('span', 'meta', 'id ' + m.runs));
-    if (m.name && m.name !== m.runs) main.append(el('span', 'meta', 'short name: ' + m.name));
+    main.append(el('b', '', m.shows || m.runs || ownDefault()));
+    if (m.runs && m.runs !== m.shows) main.append(el('span', 'meta', fill('agents.model.id.meta', 'id {id}', { id: m.runs })));
+    if (m.name && m.name !== m.runs) main.append(el('span', 'meta', fill('agents.model.shortname', 'short name: {name}', { name: m.name })));
     if (m.about) main.append(el('span', 'sub', m.about));
-    if (m.not_passed && m.id) main.append(el('span', 'chip warn', 'id "' + m.id + '" is not passed: no model flag'));
-    if (m.jobs && m.jobs.length) main.append(el('span', 'chip ok', 'for ' + m.jobs.join(', ')));
+    if (m.not_passed && m.id) main.append(el('span', 'chip warn', fill('agents.model.notpassed', 'id "{id}" is not passed: no model flag', { id: m.id })));
+    if (m.jobs && m.jobs.length) main.append(el('span', 'chip ok', fill('agents.jobs', 'for {jobs}', { jobs: m.jobs.join(', ') })));
 
     const acts = el('div', 'macts');
-    const editBtn = el('button', '', 'Edit'); editBtn.type = 'button';
-    const delBtn = el('button', 'danger', 'Remove'); delBtn.type = 'button';
+    const editBtn = el('button', '', deckT('agents.model.edit', 'Edit')); editBtn.type = 'button';
+    const delBtn = el('button', 'danger', deckT('agents.remove', 'Remove')); delBtn.type = 'button';
     if ((e.models || []).length < 2) {
       delBtn.disabled = true;
-      delBtn.title = 'An agent needs at least one model. Remove the agent instead.';
+      delBtn.title = deckT('agents.model.last', 'An agent needs at least one model. Remove the agent instead.');
     }
     acts.append(editBtn, delBtn);
     li.append(main, acts);
@@ -278,8 +285,8 @@ function renderEntry(e) {
     };
     delBtn.onclick = async () => {
       const shown = m.runs || m.name;
-      if (!await hiaiAsk(`Remove model ${shown} from ${e.real || e.name}?`, { yes: 'Remove', no: 'Keep', danger: true })) return;
-      await sendChange({ op: 'remove_model', agent: e.name, model: m.name }, `Removed ${shown}.`);
+      if (!await hiaiAsk(fill('agents.model.remove.q', 'Remove model {shown} from {agent}?', { shown, agent: e.real || e.name }), { yes: deckT('agents.remove', 'Remove'), no: deckT('agents.keep', 'Keep'), danger: true })) return;
+      await sendChange({ op: 'remove_model', agent: e.name, model: m.name }, fill('agents.model.removed', 'Removed {shown}.', { shown }));
     };
     ul.append(li);
   }
@@ -292,7 +299,7 @@ function renderEntry(e) {
         if (d && d.none) { noneBy.set(e.program, d.none); none.textContent = d.none; }
       }).catch(() => {});
     } else {
-      none.textContent = 'hi.ai knows no command that lists the models of ' + (e.program || e.name) + '. Leave the id blank for its own default; other ids are in its docs.';
+      none.textContent = fill('agents.models.none', 'hi.ai knows no command that lists the models of {agent}. Leave the id blank for its own default; other ids are in its docs.', { agent: e.program || e.name });
     }
     box.append(none);
   }
@@ -305,12 +312,12 @@ function drawCatalogue(list) {
   const rest = avail.filter(c => !c.installed);
   $('catbox').hidden = !avail.length;
   const mkBtn = c => {
-    const b = el('button', c.installed ? 'go' : '', 'Add ' + c.name + ' (' + c.bin + ')');
+    const b = el('button', c.installed ? 'go' : '', fill('agents.catalogue.btn', 'Add {name} ({bin})', { name: c.name, bin: c.bin }));
     b.type = 'button';
-    b.onclick = async () => { b.disabled = true; const ok = await sendChange({ op: 'add_catalogue', bin: c.bin }, 'Added ' + c.name + '.'); if (!ok) b.disabled = false; };
+    b.onclick = async () => { b.disabled = true; const ok = await sendChange({ op: 'add_catalogue', bin: c.bin }, fill('agents.added', 'Added {name}.', { name: c.name })); if (!ok) b.disabled = false; };
     return b;
   };
-  $('catbtns').replaceChildren(...(installed.length ? installed.map(mkBtn) : [el('span', 'sub', 'No uninstalled catalogue agent found on PATH.')]));
+  $('catbtns').replaceChildren(...(installed.length ? installed.map(mkBtn) : [el('span', 'sub', deckT('agents.catalogue.none', 'No uninstalled catalogue agent found on PATH.'))]));
   $('catmore').hidden = !rest.length;
   $('catrest').replaceChildren(...rest.map(mkBtn));
 }
@@ -324,26 +331,28 @@ function drawRows(d) {
     const e = byName.get(r.agent);
     const m = e && (e.models || []).find(x => x.name === r.model);
     const agentText = e && e.real ? (r.agent !== e.program ? `${e.real} (${r.agent})` : e.real) : (e && e.program && e.program !== r.agent ? `${r.agent} (${e.program})` : r.agent);
-    const modelText = m && m.runs ? (r.model !== m.runs ? `${m.runs} (${r.model})` : m.runs) : (r.model && r.model !== 'default' ? `${OWN_DEFAULT} (${r.model})` : OWN_DEFAULT);
+    const modelText = m && m.runs ? (r.model !== m.runs ? `${m.runs} (${r.model})` : m.runs) : (r.model && r.model !== 'default' ? `${ownDefault()} (${r.model})` : ownDefault());
     const tr = el('tr');
-    cell(tr, agentText, 'Agent');
-    cell(tr, modelText, 'Model');
-    cell(tr, r.calls, 'Calls', 'n');
-    cell(tr, r.secs == null ? dash : r.secs.toFixed(1), 'Seconds per call', 'n');
-    cell(tr, r.tokens == null ? dash : Math.round(r.tokens).toLocaleString('en-US'), 'Tokens per call', 'n');
-    cell(tr, r.cost == null ? dash : '$' + r.cost.toFixed(4), 'Cost per call', 'n');
+    cell(tr, agentText, deckT('agents.th.agent', 'Agent'));
+    cell(tr, modelText, deckT('agents.th.model', 'Model'));
+    cell(tr, r.calls, deckT('agents.th.calls', 'Calls'), 'n');
+    cell(tr, r.secs == null ? dash : r.secs.toFixed(1), deckT('agents.th.seconds', 'Seconds per call'), 'n');
+    cell(tr, r.tokens == null ? dash : Math.round(r.tokens).toLocaleString('en-US'), deckT('agents.th.tokens', 'Tokens per call'), 'n');
+    cell(tr, r.cost == null ? dash : '$' + r.cost.toFixed(4), deckT('agents.th.cost', 'Cost per call'), 'n');
     const u = useBy.get(r.agent);
-    cell(tr, u ? u.text : r.usage || dash, 'Usage', 'use');
+    cell(tr, u ? u.text : r.usage || dash, deckT('agents.th.usage', 'Usage'), 'use');
     tb.append(tr);
   }
-  $('msg').replaceChildren(...((d.rows || []).length ? [] : ['No calls yet. Add an agent above or run a graph.']));
+  $('msg').replaceChildren(...((d.rows || []).length ? [] : [deckT('agents.calls.none', 'No calls yet. Add an agent above or run a graph.')]));
 }
 
+let last = null;
 function draw(d) {
-  $('cfgline').replaceChildren('Saved in ', el('code', '', d.file || d.config), '. A copy from before the first change here stays as ', el('code', '', 'agents.json.first.bak'), '.');
+  last = d;
+  $('cfgline').replaceChildren(deckT('agents.cfg.saved', 'Saved in') + ' ', el('code', '', d.file || d.config), '. ' + deckT('agents.cfg.copy', 'A copy from before the first change here stays as') + ' ', el('code', '', 'agents.json.first.bak'), '.');
   const box = $('entries');
   if ((d.entries || []).length) box.replaceChildren(...d.entries.map(renderEntry));
-  else box.replaceChildren(el('p', 'sub', 'No agents in ' + (d.file || d.config) + ' yet. Add one below.'));
+  else box.replaceChildren(el('p', 'sub', fill('agents.none', 'No agents in {file} yet. Add one below.', { file: d.file || d.config })));
   drawCatalogue(d.catalogue);
   drawRows(d);
 }
@@ -351,22 +360,35 @@ function draw(d) {
 $('customform').onsubmit = async ev => {
   ev.preventDefault();
   const btn = ev.submitter; if (btn) btn.disabled = true;
-  const ok = await sendChange({ op: 'add_custom', name: $('cname').value, command: $('ccmd').value, terminal: $('cterm').value, flag: $('cflag').value }, 'Command added.');
+  const ok = await sendChange({ op: 'add_custom', name: $('cname').value, command: $('ccmd').value, terminal: $('cterm').value, flag: $('cflag').value }, deckT('agents.command.added', 'Command added.'));
   if (btn) btn.disabled = false;
   if (ok) $('customform').reset();
 };
 
-(async () => {
-  try {
-    const d = await (await fetch('/agents.json')).json();
-    if (d.error) { $('msg').className = 'sub err'; $('msg').textContent = d.error; sayEdit(d.error, true); return; }
-    try { useBy = new Map(((await (await fetch('/usage.json')).json()).agents || []).map(u => [u.agent, u])); } catch {}
-    draw(d);
-  } catch {
-    $('msg').className = 'sub err'; $('msg').textContent = 'hi.ai is not reachable. Is the server running?';
-    sayEdit('hi.ai is not reachable. Is the server running?', true);
-  }
-})();
+// a deck change draws the page again, which rebuilds the open forms: the typed values go back in, in the same order
+function keepTyped(redraw) {
+  const fields = () => [...document.querySelectorAll('input, textarea, select')];
+  const before = fields().map(f => (f.type === 'checkbox' || f.type === 'radio' ? { checked: f.checked } : { value: f.value }));
+  redraw();
+  const after = fields();
+  if (after.length === before.length) after.forEach((f, i) => Object.assign(f, before[i]));
+}
+
+// ui.js is deferred: hiaiDeck exists from DOMContentLoaded on. A deck change draws the saved data again.
+addEventListener('DOMContentLoaded', () => {
+  hiaiDeck.onChange(() => { if (last) keepTyped(() => draw(last)); });
+  (async () => {
+    try {
+      const d = await (await fetch('/agents.json')).json();
+      if (d.error) { $('msg').className = 'sub err'; $('msg').textContent = d.error; sayEdit(d.error, true); return; }
+      try { useBy = new Map(((await (await fetch('/usage.json')).json()).agents || []).map(u => [u.agent, u])); } catch {}
+      draw(d);
+    } catch {
+      $('msg').className = 'sub err'; $('msg').textContent = deckT('agents.unreachable', 'hi.ai is not reachable. Is the server running?');
+      sayEdit(deckT('agents.unreachable', 'hi.ai is not reachable. Is the server running?'), true);
+    }
+  })();
+});
 </script>
 <script src="/catalog.js"></script>
 <script>agentDirectory(document.getElementById('dirbox'));</script>

@@ -1,0 +1,3 @@
+Label: captured. A Debian 13 (trixie) LXC container on the build host, read on 17 Nov 2026 (the container's /etc/os-release, /run/systemd/container, /proc/1/cgroup and the two systemd-detect-virt answers copied from that read).
+Not in this case, and why: /proc/version (it names the host's kernel build), uname -m and uname -r (not recorded in the read), PID 1's environment as a file (only its container=lxc line was recorded; the unit test covers that marker).
+Package manager file: the apt-get placeholder is NOT from the read. It was added because the Debian 13 image ships apt-get. Replace it with a recorded `command -v` result from the image when one is taken.

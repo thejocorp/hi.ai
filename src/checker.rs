@@ -50,7 +50,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-fn f(area: &'static str, level: &'static str, title: impl Into<String>, proof: impl Into<String>) -> Finding {
+pub(crate) fn f(area: &'static str, level: &'static str, title: impl Into<String>, proof: impl Into<String>) -> Finding {
     let (title, proof) = (title.into(), proof.into());
     Finding { id: format!("{area}-{}", &fnv(&format!("{title}|{proof}"))[..10]), area, level, title, proof }
 }
@@ -309,7 +309,9 @@ pub async fn route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response 
         return e.into_response();
     }
     let t = std::time::Instant::now();
-    let (findings, steps) = run_all().await;
+    let (mut findings, steps) = run_all().await;
+    let a = app.clone();
+    findings.extend(tokio::task::spawn_blocking(move || crate::board::testset::stale(&a, &crate::projects::path())).await.unwrap_or_default());
     Json(json!({"findings": findings, "ms": t.elapsed().as_millis() as u64, "steps": steps})).into_response()
 }
 

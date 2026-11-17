@@ -1,0 +1,15 @@
+{
+  "pretty_name": "Oracle Linux Server 9.8",
+  "family_chain": [
+    "ol",
+    "fedora"
+  ],
+  "family": "rhel",
+  "package_manager": "dnf",
+  "package_managers": [
+    "dnf",
+    "yum"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>hi.ai open tasks</title>
+<title data-deck="turn.title">hi.ai open tasks</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <style>
 *{box-sizing:border-box}
@@ -34,21 +34,22 @@ a.btnlink:hover{background:var(--ink);color:var(--ground)}
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="turn.workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-  <p class="purpose">What waits for you in this project. Each button opens the place where it is done.</p>
+  <p class="purpose" data-deck="turn.purpose">What waits for you in this project. Each button opens the place where it is done.</p>
   <section class="card">
-    <h2>Open tasks</h2>
-    <p id="msg" class="empty" role="status">Loading.</p>
+    <h2 data-deck="turn.heading">Open tasks</h2>
+    <p id="msg" class="empty" role="status" data-deck="turn.loading">Loading.</p>
     <ul id="list" class="rows" hidden></ul>
   </section>
 </main>
 <script src="/ui.js" defer></script>
 <script>
 const $ = id => document.getElementById(id);
+const deckT = (key, guided) => hiaiDeck.t(key, guided);
 
 function el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -65,7 +66,7 @@ function render(items) {
     list.hidden = true;
     msg.hidden = false;
     msg.className = 'empty';
-    msg.textContent = 'Nothing waits for you.';
+    msg.textContent = deckT('turn.none', 'Nothing waits for you.');
     return;
   }
   msg.hidden = true;
@@ -81,7 +82,7 @@ function render(items) {
     top.append(title);
     body.append(top);
     if (it.why) body.append(el('div', 'row-why', it.why));
-    const link = el('a', 'btnlink', it.label || 'Open');
+    const link = el('a', 'btnlink', it.label || deckT('turn.open', 'Open'));
     link.href = it.href || '/';
     li.append(body, link);
     list.append(li);
@@ -104,12 +105,13 @@ async function load() {
     const msg = $('msg');
     msg.hidden = false;
     msg.className = 'err';
-    msg.textContent = 'The list could not be read.';
+    msg.textContent = deckT('turn.error', 'The list could not be read.');
   } finally {
     loading = false;
   }
 }
 
+addEventListener('DOMContentLoaded', () => hiaiDeck.onChange(load));
 load();
 setInterval(() => {
   if (!document.hidden) load();

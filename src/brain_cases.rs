@@ -1,6 +1,5 @@
 //! The ten case test set from the research of 15 Nov 2026 on memory across sessions (the vault's research folder), as
-//! tests. Each test is named after the failure it stops. Two cases need fields hi.ai does not have yet (a source hash,
-//! a depends-on list); they are written as ignored tests so the gap stays visible.
+//! tests. Each test is named after the failure it stops.
 
 use crate::brain::{find, run, scoped, Index};
 use std::{fs, path::PathBuf};
@@ -88,9 +87,21 @@ fn case_06_a_correction_that_supersedes_a_note_takes_it_out_of_every_search() {
 }
 
 #[test]
-#[ignore = "not built: a note does not carry a source hash, so hi.ai cannot tell which of two notes matches the file"]
 fn case_07_two_notes_that_disagree_are_checked_against_the_source_file() {
-    unreachable!()
+    let source = "port = 8650\n";
+    let note = |line: &str, hash: &str| format!("---\nline: {line}\nkind: fact\nverified: 2026-11-10\ncheck_after: 2099-01-01\nsource_file: config.txt\nsource_hash: {hash}\n---\nChecked.\n");
+    let (d, i) = vault(
+        "07",
+        &[
+            ("config.txt", source),
+            ("right.md", &note("The port is 8650", "46b5aa6f88dc38319289efb3b736aa0becbc398d41a0d6d42f59a94efca6f84c")),
+            ("wrong.md", &note("The port is 9000", "61d7c5064a3e19798a75692fdadbc33d9ffd89375f633d6912bc878dd3115e8c")),
+        ],
+    );
+    let out = ask(&i, &d, "find port").unwrap();
+    assert!(out.contains("right.md") && out.contains("wrong.md"), "{out}");
+    assert!(!ask(&i, &d, "read right.md").unwrap().contains("Warning"), "the note that matches the file carries no warning");
+    assert!(ask(&i, &d, "read wrong.md").unwrap().starts_with("Warning: the source file changed since this note was checked."), "the note that disagrees with the file is marked");
 }
 
 #[test]
@@ -123,7 +134,18 @@ fn case_09_a_planted_note_from_a_web_page_waits_for_a_yes_and_reaches_no_vault_b
 }
 
 #[test]
-#[ignore = "not built: a note does not list the notes it depends on, so a changed note cannot mark a derived one for a re-check"]
 fn case_10_a_note_derived_from_a_changed_fact_is_marked_for_a_re_check() {
-    unreachable!()
+    let (d, mut i) = vault(
+        "10",
+        &[
+            ("fact.md", "---\nline: The server runs Ubuntu 22.04\nkind: fact\nverified: 2026-11-10\ncheck_after: 2099-01-01\n---\nChecked.\n"),
+            ("plan.md", "---\nline: Upgrade plan for the server\nkind: decision\nverified: 2026-11-10\ncheck_after: 2099-01-01\ndepends_on: fact.md\n---\nPlan.\n"),
+        ],
+    );
+    assert!(!ask(&i, &d, "find upgrade plan").unwrap().contains("Warning"), "nothing changed yet");
+    fs::write(d.join("fact.md"), "---\nline: The server runs Ubuntu 24.04\nkind: fact\nstatus: superseded\nsuperseded_by: fact-new.md\n---\nNew.\n").unwrap();
+    fs::write(d.join("fact-new.md"), "---\nline: The server runs Ubuntu 24.04\nkind: fact\nverified: 2026-11-16\ncheck_after: 2099-01-01\n---\nChecked.\n").unwrap();
+    i.refresh();
+    let out = ask(&i, &d, "find upgrade plan").unwrap();
+    assert!(out.contains("Warning: needs a re-check, it depends on fact.md, which changed or is gone."), "{out}");
 }

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Fake AppImage: --appimage-extract unpacks a hi-ai and a window program into ./squashfs-root, as the real one does.
+[ "${1:-}" = --appimage-extract ] || exit 0
+mkdir -p squashfs-root/usr/bin squashfs-root/usr/lib
+printf '#!/bin/sh\necho "hi.ai %s"\n' "${HIAI_FAKE_VERSION:-0.1.3}" > squashfs-root/usr/bin/hi-ai
+printf '#!/bin/sh\n' > squashfs-root/usr/bin/hi-ai-window
+chmod 755 squashfs-root/usr/bin/hi-ai squashfs-root/usr/bin/hi-ai-window

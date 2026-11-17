@@ -1,0 +1,60 @@
+{
+  "choice": null,
+  "meaning_needs": "Search by meaning needs OpenViking running here and answering, and enough memory. It is recommended once it is.",
+  "options": [
+    {
+      "about": "The Markdown vault: agents read the notes in your vault folder, and the search index finds them by the words in them. The vault is a git repository, so every change is kept.",
+      "id": "notes",
+      "leaves": "Nothing leaves this computer.",
+      "name": "Notes only",
+      "needs": [],
+      "offered": true
+    },
+    {
+      "about": "The vault and its search index, with OpenViking beside them. OpenViking adds a one line summary of each note and finds notes by meaning, also when they use other words.",
+      "id": "meaning",
+      "leaves": "With models on this computer, nothing leaves it. A cloud model for the summaries or the embeddings would receive the text of your notes.",
+      "name": "Notes and search by meaning",
+      "needs": [
+        "OpenViking on this computer, open source under AGPL-3.0, run unmodified. Not set up yet: install it below with one click, after the embedding model.",
+        "An embedding model: BGE Base English v1.5, 118 MB.",
+        "A writer for the short line of each note: the local model when it fits, one of your model servers, or none, picked once OpenViking is installed; without one, search still works but results come without short lines. None is set up yet."
+      ],
+      "offered": true,
+      "ready": false
+    },
+    {
+      "about": "In development. More memory tools will be added beside OpenViking.",
+      "id": "other",
+      "leaves": "",
+      "name": "Other memory tools",
+      "needs": [],
+      "offered": false,
+      "tools": [
+        {
+          "name": "Basic Memory",
+          "why": "Closest to hi.ai: local Markdown notes with a search index. AGPL-3.0, and it only warns about old notes, it does not handle them."
+        },
+        {
+          "name": "Mem0",
+          "why": "Needs a database server, and sends text to a cloud model unless you change its settings. It only adds notes, so old and new claims stay side by side."
+        },
+        {
+          "name": "Letta",
+          "why": "Keeps notes in git as Markdown, but needs a model call to tidy them, and has no expiry for a note."
+        },
+        {
+          "name": "Graphiti",
+          "why": "Tracks when a claim was true, but needs a graph database and a model call for every write."
+        },
+        {
+          "name": "Cognee",
+          "why": "Needs a graph database and a vector database; without a model its summaries are a demo."
+        }
+      ]
+    }
+  ],
+  "ram_gb": 7.7,
+  "reason": "OpenViking is not set up or does not answer yet, so notes only is kept.",
+  "recommended": "notes"
+}

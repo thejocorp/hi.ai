@@ -115,7 +115,7 @@ fn details(name: &str, folder: Option<&Path>, is_installed: bool) -> Value {
 }
 
 pub fn state(claude_home: &Path, path: &std::ffi::OsStr) -> Value {
-    if crate::setup::on_path("claude", path).is_none() {
+    if !crate::verify::installed("claude", path) {
         return json!({"claude": false});
     }
     let Some(dir) = market_dir(claude_home) else { return json!({"claude": true, "market": false, "source": SOURCE}) };

@@ -1,0 +1,6 @@
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion
+    CurrentBuild    REG_SZ    22631
+    DisplayVersion    REG_SZ    23H2
+    EditionID    REG_SZ    Professional
+    ProductName    REG_SZ    Windows 10 Pro
+    UBR    REG_DWORD    0xfc5

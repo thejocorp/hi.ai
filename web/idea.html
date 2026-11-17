@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hi.ai workspace</title>
+<title data-deck="idea.title">hi.ai workspace</title>
 <link rel="icon" type="image/svg+xml" href="/icon-ai.svg">
 <link rel="stylesheet" href="/vendor/xterm.css">
 <style>
@@ -174,87 +174,89 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;padding:10px 12px
 </head>
 <body>
 <header class="top">
-  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
+  <div class="title"><h1><a href="/idea" aria-label="hi.ai workspace" data-deck-aria-label="idea.workspace.aria"><img class="logo" src="/logo.svg" alt="hi.ai" width="371" height="28"></a></h1></div>
   <!--menu-->
 </header>
 <main>
 <p class="sig"><code><!--line--></code></p>
-<p class="purpose">Open your agent in a terminal here. Write an idea; hi.ai turns it into a prompt with the notes, skills and code that matter, and sends it in. Watch what every turn costs.</p>
+<p class="purpose" data-deck="idea.lead">Open your agent in a terminal here. Write an idea; hi.ai turns it into a prompt with the notes, skills and code that matter, and sends it in. Watch what every turn costs.</p>
 
 <div class="ws">
   <div>
     <section class="card otasks" id="otasks" aria-labelledby="othead" hidden>
-      <h2 id="othead">Open tasks <a href="/turn">see all</a></h2>
+      <h2 id="othead"><span data-deck="idea.otasks">Open tasks</span> <a href="/turn" data-deck="idea.seeall">see all</a></h2>
       <ul id="otlist"></ul>
     </section>
-    <section class="card" aria-label="Terminals">
-      <div class="tabs" role="tablist" id="tabs" aria-label="Open terminals"></div>
-      <div class="open" id="open"><span class="lbl">open</span></div>
+    <section class="card" aria-label="Terminals" data-deck-aria-label="idea.terminals.aria">
+      <div class="tabs" role="tablist" id="tabs" aria-label="Open terminals" data-deck-aria-label="idea.tabs.aria"></div>
+      <div class="open" id="open"><span class="lbl" data-deck="idea.open">open</span></div>
       <div class="sub" id="modeinfo" role="status" hidden></div>
       <div class="where" id="where"></div>
       <div id="asks" aria-live="polite"></div>
-      <div id="empty"><div><b>No terminal open yet</b>Pick an agent above. It starts in the project folder, as if you opened it in your own terminal.</div></div>
+      <div id="empty"><div><b data-deck="idea.empty.none">No terminal open yet</b><span data-deck="idea.empty.pick">Pick an agent above. It starts in the project folder, as if you opened it in your own terminal.</span></div></div>
       <div class="panes" id="panes" hidden></div>
-      <div class="macros" id="macros" hidden aria-label="Actions for the agent in the focused pane"></div>
+      <div class="macros" id="macros" hidden data-deck-aria-label="idea.macros.aria" aria-label="Actions for the agent in the focused pane"></div>
       <div id="review" aria-live="polite"></div>
       <div id="lesson" aria-live="polite" hidden></div>
-      <div class="bar"><span class="sub" id="termmsg" role="status"></span><span style="margin-left:auto"></span><label class="mark" title="Your context target. The bar turns red past it. Answers get worse gradually as the context fills, at a different pace per model; there is no fixed point where they break. Many people compact or start fresh around 40 %.">Mark <input id="mark" type="number" min="10" max="95" step="5" inputmode="numeric"> %</label><button id="split" type="button" title="Show another terminal side by side">Split</button><button id="stop" type="button" hidden>Stop</button><a id="toboard" href="/board" hidden>Open on the board</a></div>
-      <div class="tips" id="tips" aria-label="Commands for this agent"></div>
+      <div class="bar"><span class="sub" id="termmsg" role="status"></span><span style="margin-left:auto"></span><label class="mark" data-deck-title="idea.mark.title" title="Your context target. The bar turns red past it. Answers get worse gradually as the context fills, at a different pace per model; there is no fixed point where they break. Many people compact or start fresh around 40 %."><span data-deck="idea.mark">Mark</span> <input id="mark" type="number" min="10" max="95" step="5" inputmode="numeric"> %</label><button id="split" type="button" title="Show another terminal side by side" data-deck-title="idea.split.tip" data-deck="idea.split">Split</button><button id="stop" type="button" hidden data-deck="idea.stop">Stop</button><a id="toboard" href="/board" hidden data-deck="idea.toboard">Open on the board</a></div>
+      <div class="tips" id="tips" aria-label="Commands for this agent" data-deck-aria-label="idea.tips.aria"></div>
     </section>
 
-    <section class="card" id="tok" aria-label="Tokens of the session">
-      <div class="thead"><h2>Tokens of the session</h2>
-        <div class="seg" role="group" aria-label="Which session"><button type="button" id="srcterm" aria-pressed="true">This terminal</button><button type="button" id="srcnew" aria-pressed="false">Newest on this computer</button></div></div>
+    <section class="card" id="tok" aria-label="Tokens of the session" data-deck-aria-label="idea.tok.aria">
+      <div class="thead"><h2 data-deck="idea.tok.heading">Tokens of the session</h2>
+        <div class="seg" role="group" aria-label="Which session" data-deck-aria-label="idea.which.aria"><button type="button" id="srcterm" aria-pressed="true" data-deck="idea.src.term">This terminal</button><button type="button" id="srcnew" aria-pressed="false" data-deck="idea.src.new">Newest on this computer</button></div></div>
       <div id="tokbody"></div>
     </section>
   </div>
 
   <div>
     <section class="card">
-      <h2>Your idea</h2>
+      <h2 data-deck="idea.yours">Your idea</h2>
       <form id="form">
-        <textarea id="idea" data-enhance="agent-task" aria-label="Your idea" maxlength="4000" placeholder="What should the agent do? Your own words are fine."></textarea>
-        <div class="bar"><button id="go" class="main" type="submit">Write the prompt</button><button id="speak" type="button" hidden aria-label="Speak"></button><span class="sub" id="msg" role="status"></span></div>
+        <textarea id="idea" data-enhance="agent-task" aria-label="Your idea" data-deck-aria-label="idea.yours.aria" maxlength="4000" placeholder="What should the agent do? Your own words are fine." data-deck-placeholder="idea.yours.placeholder"></textarea>
+        <div class="bar"><button id="go" class="main" type="submit" data-deck="idea.write">Write the prompt</button><button id="speak" type="button" hidden aria-label="Speak" data-deck-aria-label="idea.speak.aria"></button><span class="sub" id="msg" role="status"></span></div>
       </form>
     </section>
 
     <section class="card" id="loop" aria-labelledby="loophead">
-      <h2 id="loophead">Plan, slice, verify</h2>
-      <p class="sub">Big work in small slices. Ask for a plan first and have a second agent check it. Then send one slice at a time; it is done when its check command exits 0. After two failed checks, start a fresh session instead of a third try.</p>
-      <div class="bar"><button id="lplan" type="button">Ask for a plan</button><button id="laudit" type="button">Check the plan with another agent</button><button id="ladd" type="button">Add a slice</button></div>
-      <details id="lpastebox"><summary class="sub">Paste the plan table the agent wrote</summary>
-        <textarea id="lpaste" rows="5" maxlength="20000" aria-label="Plan table in Markdown" placeholder="| Goal | Files Touched | Verification Command |"></textarea>
-        <div class="bar"><button id="lpasteok" type="button">Add these slices</button></div>
+      <h2 id="loophead" data-deck="idea.loop.heading">Plan, slice, verify</h2>
+      <p class="sub" data-deck="idea.loop.lead">Big work in small slices. Ask for a plan first and have a second agent check it. Then send one slice at a time; it is done when its check command exits 0. After two failed checks, start a fresh session instead of a third try.</p>
+      <div class="bar"><button id="lplan" type="button" data-deck="idea.loop.plan">Ask for a plan</button><button id="laudit" type="button" data-deck="idea.loop.audit">Check the plan with another agent</button><button id="ladd" type="button" data-deck="idea.loop.add">Add a slice</button></div>
+      <details id="lpastebox"><summary class="sub" data-deck="idea.loop.paste">Paste the plan table the agent wrote</summary>
+        <textarea id="lpaste" rows="5" maxlength="20000" aria-label="Plan table in Markdown" data-deck-aria-label="idea.loop.table.aria" placeholder="| Goal | Files Touched | Verification Command |" data-deck-placeholder="idea.loop.table.ph"></textarea>
+        <div class="bar"><button id="lpasteok" type="button" data-deck="idea.loop.addthese">Add these slices</button></div>
       </details>
       <ol class="slices" id="lrows"></ol>
-      <pre id="lout" hidden aria-label="Output of the last check"></pre>
+      <pre id="lout" hidden aria-label="Output of the last check" data-deck-aria-label="idea.lout.aria"></pre>
       <p class="sub" id="lmsg" role="status"></p>
     </section>
 
     <section class="card" id="result" hidden aria-live="polite">
-      <h2>The prompt and its context</h2>
+      <h2 data-deck="idea.prompt.heading">The prompt and its context</h2>
       <div class="hero" id="hero"></div>
       <div class="sub" id="heroSub"></div>
-      <ul class="tree" id="tree" aria-label="Context graph: click a part to leave it out"></ul>
-      <label class="sub" for="full">The prompt. Fill in anything in [brackets] and change what you like.</label>
+      <ul class="tree" id="tree" data-deck-aria-label="idea.tree.aria" aria-label="Context graph: click a part to leave it out"></ul>
+      <label class="sub" for="full" data-deck="idea.prompt.label">The prompt. Fill in anything in [brackets] and change what you like.</label>
       <textarea id="full" data-enhance="full-prompt" rows="10" maxlength="16000"></textarea>
       <div id="pcheck" aria-live="polite"></div>
-      <details><summary class="sub">The context block hi.ai adds below it</summary><pre id="ctx"></pre></details>
-      <div class="bar"><button id="send" class="main" type="button">Send</button><button id="copy" type="button">Copy</button><button id="card" type="button">Make a card</button><span class="sub" id="sendmsg" role="status"></span></div>
+      <details><summary class="sub" data-deck="idea.ctx.summary">The context block hi.ai adds below it</summary><pre id="ctx"></pre></details>
+      <div class="bar"><button id="send" class="main" type="button" data-deck="idea.send">Send</button><button id="copy" type="button" data-deck="idea.copy">Copy</button><button id="card" type="button" data-deck="idea.card">Make a card</button><span class="sub" id="sendmsg" role="status"></span></div>
     </section>
 
     <section class="card" id="histcard" hidden>
-      <h2>Prompts you sent or copied</h2>
+      <h2 data-deck="idea.hist.heading">Prompts you sent or copied</h2>
       <ul class="hist" id="hist"></ul>
     </section>
   </div>
 </div>
 </main>
-<dialog id="fileview" aria-labelledby="fvtitle"><div class="fvhead"><b id="fvtitle"></b><button type="button" id="fvclose">Close</button></div><div id="fvbody"></div></dialog>
+<dialog id="fileview" aria-labelledby="fvtitle"><div class="fvhead"><b id="fvtitle"></b><button type="button" id="fvclose" data-deck="idea.close">Close</button></div><div id="fvbody"></div></dialog>
 <script src="/voice.js"></script>
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>
 <script>
+const deckT = (key, guided) => typeof hiaiDeck === 'undefined' ? guided : hiaiDeck.t(key, guided);
+const deckF = (key, guided, v) => deckT(key, guided).replace(/\{(\w+)\}/g, (m, k) => v[k]);
 // first run: no agents.json yet, so Setup asks its one question first, unless the person chose to look around
 fetch('/first.json').then(r => r.json()).then(j => { let look = false; try { look = sessionStorage.getItem('hi.ai.look') === '1'; } catch { /* private window */ } if (j.first && !look) location.replace('/setup'); }).catch(() => {});
 const $ = id => document.getElementById(id);
@@ -307,8 +309,8 @@ async function refresh() {
     const b = await (await fetch('/board.json')).json();
     if (b.error) throw new Error(b.error);
     agents = b.agents || []; models = b.models || []; modelNames = b.model_names || {}; cards = b.cards || []; profiles = b.profiles || []; sticky = b.sticky_profile || '';
-    if (!b.terminals) $('termmsg').textContent = 'Terminals only run when hi.ai listens on this computer alone.';
-  } catch (x) { $('termmsg').className = 'sub err'; $('termmsg').textContent = 'hi.ai is not reachable: ' + x.message; return; }
+    if (!b.terminals) $('termmsg').textContent = deckT('idea.terminals.only', 'Terminals only run when hi.ai listens on this computer alone.');
+  } catch (x) { $('termmsg').className = 'sub err'; $('termmsg').textContent = deckF('idea.unreach', 'hi.ai is not reachable: {msg}', {msg: x.message}); return; }
   drawOpen(); drawTabs(); drawAsks(); drawReview(); sendLabel();
   if (!restored) { restored = true; restorePanes(); }
   for (const p of panes) { if (p.id && !cards.some(c => c.id === p.id && c.has_term)) paneShow(p, null); else drawPaneHead(p); }
@@ -327,7 +329,7 @@ function modeInfoFor(exe, mode) {
   const e = catalog.find(x => x.bin === exe);
   const m = e && e.modes;
   if (m && !m.none && m[mode]) return {send: mode, line: m[mode]};
-  const fallback = m && m.none ? m.none : 'hi.ai has not checked a start mode for ' + (e ? e.name : exe) + '.';
+  const fallback = m && m.none ? m.none : deckF('idea.mode.unchecked', 'hi.ai has not checked a start mode for {name}.', {name: e ? e.name : exe});
   return {send: '', line: fallback};
 }
 
@@ -355,7 +357,7 @@ function drawOpen() {
     b.onclick = () => { lastExe = a.exe; openTerm(a.key); };
     seen.add(a.exe); box.append(b);
   }
-  if (!usable.length) box.append(h('span', 'sub', 'No agent has a terminal command yet. Add one on the Setup page.'));
+  if (!usable.length) box.append(h('span', 'sub', deckT('idea.noagent', 'No agent has a terminal command yet. Add one on the Setup page.')));
   box.append(h('span', 'lbl', 'start as'));
   const grp = h('div', 'seg'); grp.setAttribute('role', 'group'); grp.setAttribute('aria-label', 'Start as');
   for (const [val, lbl, tip] of MODES) {
@@ -374,8 +376,8 @@ function drawOpen() {
   const steered = [...new Set(usable.filter(a => a.steer).map(a => a.exe))];
   if (models.length && steered.length) {
     const was = $('panemodel') ? $('panemodel').value : store.get('hi.ai.ws.model') || '';
-    const sel = h('select'); sel.id = 'panemodel'; sel.setAttribute('aria-label', 'Model for a new ' + steered.join(' or ') + ' terminal');
-    sel.title = 'For ' + steered.join(' and ') + '. Other agents run on their own settings.';
+    const sel = h('select'); sel.id = 'panemodel'; sel.setAttribute('aria-label', deckF('idea.pane.aria', 'Model for a new {agents} terminal', {agents: steered.join(' or ')}));
+    sel.title = deckF('idea.pane.for', 'For {agents}. Other agents run on their own settings.', {agents: steered.join(' and ')});
     sel.append(Object.assign(h('option', '', 'own sign-in'), {value: ''}), ...models.map(m => Object.assign(h('option', '', m.id + (m.local ? ' · local' : '')), {value: m.key})));
     sel.value = models.some(m => m.key === was) ? was : '';
     sel.onchange = () => store.set('hi.ai.ws.model', sel.value);
@@ -385,13 +387,13 @@ function drawOpen() {
   if (profiles.length > 1 && usable.some(a => a.exe === 'hermes')) {
     const was = $('paneprofile') ? $('paneprofile').value : store.get('hi.ai.ws.profile') || '';
     const sel = h('select'); sel.id = 'paneprofile'; sel.setAttribute('aria-label', 'Hermes profile for a new hermes terminal');
-    sel.title = 'The Hermes profile a new hermes terminal runs as. Hermes uses ' + sticky + ' when none is named.';
+    sel.title = deckF('idea.hermes.profile', 'The Hermes profile a new hermes terminal runs as. Hermes uses {profile} when none is named.', {profile: sticky});
     sel.append(...profiles.map(p => Object.assign(h('option', '', p), {value: p})));
     sel.value = profiles.includes(was) ? was : sticky;
     sel.onchange = () => store.set('hi.ai.ws.profile', sel.value);
     box.append(h('span', 'lbl', 'profile'), sel);
   }
-  $('where').textContent = project ? 'opens in ' + project.folder + ' (project ' + project.name + ')' : 'Pick a project in the title bar, so terminals open in its folder.';
+  $('where').textContent = project ? 'opens in ' + project.folder + ' (project ' + project.name + ')' : deckT('idea.where.none', 'Pick a project in the title bar, so terminals open in its folder.');
   showModeInfo();
 }
 
@@ -420,7 +422,7 @@ function drawTabs() {
       moveTab(c.id, ids[j], j > i);
     };
     const x = h('button', 'tabx'); x.type = 'button'; x.innerHTML = XICON;
-    x.setAttribute('aria-label', 'Close ' + label(c)); x.title = 'Close ' + label(c) + '. What runs in it stops.';
+    x.setAttribute('aria-label', deckT('idea.close.tab', 'Close') + ' ' + label(c)); x.title = deckT('idea.close.tab', 'Close') + ' ' + label(c) + '. What runs in it stops.';
     x.onclick = e => { e.stopPropagation(); closeTab(c); };
     w.ondragstart = e => { dragId = c.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.id); w.classList.add('dragging'); };
     w.ondragend = () => { dragId = null; box.querySelectorAll('.tabw').forEach(n => n.classList.remove('dragging', 'over-before', 'over-after')); };
@@ -447,7 +449,7 @@ function drawAsks() {
       b.onclick = async () => { b.disabled = true; await post('/board/' + c.id + '/answer', {question: q.id, choice: q.choices.indexOf(x)}); refresh(); focusTerm(); };
       d.append(b);
     });
-    if (!q.choices.some(x => x.keys)) d.append(h('span', '', 'Answer it in the terminal.'));
+    if (!q.choices.some(x => x.keys)) d.append(h('span', '', deckT('idea.answer.terminal', 'Answer it in the terminal.')));
     box.append(d);
   }
 }
@@ -467,7 +469,7 @@ async function openTerm(key, task, folder) {
   const r = await post('/board/new', body).catch(() => null);
   if (!r) { $('termmsg').className = 'sub err'; $('termmsg').textContent = 'hi.ai is not reachable.'; return null; }
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) { $('termmsg').className = 'sub err'; $('termmsg').textContent = d.error || 'It did not open.'; return null; }
+  if (!r.ok) { $('termmsg').className = 'sub err'; $('termmsg').textContent = d.error || deckT('idea.notopen', 'It did not open.'); return null; }
   $('termmsg').textContent = '';
   active = d.id;
   await refresh();
@@ -489,7 +491,7 @@ function drawTips(c) {
   box.append(h('span', 'tl', e.name + ':'));
   for (const [what, cmd] of chips) {
     const b = h('button', '', (what ? what + ': ' : '') + cmd); b.type = 'button'; b.title = 'Copy ' + cmd;
-    b.onclick = async () => { try { await navigator.clipboard.writeText(cmd); $('termmsg').className = 'sub'; $('termmsg').textContent = 'Copied: ' + cmd; } catch { $('termmsg').textContent = cmd; } };
+    b.onclick = async () => { try { await navigator.clipboard.writeText(cmd); $('termmsg').className = 'sub'; $('termmsg').textContent = deckT('idea.copied.cmd', 'Copied:') + ' ' + cmd; } catch { $('termmsg').textContent = cmd; } };
     box.append(b);
   }
 }
@@ -501,8 +503,8 @@ const focusTerm = () => { const p = cur(); if (p && p.term) p.term.focus(); };
 const savePanes = () => store.set('hi.ai.ws.panes', panes.map(p => p.id));
 function addPane() {
   const el = h('div', 'pane'), head = h('div', 'phead'), info = h('span', 'pinfo'), ctx = h('span', 'ctx'), pct = h('span', 'pct'), use = h('span', 'puse'), box = h('div', 'pterm');
-  const write = h('button', '', 'Write or speak'); write.type = 'button'; write.title = 'Write or speak your prompt in Your idea and send it to this terminal.';
-  ctx.append(h('i')); ctx.title = 'Context in use at the last finished answer, not counting what you type next. The line is your mark, set next to Split.';
+  const write = h('button', '', deckT('idea.write.btn', 'Write or speak')); write.type = 'button'; write.title = deckT('idea.write.tip', 'Write or speak your prompt in Your idea and send it to this terminal.');
+  ctx.append(h('i')); ctx.title = deckT('idea.ctx.tip', 'Context in use at the last finished answer, not counting what you type next. The line is your mark, set next to Split.');
   head.append(info, ctx, pct, use, ...hiaiTermTools(() => p.term, () => cards.find(c => c.id === p.id) || {}, t => { $('termmsg').className = 'sub'; $('termmsg').textContent = t; }), write); el.append(head, box);
   const p = {id: null, term: null, fit: null, sock: null, seq: 0, el, info, ctx, pct, use, write, box};
   el.addEventListener('pointerdown', () => { if (cur() !== p) focusPane(p); });
@@ -534,8 +536,8 @@ function lessonBox(...kids) { const box = $('lesson'); box.replaceChildren(...ki
 async function lessonAsk(c) {
   clearTimeout(lessonTimer); lessonFor = c.id;
   const r = await post('/board/' + c.id + '/lesson/ask');
-  if (!r.ok) { lessonFor = null; say((await r.json().catch(() => ({}))).error || 'The question was not sent.', true); return; }
-  lessonBox(h('p', 'sub', 'Asked the agent for one line. Waiting for its answer …'));
+  if (!r.ok) { lessonFor = null; say((await r.json().catch(() => ({}))).error || deckT('idea.lesson.notsent', 'The question was not sent.'), true); return; }
+  lessonBox(h('p', 'sub', deckT('idea.lesson.wait', 'Asked the agent for one line. Waiting for its answer …')));
   let tries = 0;
   const poll = async () => {
     if (lessonFor !== c.id) return;
@@ -543,23 +545,23 @@ async function lessonAsk(c) {
     if (d.transcript === false) return lessonOffer(c, d, '');
     if (d.done) return lessonOffer(c, d, d.answer);
     if (++tries < 100) lessonTimer = setTimeout(poll, 3000);
-    else lessonBox(h('p', 'sub', 'No answer after five minutes. Ask again when the agent is free.'));
+    else lessonBox(h('p', 'sub', deckT('idea.lesson.timeout', 'No answer after five minutes. Ask again when the agent is free.')));
   };
   lessonTimer = setTimeout(poll, 3000);
 }
 function lessonOffer(c, d, line) {
-  if (/^none\.?$/i.test(line)) { lessonBox(h('p', 'sub', 'The agent named no line.')); return; }
-  const inp = h('input'); inp.type = 'text'; inp.value = line; inp.setAttribute('aria-label', 'The line for AGENTS.md');
+  if (/^none\.?$/i.test(line)) { lessonBox(h('p', 'sub', deckT('idea.lesson.none', 'The agent named no line.'))); return; }
+  const inp = h('input'); inp.type = 'text'; inp.value = line; inp.setAttribute('aria-label', deckT('idea.lesson.aria', 'The line for AGENTS.md'));
   if (!line) inp.placeholder = "Copy the agent's line from its terminal";
-  const yes = h('button', '', 'Yes, add it'), no = h('button', '', 'No'), row = h('div', 'lrow'); yes.type = no.type = 'button';
+  const yes = h('button', '', deckT('idea.yes.add', 'Yes, add it')), no = h('button', '', deckT('idea.no.btn', 'No')), row = h('div', 'lrow'); yes.type = no.type = 'button';
   no.onclick = () => { lessonFor = null; $('lesson').hidden = true; };
   yes.onclick = async () => {
     yes.disabled = true;
     const r = await post('/board/' + c.id + '/lesson', {line: inp.value}), j = await r.json().catch(() => ({}));
-    if (r.ok) lessonBox(h('p', 'sub', 'Added to ' + j.path + '.')); else { say(j.error || 'It was not added.', true); yes.disabled = false; }
+    if (r.ok) lessonBox(h('p', 'sub', 'Added to ' + j.path + '.')); else { say(j.error || deckT('idea.lesson.notadded', 'It was not added.'), true); yes.disabled = false; }
   };
   row.append(inp, yes, no);
-  lessonBox(h('p', 'sub', 'Add this line to ' + (d.file || 'AGENTS.md') + '?'), row);
+  lessonBox(h('p', 'sub', deckT('idea.lesson.add', 'Add this line to') + ' ' + (d.file || 'AGENTS.md') + '?'), row);
 }
 
 // the action bar: each button types the command of the agent in the focused pane, as checked in catalog.rs
@@ -568,24 +570,24 @@ function drawMacros(c) {
   $('lesson').hidden = !(lessonFor && c && c.id === lessonFor);
   box.replaceChildren(); box.hidden = !e;
   if (!e) return;
-  const btn = (text, title, fn) => { const b = h('button', '', text); b.type = 'button'; b.title = title + (k && k.checked ? ' Checked in ' + k.checked + '.' : ''); b.onclick = fn; box.append(b); };
+  const btn = (text, title, fn) => { const b = h('button', '', text); b.type = 'button'; b.title = title + (k && k.checked ? deckF('idea.checked', ' Checked in {when}.', {when: k.checked}) : ''); b.onclick = fn; box.append(b); };
   const keysIn = (c, seq) => [...seq].forEach((key, i) => setTimeout(() => keyIn(c, key), i * 400));
   if (k) {
-    if (k.plan) btn('Plan', 'Types ' + k.plan.trim() + ' into the terminal. Write the task after it.', () => keyIn(c, k.plan));
-    btn('Compact', (k.compact_key ? 'Presses ctrl+x c' : 'Runs ' + k.compact) + ': the agent sums up the conversation to free context' + (e.bin === 'hermes' ? ' (needs 4 messages).' : '.'), () => k.compact_key ? keysIn(c, k.compact_key) : sendIn(c, k.compact));
-    if (k.context) btn('Context', 'Runs ' + k.context + ': how many tokens the session holds now' + (e.bin === 'hermes' ? ' (needs a first answer).' : '.'), () => sendIn(c, k.context));
+    if (k.plan) btn(deckT('idea.plan.btn', 'Plan'), 'Types ' + k.plan.trim() + ' into the terminal. Write the task after it.', () => keyIn(c, k.plan));
+    btn(deckT('idea.compact.btn', 'Compact'), (k.compact_key ? 'Presses ctrl+x c' : 'Runs ' + k.compact) + ': the agent sums up the conversation to free context' + (e.bin === 'hermes' ? ' (needs 4 messages).' : '.'), () => k.compact_key ? keysIn(c, k.compact_key) : sendIn(c, k.compact));
+    if (k.context) btn(deckT('idea.context.btn', 'Context'), 'Runs ' + k.context + ': how many tokens the session holds now' + (e.bin === 'hermes' ? ' (needs a first answer).' : '.'), () => sendIn(c, k.context));
   }
   const side = k && k.side;
-  const q = h('input'); q.type = 'text'; q.placeholder = 'Side question'; q.setAttribute('aria-label', 'Side question');
+  const q = h('input'); q.type = 'text'; q.placeholder = deckT('idea.side.ph', 'Side question'); q.setAttribute('aria-label', deckT('idea.side.ph', 'Side question'));
   const ask = () => { const t = q.value.trim(); if (!t) return; q.value = ''; if (side) sendIn(c, side + t); else sideRun(c, t); };
   q.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ask(); } };
   box.append(hiaiEnhance(q, 'side-question'));
-  btn('Ask', side ? 'Asks with ' + side.trim() + '. The answer stays out of the main conversation.' : 'Opens a second ' + e.name + ' in the same folder with the question, so this session stays clean.', ask);
-  if (k) btn('Interrupt', 'Stops the turn that runs now. The session stays open.', async () => { if (!k.interrupt_ask || await hiaiAsk(k.interrupt_ask, {yes: 'Interrupt', no: 'Keep going'})) keysIn(c, k.interrupt); });
-  if (c.folder) btn('Lesson for AGENTS.md', 'Asks the agent: what one line in AGENTS.md would have prevented the mistake it made today? You see the line and decide whether it goes in.', () => lessonAsk(c));
-  if (c.folder) btn('Review session', 'Sends what changed in this folder to an agent that runs another program. Its findings show below; nothing is merged.', async () => {
+  btn(deckT('idea.ask.btn', 'Ask'), side ? 'Asks with ' + side.trim() + '. The answer stays out of the main conversation.' : 'Opens a second ' + e.name + ' in the same folder with the question, so this session stays clean.', ask);
+  if (k) btn(deckT('idea.interrupt', 'Interrupt'), 'Stops the turn that runs now. The session stays open.', async () => { if (!k.interrupt_ask || await hiaiAsk(k.interrupt_ask, {yes: deckT('idea.interrupt', 'Interrupt'), no: deckT('idea.keep.going', 'Keep going')})) keysIn(c, k.interrupt); });
+  if (c.folder) btn(deckT('idea.lesson.btn', 'Lesson for AGENTS.md'), 'Asks the agent: what one line in AGENTS.md would have prevented the mistake it made today? You see the line and decide whether it goes in.', () => lessonAsk(c));
+  if (c.folder) btn(deckT('idea.review.btn', 'Review session'), 'Sends what changed in this folder to an agent that runs another program. Its findings show below; nothing is merged.', async () => {
     const r = await post('/board/' + c.id + '/review', {agent: ''}), d = await r.json().catch(() => ({}));
-    if (r.ok) say(d.exe + ' reviews the change. Its findings show below.'); else say(d.error || 'The review did not start.', true);
+    if (r.ok) say(deckF('idea.review.run', '{exe} reviews the change. Its findings show below.', {exe: d.exe})); else say(d.error || deckT('idea.review.notstart', 'The review did not start.'), true);
     refresh();
   });
 }
@@ -601,12 +603,12 @@ const paneOf = c => panes.find(p => p.id === c.id);
 const say = (t, bad) => { $('termmsg').className = 'sub' + (bad ? ' err' : ''); $('termmsg').textContent = t; };
 function keyIn(c, text) {
   const p = paneOf(c);
-  if (!p || !p.sock || p.sock.readyState !== 1) { say('The terminal is not connected.', true); return; }
+  if (!p || !p.sock || p.sock.readyState !== 1) { say(deckT('idea.not.connected', 'The terminal is not connected.'), true); return; }
   p.sock.send(JSON.stringify({input: text})); p.term.focus();
 }
 async function sendIn(c, text) {
   const r = await post('/board/' + c.id + '/send', {text});
-  if (r.ok) say('Sent: ' + text); else say((await r.json().catch(() => ({}))).error || 'It was not sent.', true);
+  if (r.ok) say(deckT('idea.sent', 'Sent:') + ' ' + text); else say((await r.json().catch(() => ({}))).error || deckT('idea.notsent', 'It was not sent.'), true);
   const p = paneOf(c); if (p && p.term) p.term.focus();
 }
 // shortcut: an agent without a side question command gets a second session with the question, not a headless run; a one-shot card would make a worktree per question
@@ -618,7 +620,7 @@ async function sideRun(c, text) {
 async function loadTasks() {
   let items = [];
   try { const r = await fetch('/turn.json'); if (r.ok) items = (await r.json()).items || []; } catch { return; }
-  $('otlist').replaceChildren(...items.map(it => { const li = h('li'), a = h('a'); a.href = it.href || '/turn'; a.title = (it.why ? it.why + ' ' : '') + (it.label || 'Open'); a.append(h('span', 'k', it.kind), h('span', 't', it.title)); li.append(a); return li; }));
+  $('otlist').replaceChildren(...items.map(it => { const li = h('li'), a = h('a'); a.href = it.href || '/turn'; a.title = (it.why ? it.why + ' ' : '') + (it.label || deckT('idea.open.label', 'Open')); a.append(h('span', 'k', it.kind), h('span', 't', it.title)); li.append(a); return li; }));
   $('otasks').hidden = !items.length;
 }
 loadTasks();
@@ -633,21 +635,21 @@ function drawUse(p, c) {
   p.use.hidden = !u;
   if (!u) return;
   p.use.textContent = u.text;
-  p.use.title = u.source === 'none' ? 'hi.ai has no way to read this agent\'s usage yet' : 'Read from ' + u.source;
+  p.use.title = u.source === 'none' ? 'hi.ai has no way to read this agent\'s usage yet' : deckT('idea.read.from', 'Read from') + ' ' + u.source;
   p.use.className = 'puse' + (['slow', 'stop', 'hit'].includes(u.state) ? ' warn' : '');
 }
 function drawPaneHead(p) {
   const c = cards.find(c => c.id === p.id);
   p.info.replaceChildren();
   p.write.hidden = !(c && c.live);
-  if (!c) { p.info.textContent = 'empty pane'; p.ctx.hidden = p.pct.hidden = p.use.hidden = true; return; }
+  if (!c) { p.info.textContent = deckT('idea.pane.empty', 'empty pane'); p.ctx.hidden = p.pct.hidden = p.use.hidden = true; return; }
   drawUse(p, c);
-  const where = c.worktree ? 'worktree ' + (c.branch || c.worktree.split('/').pop()) : c.branch ? 'branch ' + c.branch : '';
+  const where = c.worktree ? deckF('idea.pane.worktree', 'worktree {name}', {name: c.branch || c.worktree.split('/').pop()}) : c.branch ? deckF('idea.pane.branch', 'branch {name}', {name: c.branch}) : '';
   // the model the agent itself recorded for its last answer; before that, the one hi.ai started it with
   const m = (p.seen && p.seen.model) ? p.seen : {model: c.runs, local: c.local};
-  const model = m.model ? 'on ' + (modelNames[m.model] || m.model) + (m.local ? ' (local)' : '') : '';
-  p.info.append(h('b', '', exeOf(c.agent)), document.createTextNode([c.mode ? c.mode + ' mode' : '', model, c.profile ? 'profile ' + c.profile : '', c.folder ? c.folder.split('/').filter(Boolean).pop() : '', where, c.live ? (c.idle ? 'waits for you (' + (c.wait_by === 'hook' ? 'hook' : 'quiet 3 s') + ')' : '') : 'ended'].filter(Boolean).map(x => ' · ' + x).join('')));
-  p.info.title = [c.agent, c.mode && c.mode + ' mode', model && (p.seen && p.seen.model ? 'model as the agent recorded it' : 'model hi.ai started it with'), p.seen && p.seen.unknownWin && 'window unknown', c.folder, c.worktree].filter(Boolean).join('\n');
+  const model = m.model ? deckF('idea.pane.model', 'on {name}', {name: modelNames[m.model] || m.model}) + (m.local ? ' ' + deckT('idea.pane.local', '(local)') : '') : '';
+  p.info.append(h('b', '', exeOf(c.agent)), document.createTextNode([c.mode ? deckF('idea.pane.mode', '{mode} mode', {mode: c.mode}) : '', model, c.profile ? deckF('idea.pane.profile', 'profile {name}', {name: c.profile}) : '', c.folder ? c.folder.split('/').filter(Boolean).pop() : '', where, c.live ? (c.idle ? (c.wait_by === 'hook' ? deckT('idea.pane.waits.hook', 'waits for you (hook)') : deckT('idea.pane.waits.quiet', 'waits for you (quiet 3 s)')) : '') : deckT('idea.pane.ended', 'ended')].filter(Boolean).map(x => ' · ' + x).join('')));
+  p.info.title = [c.agent, c.mode && deckF('idea.pane.mode', '{mode} mode', {mode: c.mode}), model && (p.seen && p.seen.model ? deckT('idea.pane.tip.recorded', 'model as the agent recorded it') : deckT('idea.pane.tip.started', 'model hi.ai started it with')), p.seen && p.seen.unknownWin && deckT('idea.pane.tip.window', 'window unknown'), c.folder, c.worktree].filter(Boolean).join('\n');
   p.el.classList.toggle('waits', !!(c.live && c.idle));
 }
 // a path with a line number in the output, like src/auth/jwt.rs:42 or ./web/idea.html:120:5; groups: before, link, path, line
@@ -664,14 +666,14 @@ function fileLinks(p, t) {
   }});
 }
 async function openFile(id, path, line) {
-  const box = $('fvbody'); $('fvtitle').textContent = path + ':' + line; box.replaceChildren(h('p', 'sub', 'Reading.'));
+  const box = $('fvbody'); $('fvtitle').textContent = path + ':' + line; box.replaceChildren(h('p', 'sub', deckT('idea.lesson.reading', 'Reading.')));
   if (!$('fileview').open) $('fileview').showModal();
   const r = await fetch('/board/' + id + '/file?path=' + encodeURIComponent(path)).catch(() => null);
   const d = r ? await r.json().catch(() => ({})) : {error: 'hi.ai is not reachable.'};
-  if (!r || !r.ok) { box.replaceChildren(h('p', 'sub err', d.error || 'The file could not be read.')); return; }
+  if (!r || !r.ok) { box.replaceChildren(h('p', 'sub err', d.error || deckT('idea.file.read', 'The file could not be read.'))); return; }
   const lines = d.text.replace(/\n$/, '').split('\n'), from = Math.max(1, line - 1500), hit = [];
   box.replaceChildren(...lines.slice(from - 1, line + 1500).map((l, i) => { const e = h('span', 'ln' + (from + i === line ? ' hit' : ''), l); e.dataset.n = from + i; if (from + i === line) hit.push(e); return e; }));
-  if (hit[0]) hit[0].scrollIntoView({block: 'center'}); else box.prepend(h('p', 'sub err', 'The file has only ' + lines.length + ' lines.'));
+  if (hit[0]) hit[0].scrollIntoView({block: 'center'}); else box.prepend(h('p', 'sub err', deckT('idea.file.only', 'The file has only') + ' ' + lines.length + deckT('idea.file.lines', ' lines.')));
 }
 $('fvclose').onclick = () => $('fileview').close();
 $('fileview').addEventListener('close', focusTerm);
@@ -697,8 +699,8 @@ async function paneContext(p) {
   p.ctx.firstChild.className = share > mark() / 100 ? 'over' : '';
   p.pct.textContent = Math.round(share * 100) + ' %';
   const ofWin = num(used) + ' tokens of ' + num(win) + (exe === 'agy' ? ' (agy own count adds its skills and subagents)' : '');
-  p.ctx.title = ofWin + '. The line is your mark, set next to Split.';
-  p.pct.title = ofWin + ' at the last finished answer, not counting what you type next.';
+  p.ctx.title = deckF('idea.mark.line', '{of}. The line is your mark, set next to Split.', {of: ofWin});
+  p.pct.title = deckF('idea.mark.at', '{of} at the last finished answer, not counting what you type next.', {of: ofWin});
 }
 // closed: the card whose pane the person closed; its agent keeps running
 function paneShow(p, id, closed) {
@@ -708,7 +710,7 @@ function paneShow(p, id, closed) {
   // "no terminal open yet" only while none runs; a closed pane stays and says how to get its terminal back
   const none = !panes.some(x => x.id) && !live().length;
   $('empty').hidden = !none; $('panes').hidden = none;
-  if (!c) { p.box.replaceChildren(h('p', 'sub', closed && closed.live ? 'Closed. ' + label(closed) + ' keeps running: pick its tab above to show it here again.' : 'Pick a tab or open an agent; it shows in this pane.')); return; }
+  if (!c) { p.box.replaceChildren(h('p', 'sub', closed && closed.live ? 'Closed. ' + label(closed) + ' keeps running: pick its tab above to show it here again.' : deckT('idea.pick.tab', 'Pick a tab or open an agent; it shows in this pane.'))); return; }
   p.box.replaceChildren();
   const t = new Terminal({fontSize: 13, lineHeight: 1.15, fontFamily: '"Noto Sans Mono","DejaVu Sans Mono",ui-monospace,monospace', cursorBlink: true, scrollback: 8000, allowProposedApi: true, theme: hiaiTermTheme()});
   p.fit = new FitAddon.FitAddon(); t.loadAddon(p.fit);
@@ -727,7 +729,7 @@ function paneConnect(p, id, mine) {
   s.onopen = () => { p.term.reset(); s.send(JSON.stringify({resize: [p.term.cols, p.term.rows]})); };
   s.onmessage = e => {
     if (mine !== p.seq) return;
-    if (typeof e.data === 'string') { ended = true; if (cur() === p) { $('termmsg').textContent = 'This terminal has ended.'; $('stop').hidden = true; } return; }
+    if (typeof e.data === 'string') { ended = true; if (cur() === p) { $('termmsg').textContent = deckT('idea.ended', 'This terminal has ended.'); $('stop').hidden = true; } return; }
     feed(new Uint8Array(e.data));
   };
   // a dropped link comes back and replays the whole buffer; the agent keeps running on the server
@@ -760,7 +762,7 @@ const setSrc = s => { src = s; store.set('hi.ai.ws.src', s); $('srcterm').setAtt
 $('srcterm').onclick = () => setSrc('term'); $('srcnew').onclick = () => setSrc('new');
 async function loadTokens() {
   const url = src === 'new' ? '/session.json' : active ? '/board/' + active + '/session.json' : null;
-  if (!url) { $('tokbody').replaceChildren(h('p', 'sub', 'Open claude, agy or hermes in a terminal above, or pick the newest Claude Code session on this computer.')); return; }
+  if (!url) { $('tokbody').replaceChildren(h('p', 'sub', deckT('idea.tokens.hint', 'Open claude, agy or hermes in a terminal above, or pick the newest Claude Code session on this computer.'))); return; }
   try {
     const t = await (await fetch(url)).text();
     if (t === lastTok) return; lastTok = t;
@@ -785,21 +787,21 @@ function tips(s) {
   const out = [];
   // Skills & Hooks shapes Claude Code's start; the newest session on this computer is always Claude Code's
   const card = src === 'term' && cards.find(c => c.id === active), claude = !card || exeOf(card.agent) === 'claude';
-  if (part('start load') > 0.35) out.push('The start load is ' + pct('start load') + ' of it. ' + (claude ? 'Switch off what this job does not need under Skills & Hooks; the next terminal starts without it.' : 'Switch off the tools and skills this job does not need in the agent\'s own settings.'));
-  if (part('Bash') > 0.25) out.push('Command output is ' + pct('Bash') + '. Ask the agent to cut it (head, tail, grep) and to ask the code graph before it reads whole files.');
-  if (part('Read') > 0.25) out.push('Whole files read are ' + pct('Read') + '. Point the prompt at the exact files and lines, or use the code graph.');
-  if (s.context_now > 150000) out.push('The context holds ' + num(s.context_now) + ' tokens, and every turn reads it again. Start a fresh session for a new topic.');
+  if (part('start load') > 0.35) out.push(claude ? deckF('idea.load.claude', 'The start load is {pct} of it. Switch off what this job does not need under Skills & Hooks; the next terminal starts without it.', {pct: pct('start load')}) : deckF('idea.load.other', 'The start load is {pct} of it. Switch off the tools and skills this job does not need in the agent\'s own settings.', {pct: pct('start load')}));
+  if (part('Bash') > 0.25) out.push(deckF('idea.out.bash', 'Command output is {pct}. Ask the agent to cut it (head, tail, grep) and to ask the code graph before it reads whole files.', {pct: pct('Bash')}));
+  if (part('Read') > 0.25) out.push(deckF('idea.out.read', 'Whole files read are {pct}. Point the prompt at the exact files and lines, or use the code graph.', {pct: pct('Read')}));
+  if (s.context_now > 150000) out.push(deckF('idea.out.context', 'The context holds {tokens} tokens, and every turn reads it again. Start a fresh session for a new topic.', {tokens: num(s.context_now)}));
   return out;
 }
 function drawTokens(s) {
   const body = $('tokbody'); body.replaceChildren();
   const hero = h('div', 'hero'); hero.append((s.estimated ? 'about ' : '') + num(s.context_now) + ' ', h('small', '', 'tokens in the context now'));
-  body.append(hero, h('div', 'sub', s.turns.length + (s.turns.length === 1 ? ' turn' : ' turns') + ' · peak ' + num(s.peak) + ' · written by the agent ' + num(s.output) + ' · read again from the cache ' + num(s.cache_read) + ' · new to the cache ' + num(s.cache_new)));
+  body.append(hero, h('div', 'sub', deckF('idea.turns.sum', '{turns} · peak {peak} · written by the agent {out} · read again from the cache {cache} · new to the cache {fresh}', {turns: s.turns.length + (s.turns.length === 1 ? ' turn' : ' turns'), peak: num(s.peak), out: num(s.output), cache: num(s.cache_read), fresh: num(s.cache_new)})));
   if (s.estimated) body.append(h('p', 'sub', s.estimated));
   // one bar per turn: how big the context was when the agent answered; red where it shrank
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), turns = s.turns.slice(-120), max = Math.max(...turns.map(t => t.context), 1), w = 100 / Math.max(turns.length, 40);
   svg.setAttribute('id', 'chart'); svg.setAttribute('viewBox', '0 0 100 40'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', 'Context size per turn, from ' + num(turns[0] ? turns[0].context : 0) + ' to ' + num(s.context_now) + ' tokens');
+  svg.setAttribute('aria-label', deckF('idea.chart.aria', 'Context size per turn, from {from} to {to} tokens', {from: num(turns[0] ? turns[0].context : 0), to: num(s.context_now)}));
   turns.forEach((t, i) => {
     const r = document.createElementNS(NS, 'rect'), ht = 40 * t.context / max, tt = document.createElementNS(NS, 'title');
     r.setAttribute('x', i * w + w * .1); r.setAttribute('width', w * .8); r.setAttribute('y', 40 - ht); r.setAttribute('height', ht);
@@ -809,8 +811,8 @@ function drawTokens(s) {
   body.append(svg);
   const two = h('div', 'two'), a = h('div'), b = h('div');
   const kinds = s.by_kind.map(([k, n]) => ({label: KIND[k] || k, tokens: n}));
-  a.append(h('h3', '', 'What filled it'), rows(kinds.slice(0, 9), Math.max(...kinds.map(k => k.tokens), 1)));
-  b.append(h('h3', '', 'Biggest single pieces'), rows(s.biggest.slice(0, 6).map(x => ({label: x.what === "the agent's own reply" ? 'a reply' : x.what, detail: x.detail, tokens: x.tokens})), Math.max(...s.biggest.map(x => x.tokens), 1)));
+  a.append(h('h3', '', deckT('idea.part.what', 'What filled it')), rows(kinds.slice(0, 9), Math.max(...kinds.map(k => k.tokens), 1)));
+  b.append(h('h3', '', deckT('idea.part.biggest', 'Biggest single pieces')), rows(s.biggest.slice(0, 6).map(x => ({label: x.what === "the agent's own reply" ? 'a reply' : x.what, detail: x.detail, tokens: x.tokens})), Math.max(...s.biggest.map(x => x.tokens), 1)));
   two.append(a, b); body.append(two);
   const t = tips(s);
   if (t.length) { const box = h('div', 'tip'); t.forEach(x => box.append(h('p', '', x))); body.append(box); }
@@ -869,7 +871,7 @@ function assemble() {
   const ctx = contextBlock(); $('ctx').textContent = ctx || '(nothing switched on)';
   const p = est($('full').value), c = est(ctx), used = data.nodes.filter(n => n.on).length;
   $('hero').replaceChildren(num(p + c) + ' ', h('small', '', 'tokens to send'));
-  $('heroSub').textContent = 'The prompt is about ' + num(p) + ' tokens, the context block about ' + num(c) + ' (' + used + ' of ' + data.nodes.length + ' parts on). The agent reads deeper notes and files only when a step needs them.' + (data.source === 'canned' ? ' No prompt writer is set, so the prompt is your idea as typed.' : '');
+  $('heroSub').textContent = deckF('idea.hero.sub', 'The prompt is about {prompt} tokens, the context block about {ctx} ({used} of {parts} parts on). The agent reads deeper notes and files only when a step needs them.', {prompt: num(p), ctx: num(c), used: used, parts: data.nodes.length}) + (data.source === 'canned' ? deckT('idea.hero.canned', ' No prompt writer is set, so the prompt is your idea as typed.') : '');
 }
 const fullText = () => [$('full').value.trim(), contextBlock()].filter(Boolean).join('\n\n');
 function sendLabel() {
@@ -889,8 +891,8 @@ function promptCheck() {
     const box = $('pcheck'); box.replaceChildren();
     if (!d.findings.length) return;
     const ul = h('ul');
-    for (const f of d.findings) { const li = h('li', '', f.say), a = h('a', '', 'why'); a.href = d.source + '?t=' + f.at; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = 'The course at ' + Math.floor(f.at / 60) + ':' + String(f.at % 60).padStart(2, '0'); li.append(a); ul.append(li); }
-    box.append(h('b', '', 'Prompt check'), ul);
+    for (const f of d.findings) { const li = h('li', '', f.say), a = h('a', '', deckT('idea.find.why', 'why')); a.href = d.source + '?t=' + f.at; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = deckF('idea.find.at', 'The course at {time}', {time: Math.floor(f.at / 60) + ':' + String(f.at % 60).padStart(2, '0')}); li.append(a); ul.append(li); }
+    box.append(h('b', '', deckT('idea.prompt.check', 'Prompt check')), ul);
   }, 350);
 }
 
@@ -898,11 +900,11 @@ $('form').onsubmit = async e => {
   e.preventDefault();
   const idea = $('idea').value.trim();
   if (!idea) return;
-  $('go').disabled = true; $('msg').className = 'sub'; $('msg').textContent = 'Searching your brain, skills and repos, then writing the prompt. Seconds with a cloud model.';
+  $('go').disabled = true; $('msg').className = 'sub'; $('msg').textContent = deckT('idea.searching', 'Searching your brain, skills and repos, then writing the prompt. Seconds with a cloud model.');
   try {
     const r = await post('/idea.json', {idea, folder: project ? project.folder : ''});
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'Something went wrong.');
+    if (!r.ok) throw new Error(d.error || deckT('idea.wrong', 'Something went wrong.'));
     d.nodes.forEach(n => n.on = true);
     data = d; $('msg').textContent = ''; $('result').hidden = false;
     $('full').value = d.prompt; drawTree(); assemble(); sendLabel(); promptCheck();
@@ -918,7 +920,7 @@ function drawHist() {
   const list = store.get('hi.ai.ws.hist') || [];
   $('histcard').hidden = !list.length; const ul = $('hist'); ul.replaceChildren();
   for (const x of list) {
-    const li = h('li'), c = h('button', '', 'Copy'), s = h('button', '', 'Edit'); c.type = s.type = 'button';
+    const li = h('li'), c = h('button', '', 'Copy'), s = h('button', '', deckT('idea.edit', 'Edit')); c.type = s.type = 'button';
     c.onclick = () => copy(x.text, c);
     s.onclick = () => { $('full').value = x.text; data = {nodes: [], prompt: x.text, source: ''}; $('result').hidden = false; drawTree(); assemble(); promptCheck(); $('full').focus(); };
     li.append(h('span', '', x.text.split('\n').find(l => l.trim() && !l.startsWith('#')) || x.text), c, s); ul.append(li);
@@ -927,7 +929,7 @@ function drawHist() {
 async function copy(text, btn) {
   try { await navigator.clipboard.writeText(text); }
   catch { const t = h('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
-  const was = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = was; }, 1400);
+  const was = btn.textContent; btn.textContent = deckT('idea.copied', 'Copied'); setTimeout(() => { btn.textContent = was; }, 1400);
 }
 $('copy').onclick = () => { const t = fullText(); if (!t) return; copy(t, $('copy')); remember(t, 'copied'); };
 // sends to the open terminal, or opens the default agent with the text as its first prompt; returns what happened
@@ -935,14 +937,14 @@ async function deliver(text) {
   const t = target();
   if (t) {
     const r = await post('/board/' + t.id + '/send', {text});
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'It was not sent.');
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || deckT('idea.notsent', 'It was not sent.'));
     focusTerm();
     return 'Sent to ' + label(t) + '.';
   }
   const a = agents.find(a => a.ok && a.key.endsWith('/default') && a.key !== 'shell/default') || agents.find(a => a.ok);
   if (!a) throw new Error('No agent can open a terminal yet.');
   if (!await openTerm(a.key, text)) throw new Error($('termmsg').textContent);
-  return 'Opened ' + a.exe + ' with the prompt.';
+  return deckF('idea.opened', 'Opened {exe} with the prompt.', {exe: a.exe});
 }
 $('send').onclick = async () => {
   const text = fullText(); if (!text) return;
@@ -976,7 +978,7 @@ async function loadLedger() {
 async function saveLedger() {
   const r = await post('/ledger', {folder: lfolder(), rows: ledger});
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) { lmsg(d.error || 'The ledger was not saved.', true); return false; }
+  if (!r.ok) { lmsg(d.error || deckT('idea.ledger.notsaved', 'The ledger was not saved.'), true); return false; }
   ledger = d.rows; return true;
 }
 const planPrompt = () => 'Plan only. Do not change any file yet.\n\nGoal: ' + ($('idea').value.trim() || '[the change you want]') + '\n\nRead what you need. Then answer with one Markdown table with the columns Goal | Files Touched | Verification Command. One row per slice small enough for one pull request, in the order to do them. Each verification command must exit 0 only when its slice works (a test, a build or a script), run from the project folder.';
@@ -989,13 +991,13 @@ function drawLedger() {
   $('laudit').disabled = !ledger.length;
   for (const r of ledger) {
     const li = h('li'), top = h('div', 'top');
-    const goal = h('input'); goal.value = r.goal; goal.setAttribute('aria-label', 'Goal of this slice');
+    const goal = h('input'); goal.value = r.goal; goal.setAttribute('aria-label', deckT('idea.goal.aria', 'Goal of this slice'));
     const st = h('span', 'st ' + (r.status || 'open'), (STATES[r.status] || STATES.open) + (r.status === 'failed' && r.fails > 1 ? ' ×' + r.fails : ''));
     top.append(hiaiEnhance(goal, 'slice-goal'), st);
-    const files = h('input'); files.value = r.files; files.placeholder = 'Files it touches'; files.setAttribute('aria-label', 'Files this slice touches');
-    const verify = h('input', 'mono'); verify.value = r.verify; verify.placeholder = 'Check command, for example cargo test'; verify.setAttribute('aria-label', 'Check command that exits 0 when the slice works');
+    const files = h('input'); files.value = r.files; files.placeholder = deckT('idea.files.ph', 'Files it touches'); files.setAttribute('aria-label', deckT('idea.files.aria', 'Files this slice touches'));
+    const verify = h('input', 'mono'); verify.value = r.verify; verify.placeholder = deckT('idea.verify.ph', 'Check command, for example cargo test'); verify.setAttribute('aria-label', deckT('idea.verify.aria', 'Check command that exits 0 when the slice works'));
     for (const [el, k] of [[goal, 'goal'], [files, 'files'], [verify, 'verify']]) el.onchange = async () => { r[k] = el.value.trim(); if (k === 'verify') { r.status = 'open'; r.fails = 0; } await saveLedger(); if (k !== 'goal') drawLedger(); };
-    const acts = h('div', 'acts'), send = h('button', '', 'Send this slice'), run = h('button', '', 'Run the check'), del = h('button', '', 'Remove');
+    const acts = h('div', 'acts'), send = h('button', '', deckT('idea.send.slice', 'Send this slice')), run = h('button', '', deckT('idea.run.check', 'Run the check')), del = h('button', '', deckT('idea.remove', 'Remove'));
     send.type = run.type = del.type = 'button'; run.disabled = !r.verify || r.status === 'running';
     send.onclick = async () => { try { lmsg(await deliver(slicePrompt(r))); } catch (x) { lmsg(x.message, true); } };
     run.onclick = () => runCheck(r);
@@ -1003,9 +1005,9 @@ function drawLedger() {
     acts.append(send, run, del);
     li.append(top, files, verify, acts);
     if (r.fails >= strikes) {
-      const box = h('div', 'strike'), row = h('div', 'acts'), c = h('button', '', 'Copy a fresh-start prompt'), o = h('button', '', 'Open a fresh session with it'); c.type = o.type = 'button';
+      const box = h('div', 'strike'), row = h('div', 'acts'), c = h('button', '', deckT('idea.fresh.copy', 'Copy a fresh-start prompt')), o = h('button', '', deckT('idea.fresh.open', 'Open a fresh session with it')); c.type = o.type = 'button';
       row.append(c, o);
-      box.append(h('div', '', 'This slice failed its check ' + r.fails + ' times. A third try in the same session rarely helps: the context is full of the wrong path. Start a fresh session with a sharper prompt.'), row);
+      box.append(h('div', '', deckT('idea.strike.failed', 'This slice failed its check') + ' ' + r.fails + deckT('idea.strike.advice', ' times. A third try in the same session rarely helps: the context is full of the wrong path. Start a fresh session with a sharper prompt.')), row);
       c.onclick = () => copy(freshPrompt(r), c);
       o.onclick = async () => { const t = target(), a = agents.find(a => a.ok && t && a.key === t.agent) || agents.find(a => a.ok && a.key.endsWith('/default') && a.key !== 'shell/default'); if (a) await openTerm(a.key, freshPrompt(r)); };
       li.append(box);
@@ -1018,34 +1020,34 @@ async function runCheck(r) {
   const res = await post('/ledger/verify', {folder: lfolder(), id: r.id}).catch(() => null);
   if (!res) { lmsg('hi.ai is not reachable.', true); return; }
   const d = await res.json().catch(() => ({}));
-  if (!res.ok) { lmsg(d.error || 'The check did not start.', true); return; }
-  r.status = 'running'; drawLedger(); lmsg('Running: ' + r.verify);
+  if (!res.ok) { lmsg(d.error || deckT('idea.check.notstart', 'The check did not start.'), true); return; }
+  r.status = 'running'; drawLedger(); lmsg(deckT('idea.running', 'Running:') + ' ' + r.verify);
   const out = $('lout'); out.hidden = false; out.textContent = '';
   const dec = new TextDecoder(); let text = '';
   const s = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/term/' + d.term + '/ws');
   s.binaryType = 'arraybuffer';
   // a socket that drops before the exit line would leave the row on running with Run greyed out
   let gotExit = false;
-  s.onclose = () => { if (!gotExit) { lmsg('The check stopped before it finished: ' + r.goal, true); loadLedger(); } };
+  s.onclose = () => { if (!gotExit) { lmsg(deckT('idea.check.stopped', 'The check stopped before it finished:') + ' ' + r.goal, true); loadLedger(); } };
   s.onmessage = async e => {
     if (typeof e.data !== 'string') { text = (text + plain(dec.decode(new Uint8Array(e.data), {stream: true}))).slice(-20000); out.textContent = text; out.scrollTop = out.scrollHeight; return; }
     const code = JSON.parse(e.data).exit; gotExit = true; s.close(); out.hidden = !text.trim();
     lastOut[r.id] = text.trimEnd().split('\n').slice(-25).join('\n');
     await loadLedger();
-    lmsg(code === 0 ? 'Check passed: ' + r.goal : 'Check failed with code ' + code + ': ' + r.goal, code !== 0);
+    lmsg(code === 0 ? deckT('idea.check.passed', 'Check passed:') + ' ' + r.goal : deckT('idea.check.failed', 'Check failed with code') + ' ' + code + ': ' + r.goal, code !== 0);
   };
 }
 $('lplan').onclick = async () => { try { lmsg(await deliver(planPrompt()) + ' Paste its table below when it answers.'); $('lpastebox').open = true; } catch (x) { lmsg(x.message, true); } };
 $('laudit').onclick = async () => {
   const t = target(), cur = t ? exeOf(t.agent) : '';
   const a = agents.find(a => a.ok && a.exe !== cur && a.key !== 'shell/default');
-  if (!a) { await copy(auditPrompt(), $('laudit')); lmsg('Only one agent can open here. The check prompt is copied: paste it into another tool.'); return; }
-  if (await openTerm(a.key, auditPrompt())) lmsg('Opened ' + a.exe + ' with the plan. Paste its fixed table below if you take it.');
+  if (!a) { await copy(auditPrompt(), $('laudit')); lmsg(deckT('idea.one.agent', 'Only one agent can open here. The check prompt is copied: paste it into another tool.')); return; }
+  if (await openTerm(a.key, auditPrompt())) lmsg(deckT('idea.opened.plan', 'Opened') + ' ' + a.exe + deckT('idea.opened.plan.tail', ' with the plan. Paste its fixed table below if you take it.'));
 };
 $('ladd').onclick = async () => { ledger.push({id: newId(), goal: 'New slice', files: '', verify: '', status: 'open', fails: 0}); if (await saveLedger()) drawLedger(); };
 $('lpasteok').onclick = async () => {
   const rows = parseTable($('lpaste').value);
-  if (!rows.length) { lmsg('No table rows found. Paste lines that start with |.', true); return; }
+  if (!rows.length) { lmsg(deckT('idea.table.none', 'No table rows found. Paste lines that start with |.'), true); return; }
   let id = newId(); rows.forEach(r => r.id = id++);
   ledger = ledger.concat(rows);
   if (await saveLedger()) { $('lpaste').value = ''; $('lpastebox').open = false; drawLedger(); lmsg(rows.length + ' slices added.'); }
@@ -1061,6 +1063,20 @@ hiVoice($('speak'), $('idea'), $('msg'));
 
 setSrc(src);
 fetch('/projects.json').then(r => r.ok ? r.json() : null).then(d => { project = d && d.here || null; }).catch(() => {}).finally(() => { refresh(); drawHist(); loadLedger(); loadUsage(); });
+// a deck switch redraws what the script wrote; typed text stays (same pattern as agents.html)
+function keepTyped(redraw) {
+  const fields = () => [...document.querySelectorAll('input, textarea, select')];
+  const before = fields().map(f => (f.type === 'checkbox' || f.type === 'radio' ? { checked: f.checked } : { value: f.value }));
+  redraw();
+  const after = fields();
+  if (after.length === before.length) after.forEach((f, i) => Object.assign(f, before[i]));
+}
+addEventListener('DOMContentLoaded', () => hiaiDeck.onChange(() => keepTyped(() => {
+  drawOpen(); drawTabs(); drawAsks(); showModeInfo(); drawLedger(); drawHist(); sendLabel();
+  const tc = cards.find(c => c.id === active); if (tc) { drawTips(tc); drawMacros(tc); }
+  if (data) { drawTree(); assemble(); }
+  panes.forEach(drawPaneHead);
+})));
 let ticks = 0;
 setInterval(() => { if (!document.hidden) { refresh(); loadTokens(); if (++ticks % 3 === 0) { panes.forEach(paneContext); loadUsage(); loadTasks(); } } }, 4000);
 </script>

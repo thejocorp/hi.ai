@@ -213,6 +213,7 @@ mod tests {
             brief: None,
             work_secs: 0,
             work_since: None,
+            round_runs: vec![],
             from: None,
             test: None,
             hold: None,
@@ -283,6 +284,13 @@ esac
         .await;
 
         assert_eq!(fs::read_to_string(&count_file).unwrap().lines().count(), ROUND_LIMIT as usize + 1);
+        // every once run is kept as a round run, so the card shows one cost line per run (tokens: not readable, with the reason)
+        let c = b.cards().remove(0);
+        assert_eq!(c.round_runs.len(), ROUND_LIMIT as usize + 1);
+        let v = super::super::costs_in(&[c], &projects::load(&pfile), "", crate::usage::now() as i64, |_| Err("no record".into()));
+        let rounds = v["cards"][&id]["rounds"].as_array().unwrap();
+        assert_eq!(rounds.len(), ROUND_LIMIT as usize + 1);
+        assert!(rounds.iter().all(|r| r["tokens"].is_null() && r["why"] == "no record"));
         b.stop_all().await;
         let _ = fs::remove_file(&count_file);
         let _ = fs::remove_dir_all(r);

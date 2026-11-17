@@ -1,0 +1,13 @@
+{
+  "pretty_name": "Deepin GNU/Linux (Server 15)",
+  "family_chain": [
+    "deepin"
+  ],
+  "family": "debian",
+  "package_manager": "apt-get",
+  "package_managers": [
+    "apt-get"
+  ],
+  "immutable": false,
+  "environment": "container"
+}

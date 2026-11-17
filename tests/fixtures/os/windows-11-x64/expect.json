@@ -1,0 +1,11 @@
+{
+  "pretty_name": "Windows 11 Pro",
+  "family_chain": [
+    "windows"
+  ],
+  "family": null,
+  "package_manager": null,
+  "package_managers": [],
+  "immutable": false,
+  "environment": "bare-metal"
+}

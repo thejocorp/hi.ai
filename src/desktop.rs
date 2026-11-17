@@ -199,7 +199,7 @@ pub(crate) fn data_home() -> PathBuf {
     env_dir("XDG_DATA_HOME", ".local/share")
 }
 
-fn addr() -> String {
+pub(crate) fn addr() -> String {
     std::env::var("HI_AI_ADDR").unwrap_or_else(|_| "127.0.0.1:8650".into())
 }
 
@@ -210,7 +210,7 @@ fn url(addr: &str) -> String {
 
 // ---------- open ----------
 
-fn answers(addr: &str) -> bool {
+pub(crate) fn answers(addr: &str) -> bool {
     addr.to_socket_addrs().ok().and_then(|mut a| a.next()).is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(300)).is_ok())
 }
 
@@ -520,13 +520,21 @@ pub async fn follow_design(id: String) {
         h.update(|_| {}).await;
     }
     let data = data_home();
+    let message = design_message(&id);
     let _ = tokio::task::spawn_blocking(move || {
         if repaint_icons(&data, &id) {
             refresh_icons(&data);
             tell_window(b"icon");
         }
+        tell_window(message.as_bytes());
     })
     .await;
+}
+
+/// What the Qt window reads to take a new design at once: its id and the three colours (see `colours` in window.py)
+fn design_message(id: &str) -> String {
+    let c = look::colours_for(id);
+    format!("design {id} {} {} {}", c.ground, c.ink, c.signal)
 }
 
 // ---------- install and remove ----------
@@ -951,6 +959,13 @@ mod tests {
                 assert!(three.iter().any(|t| t == v), "{id}: {line} is not one of the design's three colours");
             }
         }
+    }
+
+    #[test]
+    fn a_new_pick_sends_its_colours_to_the_open_window_as_the_window_reads_them() {
+        let c = look::colours_for("shell");
+        assert_eq!(design_message("shell"), format!("design shell {} {} {}", c.ground, c.ink, c.signal));
+        assert!(WINDOW_PY.contains("msg.startswith(b\"design\")"), "the window takes the message at once");
     }
 
     #[test]

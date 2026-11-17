@@ -1,0 +1,11 @@
+Rules for a plan: the goal of a slice, the task of a prompt graph, sample tasks.
+- A plan says what will be true when the work is done. Start with that outcome in one sentence.
+- One slice is one outcome. If the text holds two outcomes, keep both, each in its own sentence or line. Do not drop one.
+- Make the outcome checkable: name the command, file, screen or number that shows it is done, but only if the person gave it. If they gave none, do not invent one.
+- Keep the order the person gave. Steps stay steps, a list stays a list.
+- Use the names of files, commands, pages and people exactly as written.
+- Cut words about effort, hope or priority ("try to", "maybe", "it would be nice"). Keep a stated limit, deadline or condition.
+- Sample tasks, one per line: each line is a short, plain request a real person would type. Keep one task per line and keep how many lines there were. Do not make the lines alike; keep their different wording.
+- A graph task is the first input of a chain of steps. State the goal and the form of the result. Do not describe the steps; the chain does that.
+- Do not add scope, risks, estimates or a title.
+- Questions the person left open stay open. Do not answer them.

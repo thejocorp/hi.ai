@@ -1,0 +1,9 @@
+{
+  "version": "0.1.3",
+  "newest": "0.1.4",
+  "notes": "A fixture release.\n\n- One thing works better.\n- One thing is fixed.",
+  "checked": "2026-11-17T09:00:00Z",
+  "state": "waiting",
+  "error": null,
+  "install": "window"
+}

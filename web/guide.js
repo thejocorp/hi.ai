@@ -1,5 +1,5 @@
 // The guide: one card under each page's title with three parts, What, Why and How, then one thing to try, a few tips
-// about working with agents, and the terms the page uses. The Pro Mode switch in the title bar turns every guide off at once (the guide cards, the first run welcome, the calm cards, the model and dependency tips) and back on, on every page; the choice stays in this browser.
+// about working with agents, and the terms the page uses. The dragon switch (Pro Mode) in the title bar turns every guide off at once (the guide cards, the first run welcome, the calm cards, the model and dependency tips) and back on, on every page; the choice stays in this browser.
 // Storage is the old Guide key: 'off' means Pro Mode is on, so a choice made with the old switch still holds.
 (() => {
   const TERMS = {
@@ -273,15 +273,14 @@
       what: 'Checks that this computer has what hi.ai needs, and connects your agents and models to the jobs they do.',
       why: 'Each job needs a different strength. A small, fast model is enough to reword a text. Judging a report needs a strong one. Choosing well here sets the quality and cost of everything else.',
       how: [
-        'Welcome: Express does it all with one summary and one yes. Manual goes one step at a time. Skip for now shows the whole page.',
-        'Your system: pick Linux, macOS or Windows so that the install commands fit.',
-        'Get started: pick subscription agents, API keys or local models and follow its steps.',
-        'This computer and Check again: each tool is ok, to check or missing, with a fix. Press Check again after any change.',
-        'Connections: pick which agent and model does which job.',
-        'Models: Add model adds a model server on this computer or a paid API. Look again scans for local ones.',
-        'Voice, Brain, Checker judge and Git and hosts: optional extras. Each shows what it needs first.',
+        'The choice: Express does the easy steps with one summary and one yes, and lists what needs you. Manual goes one step at a time. Skip for now opens the app and leaves every step open.',
+        'Nine steps: This computer, Models, Brain, Harness, Helper, Voice, Git, Phone, Updates. Each says what it is, why it matters and what happens if you skip it.',
+        'In Manual, Back, Skip and Next move you along. The step bar shows where you are and what is done.',
+        'Models: pick subscription agents, API keys or a local model. Connections set which agent and model does which job.',
+        'Voice, Git and Phone are optional and stay off until you turn them on.',
+        'You can change any step later. Setup shows what is left, and the choice comes back until the steps are done.',
       ],
-      try: 'Press Check again, then open Connections and see which agent does which job.',
+      try: 'Pick Manual, read the first step and press Next.',
       tips: ['Start with one agent and one model that work. Add more once you know what you need.'],
       terms: ['agent', 'model', 'local-model', 'quantization', 'openai-api', 'judge', 'git', 'ssh-key'],
     },
@@ -295,13 +294,22 @@
   const read = () => { try { return localStorage.getItem(KEY) !== 'off'; } catch (e) { return true; } };
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window: the choice holds for this page only */ } };
   const fetchKey = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-  const write = on => store(KEY, on ? 'on' : 'off');
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 
+  // The switch is the Dragon Book: the sleeping dragon on Guided, the fire breathing one in Dragon mode (Pro Mode, every guide
+  // gone). A real switch: its name and tip come from the deck, aria-checked says Dragon mode, Space and Enter work.
   const sw = el('button', 'guide-switch');
   sw.type = 'button'; sw.setAttribute('role', 'switch');
-  sw.title = 'Pro Mode: hide every guide and hint on every page. The terminals and worktrees stay as they are.';
-  sw.append(el('span', 'track'), el('span', 'label', 'Pro Mode'));
+  const pic = (n, alt) => {
+    const p = el('picture', 'd-' + n), s = el('source'), i = el('img');
+    s.type = 'image/webp'; s.srcset = `/dragon/${n}.webp 1x, /dragon/${n}-2x.webp 2x`;
+    i.src = `/dragon/${n}.png`; i.srcset = `/dragon/${n}-2x.png 2x`; i.alt = ''; i.width = i.height = 44; i.decoding = 'async';
+    p.append(s, i); return p;
+  };
+  sw.append(pic('sleeping'), pic('fire'));
+  const deck = hiaiDeck; // the S122 copy deck, from ui.js
+  hiaiDeck.mark(sw, 'switch.name', 'aria-label'); hiaiDeck.mark(sw, 'switch.tip', 'title');
+  sw.setAttribute('aria-label', hiaiDeck.t('switch.name', 'Dragon mode')); sw.title = hiaiDeck.t('switch.tip', 'Wake the dragon: Dragon mode hides every guide and hint and shortens the words on every page. The terminals and worktrees stay as they are.');
   title.append(sw);
 
   let card = null;
@@ -362,15 +370,22 @@
     const after = main.querySelector('.purpose') || main.querySelector('.sig');
     after ? after.after(card) : main.prepend(card);
   };
-  const set = on => {
+  // on = Guided. Under the fire the mode, the words and the guide card change together; the dragon picture fades at once.
+  const swap = on => () => {
     sw.setAttribute('aria-checked', String(!on));
-    write(on);
+    deck.set(on ? 'guided' : 'dragon');
     document.documentElement.dataset.guide = on ? 'on' : 'off';
     window.dispatchEvent(new Event('hiai-guide')); // pages with their own guided path (Setup) follow without a reload
     if (!page) return;
     if (on && !card) build();
     if (card) card.hidden = !on;
   };
-  sw.onclick = () => set(sw.getAttribute('aria-checked') === 'true');
+  let asks = 0;
+  const set = (on, play) => {
+    const n = ++asks, land = () => n === asks && swap(on)(); // a click during the fire lands at once; the fire's own late swap must not undo it
+    sw.dataset.dragon = on ? 'off' : 'on';
+    return play ? deck.go(on ? 'guided' : 'dragon', land) : land();
+  };
+  sw.onclick = () => set(sw.getAttribute('aria-checked') === 'true', true);
   set(read());
 })();

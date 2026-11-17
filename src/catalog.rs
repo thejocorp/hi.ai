@@ -880,7 +880,8 @@ pub fn install_for(c: &Cli, f: crate::setup::Family) -> Option<&'static str> {
     match f {
         MacOs => c.macos,
         Windows => c.windows,
-        _ => c.linux,
+        Linux | Debian | Ubuntu | Arch | Fedora => c.linux,
+        Other => None,
     }
 }
 
@@ -980,11 +981,11 @@ pub fn report(path: &OsStr, f: crate::setup::Family) -> Value {
     let mut items: Vec<Value> = all()
         .into_iter()
         .map(|c| {
-            let at = crate::setup::on_path(c.bin, path);
+            let at = crate::verify::state(c.bin, path).filter(|p| p.state == crate::verify::State::Installed).and_then(|p| p.path);
             let install = install_for(&c, f);
             let mut v = serde_json::to_value(&c).unwrap_or_default();
             v["installed"] = json!(at.is_some());
-            v["path"] = json!(at.map(|p| p.display().to_string()));
+            v["path"] = json!(at);
             v["install"] = json!(install);
             v["keys"] = json!(keys(c.bin));
             v["modes"] = modes_json(c.bin, c.name);

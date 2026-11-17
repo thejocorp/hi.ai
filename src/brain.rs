@@ -59,10 +59,10 @@ Start with ls, then overview. Read the full file only when the overview is not e
   hi-ai brain read <path>       the full text
   hi-ai brain raw <path>        the file as stored, with its front matter. Start a proposal from this, so the one line and overview survive
   hi-ai brain propose <path> --why \"<reason>\" [--kind <kind>] [--checked]   new full text of a note on stdin; add --delete with empty stdin to remove it.
-                                kind is preference, decision, fact, observation, external or guess. Dates are stamped at the yes only when the proposal sets or changes the kind, or you add --checked to say you checked the note again; an edit alone does not make a note checked
+                                kind is preference, decision, fact, observation, external, guess or handoff. Dates are stamped at the yes only when the proposal sets or changes the kind, or you add --checked to say you checked the note again; an edit alone does not make a note checked
   hi-ai brain sync              copy the vault into OpenViking, only notes that changed (needs HI_AI_VIKING and HI_AI_VIKING_KEY)
 Paths are relative to the vault. Every use is logged. With HI_AI_VIKING set, ls, find, overview and read ask OpenViking.
-A note can carry kind, verified, check_after, source, status (active or superseded), superseded_by and scope (a project or all). A warning line comes before a note that is past its check date, a claim from outside or a guess.
+A note can carry kind, verified, check_after, source, status (active or superseded), superseded_by, scope (a project or all), valid_until (a date after which it is old), source_file with source_hash (a file in the vault it was checked against) and depends_on (note paths, comma separated). A warning line comes before a note that is past its check date, a claim from outside or a guess. A handoff note (kind handoff, with valid_until) has ## Done, ## Failed, ## Open and ## Not checked parts; only Done lines with proof (a commit id, path:line or a command in backticks) may be stated as done.
 Never write into the vault yourself. To add, change or delete a note, propose it. It waits for a yes on the brain page.";
 
 #[derive(Clone, Debug)]
@@ -73,8 +73,10 @@ pub struct Note {
     pub overview: String,
     pub overview_derived: bool,
     pub body: String,
-    /// the other front matter fields: kind, verified, check_after, source, status, superseded_by, scope
+    /// the other front matter fields: kind, verified, check_after, source, status, superseded_by, scope, valid_until, source_file, source_hash, depends_on
     pub meta: crate::notemeta::Fields,
+    /// what the index found around the note on the last refresh (see note_checks); read at every warning
+    pub checks: Vec<String>,
     stamp: (SystemTime, u64),
 }
 
@@ -90,11 +92,11 @@ impl Note {
     }
     /// the one line that goes before this note for an agent: old, can change or a guess
     pub fn warning(&self) -> Option<String> {
-        crate::notemeta::warning(&self.meta, &crate::notemeta::today())
+        crate::notemeta::warning(&self.meta, &crate::notemeta::today(), &self.checks)
     }
     /// the same for the Brain page, which also marks a note nobody has checked
     pub fn page_warning(&self) -> Option<String> {
-        crate::notemeta::page_warning(&self.meta, &crate::notemeta::today())
+        crate::notemeta::page_warning(&self.meta, &crate::notemeta::today(), &self.checks)
     }
 }
 
@@ -197,6 +199,7 @@ pub(crate) fn parse(path: &str, text: &str, stamp: (SystemTime, u64)) -> Note {
         overview: format!("{mark}{overview}"),
         body: format!("{mark}{body}"),
         meta,
+        checks: vec![],
         stamp,
     }
 }
@@ -207,6 +210,63 @@ pub struct Index {
     /// notes marked `status: superseded`: path -> the note that replaces it (empty when the note names none).
     /// They are not in `notes`, so no search, list, context block or index offers them.
     pub superseded: BTreeMap<String, String>,
+}
+
+/// The checks that need the vault around a note: its source file no longer has the hash the note was checked against
+/// (a missing file counts as changed), and a note it depends on was replaced or is gone.
+fn note_checks(root: &Path, f: &crate::notemeta::Fields, body: &str, known: &HashSet<String>, replaced: &HashSet<String>) -> Vec<String> {
+    let mut out = vec![];
+    if crate::notemeta::kind_of(f) == Some("handoff") {
+        out.extend(handoff_checks(body));
+    }
+    if let Some(want) = f.get("source_hash").filter(|h| !h.is_empty()) {
+        let now = f.get("source_file").and_then(|p| safe(p).ok()).and_then(|p| crate::local::sha256_file(&root.join(p)).ok());
+        if !now.is_some_and(|h| h.eq_ignore_ascii_case(want)) {
+            out.push("the source file changed since this note was checked".to_string());
+        }
+    }
+    for dep in f.get("depends_on").into_iter().flat_map(|d| d.split(',')).map(str::trim).filter(|d| !d.is_empty()) {
+        if !safe(dep).is_ok_and(|p| known.contains(&p) && !replaced.contains(&p)) {
+            out.push(format!("needs a re-check, it depends on {dep}, which changed or is gone"));
+        }
+    }
+    out
+}
+
+/// a handoff note: it needs a Done or Open part, and each Done line needs proof
+fn handoff_checks(body: &str) -> Vec<String> {
+    let mut out = vec![];
+    if !body.lines().any(|l| matches!(l.trim_end(), "## Done" | "## Open")) {
+        out.push("not a handoff: no Done or Open part".to_string());
+    }
+    let unproven = done_lines(body).into_iter().filter(|l| !has_proof(l)).count();
+    if unproven > 0 {
+        out.push(format!("{unproven} done line{} without proof", if unproven == 1 { "" } else { "s" }));
+    }
+    out
+}
+
+/// the list lines under the `## Done` heading, up to the next heading
+fn done_lines(body: &str) -> Vec<&str> {
+    let mut inside = false;
+    let mut out = vec![];
+    for l in body.lines() {
+        if l.starts_with("## ") || l.starts_with("# ") {
+            inside = l.trim_end() == "## Done";
+        } else if inside && (l.starts_with("- ") || l.starts_with("* ")) {
+            out.push(l);
+        }
+    }
+    out
+}
+
+/// a commit id (7 to 40 hex characters as a word), a path:line, or a command in backticks
+fn has_proof(line: &str) -> bool {
+    let is_commit = |w: &str| (7..=40).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_hexdigit());
+    let is_path_line = |w: &str| w.rsplit_once(':').is_some_and(|(path, n)| (path.contains('/') || path.contains('.')) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    let words: Vec<&str> = line.split_whitespace().map(|w| w.trim_matches(|c: char| "`()[],;".contains(c))).collect();
+    let command = line.matches('`').count() >= 2 && line.split('`').nth(1).is_some_and(|c| !c.trim().is_empty());
+    command || words.iter().any(|w| is_commit(w) || is_path_line(w))
 }
 
 /// what a reader is told instead of a superseded note; `by` is a checked replacement or empty
@@ -280,6 +340,13 @@ impl Index {
         }
         self.notes.retain(|k, _| seen.contains(k));
         self.superseded.retain(|k, _| seen.contains(k));
+        // made on every refresh, not only when a note changed: a source file or a replaced dependency can change alone
+        let known: HashSet<String> = self.notes.keys().cloned().collect();
+        let replaced: HashSet<String> = self.superseded.keys().cloned().collect();
+        let root = self.root.clone();
+        for n in self.notes.values_mut() {
+            n.checks = note_checks(&root, &n.meta, &n.body, &known, &replaced);
+        }
     }
 
     /// folder -> its one line: the line of README.md or index.md, else the note count
@@ -502,7 +569,7 @@ fn propose_cli(args: &[String]) -> i32 {
     let r = path.ok_or_else(|| "usage: hi-ai brain propose <path> --why \"<reason>\" [--delete]  (new text on stdin)".to_string()).and_then(|p| {
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|e| e.to_string())?;
         if let Some(k) = &kind {
-            crate::notemeta::days_for(k).ok_or_else(|| format!("unknown kind '{k}'. Use preference, decision, fact, observation, external or guess."))?;
+            crate::notemeta::days_for(k).ok_or_else(|| format!("unknown kind '{k}'. Use preference, decision, fact, observation, external, guess or handoff."))?;
             text = crate::notemeta::set_field(&text, "kind", k)?;
         }
         let agent = std::env::var("HI_AI_AGENT_NAME").unwrap_or_default();
@@ -870,7 +937,10 @@ mod tests {
         for bad in ["../x.md", "/etc/passwd", "a/../../x", "..\\x"] {
             assert!(note(&i, bad).is_err(), "{bad}");
         }
-        assert_eq!(note(&i, "a.md").unwrap(), json!({"line": "One", "overview": "Two", "body": "Three", "warning": crate::notemeta::page_warning(&Default::default(), &crate::notemeta::today())}));
+        assert_eq!(
+            note(&i, "a.md").unwrap(),
+            json!({"line": "One", "overview": "Two", "body": "Three", "warning": crate::notemeta::page_warning(&Default::default(), &crate::notemeta::today(), &[])})
+        );
     }
 
     #[test]
@@ -981,5 +1051,55 @@ mod tests {
         let msg = run(&i, &args("read me.md"), &d.join("l.jsonl")).unwrap_err();
         assert_eq!(msg, "'me.md' is superseded and no replacement is named. Try: hi-ai brain find <words>");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// the warning line a handoff note gets on a refresh (no vault around it, so no source or dependency checks)
+    fn handoff_warning(fields: &[(&str, &str)], body: &str) -> Option<String> {
+        let f: crate::notemeta::Fields = fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let checks = note_checks(Path::new("."), &f, body, &HashSet::new(), &HashSet::new());
+        crate::notemeta::warning(&f, "2026-11-17", &checks)
+    }
+
+    #[test]
+    fn a_complete_proven_handoff_in_date_gives_no_warning() {
+        let body = "## Done\n- Built the parser, commit 9f4a21c\n\n## Open\n- Ship it\n";
+        assert_eq!(handoff_warning(&[("kind", "handoff"), ("valid_until", "2099-01-01")], body), None);
+    }
+
+    #[test]
+    fn a_done_line_without_proof_is_counted() {
+        let fields = [("kind", "handoff"), ("valid_until", "2099-01-01")];
+        let one = "## Done\n- Built it, commit 9f4a21c\n- Looks good now\n";
+        assert_eq!(handoff_warning(&fields, one).unwrap(), "Warning: 1 done line without proof.");
+        let two = "## Done\n- Looks good now\n- Also fine\n- Built it, commit 9f4a21c\n";
+        assert_eq!(handoff_warning(&fields, two).unwrap(), "Warning: 2 done lines without proof.");
+    }
+
+    #[test]
+    fn each_proof_form_counts_as_proof() {
+        let fields = [("kind", "handoff"), ("valid_until", "2099-01-01")];
+        for line in ["- commit 9f4a21c is in master", "- see src/brain.rs:12 for the check", "- ran `cargo test -q`, it passed"] {
+            assert_eq!(handoff_warning(&fields, &format!("## Done\n{line}\n")), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_handoff_without_valid_until_warns() {
+        assert_eq!(handoff_warning(&[("kind", "handoff")], "## Done\n- ran `cargo test -q`\n").unwrap(), "Warning: a handoff without valid_until.");
+    }
+
+    #[test]
+    fn a_handoff_is_not_a_checked_fact_so_it_never_says_not_checked_yet() {
+        let w = handoff_warning(&[("kind", "handoff"), ("valid_until", "2099-01-01")], "## Done\n- nothing proven\n").unwrap();
+        assert_eq!(w, "Warning: 1 done line without proof.");
+        assert!(!w.contains("not checked yet") && !w.contains("old:"));
+    }
+
+    #[test]
+    fn a_note_that_is_not_a_handoff_with_a_done_heading_is_unchanged() {
+        let f: crate::notemeta::Fields = [("kind", "fact"), ("verified", "2026-11-10"), ("check_after", "2026-12-30")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let body = "## Done\n- nothing proven\n";
+        assert!(note_checks(Path::new("."), &f, body, &HashSet::new(), &HashSet::new()).is_empty());
+        assert_eq!(crate::notemeta::warning(&f, "2026-11-17", &[]), None);
     }
 }

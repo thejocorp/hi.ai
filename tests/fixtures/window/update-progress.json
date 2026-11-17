@@ -1,0 +1,12 @@
+[
+  {"phase": "checking", "percent": null, "version": null, "notes": null, "error": null},
+  {"phase": "offer", "percent": null, "version": "0.1.3", "notes": "Updates answer every click.", "error": null},
+  {"phase": "downloading", "percent": 0, "version": "0.1.3", "notes": null, "error": null},
+  {"phase": "downloading", "percent": 64, "version": "0.1.3", "notes": null, "error": null},
+  {"phase": "installing", "percent": null, "version": "0.1.3", "notes": null, "error": null},
+  {"phase": "restarting", "percent": null, "version": "0.1.3", "notes": null, "error": null},
+  {"phase": "newest", "percent": null, "version": "0.1.3", "notes": null, "error": null},
+  {"phase": "restart", "percent": null, "version": "0.1.3", "notes": null, "error": null},
+  {"phase": "done", "percent": null, "version": "0.1.3", "notes": null, "error": null},
+  {"phase": "failed", "percent": null, "version": null, "notes": null, "error": "The download stopped before it was complete. Try again."}
+]

@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# usage: tools/update-window-test <old deb> <update list address> <new deb for the outside install>
+# The window path of an update, on Linux with the deb package: the older build is installed and its window opened on a
+# virtual screen; the question must show in the page, every click on "update to" must change what is on screen, "Update now"
+# must install and open the new version with no other window on the way, `hi.ai update --yes` must do the same with the app
+# running, and an install from outside must make the page offer "Restart to finish the update".
+# Needs xvfb, openbox, xdotool, wmctrl, imagemagick, dbus-launch, curl, jq and a sudo that needs no password (a runner's, or
+# a stub in a container). The screen is 1280x800 and the clicks use the places of the buttons there.
+# It expects no other hi-ai or hi-ai-window on the computer, so run it in a container or on a runner.
+set -euo pipefail
+old=$(cd "$(dirname "$1")" && pwd)/$(basename "$1") list=$2 new=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
+want=$(curl -fsSL "$list" | jq -r .version)
+addr=${HI_AI_ADDR:-127.0.0.1:8661}
+home=$(mktemp -d)
+stubs=$home/stubs
+mkdir -p "$stubs"
+# pkexec and the password dialogs need a person; the updater tries sudo last
+for c in pkexec zenity kdialog; do printf '#!/bin/sh\nexit 1\n' > "$stubs/$c"; chmod +x "$stubs/$c"; done
+export DISPLAY=:77
+Xvfb :77 -screen 0 1280x800x24 > /dev/null 2>&1 &
+x=$!
+cleanup() { kill $x ${wm:-} 2> /dev/null || true; pkill -x hi-ai-window || true; pkill -x hi-ai || true; rm -rf "$home"; }
+trap cleanup EXIT
+until xdpyinfo > /dev/null 2>&1; do sleep 0.1; done
+openbox > /dev/null 2>&1 &
+wm=$!
+eval "$(dbus-launch --sh-syntax)"
+fail() { echo "FAIL: $*"; import -window root "${SHOTS:-/tmp}/update-window-fail.png" 2> /dev/null || true; exit 1; }
+have() { dpkg-query -W -f='${Version}' hi-ai; }
+shot() { import -window root png:- | md5sum | cut -c1-12; }
+click() { xdotool mousemove "$1" "$2" click 1; sleep 1; }
+windows() { wmctrl -l | wc -l; }
+app_pid() { pgrep -x hi-ai-window | head -1 || true; }
+start_app() {
+  env -i HOME="$home" PATH="$stubs:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" DISPLAY=$DISPLAY HI_AI_ADDR=$addr DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" XDG_RUNTIME_DIR="$home" \
+    hi-ai-window "http://$addr/idea" > "$home/window.log" 2>&1 &
+  for _ in $(seq 100); do wmctrl -l | grep -q ' hi.ai$' && return; sleep 0.2; done
+  fail "the window did not open"
+}
+# waits for the version and a fresh window, counting every second the windows that are not hi.ai itself (a parentless question)
+wait_updated() {
+  local before=$1 extra=0
+  for _ in $(seq 120); do
+    [ "$(windows)" -le 1 ] || extra=$((extra + 1))
+    [ "$(have)" = "$want" ] && [ -n "$(app_pid)" ] && [ "$(app_pid)" != "$before" ] && wmctrl -l | grep -q ' hi.ai$' && break
+    sleep 1
+  done
+  [ "$(have)" = "$want" ] || fail "the package is $(have), not $want"
+  [ -n "$(app_pid)" ] && [ "$(app_pid)" != "$before" ] || fail "no new window program after the update"
+  [ "$extra" = 0 ] || fail "another window showed on $extra of the checks"
+}
+
+echo "== the offer is a sheet in the page"
+sudo apt-get install -y -q "$old" > /dev/null
+[ "$(have)" != "$want" ] || fail "the old package already is $want"
+start_app
+first=$(app_pid)
+# the first check is 20 s after the window opens
+sleep 30
+offer=$(shot)
+[ "$(windows)" -le 1 ] || fail "a second window is open next to the app: $(wmctrl -l)"
+click 791 246 # Later
+closed=$(shot)
+[ "$offer" != "$closed" ] || fail "Later changed nothing on screen"
+for n in 1 2 3; do
+  click 1096 782 # "update to v..." in the status line
+  again=$(shot)
+  [ "$again" != "$closed" ] || fail "click $n on update to showed nothing"
+  [ "$(windows)" -le 1 ] || fail "a native window opened on click $n"
+  click 791 246 # Later
+done
+echo "every click answered, no extra window"
+
+echo "== yes installs and opens the new version"
+click 1096 782
+click 684 246 # Update now
+wait_updated "$first"
+echo "updated to $(have), window program $first -> $(app_pid)"
+sleep 5
+import -window root "${SHOTS:-/tmp}/update-window-done.png"
+
+echo "== hi.ai update --yes with the app running"
+sudo apt-get install -y -q --allow-downgrades "$old" > /dev/null
+pkill -x hi-ai-window || true; pkill -x hi-ai || true; sleep 1
+start_app
+before=$(app_pid)
+out=$(env HI_AI_ADDR=$addr PATH="$stubs:$PATH" hi-ai update --yes 2>&1) || fail "hi.ai update --yes failed: $out"
+echo "$out"
+echo "$out" | grep -q "hi.ai $want is installed and verified." || fail "no verification line"
+wait_updated "$before"
+
+echo "== an install from outside"
+sudo apt-get install -y -q --allow-downgrades "$old" > /dev/null
+pkill -x hi-ai-window || true; pkill -x hi-ai || true; sleep 1
+start_app
+sleep 5
+none=$(shot)
+sudo apt-get install -y -q "$new" > /dev/null
+for _ in $(seq 60); do [ "$(shot)" != "$none" ] && break; sleep 1; done
+[ "$(shot)" != "$none" ] || fail "the page did not offer to restart after an install from outside"
+import -window root "${SHOTS:-/tmp}/update-window-outside.png"
+echo "the page changed after an install from outside"
+click 684 246 # Restart now
+for _ in $(seq 30); do [ -n "$(app_pid)" ] && wmctrl -l | grep -q ' hi.ai$' && break; sleep 1; done
+echo "restarted, window program $(app_pid)"
+echo "update-window-test passed"

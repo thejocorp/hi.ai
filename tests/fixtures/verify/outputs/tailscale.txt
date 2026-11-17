@@ -1,0 +1,4 @@
+1.104.7
+  tailscale commit: cbc74fe48ef1b1649f69a4d9a602319427e25102
+  long version: 1.104.7-tcbc74fe48
+  go version: go1.27.4 (tailscale/go 1635316a95)

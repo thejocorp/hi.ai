@@ -1,0 +1,15 @@
+{
+  "pretty_name": "CentOS Linux 7 (Core)",
+  "family_chain": [
+    "centos",
+    "rhel",
+    "fedora"
+  ],
+  "family": "rhel",
+  "package_manager": "yum",
+  "package_managers": [
+    "yum"
+  ],
+  "immutable": false,
+  "environment": "bare-metal"
+}

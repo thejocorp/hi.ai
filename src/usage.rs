@@ -395,8 +395,14 @@ pub fn claude_file() -> PathBuf {
 }
 
 impl Env {
+    /// hermes's file, only when the one verification engine says it is installed
+    fn hermes_bin() -> Option<PathBuf> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        crate::verify::installed("hermes", &path).then(|| crate::setup::on_path("hermes", &path)).flatten()
+    }
+
     pub fn here() -> Env {
-        Env { claude_file: claude_file(), hermes: crate::setup::on_path("hermes", &std::env::var_os("PATH").unwrap_or_default()) }
+        Env { claude_file: claude_file(), hermes: Self::hermes_bin() }
     }
 }
 

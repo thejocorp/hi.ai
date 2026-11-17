@@ -1,0 +1,82 @@
+{
+  "cards": [
+    "Fixture graphics card (8 GB)"
+  ],
+  "choice": null,
+  "cpus": 6,
+  "language": null,
+  "options": [
+    {
+      "cost": "Free",
+      "good_for": "No speech to text. Turn it on here any time.",
+      "id": "off",
+      "name": "Off: type only",
+      "privacy": "The microphone is never used.",
+      "ready": true,
+      "runs": "Nothing runs. Speak is hidden."
+    },
+    {
+      "cost": "Free",
+      "download_mb": 512,
+      "good_for": "The most accurate one here. Needs about 1 GB free while it writes.",
+      "here": null,
+      "id": "parakeet",
+      "languages": "25 European languages, found by itself",
+      "measured_on": "a 28-thread desktop, 2 threads",
+      "name": "Parakeet v3 on the processor",
+      "privacy": "The recording stays on this computer.",
+      "ram_gb": 0.94,
+      "ready": false,
+      "runs": "This computer, on the processor",
+      "sample_secs": 17.6,
+      "secs": 2.1
+    },
+    {
+      "cost": "Free",
+      "download_mb": 233,
+      "good_for": "For a computer with little memory. A little less accurate.",
+      "here": null,
+      "id": "whisper-base",
+      "languages": "About 100 languages, found by itself or picked",
+      "measured_on": "a 28-thread desktop, 2 threads",
+      "name": "Whisper base on the processor",
+      "privacy": "The recording stays on this computer.",
+      "ram_gb": 0.38,
+      "ready": false,
+      "runs": "This computer, on the processor",
+      "sample_secs": 17.6,
+      "secs": 1.8
+    },
+    {
+      "build": "sherpa-onnx 2.0.1 for CUDA 13, with NVIDIA's CUDA 13.5 and cuDNN 9.28 libraries",
+      "cost": "Free",
+      "download_mb": 2341,
+      "good_for": "Writes on the NVIDIA graphics card, so the processor stays free. A large download: NVIDIA's own libraries come with it.",
+      "here": null,
+      "id": "whisper-base-card",
+      "languages": "About 100 languages, found by itself or picked",
+      "measured_on": "a 28-thread desktop, 2 threads",
+      "name": "Whisper base on the graphics card",
+      "privacy": "The recording stays on this computer.",
+      "ram_gb": 1.05,
+      "ready": false,
+      "runs": "This computer, on the the fixture graphics card (8 GB, 7 GB free now)",
+      "sample_secs": 17.6,
+      "secs": 0.0,
+      "vram_gb": 0.95
+    },
+    {
+      "base": null,
+      "cost": "The service's own price",
+      "good_for": "Any computer, also a slow one. The languages are the service's.",
+      "id": "cloud",
+      "model": null,
+      "name": "A speech service you name",
+      "privacy": "The recording leaves this computer: it goes to that service, and its rules apply.",
+      "ready": false,
+      "runs": "A service on the internet that takes OpenAI style recordings, with your key"
+    }
+  ],
+  "ram_gb": 7.7,
+  "recommended": "whisper-base-card"
+}

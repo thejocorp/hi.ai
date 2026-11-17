@@ -1,0 +1,14 @@
+{
+  "pretty_name": "Omarchy",
+  "family_chain": [
+    "omarchy",
+    "arch"
+  ],
+  "family": "arch",
+  "package_manager": "pacman",
+  "package_managers": [
+    "pacman"
+  ],
+  "immutable": false,
+  "environment": "vm"
+}

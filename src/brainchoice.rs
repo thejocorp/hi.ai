@@ -57,6 +57,16 @@ pub fn recommend(ram_gb: Option<f64>, viking_up: bool) -> &'static str {
     }
 }
 
+/// why the recommended choice is recommended, in one line for the page
+pub fn reason(ram_gb: Option<f64>, viking_up: bool) -> String {
+    match (recommend(ram_gb, viking_up), ram_gb) {
+        ("meaning", Some(ram)) => format!("This computer has {ram} GB of memory and OpenViking answers here."),
+        (_, Some(ram)) if viking_up && ram < MEANING_MIN_RAM_GB => format!("This computer has {ram} GB of memory. Search by meaning needs {MEANING_MIN_RAM_GB} GB, so notes only is kept."),
+        (_, Some(_)) if !viking_up => "OpenViking is not set up or does not answer yet, so notes only is kept.".to_string(),
+        _ => "The memory of this computer is not known, so notes only is kept.".to_string(),
+    }
+}
+
 /// other memory tools and why each is not offered yet. From a research report of 15 Nov 2026: a claim, not tested by hi.ai.
 const OTHERS: [(&str, &str); 5] = [
     ("Basic Memory", "Closest to hi.ai: local Markdown notes with a search index. AGPL-3.0, and it only warns about old notes, it does not handle them."),
@@ -71,15 +81,15 @@ const OTHERS: [(&str, &str); 5] = [
 pub fn options(ram_gb: Option<f64>, writer: bool, viking: Option<bool>, embed: (&str, u64), pick: Option<&str>) -> Value {
     let (embed_name, embed_mb) = embed;
     json!({
-        "ram_gb": ram_gb, "choice": pick, "recommended": recommend(ram_gb, viking == Some(true)),
+        "ram_gb": ram_gb, "choice": pick, "recommended": recommend(ram_gb, viking == Some(true)), "reason": reason(ram_gb, viking == Some(true)),
         "meaning_needs": (recommend(ram_gb, viking == Some(true)) != "meaning").then_some("Search by meaning needs OpenViking running here and answering, and enough memory. It is recommended once it is."),
         "options": [
             {"id": "notes", "name": "Notes only", "offered": true,
-             "about": "Agents read the Markdown files in your vault folder. The vault is a git repository, so every change is kept.",
-             "needs": ["Nothing more."],
+             "about": "The Markdown vault: agents read the notes in your vault folder, and the search index finds them by the words in them. The vault is a git repository, so every change is kept.",
+             "needs": [],
              "leaves": "Nothing leaves this computer."},
             {"id": "meaning", "name": "Notes and search by meaning", "offered": true,
-             "about": "OpenViking runs beside hi.ai, adds a one line summary of each note, and finds notes by meaning, also when they use other words.",
+             "about": "The vault and its search index, with OpenViking beside them. OpenViking adds a one line summary of each note and finds notes by meaning, also when they use other words.",
              "needs": [
                  format!("OpenViking on this computer, open source under AGPL-3.0, run unmodified. {}", match viking { None => "Not set up yet: install it below with one click, after the embedding model.", Some(true) => "It answers now.", Some(false) => "It is set up but does not answer." }),
                  format!("An embedding model: {embed_name}, {embed_mb} MB."),
@@ -88,7 +98,7 @@ pub fn options(ram_gb: Option<f64>, writer: bool, viking: Option<bool>, embed: (
              "leaves": "With models on this computer, nothing leaves it. A cloud model for the summaries or the embeddings would receive the text of your notes.",
              "ready": viking == Some(true)},
             {"id": "other", "name": "Other memory tools", "offered": false,
-             "about": "Not offered yet. Each one below is not local by default, needs more servers than hi.ai asks for, or has no way to handle old notes.",
+             "about": "In development. More memory tools will be added beside OpenViking.",
              "needs": [], "leaves": "",
              "tools": OTHERS.iter().map(|(n, why)| json!({"name": n, "why": why})).collect::<Vec<_>>()},
         ]
@@ -157,6 +167,15 @@ mod tests {
     }
 
     #[test]
+    fn the_recommended_choice_says_why() {
+        assert!(reason(Some(16.0), true).starts_with("This computer has 16 GB"));
+        assert!(reason(Some(8.0), true).contains("Search by meaning needs 12 GB"));
+        assert!(reason(Some(16.0), false).contains("not set up or does not answer"));
+        assert!(reason(None, true).contains("not known"));
+        assert_eq!(options(Some(8.0), true, Some(true), ("BGE Small English v1.5", 37), None)["reason"], reason(Some(8.0), true));
+    }
+
+    #[test]
     fn each_choice_says_what_it_needs_and_what_leaves_and_other_tools_are_not_offered() {
         let o = options(Some(16.0), false, Some(true), ("BGE Base English v1.5", 118), Some("notes"));
         let list = o["options"].as_array().unwrap();
@@ -166,6 +185,7 @@ mod tests {
         assert!(needs.contains("118 MB") && needs.contains("It answers now.") && needs.contains("None is set up yet."), "{needs}");
         assert_eq!(list[1]["ready"], true, "OpenViking answers; the writer is optional");
         assert!(list[2]["offered"] == false && list[2]["tools"].as_array().unwrap().len() == 5);
+        assert!(list[0]["needs"].as_array().unwrap().is_empty(), "notes only needs nothing, so it shows no needs line");
         assert_eq!(o["choice"], "notes");
     }
 

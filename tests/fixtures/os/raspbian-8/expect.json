@@ -1,0 +1,14 @@
+{
+  "pretty_name": "Raspbian GNU/Linux 8 (jessie)",
+  "family_chain": [
+    "raspbian",
+    "debian"
+  ],
+  "family": "debian",
+  "package_manager": "apt-get",
+  "package_managers": [
+    "apt-get"
+  ],
+  "immutable": false,
+  "environment": "bare-metal"
+}

@@ -1,0 +1,37 @@
+{
+  "checked": "2026-11-16",
+  "code": "https://github.com/volcengine/OpenViking",
+  "disk": null,
+  "disk_mb": 980,
+  "done": 0,
+  "download_mb": 375,
+  "embed_ready": false,
+  "error": null,
+  "fits": null,
+  "free_disk_gb": 3.0,
+  "licence": "AGPL-3.0",
+  "name": "OpenViking",
+  "ram_gb": 0.5,
+  "running": false,
+  "said": [],
+  "state": "none",
+  "step": "",
+  "total": 0,
+  "up": false,
+  "url": "http://127.0.0.1:8096",
+  "version": "0.5.5",
+  "writer": {
+    "choice": null,
+    "lost": "Without a writer, OpenViking keeps no short line or overview of your notes and folders, so search results come without them. Search by meaning still works on the note text, and hi-ai brain overview still shows a note's own line.",
+    "options": [
+      {
+        "about": "Without a writer, OpenViking keeps no short line or overview of your notes and folders, so search results come without them. Search by meaning still works on the note text, and hi-ai brain overview still shows a note's own line.",
+        "fits": true,
+        "id": "none",
+        "name": "None",
+        "why": null
+      }
+    ],
+    "recommended": "none"
+  }
+}

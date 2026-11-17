@@ -1,0 +1,9 @@
+{
+  "checked": "2026-11-17T09:00:00Z",
+  "programs": [
+    {"bin": "opencode", "state": "installed", "path": "~/.local/bin/opencode", "real_path": "~/.local/share/opencode/bin/opencode", "version": "0.1.0", "identity": true, "ms": 140, "error": null},
+    {"bin": "copilot", "state": "broken", "path": "~/.local/bin/copilot", "real_path": "~/.local/bin/copilot", "version": null, "identity": false, "ms": 12, "error": "printed nothing"},
+    {"bin": "aider", "state": "broken", "path": "/usr/local/bin/aider", "real_path": "/usr/local/bin/aider", "version": null, "identity": false, "ms": 30, "error": "not Aider: printed \"hello\""},
+    {"bin": "pi", "state": "missing", "path": null, "real_path": null, "version": null, "identity": null, "ms": null, "error": null}
+  ]
+}

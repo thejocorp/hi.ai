@@ -1,0 +1,173 @@
+{
+  "profile": {
+    "measured": "2026-11-17T09:00:00Z",
+    "memory": {
+      "total_gb": 17.07,
+      "available_gb": 9.4,
+      "swap_gb": 2.15
+    },
+    "cpu": {
+      "model": "AMD Ryzen 5 5600 6-Core Processor",
+      "cores": 6,
+      "threads": 12,
+      "features": [
+        "avx2"
+      ]
+    },
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 4060",
+        "vendor": "nvidia",
+        "memory_gb": 8.59,
+        "free_gb": 7.0,
+        "unified": false,
+        "bandwidth_gb_s": 272.0,
+        "paths": [
+          "cuda",
+          "vulkan"
+        ],
+        "driver": "572.83"
+      }
+    ],
+    "disk": {
+      "path": "~/AppData/Local/hi.ai/local",
+      "free_gb": 350.0
+    },
+    "bandwidth_gb_s": 38.0,
+    "from": {
+      "bandwidth_gb_s": "documented: a guess for dual channel DDR4, not captured",
+      "cpu": "documented: Win32_Processor",
+      "disk": "documented: DriveInfo.AvailableFreeSpace",
+      "gpus": "documented: nvidia-smi output of an RTX 4060 (8188 MiB); bandwidth from https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4060-family/",
+      "memory": "documented: https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-operatingsystem (TotalVisibleMemorySize, FreePhysicalMemory)"
+    },
+    "unread": {}
+  },
+  "verdict": {
+    "pick": "local",
+    "best": "qwen-3.5-9b",
+    "tokens_s": 28.7
+  },
+  "fits": [
+    {
+      "model": "qwen-3.5-2b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 1.34,
+      "needs_gb": 2.84,
+      "gpu": 0,
+      "tokens_s": 121.8,
+      "badge": "recommended",
+      "disk_after_gb": 348.66
+    },
+    {
+      "model": "qwen-3.5-4b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 2.74,
+      "needs_gb": 4.24,
+      "gpu": 0,
+      "tokens_s": 59.6,
+      "badge": "recommended",
+      "disk_after_gb": 347.26
+    },
+    {
+      "model": "gemma-4-e4b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 4.22,
+      "needs_gb": 5.72,
+      "gpu": 0,
+      "tokens_s": 38.7,
+      "badge": "recommended",
+      "disk_after_gb": 345.78
+    },
+    {
+      "model": "qwen-3.5-9b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 5.68,
+      "needs_gb": 7.18,
+      "gpu": 0,
+      "tokens_s": 28.7,
+      "badge": "recommended",
+      "disk_after_gb": 344.32
+    },
+    {
+      "model": "gemma-4-12b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 6.72,
+      "needs_gb": 8.0,
+      "gpu": null,
+      "tokens_s": 5.7,
+      "badge": "runs_slowly",
+      "disk_after_gb": 343.28
+    },
+    {
+      "model": "gemma-4-26b-a4b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 14.25,
+      "needs_gb": 16.0,
+      "gpu": null,
+      "tokens_s": 8.7,
+      "badge": "runs_slowly",
+      "disk_after_gb": 335.75
+    },
+    {
+      "model": "gemma-4-31b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 17.29,
+      "needs_gb": 20.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 332.71
+    },
+    {
+      "model": "qwen-3.8-27b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 17.66,
+      "needs_gb": 20.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 332.34
+    },
+    {
+      "model": "qwen-3.6-35b-a3b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 22.36,
+      "needs_gb": 24.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 327.64
+    },
+    {
+      "model": "devstral-small-2-24b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 14.33,
+      "needs_gb": 23.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 335.67
+    },
+    {
+      "model": "qwen-3-coder-30b-a3b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 18.56,
+      "needs_gb": 27.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 331.44
+    },
+    {
+      "model": "qwen-3-coder-next",
+      "quantisation": "Q4_K_M",
+      "size_gb": 48.53,
+      "needs_gb": 57.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 301.47
+    }
+  ]
+}

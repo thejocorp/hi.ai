@@ -23,7 +23,8 @@
   window.agentDirectory = async function (box, opts) {
     opts = opts || {};
     let d;
-    try { d = await (await fetch('/catalog.json')).json(); } catch { box.replaceChildren(mk('p', 'sub', 'The list of agents could not load.')); return; }
+    try { d = await (await fetch('/catalog.json')).json(); } catch { d = null; }
+    if (!d || !d.agents) { box.replaceChildren(mk('p', 'sub', 'The list of agents could not load.')); return; }
     const status = mk('p', 'sub', ''); status.setAttribute('role', 'status');
     const copy = async t => { try { await navigator.clipboard.writeText(t); status.textContent = 'Copied: ' + t; } catch { status.textContent = t; } };
     const chip = (label, cmd) => { const b = mk('button', '', label + cmd); b.type = 'button'; b.title = 'Copy ' + cmd; b.onclick = () => copy(cmd); return b; };

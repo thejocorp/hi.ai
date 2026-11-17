@@ -1,0 +1,323 @@
+{
+  "addr": "127.0.0.1:8650",
+  "chosen": false,
+  "config": "~/.config/hi.ai/agents.json",
+  "detected": "arch",
+  "first": true,
+  "host": "this-computer",
+  "items": [
+    {
+      "feature": "The board gives every task its own branch and worktree, and Review shows the diff.",
+      "group": "core",
+      "id": "git",
+      "install": "sudo pacman -S git",
+      "line": "Installed v2.56.0",
+      "name": "git",
+      "needs_root": true,
+      "note": "",
+      "page": "https://git-scm.com/install/linux",
+      "path": "/usr/bin/git",
+      "required": true,
+      "status": "ok",
+      "without": "The board cannot start a task. Graphs and the idea box still run."
+    },
+    {
+      "feature": "Graph nodes, the idea box and the board.",
+      "group": "agent",
+      "id": "agents",
+      "install": null,
+      "line": "Found: claude, opencode, hermes, codex, gemini.",
+      "name": "A CLI agent",
+      "needs_root": false,
+      "note": "",
+      "options": [
+        {
+          "feature": "A CLI agent for graph nodes, the idea box and the board.",
+          "group": "agent",
+          "id": "claude",
+          "install": "curl -fsSL https://claude.ai/install.sh | bash",
+          "line": "Found, but not working: exit code 1.",
+          "name": "claude (Claude Code)",
+          "needs_root": false,
+          "note": "",
+          "page": "https://code.claude.com/docs/en/setup",
+          "path": "~/.local/share/mise/shims/claude",
+          "required": false,
+          "status": "warn",
+          "without": "hi.ai runs with --dry on canned answers."
+        },
+        {
+          "feature": "A CLI agent for graph nodes, the idea box and the board.",
+          "group": "agent",
+          "id": "opencode",
+          "install": null,
+          "line": "Found, but not working: exit code 1.",
+          "name": "opencode",
+          "needs_root": false,
+          "note": "",
+          "page": "https://github.com/anomalyco/opencode",
+          "path": "~/.local/share/mise/shims/opencode",
+          "required": false,
+          "status": "warn",
+          "without": "hi.ai runs with --dry on canned answers."
+        },
+        {
+          "feature": "A CLI agent for graph nodes, the idea box and the board.",
+          "group": "agent",
+          "id": "hermes",
+          "install": null,
+          "line": "Found, but not working: exit code 1.",
+          "name": "hermes (Hermes Agent)",
+          "needs_root": false,
+          "note": "",
+          "page": "https://github.com/NousResearch/hermes-agent",
+          "path": "~/.local/bin/hermes",
+          "required": false,
+          "status": "warn",
+          "without": "hi.ai runs with --dry on canned answers."
+        },
+        {
+          "feature": "A CLI agent for graph nodes, the idea box and the board.",
+          "group": "agent",
+          "id": "codex",
+          "install": "npm install -g @openai/codex",
+          "line": "Found, but not working: exit code 1.",
+          "name": "codex",
+          "needs_root": false,
+          "note": "Needs npm. If npm cannot write its global folder, follow the install page instead.",
+          "page": "https://github.com/openai/codex",
+          "path": "~/.local/share/mise/shims/codex",
+          "required": false,
+          "status": "warn",
+          "without": "hi.ai runs with --dry on canned answers."
+        },
+        {
+          "feature": "A CLI agent for graph nodes, the idea box and the board.",
+          "group": "agent",
+          "id": "gemini",
+          "install": "npm install -g @google/gemini-cli",
+          "line": "Found, but not working: exit code 1.",
+          "name": "gemini (Gemini CLI)",
+          "needs_root": false,
+          "note": "Needs npm. If npm cannot write its global folder, follow the install page instead.",
+          "page": "https://github.com/google-gemini/gemini-cli",
+          "path": "~/.local/share/mise/shims/gemini",
+          "required": false,
+          "status": "warn",
+          "without": "hi.ai runs with --dry on canned answers."
+        },
+        {
+          "feature": "A CLI agent for graph nodes, the idea box and the board.",
+          "group": "agent",
+          "id": "aider",
+          "install": null,
+          "line": "Not found.",
+          "name": "aider",
+          "needs_root": false,
+          "note": "Needs Python with pip first.",
+          "page": "https://aider.chat/docs/install.html",
+          "path": null,
+          "required": false,
+          "status": "missing",
+          "without": "hi.ai runs with --dry on canned answers."
+        }
+      ],
+      "page": "",
+      "path": null,
+      "required": false,
+      "status": "ok",
+      "without": "hi.ai runs with --dry: the demo graph runs on canned answers."
+    },
+    {
+      "feature": "It lists your agents and models.",
+      "group": "config",
+      "id": "agents-json",
+      "install": null,
+      "line": "~/.config/hi.ai/agents.json does not exist yet. hi.ai can write a starter file for the CLIs it found.",
+      "name": "agents.json",
+      "needs_root": false,
+      "note": "",
+      "page": "",
+      "path": null,
+      "required": false,
+      "status": "missing",
+      "without": "Nodes cannot use a named agent."
+    },
+    {
+      "feature": "",
+      "group": "config",
+      "id": "state-dir",
+      "install": null,
+      "line": "~/.local/state/hi.ai is writable.",
+      "name": "State folder",
+      "needs_root": false,
+      "note": "",
+      "page": "",
+      "path": null,
+      "required": true,
+      "status": "ok",
+      "without": ""
+    },
+    {
+      "feature": "The Code page: where a function is used, from a graph.",
+      "group": "optional",
+      "id": "codebase-memory-mcp",
+      "install": "set -e; case \"$(uname -m)\" in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) echo 'No release archive for this CPU.'; exit 1;; esac; f=codebase-memory-mcp-linux-$a.tar.gz; u=https://github.com/DeusData/codebase-memory-mcp/releases/latest/download; d=$(mktemp -d); cd \"$d\"; curl -fsSLO \"$u/$f\"; curl -fsSLO \"$u/checksums.txt\"; grep -E \" \\*?$f\\$\" checksums.txt | sha256sum -c -; tar -xzf \"$f\" codebase-memory-mcp; mkdir -p ~/.local/bin; mv codebase-memory-mcp ~/.local/bin/; cd; rm -rf \"$d\"; ~/.local/bin/codebase-memory-mcp --version",
+      "line": "Not found.",
+      "name": "codebase-memory-mcp",
+      "needs_root": false,
+      "note": "Installs the binary only to ~/.local/bin, after a SHA-256 check. Add that folder to PATH, or set HI_AI_CODE_GRAPH.",
+      "page": "https://github.com/DeusData/codebase-memory-mcp/releases/latest",
+      "path": null,
+      "required": false,
+      "status": "missing",
+      "without": "The Code page says the tool is missing. Nothing else changes."
+    },
+    {
+      "feature": "The Speak button in the idea box.",
+      "group": "optional",
+      "id": "hex",
+      "install": null,
+      "line": "Not found.",
+      "name": "hex (Hex dictation)",
+      "needs_root": false,
+      "note": "",
+      "page": "https://github.com/anomalyco/hex",
+      "path": null,
+      "required": false,
+      "status": "missing",
+      "without": "You type the idea instead."
+    },
+    {
+      "feature": "Later: a browser seat for agents and screenshots of pages.",
+      "group": "optional",
+      "id": "chromium",
+      "install": "sudo pacman -S chromium",
+      "line": "Installed v157.0.8103.78",
+      "name": "chromium",
+      "needs_root": true,
+      "note": "",
+      "page": "https://www.chromium.org/getting-involved/download-chromium/",
+      "path": "/usr/bin/google-chrome-stable",
+      "required": false,
+      "status": "ok",
+      "without": "Nothing in hi.ai needs it yet."
+    },
+    {
+      "feature": "Short summaries and meaning search over your notes on the Brain page.",
+      "group": "optional",
+      "id": "viking",
+      "install": null,
+      "line": "Not set up. Agents read the notes from the vault folder.",
+      "name": "Brain server (OpenViking)",
+      "needs_root": false,
+      "note": "Install it with one click on the Brain card, or follow the README, section Brain server, for one you run yourself.",
+      "page": "",
+      "path": null,
+      "required": false,
+      "status": "missing",
+      "without": "Agents read the notes straight from the vault folder."
+    }
+  ],
+  "ok": true,
+  "signin": [
+    "claude",
+    "hermes"
+  ],
+  "starter": {
+    "agents": [
+      {
+        "command": [
+          "claude",
+          "-p",
+          "--output-format",
+          "stream-json",
+          "--verbose"
+        ],
+        "hooks": "claude",
+        "interactive": [
+          "claude"
+        ],
+        "model_flag": "--model",
+        "models": [
+          {
+            "name": "default"
+          }
+        ],
+        "name": "claude"
+      },
+      {
+        "command": [
+          "codex",
+          "exec"
+        ],
+        "interactive": [
+          "codex"
+        ],
+        "model_flag": "-m",
+        "models": [
+          {
+            "name": "default"
+          }
+        ],
+        "name": "codex"
+      },
+      {
+        "command": [
+          "gemini",
+          "-p"
+        ],
+        "interactive": [
+          "gemini"
+        ],
+        "model_flag": "-m",
+        "models": [
+          {
+            "name": "default"
+          }
+        ],
+        "name": "gemini"
+      },
+      {
+        "command": [
+          "opencode",
+          "run"
+        ],
+        "interactive": [
+          "opencode"
+        ],
+        "model_flag": "-m",
+        "models": [
+          {
+            "name": "default"
+          }
+        ],
+        "name": "opencode"
+      },
+      {
+        "command": [
+          "hermes",
+          "chat",
+          "--oneshot",
+          "--format",
+          "stream-json",
+          "-q"
+        ],
+        "interactive": [
+          "hermes"
+        ],
+        "model_flag": "-m",
+        "models": [
+          {
+            "name": "default"
+          }
+        ],
+        "name": "hermes"
+      }
+    ],
+    "idea": "claude/default"
+  },
+  "summary": "4 ok, 0 to check, 2 missing. 3 optional extras not set up.",
+  "system": "Arch (pacman)",
+  "system_id": "arch"
+}

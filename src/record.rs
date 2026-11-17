@@ -117,8 +117,14 @@ impl Rec {
 
     /// the end: the seconds it took, the tokens when known, the error when it failed
     pub fn end(self, result: Result<(), &str>, tokens: (Option<u64>, Option<u64>)) {
+        self.end_cached(result, tokens, None);
+    }
+
+    /// like `end`, with the prompt tokens the server read from its cache, when it says so. The time to the first token is
+    /// not kept: no request here is streamed, so it cannot be told (shortcut: add it when a path streams).
+    pub fn end_cached(self, result: Result<(), &str>, tokens: (Option<u64>, Option<u64>), cached: Option<u64>) {
         self.over.set(true);
-        let mut line = json!({"id": self.id, "secs": (self.t0.elapsed().as_secs_f64() * 10.0).round() / 10.0, "in_tokens": tokens.0, "out_tokens": tokens.1});
+        let mut line = json!({"id": self.id, "secs": (self.t0.elapsed().as_secs_f64() * 10.0).round() / 10.0, "in_tokens": tokens.0, "out_tokens": tokens.1, "cached_tokens": cached});
         match result {
             Ok(()) => line["state"] = json!("done"),
             Err(e) => (line["state"], line["error"]) = (json!("failed"), json!(clean(e, MAX_ERR))),
@@ -268,6 +274,10 @@ mod tests {
         assert!(all[1]["in_tokens"].is_null() && all[1]["out_tokens"].is_null());
         assert_eq!((all[2]["state"].as_str(), all[2]["project"].as_str(), all[2]["in_tokens"].as_u64()), (Some("done"), Some("my-app"), Some(12)));
         assert!(all[2]["out_tokens"].is_null(), "unknown stays unknown");
+        let c = begin(&f, "enhance", "srv", "m", None, "t", "running");
+        c.end_cached(Ok(()), (Some(900), Some(5)), Some(800));
+        assert_eq!(list(&f)[0]["cached_tokens"].as_u64(), Some(800));
+        assert!(list(&f)[1]["cached_tokens"].is_null(), "unknown stays unknown");
         let text = all[2]["text"].as_str().unwrap();
         assert!(text.contains("make a plan") && text.contains("thanks") && !text.contains(&key), "{text}");
         // a record that still ran in an earlier hi.ai is failed, not running

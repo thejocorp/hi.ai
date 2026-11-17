@@ -11,6 +11,7 @@
         "name": "Qwen 3.5 2B",
         "repo": "unsloth/Qwen3.5-2B-GGUF",
         "file": "Qwen3.5-2B-UD-Q4_K_XL.gguf",
+        "quantisation": "UD-Q4_K_XL",
         "size_gb": 1.34,
         "min_ram_gb": 4,
         "ram_gb": 6,
@@ -25,6 +26,7 @@
         "name": "Qwen 3.5 4B",
         "repo": "unsloth/Qwen3.5-4B-GGUF",
         "file": "Qwen3.5-4B-Q4_K_M.gguf",
+        "quantisation": "Q4_K_M",
         "size_gb": 2.74,
         "min_ram_gb": 6,
         "ram_gb": 8,
@@ -39,6 +41,7 @@
         "name": "Gemma 4 E4B",
         "repo": "unsloth/gemma-4-E4B-it-qat-GGUF",
         "file": "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+        "quantisation": "UD-Q4_K_XL",
         "size_gb": 4.22,
         "min_ram_gb": 6,
         "ram_gb": 8,
@@ -53,6 +56,7 @@
         "name": "Qwen 3.5 9B",
         "repo": "unsloth/Qwen3.5-9B-GGUF",
         "file": "Qwen3.5-9B-Q4_K_M.gguf",
+        "quantisation": "Q4_K_M",
         "size_gb": 5.68,
         "min_ram_gb": 10,
         "ram_gb": 16,
@@ -67,6 +71,7 @@
         "name": "Gemma 4 12B",
         "repo": "unsloth/gemma-4-12B-it-qat-GGUF",
         "file": "gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
+        "quantisation": "UD-Q4_K_XL",
         "size_gb": 6.72,
         "min_ram_gb": 8,
         "ram_gb": 12,
@@ -81,6 +86,7 @@
         "name": "Gemma 4 26B A4B",
         "repo": "unsloth/gemma-4-26B-A4B-it-qat-GGUF",
         "file": "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+        "quantisation": "UD-Q4_K_XL",
         "size_gb": 14.25,
         "min_ram_gb": 16,
         "ram_gb": 20,
@@ -95,6 +101,7 @@
         "name": "Gemma 4 31B",
         "repo": "unsloth/gemma-4-31B-it-qat-GGUF",
         "file": "gemma-4-31B-it-qat-UD-Q4_K_XL.gguf",
+        "quantisation": "UD-Q4_K_XL",
         "size_gb": 17.29,
         "min_ram_gb": 20,
         "ram_gb": 24,
@@ -109,6 +116,7 @@
         "name": "Qwen 3.8 27B",
         "repo": "unsloth/Qwen3.8-27B-GGUF",
         "file": "Qwen3.8-27B-UD-Q4_K_XL.gguf",
+        "quantisation": "UD-Q4_K_XL",
         "size_gb": 17.66,
         "min_ram_gb": 20,
         "ram_gb": 28,
@@ -123,6 +131,7 @@
         "name": "Qwen 3.6 35B A3B",
         "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
         "file": "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+        "quantisation": "UD-Q4_K_XL",
         "size_gb": 22.36,
         "min_ram_gb": 24,
         "ram_gb": 36,
@@ -143,6 +152,7 @@
         "name": "Devstral Small 2 24B",
         "repo": "unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF",
         "file": "Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf",
+        "quantisation": "Q4_K_M",
         "size_gb": 14.33,
         "min_ram_gb": 23,
         "ram_gb": 30,
@@ -156,6 +166,7 @@
         "name": "Qwen3 Coder 30B A3B",
         "repo": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
         "file": "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
+        "quantisation": "Q4_K_M",
         "size_gb": 18.56,
         "min_ram_gb": 27,
         "ram_gb": 36,
@@ -169,6 +180,7 @@
         "name": "Qwen3 Coder Next",
         "repo": "unsloth/Qwen3-Coder-Next-GGUF",
         "file": "Qwen3-Coder-Next-Q4_K_M.gguf",
+        "quantisation": "Q4_K_M",
         "size_gb": 48.53,
         "min_ram_gb": 57,
         "ram_gb": 81,
@@ -188,6 +200,7 @@
         "name": "BGE Small English v1.5",
         "repo": "CompendiumLabs/bge-small-en-v1.5-gguf",
         "file": "bge-small-en-v1.5-q8_0.gguf",
+        "quantisation": "q8_0",
         "size_gb": 0.037,
         "dim": 384,
         "pooling": "cls",
@@ -203,6 +216,7 @@
         "name": "BGE Base English v1.5",
         "repo": "CompendiumLabs/bge-base-en-v1.5-gguf",
         "file": "bge-base-en-v1.5-q8_0.gguf",
+        "quantisation": "q8_0",
         "size_gb": 0.118,
         "dim": 768,
         "pooling": "cls",
@@ -218,6 +232,7 @@
         "name": "BGE-M3",
         "repo": "lm-kit/bge-m3-gguf",
         "file": "bge-m3-Q8_0.gguf",
+        "quantisation": "Q8_0",
         "size_gb": 0.635,
         "dim": 1024,
         "pooling": "cls",
@@ -454,6 +469,596 @@
         "good_for": "Google's previous-generation Flash model for software engineering, autonomous agents and complex enterprise workflows.",
         "source": "https://aistudio.google.com/docs/models",
         "checked": "2026-11-16"
+      }
+    ]
+  },
+  "harnesses": [
+    {
+      "bin": "claude",
+      "endpoints": null,
+      "identity": [
+        "Claude Code"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/anthropics/claude-code",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "codex",
+      "endpoints": null,
+      "identity": [
+        "codex-cli"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/openai/codex",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "gemini",
+      "endpoints": null,
+      "identity": [],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/google-gemini/gemini-cli",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "agy",
+      "endpoints": null,
+      "identity": [],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://antigravity.google",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "copilot",
+      "endpoints": null,
+      "identity": [
+        "Copilot CLI"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/github/copilot-cli",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "cursor-agent",
+      "endpoints": null,
+      "identity": [],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://cursor.com/cli",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "hermes",
+      "endpoints": null,
+      "identity": [
+        "Hermes Agent"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/NousResearch/hermes-agent",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "opencode",
+      "endpoints": null,
+      "identity": [
+        "opencode"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/anomalyco/opencode",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "crush",
+      "endpoints": null,
+      "identity": [
+        "crush"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/charmbracelet/crush",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "pi",
+      "endpoints": null,
+      "identity": [],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/earendil-works/pi",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "qwen",
+      "endpoints": null,
+      "identity": [],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/QwenLM/qwen-code",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "vibe",
+      "endpoints": null,
+      "identity": [
+        "vibe"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/mistralai/mistral-vibe",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "amp",
+      "endpoints": null,
+      "identity": [
+        "(released"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://ampcode.com",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "cline",
+      "endpoints": null,
+      "identity": [],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/cline/cline",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "kilo",
+      "endpoints": null,
+      "identity": [],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/Kilo-Org/kilocode",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "cn",
+      "endpoints": null,
+      "identity": [],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/continuedev/continue",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "auggie",
+      "endpoints": null,
+      "identity": [],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/augmentcode/auggie",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "aider",
+      "endpoints": null,
+      "identity": [
+        "aider"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/Aider-AI/aider",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "openclaw",
+      "endpoints": null,
+      "identity": [
+        "OpenClaw"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/openclaw/openclaw",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "llm",
+      "endpoints": null,
+      "identity": [
+        "llm, version"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/simonw/llm",
+      "checked": "2026-11-17"
+    }
+  ],
+  "tools": [
+    {
+      "bin": "git",
+      "identity": [
+        "git version"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://git-scm.com/install/linux",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "gh",
+      "identity": [
+        "gh version"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://cli.github.com/",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "codebase-memory-mcp",
+      "identity": [
+        "codebase-memory-mcp"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/DeusData/codebase-memory-mcp/releases/latest",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "hex",
+      "identity": [
+        "hex"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/anomalyco/hex",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "chromium",
+      "identity": [
+        "Chromium"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://www.chromium.org/getting-involved/download-chromium/",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "google-chrome-stable",
+      "identity": [
+        "Google Chrome"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://www.chromium.org/getting-involved/download-chromium/",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "tailscale",
+      "identity": [
+        "tailscale commit"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/tailscale/tailscale",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "zerotier-cli",
+      "identity": [],
+      "version_args": [
+        "-v"
+      ],
+      "version_after": null,
+      "source_url": "https://github.com/zerotier/ZeroTierOne",
+      "checked": "2026-11-17"
+    },
+    {
+      "bin": "gt",
+      "identity": [
+        "gt version"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version_after": "gt version",
+      "source_url": "https://gitea.com/gitea/cli",
+      "checked": "2026-11-17"
+    }
+  ],
+  "free": [
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "state": "listed",
+      "kind": "renewing",
+      "needs_card": null,
+      "region": null,
+      "credit": null,
+      "sign_up_url": "https://openrouter.ai",
+      "key_url": "https://openrouter.ai/keys",
+      "base_url": "https://openrouter.ai/api/v1",
+      "ease": 2,
+      "models": [
+        {
+          "id": "inclusionai/ling-3.2-flash:free",
+          "context_tokens": 1048576,
+          "good_for": "long documents and quick general chat",
+          "jobs": ["idea", "enhance", "brain"],
+          "limits": {
+            "requests_per_minute": 20,
+            "requests_per_day": 50,
+            "tokens_per_minute": null,
+            "tokens_per_day": null,
+            "source_url": "https://openrouter.ai/docs/api-reference/limits",
+            "checked": "2026-11-17"
+          }
+        },
+        {
+          "id": "cohere/north-mini-code:free",
+          "context_tokens": 256000,
+          "good_for": "coding help and checks",
+          "jobs": ["enhance", "judge"],
+          "limits": {
+            "requests_per_minute": 20,
+            "requests_per_day": 50,
+            "tokens_per_minute": null,
+            "tokens_per_day": null,
+            "source_url": "https://openrouter.ai/docs/api-reference/limits",
+            "checked": "2026-11-17"
+          }
+        },
+        {
+          "id": "google/gemma-4-31b-it:free",
+          "context_tokens": 262144,
+          "good_for": "general chat and short images",
+          "jobs": ["idea", "enhance"],
+          "limits": {
+            "requests_per_minute": 20,
+            "requests_per_day": 50,
+            "tokens_per_minute": null,
+            "tokens_per_day": null,
+            "source_url": "https://openrouter.ai/docs/api-reference/limits",
+            "checked": "2026-11-17"
+          }
+        },
+        {
+          "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+          "context_tokens": 1000000,
+          "good_for": "hard reasoning and long notes",
+          "jobs": ["judge", "brain"],
+          "limits": {
+            "requests_per_minute": 20,
+            "requests_per_day": 50,
+            "tokens_per_minute": null,
+            "tokens_per_day": null,
+            "source_url": "https://openrouter.ai/docs/api-reference/limits",
+            "checked": "2026-11-17"
+          }
+        }
+      ],
+      "data_terms": {
+        "says": "unknown",
+        "quote": null,
+        "source_url": "https://openrouter.ai/docs/faq",
+        "checked": "2026-11-17"
+      },
+      "source_url": "https://openrouter.ai/docs/api-reference/limits",
+      "checked": "2026-11-17"
+    },
+    {
+      "id": "google",
+      "name": "Google AI Studio (Gemini API)",
+      "state": "listed",
+      "kind": "renewing",
+      "needs_card": null,
+      "region": null,
+      "credit": null,
+      "sign_up_url": "https://aistudio.google.com",
+      "key_url": "https://aistudio.google.com/apikey",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+      "ease": 2,
+      "models": [
+        {
+          "id": "gemini-3.5-flash-lite",
+          "context_tokens": 1048576,
+          "good_for": "quick everyday chat and short text jobs",
+          "jobs": ["idea", "enhance"],
+          "limits": {
+            "requests_per_minute": null,
+            "requests_per_day": null,
+            "tokens_per_minute": null,
+            "tokens_per_day": null,
+            "source_url": "https://ai.google.dev/gemini-api/docs/rate-limits",
+            "checked": "2026-11-17"
+          }
+        },
+        {
+          "id": "gemini-3.8-flash",
+          "context_tokens": 1048576,
+          "good_for": "careful checks and long notes",
+          "jobs": ["judge", "brain"],
+          "limits": {
+            "requests_per_minute": null,
+            "requests_per_day": null,
+            "tokens_per_minute": null,
+            "tokens_per_day": null,
+            "source_url": "https://ai.google.dev/gemini-api/docs/rate-limits",
+            "checked": "2026-11-17"
+          }
+        }
+      ],
+      "data_terms": {
+        "says": "may_train",
+        "quote": "Google uses the content you submit to the Services and any generated responses to provide, improve, and develop Google products and services and machine learning technologies",
+        "source_url": "https://ai.google.dev/gemini-api/terms",
+        "checked": "2026-11-17"
+      },
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "checked": "2026-11-17"
+    },
+    {
+      "id": "cerebras",
+      "name": "Cerebras",
+      "state": "listed",
+      "kind": "credit",
+      "needs_card": true,
+      "region": null,
+      "credit": {
+        "amount": "$5",
+        "expires_days": 30,
+        "source_url": "https://www.cerebras.ai/pricing",
+        "checked": "2026-11-17"
+      },
+      "sign_up_url": "https://cloud.cerebras.ai",
+      "key_url": "https://cloud.cerebras.ai",
+      "base_url": "https://api.cerebras.ai/v1",
+      "ease": 3,
+      "models": [
+        {
+          "id": "gpt-oss-120b",
+          "context_tokens": null,
+          "good_for": "general chat and step by step reasoning",
+          "jobs": ["idea", "enhance", "judge", "brain"],
+          "limits": {
+            "requests_per_minute": 5,
+            "requests_per_day": null,
+            "tokens_per_minute": 30000,
+            "tokens_per_day": 1000000,
+            "source_url": "https://inference-docs.cerebras.ai/support/rate-limits",
+            "checked": "2026-11-17"
+          }
+        },
+        {
+          "id": "qwen-3.8-27b",
+          "context_tokens": null,
+          "good_for": "general chat and coding help",
+          "jobs": ["idea", "enhance", "brain"],
+          "limits": {
+            "requests_per_minute": 300,
+            "requests_per_day": null,
+            "tokens_per_minute": 150000,
+            "tokens_per_day": null,
+            "source_url": "https://inference-docs.cerebras.ai/support/rate-limits",
+            "checked": "2026-11-17"
+          }
+        }
+      ],
+      "data_terms": {
+        "says": "unknown",
+        "quote": null,
+        "source_url": "https://www.cerebras.ai/other-terms-and-policies",
+        "checked": "2026-11-17"
+      },
+      "source_url": "https://www.cerebras.ai/pricing",
+      "checked": "2026-11-17"
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare Workers AI",
+      "state": "listed",
+      "kind": "renewing",
+      "needs_card": null,
+      "region": null,
+      "credit": null,
+      "sign_up_url": "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
+      "key_url": "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
+      "base_url": "https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1",
+      "ease": 4,
+      "models": [
+        {
+          "id": "@cf/meta/llama-3.1-8b-instruct",
+          "context_tokens": null,
+          "good_for": "short chat and simple text tasks",
+          "jobs": ["idea", "enhance"],
+          "limits": {
+            "requests_per_minute": null,
+            "requests_per_day": null,
+            "tokens_per_minute": null,
+            "tokens_per_day": null,
+            "source_url": "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+            "checked": "2026-11-17"
+          }
+        }
+      ],
+      "data_terms": {
+        "says": "no_training",
+        "quote": "Cloudflare does not use Customer Content processed by Workers AI to train AI models.",
+        "source_url": "https://developers.cloudflare.com/workers-ai/platform/data-usage/",
+        "checked": "2026-11-17"
+      },
+      "source_url": "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+      "checked": "2026-11-17"
+    }
+  ],
+  "plans": [],
+  "voice_cloud": [],
+  "community": {
+    "bug_url": "https://github.com/thejocorp/hi.ai-releases/issues/new?template=bug.yml",
+    "outdated_url": "https://github.com/thejocorp/hi.ai-releases/issues/new?template=outdated.yml",
+    "share_url": null,
+    "donate": [
+      {
+        "name": "Liberapay",
+        "url": "https://liberapay.com/jocor/"
       }
     ]
   }

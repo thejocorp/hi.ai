@@ -1,0 +1,167 @@
+#!/bin/sh
+# install-matrix: runs the real install line in fresh containers and prints one row per case.
+# usage: tools/install-matrix <install.sh URL> <expected version>
+#   HIAI_FROM=<folder URL> is passed on with HIAI_VERSION set to the expected version (a mirror run).
+# Needs docker and python3. Each case: a new container, curl installed the image's way, the case user made, then
+#   curl -fsSL <URL> | sh   once with DISPLAY=:0 (desktop path) and once without (server path).
+# Users: root; nopw = sudo without a password; pw = sudo with a password, no terminal (must stop with a command to run);
+#   pwtty = sudo with a password in a real terminal (a pty): the password is typed when sudo asks.
+# PASS for root and nopw: the last line is "hi.ai <version> is installed and verified.", exit 0.
+# PASS for pw desktop: a non-zero exit, a line that starts with "install.sh:", and the sudo command in the output.
+# PASS for pw server, and for pw desktop on Alpine (the server alone, no sudo needed): the same verification line as root.
+# PASS for pwtty: the same verification line as the last line, exit 0.
+# MX_NETWORK=host runs the containers on the host network (for a mirror the bridge cannot reach).
+# MX_IMAGES, MX_USERS, MX_MODES narrow the run (space separated), to repeat the cases that failed.
+# Logs: ~/hi-ai-vm/v013/install-matrix/<run time>/<image>-<user>-<mode>.log. Containers v013-mx-* are removed.
+set -u
+
+if [ $# -ne 2 ]; then echo "usage: install-matrix <install.sh URL> <expected version>"; exit 2; fi
+command -v docker > /dev/null 2>&1 || { echo "install-matrix: docker is needed"; exit 2; }
+command -v python3 > /dev/null 2>&1 || { echo "install-matrix: python3 is needed"; exit 2; }
+url=$1
+want=$2
+case $want in v*) ;; *) want=v$want ;; esac
+want_line="hi.ai $want is installed and verified."
+# throwaway: only typed into the test containers of this run, never written to a file
+MX_PASSWORD=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+export MX_PASSWORD
+
+images=${MX_IMAGES:-kalilinux/kali-rolling debian:13 ubuntu:24.04 fedora:latest archlinux:latest opensuse/tumbleweed alpine:latest}
+labels=${MX_USERS:-root nopw pw pwtty}
+modes=${MX_MODES:-desktop server}
+
+curl_install() {
+  case $1 in
+    kalilinux/*|debian:*|ubuntu:*) echo "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl sudo passwd ca-certificates" ;;
+    fedora:*) echo "dnf install -y -q curl sudo shadow-utils ca-certificates" ;;
+    archlinux:*) echo "pacman -Syu --noconfirm --needed curl sudo" ;;
+    opensuse/*) echo "zypper --non-interactive install curl sudo shadow ca-certificates" ;;
+    alpine:*) echo "apk add --no-cache curl sudo shadow ca-certificates" ;;
+  esac
+}
+
+account_of() {
+  case $1 in
+    root) echo root ;;
+    nopw) echo mx-nopw ;;
+    pw) echo mx-pw ;;
+    pwtty) echo mx-pwtty ;;
+  esac
+}
+
+user_setup() {
+  case $1 in
+    root) echo true ;;
+    nopw) echo "useradd -m -s /bin/sh mx-nopw && echo 'mx-nopw ALL=(ALL) NOPASSWD: ALL' >> /etc/sudoers" ;;
+    pw) echo "useradd -m -s /bin/sh mx-pw && echo 'mx-pw ALL=(ALL) ALL' >> /etc/sudoers" ;;
+    pwtty) echo "useradd -m -s /bin/sh mx-pwtty && echo 'mx-pwtty ALL=(ALL) ALL' >> /etc/sudoers && echo \"mx-pwtty:\$MX_PASSWORD\" | chpasswd" ;;
+  esac
+}
+
+# sets result (PASS or FAIL) and last (the last line of the install output)
+case_body() {
+  image=$1 label=$2 mode=$3
+  account=$(account_of "$label")
+  home=/home/$account
+  [ "$label" = root ] && home=/root
+  log=$run_dir/$slug-$label-$mode.log
+  run_out=$run_dir/$slug-$label-$mode.run
+  docker run -d ${MX_NETWORK:+--network "$MX_NETWORK"} --name "$name" "$image" sleep 3600 > /dev/null 2>> "$log" || { result=FAIL; last="container did not start"; return; }
+
+  setup=$(curl_install "$image")
+  echo "== setup: $setup" >> "$log"
+  timeout 900 docker exec "$name" sh -c "$setup" >> "$log" 2>&1 || { result=FAIL; last="setup failed: curl did not install (see log)"; return; }
+  usersetup=$(user_setup "$label")
+  timeout 900 docker exec -e MX_PASSWORD "$name" sh -c "$usersetup" >> "$log" 2>&1 || { result=FAIL; last="setup failed: user $account (see log)"; return; }
+
+  # the real line, run as the case user; env sets HOME and, for the desktop path, DISPLAY
+  inner="curl -fsSL '$url' | sh"
+  set -- env HOME="$home"
+  [ "$mode" = desktop ] && set -- "$@" DISPLAY=:0
+  if [ -n "${HIAI_FROM:-}" ]; then set -- "$@" HIAI_FROM="$HIAI_FROM" HIAI_VERSION="$want"; fi
+  set -- "$@" sh -c "$inner"
+  echo "== run: $inner (as $account, $mode)" >> "$log"
+  if [ "$label" = pwtty ]; then
+    # a pty: sudo asks for the password on /dev/tty and the driver types it
+    MX_PASSWORD=$MX_PASSWORD python3 -I - "$run_out" docker exec -it -u "$account" "$name" "$@" <<'PY'
+import os, pty, select, subprocess, sys, time
+out, cmd = sys.argv[1], sys.argv[2:]
+password = os.environ["MX_PASSWORD"].encode()
+master, slave = pty.openpty()
+proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave)
+os.close(slave)
+seen, typed, data, deadline = b"", 0, b"", time.time() + 900
+while time.time() < deadline:
+    ready, _, _ = select.select([master], [], [], 1)
+    if not ready:
+        if proc.poll() is not None:
+            break
+        continue
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    data += chunk
+    seen = (seen + chunk)[-200:]
+    if b"password for" in seen.lower() and typed < 3:
+        os.write(master, password + b"\n")
+        typed += 1
+        seen = b""
+if proc.poll() is None:
+    proc.kill()
+rc = proc.wait()
+with open(out, "wb") as f:
+    f.write(data.replace(b"\r\n", b"\n").replace(password, b"********"))
+sys.exit(rc)
+PY
+    rc=$?
+  else
+    timeout 900 docker exec -u "$account" "$name" "$@" > "$run_out" 2>&1
+    rc=$?
+  fi
+  cat "$run_out" >> "$log"
+  echo "== exit $rc" >> "$log"
+  last=$(tail -n 1 "$run_out")
+  [ -n "$last" ] || last="(no output, exit $rc)"
+
+  case $label in
+    pw)
+      if [ "$mode" = server ] || [ "${image%%:*}" = alpine ]; then
+        # no sudo needed for the server alone: the same verification line as root
+        if [ "$rc" -eq 0 ] && [ "$(tail -n 1 "$run_out")" = "$want_line" ]; then result=PASS; else result=FAIL; fi
+      elif [ "$rc" -ne 0 ] && grep -q '^install.sh:' "$run_out" && grep -q 'sudo ' "$run_out"; then result=PASS; else result=FAIL; fi ;;
+    *)
+      if [ "$rc" -eq 0 ] && [ "$(tail -n 1 "$run_out")" = "$want_line" ]; then result=PASS; else result=FAIL; fi ;;
+  esac
+}
+
+cleanup() {
+  # only this run's containers: another run may be going beside it
+  for c in $(docker ps -aq --filter "name=^v013-mx-.*-$$\$"); do docker rm -f "$c" > /dev/null 2>&1; done
+}
+trap 'cleanup; exit 130' INT TERM
+
+run_dir=$HOME/hi-ai-vm/v013/install-matrix/$(date +%Y%m%d-%H%M%S)
+mkdir -p "$run_dir"
+echo "logs: $run_dir"
+printf '%-26s %-5s %-7s %-4s %s\n' image user mode result "last line"
+fails=0
+total=0
+for image in $images; do
+  for label in $labels; do
+    for mode in $modes; do
+      slug=$(printf '%s' "$image" | tr '/:' '--')
+      name=v013-mx-$slug-$label-$mode-$$
+      result=FAIL last=
+      total=$((total + 1))
+      case_body "$image" "$label" "$mode"
+      docker rm -f "$name" > /dev/null 2>&1
+      [ "$result" = PASS ] || fails=$((fails + 1))
+      printf '%-26s %-5s %-7s %-4s %s\n' "$image" "$label" "$mode" "$result" "$last"
+    done
+  done
+done
+echo "cases failed: $fails of $total"
+[ "$fails" -eq 0 ]

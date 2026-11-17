@@ -1,0 +1,38 @@
+{
+  "os": "linux",
+  "pretty_name": "Debian GNU/Linux 13 (trixie)",
+  "id": "debian",
+  "version": "13",
+  "codename": "trixie",
+  "variant": null,
+  "build": null,
+  "family_chain": ["debian"],
+  "family": "debian",
+  "arch": "x86_64",
+  "translated": false,
+  "kernel": "6.12.0-1-amd64",
+  "environment": "vm",
+  "environment_detail": "kvm",
+  "package_manager": "apt-get",
+  "package_managers": ["apt-get", "flatpak"],
+  "session": "wayland",
+  "immutable": false,
+  "package": "deb",
+  "line": "Debian GNU/Linux 13 (trixie) · x86_64 · apt-get · Wayland",
+  "from": {
+    "pretty_name": "/etc/os-release PRETTY_NAME",
+    "id": "/etc/os-release ID",
+    "version": "/etc/os-release VERSION_ID",
+    "codename": "/etc/os-release VERSION_CODENAME",
+    "family_chain": "/etc/os-release ID and ID_LIKE",
+    "arch": "uname -m",
+    "kernel": "uname -r",
+    "environment": "systemd-detect-virt -v",
+    "package_managers": "PATH",
+    "session": "XDG_SESSION_TYPE"
+  },
+  "unread": {
+    "variant": "/etc/os-release has no VARIANT_ID",
+    "build": "/etc/os-release has no BUILD_ID"
+  }
+}

@@ -333,6 +333,7 @@ mod tests {
             brief: None,
             work_secs: 0,
             work_since: None,
+            round_runs: vec![],
             from: None,
             test: None,
             hold: None,

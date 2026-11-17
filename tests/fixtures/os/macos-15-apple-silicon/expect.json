@@ -1,0 +1,13 @@
+{
+  "pretty_name": "macOS 15.5 Sequoia",
+  "family_chain": [
+    "macos"
+  ],
+  "family": null,
+  "package_manager": "brew",
+  "package_managers": [
+    "brew"
+  ],
+  "immutable": false,
+  "environment": "bare-metal"
+}

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fills the main branch of the public hi.ai-releases repository from this commit: the release and update check workflows,
-# SECURITY.md and a README of the top of ours plus its Install part. Run it after any of those changed; it commits nothing
-# here.
+# the issue forms, SECURITY.md and a README of the top of ours plus its Install part. Run it after any of those changed;
+# it commits nothing here.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 repo=https://github.com/thejocorp/hi.ai-releases.git
@@ -12,6 +12,9 @@ add() { git update-index --add --cacheinfo "100644,$1,$2"; }
 add "$(git rev-parse HEAD:.github/workflows/packages.yml)" .github/workflows/packages.yml
 add "$(git rev-parse HEAD:.github/workflows/update-check.yml)" .github/workflows/update-check.yml
 add "$(git rev-parse HEAD:SECURITY.md)" SECURITY.md
+# the bug and outdated forms live here outside .github, so this repository's own host does not take them as its forms
+add "$(git rev-parse HEAD:tools/issue-forms/bug.yml)" .github/ISSUE_TEMPLATE/bug.yml
+add "$(git rev-parse HEAD:tools/issue-forms/outdated.yml)" .github/ISSUE_TEMPLATE/outdated.yml
 # the top stops before the picture, whose file stays in this repository
 add "$(git show HEAD:README.md | awk -v top=1 '/^<img|^## /{top=0} /^## /{install=($0=="## Install")} top||install' | git hash-object -w --stdin)" README.md
 tree=$(git write-tree)

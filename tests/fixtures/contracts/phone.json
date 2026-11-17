@@ -1,0 +1,12 @@
+{
+  "addr": null,
+  "control": false,
+  "idle_minutes": 30,
+  "link": null,
+  "notice": {
+    "host": null,
+    "set": false
+  },
+  "on": false,
+  "phones": 0
+}

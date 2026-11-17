@@ -78,7 +78,7 @@ pub fn places_for(project: Option<PathBuf>) -> Vec<Place> {
         }
     }
     // an agent that is not here gets no place: no link into an agent that is not installed
-    v.retain(|p| p.agent == "shared" || p.dir.exists() || crate::setup::on_path(p.agent, &path).is_some());
+    v.retain(|p| p.agent == "shared" || p.dir.exists() || crate::verify::installed(p.agent, &path));
     v
 }
 
@@ -259,14 +259,83 @@ pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Que
     let agent = q.get("agent").cloned();
     let (places, skills, note) = tokio::task::spawn_blocking(move || {
         let pl = places_default();
+        let off = switched_off(&claude_settings());
         let has_hermes = pl.iter().any(|p| p.agent == "hermes");
         let shown: Vec<Value> = pl.iter().map(|p| json!({"key": p.key(), "agent": p.agent, "label": label_of(p.agent), "scope": p.scope, "dir": p.dir.display().to_string()})).collect();
         let note = note_for(agent.as_deref(), has_hermes);
-        (shown, scan(&pl), note)
+        let mut rows = scan(&pl);
+        for r in rows.iter_mut() {
+            // a switch only where Claude Code loads the skill: no dead switches
+            r["switch"] = json!(r["at"].as_object().is_some_and(|a| a.keys().any(|k| k.starts_with("claude/"))));
+            r["on"] = json!(!off.iter().any(|o| r["name"] == *o));
+        }
+        (shown, rows, note)
     })
     .await
     .unwrap_or_default();
     Json(json!({"places": places, "skills": skills, "note": note})).into_response()
+}
+
+/// Claude Code's own setting for a skill's state: `skillOverrides` in its settings.json (name to "off", "name-only", ...)
+pub fn claude_settings() -> PathBuf {
+    crate::budget::claude_home().join("settings.json")
+}
+
+pub fn switched_off(file: &Path) -> Vec<String> {
+    let v: Value = fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    v["skillOverrides"].as_object().into_iter().flatten().filter(|(_, s)| *s == "off").map(|(k, _)| k.clone()).collect()
+}
+
+/// off writes `"off"` for the skill, on takes that entry out; every other key and other override stays; the file as it was is kept once in `.hi-ai.bak`
+pub fn set_switch(file: &Path, name: &str, on: bool) -> Result<(), String> {
+    let text = fs::read_to_string(file).ok();
+    let mut v: Value = match &text {
+        Some(t) => serde_json::from_str(t).map_err(|_| "Claude Code's settings file is not valid JSON, so hi.ai leaves it alone.")?,
+        None => json!({}),
+    };
+    let o = v.as_object_mut().ok_or("Claude Code's settings file is not a JSON object, so hi.ai leaves it alone.")?;
+    if on {
+        if let Some(m) = o.get_mut("skillOverrides").and_then(Value::as_object_mut) {
+            if m.get(name).is_some_and(|s| s == "off") {
+                m.remove(name);
+            }
+        }
+    } else {
+        o.entry("skillOverrides").or_insert_with(|| json!({}));
+        o["skillOverrides"][name] = json!("off");
+    }
+    let bak = file.with_extension("json.hi-ai.bak");
+    if let (Some(t), false) = (&text, bak.exists()) {
+        fs::write(&bak, t).map_err(|e| format!("Cannot keep the old settings: {e}"))?;
+    }
+    let tmp = file.with_extension("json.hi-ai.tmp");
+    let out = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())? + "\n";
+    fs::write(&tmp, out).and_then(|_| fs::rename(&tmp, file)).map_err(|e| format!("Cannot write {}: {e}", file.display()))
+}
+
+#[derive(serde::Deserialize)]
+pub struct SwitchReq {
+    real: String,
+    on: bool,
+}
+
+pub async fn switch_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<SwitchReq>) -> Response {
+    if let Err(e) = board::guard(&app, &headers) {
+        return e.into_response();
+    }
+    let res = tokio::task::spawn_blocking(move || {
+        let rows = scan(&places_default());
+        let row =
+            rows.iter().find(|s| s["real"] == r.real && s["at"].as_object().is_some_and(|a| a.keys().any(|k| k.starts_with("claude/")))).ok_or("hi.ai switches only the skills Claude Code loads.")?;
+        let name = row["name"].as_str().unwrap_or_default().to_string();
+        set_switch(&claude_settings(), &name, r.on).map(|_| name)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    match res {
+        Ok(name) => Json(json!({"name": name, "on": r.on})).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -386,6 +455,26 @@ mod tests {
         assert_eq!(brain_rows(&pl, false)[0]["state"], "not linked");
         assert_eq!(brain_rows(&pl, true)[0]["state"], "linked");
         assert!(home.join(".agents/skills/hi-ai-brain/SKILL.md").is_file());
+    }
+
+    #[test]
+    fn the_switch_writes_only_its_own_override_keeps_the_rest_and_survives_a_reread() {
+        let d = std::env::temp_dir().join(format!("hiai-sw-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let f = d.join("settings.json");
+        fs::write(&f, r#"{"theme":"dark","skillOverrides":{"docx":"name-only"}}"#).unwrap();
+        set_switch(&f, "game-recon", false).unwrap();
+        assert_eq!(switched_off(&f), ["game-recon"]);
+        let v: Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
+        assert_eq!((v["theme"].clone(), v["skillOverrides"]["docx"].clone()), (json!("dark"), json!("name-only")));
+        assert!(d.join("settings.json.hi-ai.bak").is_file());
+        set_switch(&f, "game-recon", true).unwrap();
+        set_switch(&f, "docx", true).unwrap(); // not ours: name-only stays
+        assert!(switched_off(&f).is_empty());
+        assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(&f).unwrap()).unwrap()["skillOverrides"]["docx"], "name-only");
+        fs::write(&f, "[1]").unwrap();
+        assert!(set_switch(&f, "x", false).is_err());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

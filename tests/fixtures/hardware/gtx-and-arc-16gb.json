@@ -1,0 +1,191 @@
+{
+  "profile": {
+    "measured": "2026-11-17T03:25:43Z",
+    "memory": {
+      "total_gb": 16.53,
+      "available_gb": 8.95,
+      "swap_gb": 16.86
+    },
+    "cpu": {
+      "model": "Intel(R) Core(TM) i7-14700KF",
+      "cores": 20,
+      "threads": 28,
+      "features": [
+        "avx2",
+        "avx_vnni"
+      ]
+    },
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce GTX 1070 Ti",
+        "vendor": "nvidia",
+        "memory_gb": 8.59,
+        "free_gb": 6.61,
+        "unified": false,
+        "bandwidth_gb_s": 256.0,
+        "paths": [
+          "cuda",
+          "vulkan"
+        ],
+        "driver": "580.196.07"
+      },
+      {
+        "name": "Intel Arc Pro B60 Graphics",
+        "vendor": "intel",
+        "memory_gb": 24.39,
+        "free_gb": null,
+        "unified": false,
+        "bandwidth_gb_s": 456.0,
+        "paths": [
+          "vulkan",
+          "sycl"
+        ],
+        "driver": "xe"
+      }
+    ],
+    "disk": {
+      "path": "~/.local/share/hi.ai/local",
+      "free_gb": 184.8
+    },
+    "bandwidth_gb_s": 25.2,
+    "from": {
+      "bandwidth_gb_s": "copy test, 200 ms",
+      "cpu": "/proc/cpuinfo",
+      "cpu.features": "/proc/cpuinfo flags",
+      "disk": "df -Pk ~/.local/share/hi.ai/local",
+      "gpus": "nvidia-smi",
+      "gpus.names": "clinfo --raw",
+      "memory": "/proc/meminfo and the cgroup limits"
+    },
+    "unread": {
+      "gpus.Intel Arc Pro B60 Graphics.free_gb": "the driver does not report this card's free memory"
+    }
+  },
+  "verdict": {
+    "pick": "local",
+    "best": "qwen-3.6-35b-a3b",
+    "tokens_s": 71.4
+  },
+  "fits": [
+    {
+      "model": "qwen-3.5-2b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 1.34,
+      "needs_gb": 2.84,
+      "gpu": 1,
+      "tokens_s": 204.2,
+      "badge": "recommended",
+      "disk_after_gb": 183.46
+    },
+    {
+      "model": "qwen-3.5-4b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 2.74,
+      "needs_gb": 4.24,
+      "gpu": 1,
+      "tokens_s": 99.9,
+      "badge": "recommended",
+      "disk_after_gb": 182.06
+    },
+    {
+      "model": "gemma-4-e4b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 4.22,
+      "needs_gb": 5.72,
+      "gpu": 1,
+      "tokens_s": 64.8,
+      "badge": "recommended",
+      "disk_after_gb": 180.58
+    },
+    {
+      "model": "qwen-3.5-9b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 5.68,
+      "needs_gb": 7.18,
+      "gpu": 1,
+      "tokens_s": 48.2,
+      "badge": "recommended",
+      "disk_after_gb": 179.12
+    },
+    {
+      "model": "gemma-4-12b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 6.72,
+      "needs_gb": 8.22,
+      "gpu": 1,
+      "tokens_s": 40.7,
+      "badge": "recommended",
+      "disk_after_gb": 178.08
+    },
+    {
+      "model": "gemma-4-26b-a4b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 14.25,
+      "needs_gb": 15.75,
+      "gpu": 1,
+      "tokens_s": 62.4,
+      "badge": "recommended",
+      "disk_after_gb": 170.55
+    },
+    {
+      "model": "gemma-4-31b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 17.29,
+      "needs_gb": 18.79,
+      "gpu": 1,
+      "tokens_s": 15.8,
+      "badge": "recommended",
+      "disk_after_gb": 167.51
+    },
+    {
+      "model": "qwen-3.8-27b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 17.66,
+      "needs_gb": 19.16,
+      "gpu": 1,
+      "tokens_s": 15.5,
+      "badge": "recommended",
+      "disk_after_gb": 167.14
+    },
+    {
+      "model": "qwen-3.6-35b-a3b",
+      "quantisation": "UD-Q4_K_XL",
+      "size_gb": 22.36,
+      "needs_gb": 23.86,
+      "gpu": 1,
+      "tokens_s": 71.4,
+      "badge": "recommended",
+      "disk_after_gb": 162.44
+    },
+    {
+      "model": "devstral-small-2-24b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 14.33,
+      "needs_gb": 15.83,
+      "gpu": 1,
+      "tokens_s": 19.1,
+      "badge": "recommended",
+      "disk_after_gb": 170.47
+    },
+    {
+      "model": "qwen-3-coder-30b-a3b",
+      "quantisation": "Q4_K_M",
+      "size_gb": 18.56,
+      "needs_gb": 20.06,
+      "gpu": 1,
+      "tokens_s": 73.7,
+      "badge": "recommended",
+      "disk_after_gb": 166.24
+    },
+    {
+      "model": "qwen-3-coder-next",
+      "quantisation": "Q4_K_M",
+      "size_gb": 48.53,
+      "needs_gb": 57.0,
+      "gpu": null,
+      "tokens_s": null,
+      "badge": "insufficient",
+      "disk_after_gb": 136.27
+    }
+  ]
+}
