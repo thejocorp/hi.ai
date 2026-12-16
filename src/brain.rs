@@ -428,13 +428,18 @@ pub(crate) fn score_docs(docs: &[Vec<String>], query: &[String]) -> Vec<f64> {
 }
 
 /// Notes matching in the one line or overview first (BM25, line counted twice), then notes matching only in the text.
+/// A hit holds at least half of the query's words, so one common word alone ("loop") is no hit and the answer can be
+/// "no note matches" instead of noise (research of 20 Nov 2026: a relevance floor beats guessing).
 pub fn find<'a>(idx: &'a Index, q: &str) -> Vec<(&'a Note, bool)> {
     let query: Vec<String> = words(q);
+    let distinct: BTreeSet<&String> = query.iter().collect();
+    let needed = distinct.len().div_ceil(2);
     let notes: Vec<&Note> = idx.notes.values().collect();
     let head: Vec<Vec<String>> = notes.iter().map(|n| words(&format!("{0} {0} {1}", n.line, n.overview))).collect();
     let body: Vec<Vec<String>> = notes.iter().map(|n| words(&n.body)).collect();
     let (hs, bs) = (score_docs(&head, &query), score_docs(&body, &query));
-    let mut hits: Vec<(f64, f64, &Note)> = notes.iter().enumerate().filter(|(i, _)| hs[*i] > 0.0 || bs[*i] > 0.0).map(|(i, n)| (hs[i], bs[i], *n)).collect();
+    let covered = |i: usize| distinct.iter().filter(|w| head[i].contains(w) || body[i].contains(w)).count();
+    let mut hits: Vec<(f64, f64, &Note)> = notes.iter().enumerate().filter(|(i, _)| (hs[*i] > 0.0 || bs[*i] > 0.0) && covered(*i) >= needed).map(|(i, n)| (hs[i], bs[i], *n)).collect();
     hits.sort_by(|a, b| (b.0 > 0.0).cmp(&(a.0 > 0.0)).then(b.0.total_cmp(&a.0)).then(b.1.total_cmp(&a.1)).then_with(|| a.2.path.cmp(&b.2.path)));
     hits.into_iter().map(|(h, _, n)| (n, h > 0.0)).collect()
 }
@@ -958,6 +963,18 @@ mod tests {
         assert!(run(&i, &args("ls"), &log).unwrap().contains("sub/  1 notes"));
         fs::write(d.join("sub/b.md"), "---\nline: L\n---\nbody").unwrap();
         assert_eq!(run(&Index::new(d.clone()), &args("raw sub/b.md"), &log).unwrap(), "---\nline: L\n---\nbody");
+    }
+
+    #[test]
+    fn find_leaves_out_a_note_that_holds_only_one_of_three_words() {
+        let d = tmp("floor");
+        fs::write(d.join("loop.md"), "---\nline: Studio playback\n---\nThe song can loop.").unwrap();
+        fs::write(d.join("guard.md"), "---\nline: Loop guard\n---\nA cron cap.").unwrap();
+        let i = Index::new(d.clone());
+        let paths: Vec<&str> = find(&i, "loop guard cron").iter().map(|(n, _)| n.path.as_str()).collect();
+        assert_eq!(paths, ["guard.md"]);
+        assert_eq!(run(&i, &args("find cron loop guard"), &d.join("log.jsonl")).unwrap().lines().count(), 1);
+        assert_eq!(run(&i, &args("find tape loop dub"), &d.join("log.jsonl")).unwrap(), "no note matches\n");
     }
 
     #[test]

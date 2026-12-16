@@ -434,7 +434,7 @@ async fn get(url: &str, allow_local: bool) -> Result<(Vec<u8>, String), Fail> {
         }
         let ctype = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
         let too_big = || ("too_big", "Larger than 2 MB.".to_string());
-        if resp.content_length().is_some_and(|n| n as usize > MAX_BODY) {
+        if resp.content_length().is_some_and(|n| usize::try_from(n).map_or(true, |n| n > MAX_BODY)) {
             return Err(too_big());
         }
         let mut body = Vec::new();
@@ -639,7 +639,7 @@ pub fn pull_marks(out: &str) -> Option<Vec<(usize, String, String)>> {
                 return Some(
                     a.iter()
                         .filter_map(|x| {
-                            let n = x["n"].as_u64().or_else(|| x["n"].as_str()?.trim().parse().ok())? as usize;
+                            let n = usize::try_from(x["n"].as_u64().or_else(|| x["n"].as_str()?.trim().parse().ok())?).ok()?;
                             let m = x["mark"].as_str().unwrap_or("").trim().to_lowercase().replace([' ', '-'], "_");
                             let m = if m == "partial" { "partly".to_string() } else { m };
                             let m = if MARKS.contains(&m.as_str()) { m } else { "not_checked".into() };
@@ -913,9 +913,9 @@ pub async fn check(ctx: &Ctx, id: &str, report: &str, max: usize, spec: Result<O
                 "copy": src.map(|s| s["copy"].clone()), "mark": r.mark, "why": r.why, "passage": r.passage})
         })
         .collect();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     let result = json!({"id": id, "time": format!("{}Z", calls::iso(now)), "claims": out_claims, "sources": sources, "totals": totals, "note": note});
-    fs::write(dir.join("result.json"), serde_json::to_string_pretty(&result).unwrap()).map_err(|e| e.to_string())?;
+    crate::savefile::save(&dir.join("result.json"), &result).map_err(|e| e.to_string())?;
     if let Some(v) = &ctx.vault {
         let (title, overview, body) = checked_note(report, &result);
         say(crate::brain::keep_research(v, &title, &overview, &body).await.1);

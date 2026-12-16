@@ -5,13 +5,12 @@
 //! project's skills only after `hermes skills trust`.
 
 use crate::{
-    board,
     budget::{find, front, is_skill},
     App,
 };
 use axum::{
     extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -238,24 +237,15 @@ pub fn brain_rows(pl: &[Place], apply: bool) -> Vec<Value> {
         .collect()
 }
 
-pub async fn brain_status(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn brain_status() -> Response {
     Json(json!({"agents": tokio::task::spawn_blocking(|| brain_rows(&places_default(), false)).await.unwrap_or_default()})).into_response()
 }
 
-pub async fn brain_connect(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn brain_connect() -> Response {
     Json(json!({"agents": tokio::task::spawn_blocking(|| brain_rows(&places_default(), true)).await.unwrap_or_default()})).into_response()
 }
 
-pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn list(Query(q): Query<HashMap<String, String>>) -> Response {
     let agent = q.get("agent").cloned();
     let (places, skills, note) = tokio::task::spawn_blocking(move || {
         let pl = places_default();
@@ -308,9 +298,7 @@ pub fn set_switch(file: &Path, name: &str, on: bool) -> Result<(), String> {
     if let (Some(t), false) = (&text, bak.exists()) {
         fs::write(&bak, t).map_err(|e| format!("Cannot keep the old settings: {e}"))?;
     }
-    let tmp = file.with_extension("json.hi-ai.tmp");
-    let out = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())? + "\n";
-    fs::write(&tmp, out).and_then(|_| fs::rename(&tmp, file)).map_err(|e| format!("Cannot write {}: {e}", file.display()))
+    crate::savefile::save(file, &v).map_err(|e| format!("Cannot write {}: {e}", file.display()))
 }
 
 #[derive(serde::Deserialize)]
@@ -319,10 +307,7 @@ pub struct SwitchReq {
     on: bool,
 }
 
-pub async fn switch_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<SwitchReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn switch_route(Json(r): Json<SwitchReq>) -> Response {
     let res = tokio::task::spawn_blocking(move || {
         let rows = scan(&places_default());
         let row =
@@ -354,17 +339,11 @@ fn checked(r: &LinkReq) -> Result<(PathBuf, Place), String> {
     Ok((PathBuf::from(&r.real), pl.swap_remove(i)))
 }
 
-pub async fn link_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<LinkReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn link_route(Json(r): Json<LinkReq>) -> Response {
     answer(tokio::task::spawn_blocking(move || checked(&r).and_then(|(real, to)| link(&real, &to))).await.unwrap_or_else(|e| Err(e.to_string())))
 }
 
-pub async fn unlink_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<LinkReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn unlink_route(Json(r): Json<LinkReq>) -> Response {
     answer(tokio::task::spawn_blocking(move || checked(&r).and_then(|(real, from)| unlink(&real, &from))).await.unwrap_or_else(|e| Err(e.to_string())))
 }
 
@@ -401,10 +380,7 @@ pub struct TriggerReq {
 }
 
 /// asks the person's writer (the idea box's) which skill it would load for each sample task, from the descriptions alone
-pub async fn trigger(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<TriggerReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn trigger(State(app): State<Arc<App>>, Json(r): Json<TriggerReq>) -> Response {
     let tasks: Vec<String> = r.tasks.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
     if tasks.is_empty() || tasks.len() > 5 || tasks.iter().any(|t| t.chars().count() > 300 || t.contains('\n')) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "Write one to five sample tasks, one per line, each under 300 characters."}))).into_response();
@@ -526,4 +502,17 @@ mod tests {
         assert!(note_for(Some("claude"), false).is_none());
         let _ = fs::remove_dir_all(&d);
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/brain/connect.json", get(brain_status))
+        .route("/brain/connect", post(brain_connect))
+        .route("/skills.json", get(list))
+        .route("/skills/link", post(link_route))
+        .route("/skills/unlink", post(unlink_route))
+        .route("/skills/switch", post(switch_route))
+        .route("/skills/trigger", post(trigger))
 }

@@ -157,10 +157,7 @@ pub(crate) fn current_mesh(path: &OsStr) -> Option<Mesh> {
 }
 
 /// GET /setup/mesh.json: the mesh this computer is in, by its own tool; the address stays off the page
-pub async fn mesh_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn mesh_state() -> Response {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mesh = tokio::task::spawn_blocking(move || current_mesh(&path)).await.ok().flatten();
     Json(json!({"mesh": mesh})).into_response()
@@ -185,20 +182,14 @@ pub(crate) fn phones(app: &App) -> usize {
     app.phone.link.lock().unwrap().phones.len()
 }
 
-pub async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn state(State(app): State<Arc<App>>) -> Response {
     let mut v = status(&app);
     v["notice"] = notice_status(&crate::agent::config_dir());
     Json(v).into_response()
 }
 
 /// GET /phone/link.json: the pairing link while it is on; the page asks only when the person shows it
-pub async fn link(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn link(State(app): State<Arc<App>>) -> Response {
     Json(json!({"link": pairing_link(&app)})).into_response()
 }
 
@@ -228,10 +219,7 @@ pub async fn start(app: &Arc<App>, ip: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn on(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn on(State(app): State<Arc<App>>) -> Response {
     match mesh_ip() {
         Ok(ip) => match start(&app, &ip).await {
             Ok(()) => Json(status(&app)).into_response(),
@@ -256,18 +244,12 @@ pub struct Control {
 }
 
 /// the switch on this computer that lets paired phones type, start and move cards; off again with the link
-pub async fn control(State(app): State<Arc<App>>, headers: HeaderMap, Json(c): Json<Control>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn control(State(app): State<Arc<App>>, Json(c): Json<Control>) -> Response {
     app.phone.link.lock().unwrap().control = c.on;
     Json(status(&app)).into_response()
 }
 
-pub async fn off(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn off(State(app): State<Arc<App>>) -> Response {
     stop(&app);
     Json(status(&app)).into_response()
 }
@@ -300,10 +282,7 @@ fn paired_page(c: &crate::look::Colours) -> String {
 }
 
 /// the pairing link as a QR code, modules in ground on the picked design's ink
-pub async fn qr(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn qr(State(app): State<Arc<App>>) -> Response {
     let Some(link) = pairing_link(&app) else { return fail(StatusCode::NOT_FOUND, "There is no pairing link. Switch the phone link on.") };
     match qr_svg(&link, &crate::look::colours()) {
         Ok(svg) => ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], svg).into_response(),
@@ -454,14 +433,11 @@ pub struct NoticeReq {
 }
 
 /// POST /phone/notice: keeps the address; an empty one switches the notice off
-pub async fn set_notice(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<NoticeReq>) -> Response {
-    set_notice_at(&crate::agent::config_dir(), &app, &headers, &req.address)
+async fn set_notice(Json(req): Json<NoticeReq>) -> Response {
+    set_notice_at(&crate::agent::config_dir(), &req.address)
 }
 
-fn set_notice_at(dir: &Path, app: &App, headers: &HeaderMap, address: &str) -> Response {
-    if let Err(r) = board::guard(app, headers) {
-        return r.into_response();
-    }
+fn set_notice_at(dir: &Path, address: &str) -> Response {
     match save_notice(dir, address.trim()) {
         Ok(()) => Json(notice_status(dir)).into_response(),
         Err(e) => fail(StatusCode::BAD_REQUEST, e),
@@ -472,14 +448,11 @@ fn set_notice_at(dir: &Path, app: &App, headers: &HeaderMap, address: &str) -> R
 const TEST_NOTICE: &str = "This is a test notice from hi.ai";
 
 /// POST /phone/notice/test: sends the test text to the saved address now and says whether it went through
-pub async fn test_notice(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    test_notice_at(&crate::agent::config_dir(), &app, &headers).await
+async fn test_notice() -> Response {
+    test_notice_at(&crate::agent::config_dir()).await
 }
 
-async fn test_notice_at(dir: &Path, app: &App, headers: &HeaderMap) -> Response {
-    if let Err(r) = board::guard(app, headers) {
-        return r.into_response();
-    }
+async fn test_notice_at(dir: &Path) -> Response {
     let Some(address) = notice_address(dir) else { return fail(StatusCode::BAD_REQUEST, "No notice address is saved yet.") };
     match post_notice(&address, TEST_NOTICE.into()).await {
         Ok(()) => Json(json!({"sent": true})).into_response(),
@@ -516,6 +489,21 @@ pub(crate) fn send_notice_in_thread(address: String, text: String) {
     });
 }
 
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/phone.json", get(state))
+        .route("/phone/link.json", get(link))
+        .route("/phone/on", post(on))
+        .route("/phone/off", post(off))
+        .route("/phone/control", post(control))
+        .route("/phone/notice", post(set_notice))
+        .route("/phone/notice/test", post(test_notice))
+        .route("/phone/qr.svg", get(qr))
+        .route("/setup/mesh.json", get(mesh_state))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,7 +515,7 @@ mod tests {
         let d = crate::agent::tests::tmp("phone-link");
         let app = Arc::new(crate::tests::test_app(serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(), crate::agent::Files { config: d.join("agents.json"), log: d.join("log.jsonl") }));
         let body = |r: Response| async move { serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 14).await.unwrap()).unwrap() };
-        let got = link(State(app.clone()), HeaderMap::new()).await;
+        let got = link(State(app.clone())).await;
         assert_eq!(got.status(), StatusCode::OK);
         assert_eq!(body(got).await, json!({"link": null}), "off: no link");
         {
@@ -535,9 +523,7 @@ mod tests {
             l.addr = Some("100.64.0.1:3000".into());
             l.pair = Some(("example-token".into(), Instant::now()));
         }
-        assert_eq!(body(link(State(app.clone()), HeaderMap::new()).await).await, json!({"link": "http://100.64.0.1:3000/pair/example-token"}));
-        let foreign = HeaderMap::from_iter([(header::ORIGIN, HeaderValue::from_static("http://evil.example"))]);
-        assert_eq!(link(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN, "another page cannot read it");
+        assert_eq!(body(link(State(app.clone())).await).await, json!({"link": "http://100.64.0.1:3000/pair/example-token"}));
         let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/contracts/phone/link.json")).unwrap();
         assert_eq!(fixture.as_object().unwrap().keys().collect::<Vec<_>>(), ["link"], "the fixture has the contract's one field");
         let _ = std::fs::remove_dir_all(&d);
@@ -548,15 +534,15 @@ mod tests {
         let d = crate::agent::tests::tmp("phone-status");
         let app = Arc::new(crate::tests::test_app(serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(), crate::agent::Files { config: d.join("agents.json"), log: d.join("log.jsonl") }));
         let body = |r: Response| async move { serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 14).await.unwrap()).unwrap() };
-        assert!(body(state(State(app.clone()), HeaderMap::new()).await).await.get("link").is_none(), "off: no link field");
+        assert!(body(state(State(app.clone())).await).await.get("link").is_none(), "off: no link field");
         {
             let mut l = app.phone.link.lock().unwrap();
             l.addr = Some("100.64.0.1:3000".into());
             l.pair = Some(("example-token".into(), Instant::now()));
         }
-        let open = body(state(State(app.clone()), HeaderMap::new()).await).await;
+        let open = body(state(State(app.clone())).await).await;
         assert!(open.get("link").is_none() && open["on"] == json!(true), "open pairing: still no link field");
-        assert_eq!(body(link(State(app.clone()), HeaderMap::new()).await).await["link"], "http://100.64.0.1:3000/pair/example-token");
+        assert_eq!(body(link(State(app.clone())).await).await["link"], "http://100.64.0.1:3000/pair/example-token");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -743,10 +729,11 @@ mod tests {
         let mut app = crate::tests::test_app(serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(), crate::agent::Files { config: "/nonexistent/agents.json".into(), log: "/nonexistent/log".into() });
         app.board = Arc::new(board::Board::load(dir.join("board.json"), &addr));
         let app = Arc::new(app);
-        let (d1, a1, d2, a2) = (dir.clone(), app.clone(), dir.clone(), app.clone());
+        let (d1, d2) = (dir.clone(), dir.clone());
         let router = Router::new()
-            .route("/phone/notice", post(move |h: HeaderMap, Json(r): Json<NoticeReq>| async move { set_notice_at(&d1, &a1, &h, &r.address) }))
-            .route("/phone/notice/test", post(move |h: HeaderMap| async move { test_notice_at(&d2, &a2, &h).await }));
+            .route("/phone/notice", post(move |Json(r): Json<NoticeReq>| async move { set_notice_at(&d1, &r.address) }))
+            .route("/phone/notice/test", post(move || async move { test_notice_at(&d2).await }))
+            .route_layer(axum::middleware::from_fn_with_state(app, crate::page_gate));
         tokio::spawn(async move { axum::serve(listener, router).await });
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let send = |path: &str, origin: Option<&str>, body: Value| {

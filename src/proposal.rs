@@ -284,13 +284,7 @@ pub fn answer(dir: &Path, root: &Path, id: &str, yes: bool) -> Result<String, St
         if p["kind"] == "delete" {
             fs::remove_file(&file).map_err(|e| e.to_string())?;
         } else {
-            let tmp = file.with_file_name(format!(".proposal-{id}.tmp"));
-            fs::create_dir_all(file.parent().unwrap_or(root)).map_err(|e| e.to_string())?;
-            fs::write(&tmp, as_written(&p, &text)).map_err(|e| e.to_string())?;
-            fs::rename(&tmp, &file).map_err(|e| {
-                let _ = fs::remove_file(&tmp);
-                e.to_string()
-            })?;
+            crate::savefile::write(&file, as_written(&p, &text)).map_err(|e| e.to_string())?;
         }
         paths.push(path);
     }

@@ -67,7 +67,7 @@ fn app_dirs() -> Vec<PathBuf> {
 }
 
 /// the default browser as the system reports it
-#[allow(unreachable_code)]
+#[allow(unreachable_code, reason = "the block for this platform returns, so the fallback after it runs only on the others")]
 fn system_default() -> Option<Browser> {
     #[cfg(target_os = "linux")]
     {
@@ -99,7 +99,7 @@ fn system_default() -> Option<Browser> {
 }
 
 /// the bundle id of the https handler in the output of `defaults read ... LSHandlers`
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only macOS reads LSHandlers"))]
 fn mac_bundle(text: &str) -> Option<String> {
     // an entry starts at a line that is only "{"; keys of one entry sit between two such lines
     text.split("\n").collect::<Vec<_>>().split(|l| l.trim() == "{").find_map(|entry| {
@@ -113,7 +113,7 @@ fn mac_bundle(text: &str) -> Option<String> {
 
 /// browsers of the family that are installed with a command on the path
 // shortcut: only unix looks on the path; macOS and Windows offer the default alone, add their install folders when a person asks to choose there
-#[allow(unreachable_code)]
+#[allow(unreachable_code, reason = "the block for this platform returns, so the fallback after it runs only on the others")]
 fn usable(path: &OsStr) -> Vec<Browser> {
     #[cfg(unix)]
     {

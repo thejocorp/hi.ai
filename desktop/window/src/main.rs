@@ -26,6 +26,7 @@ use tauri::{
     webview::{NewWindowResponse, PermissionKind, PermissionResponse},
     AppHandle, Manager, RunEvent, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
@@ -191,7 +192,7 @@ fn picked(file: &std::path::Path) -> String {
 fn page_js(id: &str, [ground, ink, _]: &[String; 3]) -> String {
     let still = std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").is_ok_and(|v| v != "0");
     let c = serde_json::json!({"ground": ground, "ink": ink, "id": id, "still": still});
-    format!("window.hiaiStart = {c}; if (window.hiaiPaint) hiaiPaint(hiaiStart); else if (window.hiaiDesign && document.documentElement.dataset.design !== hiaiStart.id) hiaiDesign(hiaiStart.id);")
+    format!("if (document.documentElement) document.documentElement.classList.add('in-window'); window.hiaiStart = {c}; if (window.hiaiPaint) hiaiPaint(hiaiStart); else if (window.hiaiDesign && document.documentElement && document.documentElement.dataset.design !== hiaiStart.id) hiaiDesign(hiaiStart.id);")
 }
 
 fn host_port(url: &Url) -> (String, u16) {
@@ -228,6 +229,7 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     let nav_app = app.clone();
     let mut b = WebviewWindowBuilder::new(app, "main", first)
         .title("hi.ai")
+        .decorations(false)
         .inner_size(1280.0, 860.0)
         // opens finished: shown by the first page load, not before
         .visible(false)
@@ -246,6 +248,13 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
                 let app = nav_app.clone();
                 let what = u.query().unwrap_or_default().to_string();
                 std::thread::spawn(move || update_request(&app, &what));
+                return false;
+            }
+            // frameless header controls and resize handles (web/ui.js)
+            if u.path() == "/app-win" {
+                if let Some(cmd) = parse_win_cmd(u.query().unwrap_or_default()) {
+                    handle_win_cmd(&nav_app, cmd);
+                }
                 return false;
             }
             true
@@ -282,7 +291,9 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
                     let w = w.clone();
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_millis(1500));
-                        let _ = w.eval(format!("(function f(n) {{ if (window.hiaiUpdateProgress && typeof hiaiDeck != 'undefined') hiaiUpdateProgress({p}); else if (n < 50) setTimeout(f, 200, n + 1); }})(0);"));
+                        let _ = w.eval(format!(
+                            "(function f(n) {{ if (window.hiaiUpdateProgress && typeof hiaiDeck != 'undefined') hiaiUpdateProgress({p}); else if (n < 50) setTimeout(f, 200, n + 1); }})(0);"
+                        ));
                     });
                 }
                 let _ = w.show();
@@ -313,6 +324,11 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     std::thread::spawn(move || watch(&h, up));
     let h = app.clone();
     std::thread::spawn(move || follow(&h));
+    #[cfg(unix)]
+    {
+        let h = app.clone();
+        std::thread::spawn(move || listen(&h));
+    }
     #[cfg(unix)]
     on_stop_signals(app.clone());
     let h = app.clone();
@@ -397,7 +413,7 @@ fn say(app: &AppHandle, p: serde_json::Value) {
     }
     if let Some(w) = app.get_webview_window("main") {
         // the page's script may not have run yet: ask again for 10 seconds
-                    let _ = w.eval(format!("(function f(n) {{ if (window.hiaiUpdateProgress && typeof hiaiDeck != 'undefined') hiaiUpdateProgress({p}); else if (n < 50) setTimeout(f, 200, n + 1); }})(0);"));
+        let _ = w.eval(format!("(function f(n) {{ if (window.hiaiUpdateProgress && typeof hiaiDeck != 'undefined') hiaiUpdateProgress({p}); else if (n < 50) setTimeout(f, 200, n + 1); }})(0);"));
     }
 }
 
@@ -644,20 +660,47 @@ fn follow(app: &AppHandle) {
             continue;
         }
         seen = now;
-        let id = picked(&file);
-        match app.state::<State>().design.lock() {
-            Ok(mut cur) if *cur != id => cur.clone_from(&id),
-            _ => continue,
-        }
-        let h = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Some(w) = h.get_webview_window("main") {
-                wear(&w, &id);
-                if let Some(cols) = colours(&id) {
-                    let _ = w.eval(page_js(&id, &cols));
-                }
+        take(app, picked(&file));
+    }
+}
+
+/// a new design on the window, its icon and the page, once; the poll and the server's push both end here
+fn take(app: &AppHandle, id: String) {
+    match app.state::<State>().design.lock() {
+        Ok(mut cur) if *cur != id && colours(&id).is_some() => cur.clone_from(&id),
+        _ => return,
+    }
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = h.get_webview_window("main") {
+            wear(&w, &id);
+            #[cfg(target_os = "linux")]
+            set_icon_for(&w, &id);
+            if let Some(cols) = colours(&id) {
+                let _ = w.eval(page_js(&id, &cols));
             }
-        });
+        }
+    });
+}
+
+/// The server pushes "design <id> ..." here the moment a pick is kept (src/desktop.rs tell_window), so the title bar and icon
+/// change with the page instead of up to half a second later.
+#[cfg(unix)]
+fn listen(app: &AppHandle) {
+    use std::os::unix::net::UnixListener;
+    // SAFETY: getuid only reads the calling process's user id
+    let path = std::env::temp_dir().join(format!("hi-ai-window-{}", unsafe { libc::getuid() }));
+    let _ = std::fs::remove_file(&path);
+    let Ok(listener) = UnixListener::bind(&path) else { return };
+    for mut stream in listener.incoming().flatten() {
+        let mut text = String::new();
+        // one client that never closes must not hold up the next pick
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+        if stream.read_to_string(&mut text).is_ok() {
+            if let Some(id) = text.strip_prefix("design ").and_then(|t| t.split_whitespace().next()) {
+                take(app, id.to_string());
+            }
+        }
     }
 }
 
@@ -674,7 +717,8 @@ fn window_event(app: &AppHandle, e: &WindowEvent) {
         WindowEvent::Resized(_) | WindowEvent::Focused(false) if st.shown_at.lock().is_ok_and(|t| t.elapsed() > Duration::from_secs(1)) => {
             let app = app.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(200));
+                // the shown_at guard above already skips KWin's late "minimised" on a restore, so this only lets the state settle
+                std::thread::sleep(Duration::from_millis(60));
                 if let Some(w) = app.get_webview_window("main").filter(|w| w.is_minimized().unwrap_or(false)) {
                     save_place(&app);
                     sync_icon(&w);
@@ -709,12 +753,42 @@ fn ask_quit(app: &AppHandle) {
         } else {
             "Your board, notes and reports are saved. To keep hi.ai running in the tray, minimise the window instead.".into()
         };
+        #[cfg(target_os = "linux")]
+        quit_question(&app, text);
+        #[cfg(not(target_os = "linux"))]
         let h = app.clone();
+        #[cfg(not(target_os = "linux"))]
         app.dialog().message(text).title("Quit hi.ai?").buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Cancel".into())).show(move |yes| {
             if yes {
                 std::thread::spawn(move || quit(&h));
             }
         });
+    });
+}
+
+/// The quit question as a GTK dialog of our own, so its KDE title bar wears the design like the window's (the dialog plugin's
+/// window cannot be reached to name a colour scheme on it). Main thread.
+#[cfg(target_os = "linux")]
+fn quit_question(app: &AppHandle, text: String) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        use gtk::prelude::{Cast, DialogExt, DialogExtManual, GtkWindowExt, WidgetExt};
+        let parent = h.get_webview_window("main").and_then(|w| w.gtk_window().ok());
+        let d = gtk::MessageDialog::new(parent.as_ref(), gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT, gtk::MessageType::Question, gtk::ButtonsType::None, &text);
+        d.set_title("Quit hi.ai?");
+        d.add_buttons(&[("Cancel", gtk::ResponseType::Cancel), ("Quit", gtk::ResponseType::Accept)]);
+        d.set_default_response(gtk::ResponseType::Accept);
+        if let Ok(id) = h.state::<State>().design.lock().map(|d| d.clone()) {
+            kde_scheme(d.upcast_ref(), &id);
+        }
+        d.connect_response(move |d, answer| {
+            d.close();
+            if answer == gtk::ResponseType::Accept {
+                let h = h.clone();
+                std::thread::spawn(move || quit(&h));
+            }
+        });
+        d.show_all();
     });
 }
 
@@ -957,11 +1031,16 @@ fn warm_icons() {
 }
 
 /// `hi` while the window is hidden or minimised, `ai` while it is open and shown, in design `id`; from the cache, else the build's icon stays.
-/// shortcut: Linux only; the tray belongs to the server and Windows and macOS need PNGs of the hi icons, upgrade with S120's other places
+/// shortcut: Linux only; Windows and macOS need PNGs of the hi icons, upgrade with S120's other places
+#[cfg(target_os = "linux")]
+fn window_is_hi(w: &WebviewWindow) -> bool {
+    !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false)
+}
+
 #[cfg(target_os = "linux")]
 fn set_icon_for(w: &WebviewWindow, id: &str) {
     use gtk::prelude::GtkWindowExt;
-    let hi = !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false);
+    let hi = window_is_hi(w);
     if let (Ok(gtk_window), Some(px)) = (w.gtk_window(), icon_pixbuf(id, hi)) {
         gtk_window.set_icon(Some(&px));
     }
@@ -977,6 +1056,9 @@ fn sync_icon(w: &WebviewWindow) {
             if let Ok(id) = w2.state::<State>().design.lock().map(|d| d.clone()) {
                 set_icon_for(&w2, &id);
             }
+            // the server's tray and installed icon follow the same state (its guarded route, off the main thread)
+            let (url, path) = (w2.state::<State>().url.clone(), if window_is_hi(&w2) { "/window/hi" } else { "/window/ai" });
+            std::thread::spawn(move || call(&url, path, true));
         });
     }
     #[cfg(not(target_os = "linux"))]
@@ -991,7 +1073,7 @@ fn sync_icon(w: &WebviewWindow) {
 /// The desktop's own scheme stays as it is. Wayland has no such property; there GTK draws the title bar from the CSS above.
 #[cfg(target_os = "linux")]
 fn gtk_colours(w: &WebviewWindow, id: &str, [ground, ink, _]: &[String; 3]) {
-    use gtk::prelude::{Cast, CssProviderExt, GtkWindowExt, WidgetExt};
+    use gtk::prelude::{Cast, CssProviderExt};
     GTK_CSS.with(|cell| {
         let p = cell.get_or_init(|| {
             let p = gtk::CssProvider::new();
@@ -1002,8 +1084,15 @@ fn gtk_colours(w: &WebviewWindow, id: &str, [ground, ink, _]: &[String; 3]) {
         });
         let _ = p.load_from_data(gtk_css(ground, ink).as_bytes());
     });
-    let Ok(gtk_window) = w.gtk_window() else { return };
-    //     set_icon_for(w, id);
+    if let Ok(gtk_window) = w.gtk_window() {
+        kde_scheme(gtk_window.upcast_ref(), id);
+    }
+}
+
+/// names design `id`'s colour scheme file on a GTK window, so KWin on X11 draws its title bar in that design
+#[cfg(target_os = "linux")]
+fn kde_scheme(gtk_window: &gtk::Window, id: &str) {
+    use gtk::prelude::{Cast, WidgetExt};
     let data = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
     let Some((dir, text)) = data.map(|d| d.join("hi.ai")).zip(SCHEMES.iter().find(|(k, _)| *k == id).map(|(_, t)| t)) else { return };
     let file = dir.join(format!("hi-ai-{id}.colors"));
@@ -1024,6 +1113,101 @@ fn gtk_colours(w: &WebviewWindow, id: &str, [ground, ink, _]: &[String; 3]) {
 #[cfg(not(target_os = "linux"))]
 fn gtk_colours(_: &WebviewWindow, _: &str, _: &[String; 3]) {
     let _ = SCHEMES;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResizeEdge {
+    North,
+    South,
+    East,
+    West,
+    NorthEast,
+    NorthWest,
+    SouthEast,
+    SouthWest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WinCmd {
+    Drag,
+    Min,
+    Max,
+    Close,
+    Resize(ResizeEdge),
+}
+
+/// Parses `/app-win?cmd=...` queries from the unified frameless web header.
+fn parse_win_cmd(query: &str) -> Option<WinCmd> {
+    let val = query.split('&').find_map(|p| p.strip_prefix("cmd="))?;
+    let edge = match val {
+        "drag" => return Some(WinCmd::Drag),
+        "min" => return Some(WinCmd::Min),
+        "max" => return Some(WinCmd::Max),
+        "close" => return Some(WinCmd::Close),
+        "resize-n" => ResizeEdge::North,
+        "resize-s" => ResizeEdge::South,
+        "resize-e" => ResizeEdge::East,
+        "resize-w" => ResizeEdge::West,
+        "resize-ne" => ResizeEdge::NorthEast,
+        "resize-nw" => ResizeEdge::NorthWest,
+        "resize-se" => ResizeEdge::SouthEast,
+        "resize-sw" => ResizeEdge::SouthWest,
+        _ => return None,
+    };
+    Some(WinCmd::Resize(edge))
+}
+
+#[cfg(target_os = "linux")]
+fn gtk_edge(edge: ResizeEdge) -> gtk::gdk::WindowEdge {
+    use gtk::gdk::WindowEdge;
+    match edge {
+        ResizeEdge::North => WindowEdge::North,
+        ResizeEdge::South => WindowEdge::South,
+        ResizeEdge::East => WindowEdge::East,
+        ResizeEdge::West => WindowEdge::West,
+        ResizeEdge::NorthEast => WindowEdge::NorthEast,
+        ResizeEdge::NorthWest => WindowEdge::NorthWest,
+        ResizeEdge::SouthEast => WindowEdge::SouthEast,
+        ResizeEdge::SouthWest => WindowEdge::SouthWest,
+    }
+}
+
+fn handle_win_cmd(app: &AppHandle, cmd: WinCmd) {
+    if matches!(cmd, WinCmd::Close) {
+        ask_quit(app);
+        return;
+    }
+    let Some(w) = app.get_webview_window("main") else { return };
+    match cmd {
+        WinCmd::Drag => {
+            let _ = w.start_dragging();
+        }
+        WinCmd::Min => {
+            let _ = w.minimize();
+        }
+        WinCmd::Max => {
+            if w.is_maximized().unwrap_or(false) {
+                let _ = w.unmaximize();
+            } else {
+                let _ = w.maximize();
+            }
+        }
+        WinCmd::Resize(edge) => {
+            #[cfg(target_os = "linux")]
+            {
+                use gtk::prelude::{DeviceExt, GtkWindowExt, SeatExt, WidgetExt};
+                if let Ok(gw) = w.gtk_window() {
+                    if let Some(ptr) = gw.display().default_seat().and_then(|s| s.pointer()) {
+                        let (_, x, y) = ptr.position();
+                        gw.begin_resize_drag(gtk_edge(edge), 1, x, y, 0);
+                    }
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = edge;
+        }
+        WinCmd::Close => {}
+    }
 }
 
 #[cfg(test)]
@@ -1188,5 +1372,17 @@ mod tests {
         let stays = |u: &str| stays(&Url::parse(u).unwrap(), &home);
         assert!(stays("http://127.0.0.1:8650/idea") && stays("tauri://localhost/") && stays("about:blank"));
         assert!(!stays("https://example.org/") && !stays("http://127.0.0.1:9999/") && !stays("http://localhost:8650/"));
+    }
+
+    #[test]
+    fn frameless_window_commands_parse_all_directions() {
+        assert_eq!(parse_win_cmd("cmd=drag"), Some(WinCmd::Drag));
+        assert_eq!(parse_win_cmd("foo=1&cmd=min"), Some(WinCmd::Min));
+        assert_eq!(parse_win_cmd("cmd=max"), Some(WinCmd::Max));
+        assert_eq!(parse_win_cmd("cmd=close"), Some(WinCmd::Close));
+        assert_eq!(parse_win_cmd("cmd=resize-nw&x=120&y=40"), Some(WinCmd::Resize(ResizeEdge::NorthWest)));
+        assert_eq!(parse_win_cmd("cmd=resize-se"), Some(WinCmd::Resize(ResizeEdge::SouthEast)));
+        assert_eq!(parse_win_cmd("cmd=bogus"), None);
+        assert_eq!(parse_win_cmd(""), None);
     }
 }

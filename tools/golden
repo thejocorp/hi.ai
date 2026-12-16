@@ -1,0 +1,25 @@
+#!/bin/sh
+# The brain's golden test set (tests/golden/brain/set.json) on the vault commit the set names. The notes are private
+# and stay in the vault repository (jocor/brain): this takes that commit out of a local clone into a temp folder, read
+# only, and runs the set there with the brain's word search. It never starts, asks or syncs OpenViking.
+#   tools/golden        run it (tools/ci does)
+#   HI_AI_GOLDEN_VAULT_REPO=<clone of the vault>  where the commit is (default: $HI_AI_VAULT, then the vault of this computer)
+# Without a clone that has the commit it says so and passes, like the other optional checks in tools/ci.
+# The same set by hand, also through a test OpenViking: hi-ai brain eval --help
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+set_file=tests/golden/brain/set.json
+commit=$(sed -n 's/^ *"vault_commit": *"\([0-9a-f]\{40\}\)".*/\1/p' "$set_file")
+[ -n "$commit" ] || { echo "golden: no vault_commit in $set_file"; exit 1; }
+repo=""
+for r in "${HI_AI_GOLDEN_VAULT_REPO:-}" "${HI_AI_VAULT:-}" "${XDG_DATA_HOME:-$HOME/.local/share}/hi.ai/vault"; do
+    if [ -n "$r" ] && git -C "$r" cat-file -e "$commit^{commit}" 2>/dev/null; then repo=$r; break; fi
+done
+if [ -z "$repo" ]; then
+    echo "golden: the brain vault at $commit is not on this computer, the golden set was not run"
+    exit 0
+fi
+dir=$(mktemp -d "${TMPDIR:-/tmp}/golden-vault.XXXXXX")
+trap 'rm -rf "$dir"' EXIT
+git -C "$repo" archive "$commit" | tar -x -C "$dir"
+HI_AI_GOLDEN_VAULT="$dir" cargo test -q golden_set_passes_on_the_pinned_vault -- --ignored --nocapture

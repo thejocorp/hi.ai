@@ -119,8 +119,9 @@ impl Server {
     }
 }
 
-// the task is the last argument; the agent writes a file named after it
-const WRITER: &str = "for last; do :; done\necho \"$last\" > \"file-$last.txt\"\nsleep 1\n";
+// the task is the last argument; the agent writes a file named after it, then stays up long enough that a second
+// card starts beside it even on a busy machine (one second was not, with the CI build beside it)
+const WRITER: &str = "for last; do :; done\necho \"$last\" > \"file-$last.txt\"\nsleep 3\n";
 
 #[tokio::test]
 async fn two_cards_edit_one_repo_at_once_and_both_merge() {

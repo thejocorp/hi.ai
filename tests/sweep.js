@@ -9,8 +9,8 @@ const check = (ok, msg) => { if (!ok) { bad++; console.log('FAIL ' + msg); } };
 // 1. load safety, read from the source: only the picker row sweeps; the window start call and a page load never do
 check(/window\.hiaiDesign = id => choose\(id\);/.test(src), 'window.hiaiDesign (called on load by the window) must not sweep');
 check(/choose\(l\.id, true\)/.test(src), 'the picker row must ask for the sweep');
-check((src.match(/hiaiSweep\(/g) || []).length === 3 && /if \(sweep && rainOn\(\)/.test(src), 'hiaiSweep must run only behind the sweep flag');
-check(/!rainOn\(\)\)\) return Promise\.resolve\(swap\(\)\);\n    return hiaiSweep\(palette\(next\)/.test(src), 'the dragon fire (S122) must also stay behind the sweep flag and reduced motion');
+check((src.match(/hiaiSweep\(/g) || []).length === 3 && /if \(sweep && !document\.hidden/.test(src) && !/rainOn|Code sweep/.test(src), 'hiaiSweep must run only behind the sweep flag, and is never switched off');
+check(/if \(calm \|\| document\.hidden\) return Promise\.resolve\(swap\(\)\);\n    return hiaiSweep\(palette\(next\)/.test(src), 'the dragon fire (S122) must also stay behind reduced motion');
 
 // 2. the fake page: a manual clock, a canvas that counts its work
 const layout = e => { // any read that forces a layout throws: the sweep must not make one

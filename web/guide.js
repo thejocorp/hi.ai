@@ -296,17 +296,16 @@
   const fetchKey = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 
-  // The switch is the Dragon Book: the sleeping dragon on Guided, the fire breathing one in Dragon mode (Pro Mode, every guide
-  // gone). A real switch: its name and tip come from the deck, aria-checked says Dragon mode, Space and Enter work.
+  // The switch is the dragon: the baby asleep on the book on Guided; in Dragon mode (Pro Mode, every guide gone) the tamed
+  // dragon rests big in the top right corner. A real switch: its name and tip come from the deck, aria-checked says
+  // Dragon mode, Space and Enter work.
   const sw = el('button', 'guide-switch');
   sw.type = 'button'; sw.setAttribute('role', 'switch');
-  const pic = (n, alt) => {
-    const p = el('picture', 'd-' + n), s = el('source'), i = el('img');
-    s.type = 'image/webp'; s.srcset = `/dragon/${n}.webp 1x, /dragon/${n}-2x.webp 2x`;
-    i.src = `/dragon/${n}.png`; i.srcset = `/dragon/${n}-2x.png 2x`; i.alt = ''; i.width = i.height = 44; i.decoding = 'async';
-    p.append(s, i); return p;
-  };
-  sw.append(pic('sleeping'), pic('fire'));
+  const picture = (cls, src, srcset) => Object.assign(el('img', cls), { src, srcset: srcset || '', alt: '', decoding: 'async' });
+  const book = picture('d-book', '/dragon/book.webp', '/dragon/book-2x.webp 2x, /dragon/book-3x.webp 3x');
+  const corner = el('canvas', 'dragon-corner'); // drawn in the design's colour, see paint()
+  corner.width = 1100; corner.height = 689; corner.setAttribute('aria-hidden', 'true');
+  sw.append(book); document.body.append(corner);
   const deck = hiaiDeck; // the S122 copy deck, from ui.js
   hiaiDeck.mark(sw, 'switch.name', 'aria-label'); hiaiDeck.mark(sw, 'switch.tip', 'title');
   sw.setAttribute('aria-label', hiaiDeck.t('switch.name', 'Dragon mode')); sw.title = hiaiDeck.t('switch.tip', 'Wake the dragon: Dragon mode hides every guide and hint and shortens the words on every page. The terminals and worktrees stay as they are.');
@@ -370,7 +369,7 @@
     const after = main.querySelector('.purpose') || main.querySelector('.sig');
     after ? after.after(card) : main.prepend(card);
   };
-  // on = Guided. Under the fire the mode, the words and the guide card change together; the dragon picture fades at once.
+  // on = Guided. Under the fire the mode, the words and the guide card change together.
   const swap = on => () => {
     sw.setAttribute('aria-checked', String(!on));
     deck.set(on ? 'guided' : 'dragon');
@@ -380,12 +379,392 @@
     if (on && !card) build();
     if (card) card.hidden = !on;
   };
-  let asks = 0;
-  const set = (on, play) => {
-    const n = ++asks, land = () => n === asks && swap(on)(); // a click during the fire lands at once; the fire's own late swap must not undo it
-    sw.dataset.dragon = on ? 'off' : 'on';
-    return play ? deck.go(on ? 'guided' : 'dragon', land) : land();
+  // The dragon's story (Jo, 28 Nov). Waking: the book turns to smoke, the dragon decodes out of code big over the window
+  // and breathes fire from its mouth, the fire (the sweep) burns the guides away, then the dragon turns back into code and
+  // decodes into the corner, faint and in the design's colour. Going to sleep: the corner dragon turns to smoke, the
+  // sweep brings the guides back, the baby is asleep on the book again. Reduced motion or a hidden page: the mode
+  // changes at once. Clicks during the story wait for its end.
+  const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const whole = Object.assign(new Image(), { src: '/dragon/whole.webp', decoding: 'async' });
+  const faint = .4; // the corner dragon lets the page show through: a part of the design, not a picture over it
+  // the tamed dragon in the design's colour: the picture's light and shape, the hue of --signal
+  const tinted = () => {
+    if (!whole.naturalWidth || !whole.naturalHeight) return null;
+    const c = el('canvas'), x = c.getContext('2d');
+    c.width = whole.naturalWidth; c.height = whole.naturalHeight;
+    x.drawImage(whole, 0, 0); x.globalCompositeOperation = 'color'; x.fillStyle = css('--signal'); x.fillRect(0, 0, c.width, c.height);
+    x.globalCompositeOperation = 'destination-in'; x.drawImage(whole, 0, 0);
+    return c;
   };
-  sw.onclick = () => set(sw.getAttribute('aria-checked') === 'true', true);
+  const paint = () => {
+    const t = tinted(); if (!t) return;
+    const x = corner.getContext('2d');
+    x.clearRect(0, 0, corner.width, corner.height);
+    x.globalAlpha = faint;
+    x.drawImage(t, 0, 0, corner.width, corner.height);
+  };
+  whole.decode().then(paint, () => {});
+  addEventListener('hiai-design', () => whole.complete && paint());
+  // decode: a picture appears cell by cell out of falling 0 and 1 in the design's colour, like the design change but
+  // fainter; backwards it turns back into code and goes. Only the cells the picture covers become code.
+  const decode = (cv, src, { out = false, ms = 1100, alpha = 1, cell = 12 } = {}) => new Promise(done => {
+    const pen = cv.getContext('2d'), w = cv.width, h = cv.height, cols = Math.ceil(w / cell), rows = Math.ceil(h / cell);
+    const probe = el('canvas'), px = probe.getContext('2d', { willReadFrequently: true });
+    probe.width = cols; probe.height = rows; px.drawImage(src, 0, 0, cols, rows);
+    const ink = px.getImageData(0, 0, cols, rows).data, sourceWidth = src.width || src.naturalWidth, sourceHeight = src.height || src.naturalHeight;
+    const code = .18, cells = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const i = (r * cols + c) * 4, a = ink[i + 3] / 255, lum = Math.max(ink[i], ink[i + 1], ink[i + 2]) / 255;
+      const strength = a > .08 ? Math.max(a * .34, a * lum) : 0;
+      cells.push({ c, r, strength, at: r / rows * .55 + Math.random() * .27, state: 0 });
+    }
+    const slice = p => { pen.globalAlpha = alpha; pen.drawImage(src, p.c * cell * sourceWidth / w, p.r * cell * sourceHeight / h, cell * sourceWidth / w, cell * sourceHeight / h, p.c * cell, p.r * cell, cell, cell); };
+    pen.font = (cell - 1) + 'px ' + (css('--mono') || 'monospace'); pen.textBaseline = 'top'; pen.fillStyle = css('--signal');
+    if (out) { pen.clearRect(0, 0, w, h); pen.globalAlpha = alpha; pen.drawImage(src, 0, 0, w, h); }
+    let t0;
+    const frame = now => {
+      t0 = t0 || now; const t = Math.min(1, (now - t0) / ms);
+      for (const p of cells) {
+        const k = (out ? 1 - t : t) - p.at, phase = k < 0 ? 0 : k < code ? 1 : 2;
+        if (phase === p.state && (phase !== 1 || Math.random() < .75)) continue; // a code cell changes its digit now and then
+        p.state = phase; pen.clearRect(p.c * cell, p.r * cell, cell, cell);
+        if (phase === 2) slice(p);
+        else if (phase === 1 && p.strength > .06) { pen.globalAlpha = alpha * Math.min(1, p.strength * 2.5) * (Math.random() < .2 ? .5 : 1); pen.fillText(Math.random() < .5 ? '0' : '1', p.c * cell, p.r * cell); }
+      }
+      if (t < 1) return requestAnimationFrame(frame);
+      pen.clearRect(0, 0, w, h); if (!out) { pen.globalAlpha = alpha; pen.drawImage(src, 0, 0, w, h); } // the whole picture once more, no cell seams
+      done();
+    };
+    requestAnimationFrame(frame);
+  });
+  const shown = on => { sw.dataset.dragon = on ? 'off' : 'on'; if (on) delete corner.dataset.on; else corner.dataset.on = ''; spot(); };
+  const stage = (cls, tag) => { const e = el(tag || 'img', cls); e.setAttribute('aria-hidden', 'true'); document.body.append(e); return e; };
+  const box = (e, r) => Object.assign(e.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+  const rect = e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+  const run = (e, frames, ms, easing) => e.animate(frames, { duration: ms, easing: easing || 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }).finished.catch(() => {});
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const loaded = e => e.decode().catch(() => {});
+  // smoke: organic multi-lobed volumetric billows in the design's ground, ink and signal colours (plus warm ember glow on wake)
+  const makePuff = col => {
+    const s = 96, p = el('canvas'), x = p.getContext('2d'); p.width = p.height = s;
+    x.fillStyle = col; x.fillRect(0, 0, s, s);
+    const img = x.getImageData(0, 0, s, s), d = img.data, h = s / 2;
+    for (let y = 0; y < s; y++) for (let cx = 0; cx < s; cx++) {
+      const q = Math.min(1, Math.hypot(cx - h, y - h) / h);
+      d[(y * s + cx) * 4 + 3] = Math.round(255 * Math.pow(1 - q, 2.2));
+    }
+    x.putImageData(img, 0, 0);
+    return p;
+  };
+  const makeCloudBank = (col, count = 4) => {
+    const base = makePuff(col), s = 128;
+    return Array.from({ length: count }, (_, v) => {
+      const p = el('canvas'), x = p.getContext('2d'); p.width = p.height = s;
+      const lobes = 8, seed = v * 2.17 + 0.6;
+      for (let i = 0; i < lobes; i++) {
+        const ang = (i / lobes) * Math.PI * 2 + Math.sin(seed + i * 1.9) * .45;
+        const dist = (i === 0 ? 0 : 12 + ((i * 7 + v * 3) % 14));
+        const rad = i === 0 ? 44 : 26 + ((i * 11 + v * 5) % 18);
+        x.globalAlpha = i === 0 ? .72 : .42 + ((i + v) % 3) * .1;
+        x.drawImage(base, s / 2 + Math.cos(ang) * dist - rad, s / 2 + Math.sin(ang) * dist - rad, rad * 2, rad * 2);
+      }
+      return p;
+    });
+  };
+  const smoke = (r, { warm = false, ms = 1850, handoff = 620 } = {}) => {
+    const cv = stage('dragon-smoke', 'canvas'), cx = cv.getContext('2d');
+    if (!cx) { cv.remove(); return { ready: Promise.resolve(), done: Promise.resolve() }; }
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+    cv.style.width = innerWidth + 'px'; cv.style.height = innerHeight + 'px';
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const groundBank = makeCloudBank(css('--ground'), 4), inkBank = makeCloudBank(css('--ink'), 4), sigBank = makeCloudBank(css('--signal'), 4);
+    const heat = warm ? ((hiaiDeck.palette('dragon') || {}).heat || [css('--signal')]) : [css('--signal')];
+    const glowBank = makeCloudBank(heat[heat.length - 1] || css('--signal'), 3);
+    const sparkPuff = makePuff(heat[0] || css('--signal'));
+    const cx0 = r.x + r.w / 2, cy0 = r.y + r.h / 2, span = Math.max(r.w, 180), lift = Math.max(r.h, 150);
+    const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+    // Layer 1: heavy body shadow + volumetric billows erupting from the dragon
+    const core = Array.from({ length: 78 }, (_, i) => {
+      const layer = i < 20 ? 0 : i < 60 ? 1 : 2;
+      const ang = Math.random() * Math.PI * 2, spd = (.28 + Math.random() * .95) * span;
+      return {
+        x: cx0 + (Math.random() - .5) * r.w * .95,
+        y: cy0 + (Math.random() - .5) * r.h * .85,
+        vx: Math.cos(ang) * spd * (layer === 2 ? 1.25 : 1) - span * .08,
+        vy: Math.sin(ang) * spd * .45 - (.42 + Math.random() * .95) * lift,
+        rad: Math.max(r.w * (.28 + Math.random() * .42), 54) * (layer === 0 ? 1.18 : layer === 2 ? .86 : 1),
+        sx: .88 + Math.random() * .42, sy: .76 + Math.random() * .34,
+        rot: Math.random() * Math.PI * 2, vrot: (Math.random() - .5) * 1.4,
+        at: Math.random() * .22, span: .62 + Math.random() * .36,
+        a: layer === 0 ? .24 + Math.random() * .1 : layer === 1 ? .17 + Math.random() * .1 : .14 + Math.random() * .09,
+        bank: layer === 0 ? groundBank : layer === 1 ? inkBank : (warm && Math.random() < .55 ? glowBank : sigBank),
+        curl: Math.random() * 6.28, amp: 14 + Math.random() * 22
+      };
+    });
+    // Layer 2: rolling header plumes sweeping across y = 0..135px so the whole title bar shifts smoothly under smoke
+    const headerBar = Array.from({ length: 56 }, (_, i) => {
+      const layer = i % 5 === 0 ? 0 : i % 4 === 0 ? 2 : 1;
+      return {
+        x: innerWidth * (i / 55) + (Math.random() - .5) * 64,
+        y: 6 + Math.random() * 105,
+        vx: -(36 + Math.random() * 165),
+        vy: -12 + Math.random() * 34,
+        rad: (72 + Math.random() * 82) * (layer === 0 ? 1.15 : 1),
+        sx: 1.05 + Math.random() * .45, sy: .72 + Math.random() * .3,
+        rot: Math.random() * Math.PI * 2, vrot: (Math.random() - .5) * 1.1,
+        at: Math.random() * .2, span: .66 + Math.random() * .32,
+        a: layer === 0 ? .22 + Math.random() * .08 : .14 + Math.random() * .08,
+        bank: layer === 0 ? groundBank : layer === 1 ? inkBank : sigBank,
+        curl: Math.random() * 6.28, amp: 10 + Math.random() * 16
+      };
+    });
+    // Layer 3: rising glowing motes / embers spiraling through the smoke
+    const motes = Array.from({ length: warm ? 34 : 18 }, () => ({
+      x: cx0 + (Math.random() - .5) * r.w * 1.15,
+      y: cy0 + (Math.random() - .4) * r.h * .85,
+      vx: (Math.random() - .5) * span * 1.1,
+      vy: -(0.7 + Math.random() * 1.4) * lift,
+      rad: 2.5 + Math.random() * 5.5,
+      at: .04 + Math.random() * .32, span: .45 + Math.random() * .35,
+      a: warm ? .75 + Math.random() * .25 : .42 + Math.random() * .25,
+      curl: Math.random() * 6.28
+    }));
+    const puffs = [...core, ...headerBar].map(p => ({ ...p, stamp: pick(p.bank) }));
+    let resolveReady, resolveDone, handed = false, t0;
+    const ready = new Promise(res => { resolveReady = res; });
+    const done = new Promise(res => { resolveDone = res; });
+    const frame = now => {
+      t0 = t0 || now;
+      const elapsed = now - t0, t = elapsed / ms;
+      if (!handed && elapsed >= handoff) { handed = true; resolveReady(); }
+      cx.clearRect(0, 0, innerWidth, innerHeight);
+      for (const p of puffs) {
+        const k = Math.min(1, Math.max(0, (t - p.at) / p.span));
+        if (!k || k >= 1) continue;
+        const drag = 1 - Math.pow(1 - k, 2.2);
+        const fade = k < .22 ? Math.pow(k / .22, .85) : Math.pow(1 - (k - .22) / .78, 1.45);
+        cx.globalAlpha = p.a * fade;
+        const rad = p.rad * (0.42 + 1.38 * drag);
+        const px = p.x + p.vx * drag + Math.sin(k * 4.5 + p.curl) * p.amp + Math.cos(k * 7.2 - p.curl) * (p.amp * .35);
+        const py = p.y + p.vy * drag;
+        cx.save();
+        cx.translate(px, py);
+        cx.rotate(p.rot + p.vrot * k);
+        cx.scale(p.sx, p.sy);
+        cx.drawImage(p.stamp, -rad, -rad, rad * 2, rad * 2);
+        cx.restore();
+      }
+      for (const m of motes) {
+        const k = Math.min(1, Math.max(0, (t - m.at) / m.span));
+        if (!k || k >= 1) continue;
+        cx.globalAlpha = m.a * Math.sin(Math.PI * k);
+        const px = m.x + m.vx * k + Math.sin(k * 7 + m.curl) * 16;
+        const py = m.y + m.vy * k;
+        const mr = m.rad * (1 - k * .45);
+        cx.drawImage(sparkPuff, px - mr, py - mr, mr * 2, mr * 2);
+      }
+      if (t < 1) requestAnimationFrame(frame);
+      else { cv.remove(); if (!handed) resolveReady(); resolveDone(); }
+    };
+    requestAnimationFrame(frame);
+    return { ready, done };
+  };
+  const isDarkGround = () => {
+    const g = css('--ground').replace('#', '');
+    if (g.length !== 6) return true;
+    const n = parseInt(g, 16);
+    return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) < 110;
+  };
+  const vanish = e => run(e, [{ transform: 'none', filter: 'blur(0)', opacity: 1 }, { transform: 'scale(1.25) translateY(-6%)', filter: 'blur(10px)', opacity: 0 }], 750, 'ease-in');
+  // strips cool dark background haze for light themes and feathers the nozzle root so the flame emerges cleanly from the throat
+  const makeFlameSprite = (img, dark) => {
+    const fw0 = img.naturalWidth || 900, fh0 = img.naturalHeight || 651;
+    const c = el('canvas'), x = c.getContext('2d');
+    if (!x) return null;
+    c.width = fw0; c.height = fh0;
+    x.drawImage(img, 0, 0);
+    const id = x.getImageData(0, 0, fw0, fh0), d = id.data;
+    for (let py = 0; py < fh0; py++) {
+      for (let px = 0; px < fw0; px++) {
+        const i = (py * fw0 + px) * 4, a = d[i + 3];
+        if (!a) continue;
+        let keep = 1;
+        if (!dark) {
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          const warm = Math.max(0, r - b);
+          keep = Math.min(1, Math.max(0, (lum * 0.65 + warm * 0.85 - 28) / 110));
+        }
+        const nx = px / fw0;
+        if (nx > 0.88) {
+          const t = Math.max(0, Math.min(1, (0.975 - nx) / 0.095));
+          keep *= t * t * (3 - 2 * t);
+        }
+        d[i + 3] = Math.round(a * keep);
+      }
+    }
+    x.putImageData(id, 0, 0);
+    return c;
+  };
+  const wake = async land => {
+    const head = stage('dragon-stage dragon-code', 'canvas');
+    const from = rect(book), picture = Object.assign(new Image(), { src: '/dragon/head.webp?v=2' }), flameImg = Object.assign(new Image(), { src: '/dragon/flame-big.webp?v=2' });
+    await Promise.all([picture, flameImg, whole].map(loaded));
+    const dpr = Math.min(devicePixelRatio || 1, 2), w = Math.min(innerWidth * .9, innerHeight * .9 * 1100 / 821), big = { x: (innerWidth - w) / 2, y: (innerHeight - w * 821 / 1100) / 2, w, h: w * 821 / 1100 };
+    box(head, big); head.width = Math.round(big.w * dpr); head.height = Math.round(big.h * dpr);
+    // the roaring throat sits at (43.2% across, 49.2% down head.webp); flame-big root is feathered at (93%, 59%) and tilts -16 deg along the open jaws
+    const fh = big.h * .64, fw = fh * 900 / 651, mouth = { x: big.x + big.w * .432, y: big.y + big.h * .492 };
+    const rot = 'rotate(-16deg)', dark = isDarkGround();
+    const flame = stage('dragon-stage', 'canvas');
+    flame.width = flameImg.naturalWidth || 900; flame.height = flameImg.naturalHeight || 651;
+    const sprite = makeFlameSprite(flameImg, dark), fx = flame.getContext('2d');
+    if (fx) fx.drawImage(sprite || flameImg, 0, 0);
+    box(flame, { x: mouth.x - fw * .93, y: mouth.y - fh * .59, w: fw, h: fh });
+    Object.assign(flame.style, { transformOrigin: '93% 59%', visibility: 'hidden', mixBlendMode: dark ? 'screen' : 'normal', filter: 'contrast(1.06) saturate(1.14)' });
+    // inner-throat bloom, velocity-stretched ember streaks, and rising heat-smoke wisps around the roaring jaws
+    const emb = stage('dragon-embers', 'canvas'), ex = emb.getContext('2d');
+    const heat = (hiaiDeck.palette(document.documentElement.dataset.design) || {}).heat || [css('--signal')];
+    const sparks = [], wisps = [];
+    let embEnd = false, embStop = 0, firing = false, charging = false, linger = () => {};
+    if (ex) {
+      emb.width = Math.round(innerWidth * dpr); emb.height = Math.round(innerHeight * dpr);
+      emb.style.width = innerWidth + 'px'; emb.style.height = innerHeight + 'px';
+      ex.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const glowPuff = makePuff(heat[heat.length - 1] || css('--signal'));
+      const sparkPuff = makePuff(heat[0] || css('--signal'));
+      const heatSmoke = makeCloudBank(css('--ink'), 3);
+      linger = () => {
+        for (let i = 0; i < 6; i++) {
+          wisps.push({ x: mouth.x - i * fw * .06, y: mouth.y, vx: -fw * (.06 + Math.random() * .1), vy: -big.h * (.12 + Math.random() * .15), life: 0, max: .9 + Math.random() * .4, rad: 24 + Math.random() * 24, rot: Math.random() * 6.28, vrot: (Math.random() - .5) * 1.4, stamp: heatSmoke[i % heatSmoke.length] });
+        }
+      };
+      const spawn = n => {
+        for (let i = 0; i < n; i++) {
+          const ang = (164 + Math.random() * 34) * Math.PI / 180;
+          const spd = fw * (.6 + Math.random() * 1.05);
+          sparks.push({ x: mouth.x - Math.random() * fw * .07, y: mouth.y + (Math.random() - .5) * big.h * .045, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, life: 0, max: .38 + Math.random() * .48, rad: 3.5 + Math.random() * 9.5, hot: Math.random() < .58, streak: Math.random() < .42 });
+        }
+        if (Math.random() < .65) {
+          const dist = Math.random() * fw * .55, ang = 180 * Math.PI / 180;
+          wisps.push({ x: mouth.x + Math.cos(ang) * dist, y: mouth.y - Math.random() * fh * .18, vx: -fw * (.12 + Math.random() * .2), vy: -big.h * (.14 + Math.random() * .22), life: 0, max: .75 + Math.random() * .55, rad: 28 + Math.random() * 38, rot: Math.random() * 6.28, vrot: (Math.random() - .5) * 1.6, stamp: heatSmoke[Math.floor(Math.random() * heatSmoke.length)] });
+        }
+      };
+      let prev = performance.now();
+      const loop = now => {
+        const dt = Math.min(.05, (now - prev) / 1000); prev = now;
+        ex.clearRect(0, 0, innerWidth, innerHeight);
+        if (wisps.length) {
+          ex.globalCompositeOperation = 'source-over';
+          for (let i = wisps.length - 1; i >= 0; i--) {
+            const w0 = wisps[i]; w0.life += dt;
+            if (w0.life >= w0.max) { wisps.splice(i, 1); continue; }
+            const k = w0.life / w0.max;
+            w0.x += w0.vx * dt; w0.y += w0.vy * dt;
+            ex.globalAlpha = .16 * Math.sin(Math.PI * k);
+            const wr = w0.rad * (.5 + 1.15 * k);
+            ex.save(); ex.translate(w0.x, w0.y); ex.rotate(w0.rot + w0.vrot * k);
+            ex.drawImage(w0.stamp, -wr, -wr, wr * 2, wr * 2); ex.restore();
+          }
+        }
+        if (dark) ex.globalCompositeOperation = 'lighter';
+        if (charging && !firing) {
+          const gr = big.w * .055;
+          ex.globalAlpha = .28 + Math.random() * .16;
+          ex.drawImage(glowPuff, mouth.x - gr, mouth.y - gr, gr * 2, gr * 2);
+        }
+        if (firing) {
+          spawn(4);
+          const gr = big.w * .095;
+          ex.globalAlpha = .62 + Math.random() * .18;
+          ex.drawImage(glowPuff, mouth.x - gr, mouth.y - gr, gr * 2, gr * 2);
+        }
+        for (let i = sparks.length - 1; i >= 0; i--) {
+          const s = sparks[i]; s.life += dt;
+          if (s.life >= s.max) { sparks.splice(i, 1); continue; }
+          const k = s.life / s.max;
+          s.x += s.vx * dt; s.y += s.vy * dt + (Math.random() - .52) * 30 * dt;
+          ex.globalAlpha = (1 - k) * .92;
+          const sr = s.rad * (1 - k * .55), puff = s.hot ? glowPuff : sparkPuff;
+          if (s.streak) {
+            ex.save(); ex.translate(s.x, s.y); ex.rotate(Math.atan2(s.vy, s.vx)); ex.scale(2.4, .48);
+            ex.drawImage(puff, -sr, -sr, sr * 2, sr * 2); ex.restore();
+          } else {
+            ex.drawImage(puff, s.x - sr, s.y - sr, sr * 2, sr * 2);
+          }
+        }
+        if (embEnd && (!embStop || now > embStop || (!sparks.length && !wisps.length))) { emb.remove(); return; }
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    }
+    const sm = smoke(from, { warm: true, ms: 1900, handoff: 620 });
+    await Promise.all([sm.ready, vanish(book)]);
+    await decode(head, picture, { cell: Math.round(12 * dpr) });
+    head.style.transformOrigin = '60% 60%';
+    charging = true;
+    await run(head, [{ transform: 'none' }, { transform: 'translate(1.2%,-1.2%) rotate(-1.6deg)' }], 260, 'ease-out'); // the breath in
+    run(head, [{ transform: 'translate(1.2%,-1.2%) rotate(-1.6deg)' }, { transform: 'translate(-1.2%,.3%) rotate(1.1deg)' }, { transform: 'translate(-.6%,-.4%) rotate(.5deg)' }, { transform: 'none' }], 960, 'ease-in-out');
+    // the fire bursts from the mouth along the jaw angle and keeps flickering while it burns
+    flame.style.visibility = '';
+    firing = true;
+    await run(flame, [{ transform: rot + ' scale(.06,.26)', opacity: 0 }, { transform: rot + ' scale(.7,.86)', opacity: 1, offset: .38 }, { transform: rot + ' scale(1,1)', opacity: 1 }], 480, 'cubic-bezier(.3,.7,.3,1)');
+    flame.animate([{ transform: rot + ' scale(1,1)' }, { transform: 'rotate(-15.2deg) scale(1.05,.94)' }, { transform: 'rotate(-17deg) scale(.97,1.05)' }, { transform: 'rotate(-15.8deg) scale(1.02,.98)' }], { duration: 260, iterations: Infinity, direction: 'alternate', easing: 'ease-in-out', composite: 'replace' });
+    sw.dataset.dragon = 'on'; spot();
+    const fired = deck.go('dragon', land); // the fire covers the window and burns the guides away
+    await wait(700);
+    firing = false; charging = false;
+    linger(); // a brief curl of lingering smoke from the jaws as the flame runs out
+    run(flame, [{ transform: rot + ' scale(1,1)', opacity: 1 }, { transform: rot + ' scale(.25,.42)', opacity: 0 }], 500, 'ease-in').then(() => flame.remove()); // the breath runs out, back into the mouth
+    embStop = performance.now() + 750; embEnd = true;
+    await Promise.all([fired, sm.done]);
+    // tamed: the dragon turns back into code and decodes again, faint, in its corner
+    corner.getContext('2d').clearRect(0, 0, corner.width, corner.height); corner.dataset.on = '';
+    const t = tinted();
+    await Promise.all([decode(head, picture, { out: true, ms: 900, cell: Math.round(12 * dpr) }), wait(350).then(() => t ? decode(corner, t, { alpha: faint, ms: 1100, cell: 14 }) : Promise.resolve())]);
+    head.remove();
+  };
+  const sleep = async land => {
+    const sm = smoke(rect(corner), { warm: false, ms: 1650, handoff: 580 });
+    await Promise.all([sm.ready, vanish(corner)]);
+    shown(true); corner.getAnimations().forEach(a => a.cancel()); paint();
+    await deck.go('guided', land);
+    await Promise.all([sm.done, run(book, [{ transform: 'scale(.5) translateY(20%)', opacity: 0, filter: 'blur(6px)' }, { transform: 'none', opacity: 1, filter: 'blur(0)' }], 650)]);
+    book.getAnimations().forEach(a => a.cancel());
+  };
+  // The sleeping dragon can be dragged anywhere in the window; its place is kept (as a share of the window, so it stays
+  // inside when the window changes size). Awake, the switch sits under the corner dragon's head.
+  const where = () => { try { return JSON.parse(localStorage.getItem('hi.ai.dragon.spot')) || null; } catch { return null; } };
+  const spot = () => {
+    const p = sw.dataset.dragon === 'on' ? null : where();
+    if (!p) { sw.style.left = sw.style.top = ''; return; }
+    const rightKeep = document.documentElement.classList.contains('in-window') && (p.y * innerHeight) < 84 ? 142 : 0;
+    sw.style.left = Math.max(0, Math.min(Math.max(0, innerWidth - sw.offsetWidth - rightKeep), p.x * innerWidth)) + 'px';
+    sw.style.top = Math.max(0, Math.min(Math.max(0, innerHeight - sw.offsetHeight), p.y * innerHeight)) + 'px';
+  };
+  addEventListener('resize', spot);
+  let drag = null, dragged = false;
+  sw.addEventListener('pointerdown', e => { if (sw.dataset.dragon !== 'on' && e.button === 0) drag = { x: e.clientX, y: e.clientY, at: rect(sw), moving: false }; });
+  sw.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moving && Math.hypot(dx, dy) < 6) return; // a small wobble is still a click
+    if (!drag.moving) { drag.moving = true; sw.setPointerCapture(e.pointerId); sw.dataset.dragging = ''; }
+    sw.style.left = Math.max(0, Math.min(innerWidth - drag.at.w, drag.at.x + dx)) + 'px';
+    sw.style.top = Math.max(0, Math.min(innerHeight - drag.at.h, drag.at.y + dy)) + 'px';
+  });
+  const drop = () => {
+    if (drag && drag.moving) { const r = rect(sw); store('hi.ai.dragon.spot', JSON.stringify({ x: r.x / innerWidth, y: r.y / innerHeight })); dragged = true; delete sw.dataset.dragging; }
+    drag = null;
+  };
+  sw.addEventListener('pointerup', drop); sw.addEventListener('pointercancel', drop);
+  let asks = 0, playing = false;
+  const set = async (on, play) => {
+    const n = ++asks, land = () => n === asks && swap(on)(); // the fire's own late swap must not undo a later one
+    if (!play || matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) { shown(on); return land(); }
+    playing = true;
+    try { await (on ? sleep(land) : wake(land)); } finally { playing = false; document.querySelectorAll('.dragon-stage,.dragon-smoke,.dragon-embers').forEach(e => e.remove()); }
+  };
+  sw.onclick = () => { if (dragged) { dragged = false; return; } if (!playing) set(sw.getAttribute('aria-checked') === 'true', true); };
   set(read());
 })();

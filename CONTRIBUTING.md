@@ -36,6 +36,7 @@ Both must end with 0 failures and 0 warnings. New logic (a branch, a loop, a par
 - Code from AGPL, SSPL, FSL or unlicensed projects is never copied in. Such tools run as separate, unmodified programs.
 - A comment says why, not what. A shortcut with a known limit says so: `shortcut: <the limit>, <when to upgrade>`.
 - Text for people is plain short English with no filler.
+- No placeholder in a flow people use: every button calls a route the server has (`tools/check-pages.js` checks this), and a step shows a real state, never text that stands in for work not done. Not built yet means the button is not there.
 - No agent config files (`CLAUDE.md`, `.claude/`) in the repo.
 
 ## Make the release archive

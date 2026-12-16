@@ -2,10 +2,10 @@
 //! the config, and a page and CLI that show what is missing, what it costs, and how to install it.
 //! An install command comes only from the table below, by tool id, and runs in a hi.ai terminal after a yes.
 
-use crate::{agent, board, brain, term, App};
+use crate::{agent, brain, term, App};
 use axum::{
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -119,10 +119,7 @@ pub struct SystemReq {
 }
 
 /// the first Setup step: which system this is
-pub async fn set_system(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<SystemReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn set_system(Json(r): Json<SystemReq>) -> Response {
     let Some(f) = Family::from_id(&r.system) else { return fail(StatusCode::BAD_REQUEST, "That is not a system hi.ai knows.") };
     let p = system_path();
     let saved = p.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::write(&p, json!({"system": f.id()}).to_string()));
@@ -295,6 +292,15 @@ fn sign_rows(home: &FsPath, path: &OsStr, env: impl Fn(&str) -> bool) -> Vec<Val
     sign_rows_within(home, path, env, 5)
 }
 
+/// the agents whose own status command says they are signed out, with no variable that signs them in
+pub(crate) fn signed_out(path: &OsStr) -> Vec<String> {
+    signed_out_of(&sign_rows_within(&crate::budget::home_dir(), path, |k| std::env::var_os(k).is_some_and(|v| !v.is_empty()), 2))
+}
+
+fn signed_out_of(rows: &[Value]) -> Vec<String> {
+    rows.iter().filter(|r| r["state"] == "signed_out" && r["credentials"] != "variable").filter_map(|r| r["id"].as_str().map(String::from)).collect()
+}
+
 // shortcut: the status commands run in hi.ai's own environment (its HOME and variables); a tool signed in under another
 // home or config folder reads as signed out here, upgrade when Setup can ask the environment the terminals get
 fn sign_rows_within(home: &FsPath, path: &OsStr, env: impl Fn(&str) -> bool, secs: u64) -> Vec<Value> {
@@ -396,10 +402,7 @@ pub(crate) fn output_within(mut c: std::process::Command, secs: u64) -> Option<s
     Some(std::process::Output { status, stdout, stderr })
 }
 
-pub async fn signin_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn signin_state() -> Response {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let rows = tokio::task::spawn_blocking(move || sign_rows(&crate::budget::home_dir(), &path, |k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))).await.unwrap_or_default();
     Json(json!({"agents": rows})).into_response()
@@ -467,6 +470,20 @@ const TOOLS: &[Tool] = &[
         note: NPM_NOTE,
         // source: https://github.com/google-gemini/gemini-cli README
         install: |_| Some("npm install -g @google/gemini-cli"),
+    },
+    Tool {
+        id: "agy",
+        name: "agy (Antigravity CLI)",
+        group: Group::Agent,
+        required: false,
+        env: "",
+        bins: &["agy"],
+        feature: "A CLI agent for graph nodes, the idea box and the board. The job table's Gemini models run through it.",
+        without: "The jobs that pick a Gemini model take their next candidate.",
+        page: "https://antigravity.google/docs",
+        note: "",
+        // no install command is confirmed from Antigravity's own docs yet; the page shows how
+        install: |_| None,
     },
     Tool {
         id: "opencode",
@@ -1096,10 +1113,7 @@ pub fn json_view(r: &Report, platform: &crate::platform::Platform) -> Value {
     json!({"platform": platform, "checks": checks})
 }
 
-pub async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn state(State(app): State<Arc<App>>) -> Response {
     // this server holds the port, so that check is for the CLI only
     Json(report(&app.files, false).await).into_response()
 }
@@ -1114,7 +1128,7 @@ fn fail(code: StatusCode, msg: &str) -> Response {
 pub(crate) const ROLES: &[(&str, &str, &str)] =
     &[("idea", "Idea box", "Turns a rough idea into a clear task for an agent."), ("judge", "Reports", "Checks the claims in a report. Not set: the idea box agent does it.")];
 
-fn found_clis(path: &OsStr) -> Vec<String> {
+pub(crate) fn found_clis(path: &OsStr) -> Vec<String> {
     TOOLS.iter().filter(|t| t.group == Group::Agent && tool_found(t, path)).map(|t| t.id.to_string()).collect()
 }
 
@@ -1132,7 +1146,7 @@ fn choices(cfg: &agent::Config) -> Vec<String> {
 }
 
 /// CLIs on this computer whose program no agent in the file runs yet
-fn addable(cfg: Option<&agent::Config>, path: &OsStr) -> Vec<&'static str> {
+pub(crate) fn addable(cfg: Option<&agent::Config>, path: &OsStr) -> Vec<&'static str> {
     let found = found_clis(path);
     STARTERS.iter().filter(|s| found.iter().any(|f| f == s.0)).filter(|s| !cfg.is_some_and(|c| c.agents.iter().any(|a| a.command.first().map(String::as_str) == Some(s.1[0])))).map(|s| s.0).collect()
 }
@@ -1145,7 +1159,7 @@ pub(crate) fn is_local_url(url: &str) -> bool {
 }
 
 /// "local" for a model that answers from this computer (an `hi-ai ask` agent whose endpoint is on it), else "cloud"
-fn place_of(a: &agent::AgentCfg) -> &'static str {
+pub(crate) fn place_of(a: &agent::AgentCfg) -> &'static str {
     let at = a.command.iter().position(|x| x == "--endpoint").and_then(|i| a.command.get(i + 1));
     if at.is_some_and(|u| is_local_url(u)) {
         "local"
@@ -1249,7 +1263,7 @@ pub fn add_agent(p: &FsPath, name: &str, path: &OsStr) -> Result<(), String> {
     edit_config(p, |o| {
         let list = o.entry("agents").or_insert_with(|| json!([]));
         list.as_array_mut().ok_or("\"agents\" is not a list.")?.push(starter_entry(s));
-        if o.get("idea").and_then(Value::as_str).unwrap_or_default().is_empty() {
+        if !o.contains_key("idea") {
             o.insert("idea".into(), json!(format!("{name}/default")));
         }
         Ok(())
@@ -1266,17 +1280,11 @@ pub struct ConnReq {
     name: String,
 }
 
-pub async fn connections(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn connections(State(app): State<Arc<App>>) -> Response {
     Json(connections_view(&app.files.config, &std::env::var_os("PATH").unwrap_or_default())).into_response()
 }
 
-pub async fn connection_change(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<ConnReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn connection_change(State(app): State<Arc<App>>, Json(r): Json<ConnReq>) -> Response {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let done = if r.name.is_empty() { set_role(&app.files.config, &r.key, &r.value) } else { add_agent(&app.files.config, &r.name, &path) };
     match done {
@@ -1288,8 +1296,8 @@ pub async fn connection_change(State(app): State<Arc<App>>, headers: HeaderMap, 
 // ---------- model servers: local models (Ollama, llama.cpp, LM Studio, vLLM) or a paid API, used through `hi-ai ask` ----------
 
 /// the usual local ports where an OpenAI compatible model server listens on 127.0.0.1 only
-const LOCAL_PORTS: &[u16] = &[8080, 8081, 11434, 1234, 8000, 5000];
-const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+pub(crate) const LOCAL_PORTS: &[u16] = &[8080, 8081, 11434, 1234, 8000, 5000];
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 fn local_base(port: u16) -> String {
     format!("http://127.0.0.1:{port}/v1")
@@ -1302,10 +1310,7 @@ pub(crate) use crate::hwprobe::{cgroup_limited, free_memory_bytes, hardware, mem
 const FIRST_QUESTION: &str = "Say hello in one short sentence, then name one thing you can help me with.";
 
 /// S73's last step: hi.ai asks the Idea box's model one short question, so the person sees it answer
-pub async fn first_answer(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn first_answer(State(app): State<Arc<App>>) -> Response {
     let spec = match agent::Config::load(&app.files.config).and_then(|c| agent::idea_spec(&c)) {
         Ok(Some(s)) => s,
         Ok(None) => return fail(StatusCode::BAD_REQUEST, "hi.ai has no model for the Idea box yet. Set one up in the steps before."),
@@ -1341,15 +1346,12 @@ fn model_counts(r: &Value) -> Option<Value> {
     let all = r["data"].as_array()?;
     let zero = |m: &Value, k: &str| m["pricing"][k].as_str().and_then(|p| p.parse::<f64>().ok()) == Some(0.0);
     let free = all.iter().filter(|m| zero(m, "prompt") && zero(m, "completion")).count();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     Some(json!({"models": all.len(), "free": free, "read": crate::calls::iso(now).chars().take(10).collect::<String>()}))
 }
 
 /// S73's advisor: the offers from the catalog with their agents' names, and live numbers where a public list exists
-pub async fn cloud(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn cloud() -> Response {
     let mut c = crate::local::catalog()["cloud"].clone();
     for list in ["subscriptions", "pay_as_you_go"] {
         for o in c[list].as_array_mut().into_iter().flatten() {
@@ -1446,10 +1448,7 @@ fn used_servers(config: &FsPath) -> Vec<Value> {
         .collect()
 }
 
-pub async fn local(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn local(State(app): State<Arc<App>>, Query(q): Query<HashMap<String, String>>) -> Response {
     let scan = q.get("scan").is_some_and(|v| v == "1" || v == "true");
     let servers = if scan { probe_local_ports(LOCAL_PORTS, PROBE_TIMEOUT).await } else { vec![] };
     let cfg = app.files.config.clone();
@@ -1459,14 +1458,14 @@ pub async fn local(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Qu
 
 #[derive(serde::Deserialize)]
 pub struct ServerReq {
-    name: String,
-    base: String,
-    model: String,
+    pub(crate) name: String,
+    pub(crate) base: String,
+    pub(crate) model: String,
     #[serde(default)]
-    key: String,
+    pub(crate) key: String,
     /// the person said yes to a key file because there is no keyring here
     #[serde(default)]
-    file_ok: bool,
+    pub(crate) file_ok: bool,
 }
 
 /// a short agent or model name: lower case letters, digits, dots and dashes
@@ -1476,10 +1475,7 @@ pub(crate) fn short_name(s: &str, max: usize) -> String {
 }
 
 /// adds a model of an OpenAI compatible server as an agent
-pub async fn add_server(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<ServerReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub(crate) async fn add_server(State(app): State<Arc<App>>, Json(r): Json<ServerReq>) -> Response {
     let base = r.base.trim().trim_end_matches('/').to_string();
     let (name, model, key) = (short_name(&r.name, 24), r.model.trim().to_string(), r.key.trim().to_string());
     let local = crate::term::is_local_http(&base);
@@ -1490,7 +1486,8 @@ pub async fn add_server(State(app): State<Arc<App>>, headers: HeaderMap, Json(r)
         return fail(StatusCode::BAD_REQUEST, "A key is sent only over https, or to a server on this computer.");
     }
     if let Err(e) = models_at(&base, Some(&key)).await {
-        return fail(StatusCode::BAD_REQUEST, &format!("{e} Start the server or check the address and the key, then try again."));
+        let next = if local { "Start the server or check the address and the key" } else { "Check the key and the address" };
+        return fail(StatusCode::BAD_REQUEST, &format!("{e} {next}, then try again."));
     }
     // agents.json names where the key is, never the key (S64: the keyring, a file only after a yes)
     let mut kept = None;
@@ -1542,10 +1539,7 @@ pub struct NameReq {
     name: String,
 }
 
-pub async fn key_to_keyring_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<NameReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn key_to_keyring_route(State(app): State<Arc<App>>, Json(r): Json<NameReq>) -> Response {
     match key_to_keyring(&app.files.config, &r.name) {
         // no keyring here is an answer, not a failure: the page shows why and nothing changed
         Ok((moved, note)) => Json(json!({"note": note, "moved": moved})).into_response(),
@@ -1605,7 +1599,7 @@ pub(crate) fn add_model_server(config: &FsPath, name: &str, base: &str, model_id
     let key = format!("{name}/{}", m["name"].as_str().unwrap_or_default());
     let mut writer = false;
     edit_config(config, |o| {
-        if o.get("idea").and_then(Value::as_str).is_none_or(str::is_empty) {
+        if !o.contains_key("idea") {
             o.insert("idea".into(), json!(key));
             writer = true;
         }
@@ -1643,10 +1637,7 @@ pub struct StarterReq {
 }
 
 /// writes the starter agents.json after a yes, for the CLIs found now, and never over a file
-pub async fn write_starter_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<StarterReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn write_starter_route(State(app): State<Arc<App>>, Json(r): Json<StarterReq>) -> Response {
     if !r.yes {
         return fail(StatusCode::BAD_REQUEST, "The file is written only after a yes.");
     }
@@ -1668,10 +1659,7 @@ fn launch_cmd(cmd: &str) -> Vec<String> {
 }
 
 /// opens a hi.ai terminal that runs the tool's install command; the id picks a row of the table, nothing else comes from the request
-pub async fn install(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn install(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     // the command comes from hi.ai's own tables, never from the request: the id only picks a row
     let cmd = match (tool(&id), crate::catalog::find(&id)) {
         (Some(t), _) => (t.install)(family()),
@@ -1698,10 +1686,7 @@ pub async fn install(State(app): State<Arc<App>>, Path(id): Path<String>, header
 }
 
 /// opens a hi.ai terminal with the agent's own sign-in; the id picks a row, nothing else comes from the request
-pub async fn signin(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn signin(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     let Some((_, cmd)) = SIGNIN.iter().find(|s| s.0 == id) else {
         return fail(StatusCode::NOT_FOUND, "hi.ai does not know how this agent signs in. Open it once in a terminal.");
     };
@@ -2032,12 +2017,7 @@ pub fn set_git_host_in(path: &FsPath, host: &str, kind: &str) -> Result<Option<S
         map.insert(host, kind.clone());
         Some(kind)
     };
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    let body = format!("{}\n", serde_json::to_string_pretty(&map).unwrap_or_default());
-    fs::write(&tmp, body).and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("Cannot save git host choice: {e}"))?;
+    crate::savefile::save(path, &map).map_err(|e| format!("Cannot save git host choice: {e}"))?;
     Ok(saved)
 }
 
@@ -2110,10 +2090,7 @@ pub fn git_report_in(home: &FsPath, project: Option<(&str, &FsPath)>, hosts_file
     GitReport { git, user_name, user_email, ssh_keys: ssh_pub_files(home), host_clis, project }
 }
 
-pub async fn git_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn git_state() -> Response {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let f = family();
     let report = tokio::task::spawn_blocking(move || {
@@ -2142,14 +2119,32 @@ pub struct GitHostReq {
     kind: String,
 }
 
-pub async fn set_git_host(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<GitHostReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn set_git_host(Json(r): Json<GitHostReq>) -> Response {
     match set_git_host_in(&git_hosts_path(), &r.host, &r.kind) {
         Ok(kind) => Json(json!({"host": r.host.trim().trim_end_matches('.').to_ascii_lowercase(), "kind": kind})).into_response(),
         Err(e) => fail(StatusCode::BAD_REQUEST, &e),
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/setup.json", get(state))
+        .route("/setup/connections.json", get(connections))
+        .route("/setup/connection", post(connection_change))
+        .route("/setup/local.json", get(local))
+        .route("/setup/model-server", post(add_server))
+        .route("/setup/key-to-keyring", post(key_to_keyring_route))
+        .route("/setup/system", post(set_system))
+        .route("/setup/starter", post(write_starter_route))
+        .route("/setup/install/{id}", post(install))
+        .route("/setup/signin/{id}", post(signin))
+        .route("/setup/signin.json", get(signin_state))
+        .route("/setup/cloud.json", get(cloud))
+        .route("/setup/first-answer", post(first_answer))
+        .route("/setup/git.json", get(git_state))
+        .route("/setup/git-host", post(set_git_host))
 }
 
 #[cfg(test)]
@@ -2261,6 +2256,13 @@ mod tests {
         assert_eq!((row("gemini")["state"].clone(), row("gemini")["verified"].clone(), row("gemini")["how"].clone()), (json!("not_known"), json!(null), json!(null)));
         assert_eq!((row("agy")["state"].clone(), row("agy")["verified"].clone(), row("agy")["how"].clone()), (json!("not_known"), json!(null), json!(null)));
         assert_eq!((row("hermes")["state"].clone(), row("hermes")["verified"].clone(), row("hermes")["how"].clone()), (json!("not_known"), json!(null), json!(null)));
+        // the route skips a signed out agent, but not one a variable signs in
+        let rows = [
+            json!({"id": "claude", "state": "signed_out", "credentials": "file"}),
+            json!({"id": "codex", "state": "signed_out", "credentials": "variable"}),
+            json!({"id": "agy", "state": "not_known"}),
+        ];
+        assert_eq!(signed_out_of(&rows), ["claude"]);
         // credential file present with failing status command still reads signed_out
         assert_eq!((row("claude")["credentials"].clone(), row("claude")["state"].clone(), row("claude")["verified"].clone()), (json!("file"), json!("signed_out"), json!(false)));
 
@@ -2628,9 +2630,9 @@ mod tests {
         let agents = item(&r, "agents");
         assert_eq!(agents.status, Status::Ok);
         assert_eq!(agents.line, "Found: codex.");
-        assert_eq!(agents.options.iter().filter(|o| o.status == Status::Missing).count(), 5);
+        assert_eq!(agents.options.iter().filter(|o| o.status == Status::Missing).count(), 6);
         let order: Vec<&str> = agents.options.iter().map(|o| o.id.as_str()).collect();
-        assert_eq!(order, ["claude", "opencode", "hermes", "codex", "gemini", "aider"], "nothing else needed first, Node and pip last");
+        assert_eq!(order, ["claude", "opencode", "hermes", "codex", "gemini", "agy", "aider"], "nothing else needed first, Node and pip last");
         let note = |id: &str| agents.options.iter().find(|o| o.id == id).unwrap().note.clone();
         assert_eq!(note("claude"), "Its installer brings its own program; it needs only curl.");
         assert_eq!(note("hermes"), "Its installer fetches its own Python; it needs only curl.");

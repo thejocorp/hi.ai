@@ -7,7 +7,7 @@
 use crate::{agent, board, local, viking::Viking, App};
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -47,7 +47,7 @@ fn viking_json() -> PathBuf {
 }
 
 fn file() -> Value {
-    fs::read(viking_json()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    crate::savefile::load(&viking_json())
 }
 
 /// whether the OpenViking in viking.json is the one hi.ai installed
@@ -145,7 +145,7 @@ fn conf(root_key: &str, data: &Path, embed: (&str, u64), writer: Option<(&str, &
 fn write_conf(config: &Path, writer: &str) -> Result<(), String> {
     let (id, dim) = local::embed_job().ok_or("Set up the embedding model first: OpenViking finds notes by meaning with it.")?;
     let path = dir().join("ov.conf");
-    let old: Value = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let old: Value = crate::savefile::load(&path);
     let root = match old["server"]["root_api_key"].as_str() {
         Some(k) if !k.is_empty() => k.to_string(),
         _ => {
@@ -311,7 +311,7 @@ async fn install(config: PathBuf) -> Result<(), String> {
     let (version, python) = (c["version"].as_str().ok_or("hi.ai's list names no OpenViking version.")?.to_string(), c["python"].as_str().unwrap_or("3.12").to_string());
     let d = dir();
     let parent = d.parent().unwrap_or(&d).to_path_buf();
-    let peak = (c["install_peak_mb"].as_u64().unwrap_or(2000) as f64 * 1e6) as u64;
+    let peak = c["install_peak_mb"].as_u64().unwrap_or(2000).saturating_mul(1_000_000);
     local::check_disk_fit(peak, local::free_disk_bytes(&parent), "OpenViking")?;
     let need = c["ram_gb"].as_f64().unwrap_or(0.5);
     tokio::task::spawn_blocking(move || local::fits_now("OpenViking", need)).await.map_err(|e| e.to_string())??;
@@ -361,9 +361,7 @@ async fn install(config: PathBuf) -> Result<(), String> {
     let key_file = d.join("user.key");
     write_private(&key_file, user)?;
     let vj = json!({"url": url(), "key_file": key_file, "managed": MANAGED, "writer": writer, "version": version});
-    let cd = agent::config_dir();
-    fs::create_dir_all(&cd).map_err(|e| e.to_string())?;
-    fs::write(viking_json(), serde_json::to_string_pretty(&vj).unwrap_or_default()).map_err(|e| e.to_string())?;
+    crate::savefile::save(&viking_json(), &vj).map_err(|e| e.to_string())?;
 
     JOB.update(|p| p.step = "Checking that it answers".into());
     let v = crate::viking::configured().ok_or("viking.json could not be read back.")?;
@@ -420,7 +418,7 @@ async fn state(config: PathBuf) -> Value {
     let blocking = tokio::task::spawn_blocking(move || {
         let parent = dir().parent().map(Path::to_path_buf).unwrap_or_default();
         let free = local::free_disk_bytes(&parent);
-        let peak = (c["install_peak_mb"].as_u64().unwrap_or(2000) as f64 * 1e6) as u64;
+        let peak = c["install_peak_mb"].as_u64().unwrap_or(2000).saturating_mul(1_000_000);
         let local_fits = chat_fit();
         let ws = writers(&config);
         let (opts, rec) = writer_options(&ws, &local_fits);
@@ -440,27 +438,18 @@ async fn state(config: PathBuf) -> Value {
     v
 }
 
-pub async fn state_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn state_route(State(app): State<Arc<App>>) -> Response {
     Json(state(app.files.config.clone()).await).into_response()
 }
 
-pub async fn install_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn install_route(State(app): State<Arc<App>>) -> Response {
     let config = app.files.config.clone();
     // a failed install leaves no OpenViking running: a retry starts its own with a new key
     let run = async move { install(config).await.inspect_err(|_| stop()) };
     (StatusCode::ACCEPTED, Json(JOB.begin(run))).into_response()
 }
 
-pub async fn uninstall_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn uninstall_route(State(app): State<Arc<App>>) -> Response {
     match tokio::task::spawn_blocking(uninstall).await.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(m) => {
             let mut s = state(app.files.config.clone()).await;
@@ -477,10 +466,7 @@ pub struct WriterReq {
 }
 
 /// another writer: ov.conf is written again and OpenViking restarts with it
-pub async fn writer_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<WriterReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn writer_route(State(app): State<Arc<App>>, Json(r): Json<WriterReq>) -> Response {
     let config = app.files.config.clone();
     let bad = |e: String| (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response();
     if !managed() {
@@ -498,7 +484,7 @@ pub async fn writer_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(
         write_conf(&cfg2, &w)?;
         let mut vj = file();
         vj["writer"] = json!(w);
-        fs::write(viking_json(), serde_json::to_string_pretty(&vj).unwrap_or_default()).map_err(|e| e.to_string())
+        crate::savefile::save(&viking_json(), &vj).map_err(|e| e.to_string())
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()));
@@ -510,6 +496,16 @@ pub async fn writer_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(
         return bad(format!("Saved, but OpenViking did not start again: {e}"));
     }
     Json(state(config).await).into_response()
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/brain/viking.json", get(state_route))
+        .route("/brain/viking/install", post(install_route))
+        .route("/brain/viking/uninstall", post(uninstall_route))
+        .route("/brain/viking/writer", post(writer_route))
 }
 
 #[cfg(test)]

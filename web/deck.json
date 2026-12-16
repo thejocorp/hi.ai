@@ -623,6 +623,42 @@
   "guided": "Nothing now. Once an agent runs, your prompts go to its provider.",
   "dragon": "Nothing now. An agent sends prompts to its provider."
  },
+ "setup.ex.found.key": {
+  "guided": "the {o} key that {a} keeps",
+  "dragon": "{o} key ({a})"
+ },
+ "setup.ex.models.found.does": {
+  "guided": "Adds what already runs on this computer or what you already pay for: {list}. The jobs table then picks a model for each job.",
+  "dragon": "Add {list}. Jobs table fills in."
+ },
+ "setup.ex.models.found.installs": {
+  "guided": "Nothing. A key goes into this computer's keyring, never into a file.",
+  "dragon": "Nothing. Keys go to the keyring."
+ },
+ "setup.ex.models.found.cost": {
+  "guided": "A local server is free. A key costs what its provider charges per use.",
+  "dragon": "Local free. Keys per use."
+ },
+ "setup.ex.models.found.leaves": {
+  "guided": "Nothing now. A prompt sent to a cloud model goes to its provider.",
+  "dragon": "Nothing now. Cloud prompts go to the provider."
+ },
+ "setup.ex.harness.found.does": {
+  "guided": "Adds the agents installed here: {list}. Each gets the models the jobs table names, with the effort each job needs.",
+  "dragon": "Add {list} with the jobs table's models."
+ },
+ "setup.ex.harness.found.installs": {
+  "guided": "Nothing. They are installed already.",
+  "dragon": "Nothing."
+ },
+ "setup.ex.harness.found.cost": {
+  "guided": "What your plan with each agent costs. hi.ai adds nothing.",
+  "dragon": "Your plans. Nothing extra."
+ },
+ "setup.ex.harness.found.leaves": {
+  "guided": "Nothing now. Once an agent runs, your prompts go to its provider.",
+  "dragon": "Nothing now. An agent sends prompts to its provider."
+ },
  "setup.ex.helper.does": {
   "guided": "Optional. A second model that judges what your agents did. Express leaves it off. Turn it on in this step when you want it.",
   "dragon": "Optional judge model. Left off."
@@ -1638,6 +1674,50 @@
  "agents.custom.submit": {
   "guided": "Add command",
   "dragon": "Add command"
+ },
+ "agents.jobs.heading": {
+  "guided": "Who does what",
+  "dragon": "Who does what"
+ },
+ "agents.jobs.intro": {
+  "guided": "For each kind of job, the model hi.ai picks now and at which effort. It takes the first one in the list that is set up, installed, answering and not stopped by its usage.",
+  "dragon": "Per job: the model picked now and its effort. First in the list that is set up, installed, answering and not stopped by usage."
+ },
+ "agents.jobs.th.job": {
+  "guided": "Job",
+  "dragon": "Job"
+ },
+ "agents.jobs.th.pick": {
+  "guided": "Picked now",
+  "dragon": "Picked"
+ },
+ "agents.jobs.th.why": {
+  "guided": "Why this job",
+  "dragon": "Why"
+ },
+ "agents.jobs.th.skipped": {
+  "guided": "Not picked",
+  "dragon": "Not picked"
+ },
+ "agents.jobs.fail": {
+  "guided": "The job table could not be read.",
+  "dragon": "Job table not read."
+ },
+ "agents.jobs.at": {
+  "guided": "at",
+  "dragon": "at"
+ },
+ "agents.jobs.none": {
+  "guided": "Nothing can do this now.",
+  "dragon": "Nothing can do this now."
+ },
+ "agents.jobs.off": {
+  "guided": "Waits until you name it in agents.json:",
+  "dragon": "Off until named in agents.json:"
+ },
+ "agents.jobs.own": {
+  "guided": "Your own list.",
+  "dragon": "Your list."
  },
  "agents.calls.heading": {
   "guided": "Calls and cost",
@@ -3943,6 +4023,38 @@
   "guided": "hi.ai could not run its checks.",
   "dragon": "Checks failed to run."
  },
+ "setup.limits.heading": {
+  "guided": "Keys and limits",
+  "dragon": "Keys and limits"
+ },
+ "setup.limits.lead": {
+  "guided": "Where each key is kept, which programs are signed in and how much of each plan is used. Keys are never shown.",
+  "dragon": "Key places, sign-ins, usage. Keys never shown."
+ },
+ "setup.limits.check": {
+  "guided": "Check all",
+  "dragon": "Check all"
+ },
+ "setup.limits.reading": {
+  "guided": "Checking.",
+  "dragon": "Checking."
+ },
+ "setup.limits.keyring": {
+  "guided": "keyring",
+  "dragon": "keyring"
+ },
+ "setup.limits.file": {
+  "guided": "file",
+  "dragon": "file"
+ },
+ "setup.limits.nouse": {
+  "guided": "hi.ai cannot read this plan's usage yet.",
+  "dragon": "usage not readable"
+ },
+ "setup.limits.empty": {
+  "guided": "No keys, sign-ins or plans found yet.",
+  "dragon": "Nothing found."
+ },
  "setup.sign.in": {
   "guided": "signed in",
   "dragon": "signed in"
@@ -3999,6 +4111,110 @@
   "guided": "Add picture or file",
   "dragon": "Add picture or file"
  },
+ "board.mode.direct": {
+  "guided": "Build directly",
+  "dragon": "Build directly"
+ },
+ "board.intent.aria": {
+  "guided": "What, with which skills and model",
+  "dragon": "What, skills, model"
+ },
+ "board.intent.goal": {
+  "guided": "Intent",
+  "dragon": "Intent"
+ },
+ "board.intent.skills": {
+  "guided": "Skills",
+  "dragon": "Skills"
+ },
+ "board.intent.builder": {
+  "guided": "this project's builder",
+  "dragon": "builder"
+ },
+ "board.intent.picked": {
+  "guided": "picked when the card was made",
+  "dragon": "picked"
+ },
+ "board.intent.model": {
+  "guided": "Model",
+  "dragon": "Model"
+ },
+ "board.intent.noskills": {
+  "guided": "not known until its session reports",
+  "dragon": "not known yet"
+ },
+ "board.intent.reading": {
+  "guided": "reading",
+  "dragon": "reading"
+ },
+ "board.intent.none": {
+  "guided": "none loaded",
+  "dragon": "none"
+ },
+ "board.plan.ready": {
+  "guided": "The plan is ready",
+  "dragon": "Plan ready"
+ },
+ "board.plan.read": {
+  "guided": "Read aloud",
+  "dragon": "Read aloud"
+ },
+ "board.plan.go": {
+  "guided": "Go on",
+  "dragon": "Go on"
+ },
+ "board.plan.pause": {
+  "guided": "Pause",
+  "dragon": "Pause"
+ },
+ "board.plan.stop": {
+  "guided": "Stop",
+  "dragon": "Stop"
+ },
+ "board.plan.reading": {
+  "guided": "Reading part",
+  "dragon": "Part"
+ },
+ "board.plan.end": {
+  "guided": "Read to the end. Answer below, or press Yes to go ahead.",
+  "dragon": "Done. Answer or press Yes."
+ },
+ "board.plan.failed": {
+  "guided": "The voice failed.",
+  "dragon": "Voice failed."
+ },
+ "board.plan.press": {
+  "guided": "Press Read aloud to hear the plan.",
+  "dragon": "Press Read aloud."
+ },
+ "board.plan.setup": {
+  "guided": "Reading aloud needs a voice on this computer, a download of about",
+  "dragon": "Voice download, about"
+ },
+ "board.plan.setup2": {
+  "guided": "Set it up now?",
+  "dragon": "Set it up?"
+ },
+ "board.plan.setup.yes": {
+  "guided": "Set it up",
+  "dragon": "Set it up"
+ },
+ "board.plan.setup.no": {
+  "guided": "Not now",
+  "dragon": "Not now"
+ },
+ "board.plan.answer.hint": {
+  "guided": "Your answer to the plan",
+  "dragon": "Your answer"
+ },
+ "board.plan.send": {
+  "guided": "Send answer",
+  "dragon": "Send"
+ },
+ "board.translate.label": {
+  "guided": "Turn the task into a spec first: goal, context, limits and checks. You read and change it before Start.",
+  "dragon": "Spec first (goal, context, limits, checks). Edit before Start."
+ },
  "board.attach.hint": {
   "guided": "Or paste or drop it in the task. Long pasted text is saved as a .txt file.",
   "dragon": "Paste or drop it in the task. Long pasted text is saved as a .txt file."
@@ -4042,6 +4258,14 @@
  "board.close.terminal": {
   "guided": "Close terminal",
   "dragon": "Close terminal"
+ },
+ "board.fold.terminal": {
+  "guided": "Fold the terminal",
+  "dragon": "Fold terminal"
+ },
+ "board.fold.terminal.tip": {
+  "guided": "Fold the terminal away; the agent keeps running",
+  "dragon": "Fold away, agent keeps running"
  },
  "board.write": {
   "guided": "Write or speak",
@@ -6187,6 +6411,54 @@
   "guided": "{name} is now {state}. Claude Code reads this when a new session starts; a session that is already running keeps what it has.",
   "dragon": "{name}: {state}. Applies from the next session; running sessions keep theirs."
  },
+ "skills.watch.cap": {
+  "guided": "Warn when a session starts above (thousand tokens, 0 for never)",
+  "dragon": "Start load warning (thousand tokens, 0 = never)"
+ },
+ "skills.loaded.heading": {
+  "guided": "Skills in the last session",
+  "dragon": "Skills last session"
+ },
+ "skills.loaded.none": {
+  "guided": "No Claude Code session log was found.",
+  "dragon": "No session log found."
+ },
+ "skills.loaded.start": {
+  "guided": "it started with",
+  "dragon": "started with"
+ },
+ "skills.loaded.tokens": {
+  "guided": "tokens",
+  "dragon": "tokens"
+ },
+ "skills.loaded.over": {
+  "guided": "That is above your warning at",
+  "dragon": "Above your warning at"
+ },
+ "skills.loaded.listed": {
+  "guided": "skills were listed by name and one line; a skill costs its full text only when it loads.",
+  "dragon": "skills listed by name and one line; full text only when loaded."
+ },
+ "skills.loaded.agent": {
+  "guided": "the agent picked it from its one line",
+  "dragon": "picked by the agent"
+ },
+ "skills.loaded.typed": {
+  "guided": "you typed it",
+  "dragon": "typed by you"
+ },
+ "skills.loaded.nothing": {
+  "guided": "No skill loaded in this session.",
+  "dragon": "No skill loaded."
+ },
+ "skills.loaded.watch": {
+  "guided": "Usage watch added because",
+  "dragon": "Usage watch added:"
+ },
+ "skills.loaded.nowatch": {
+  "guided": "Usage watch not added in this session.",
+  "dragon": "Usage watch not added."
+ },
  "skills.watch.heading": {
   "guided": "Usage watch",
   "dragon": "Usage watch"
@@ -6216,8 +6488,8 @@
   "dragon": "Off: no session is told to watch. For no helpers, or when you watch yourself."
  },
  "skills.watch.case.auto": {
-  "guided": "Auto applies: the watch counts only for a session that runs helper agents, because several helpers use the limit fast. A session where one model works alone is not watched, because it uses the limit slowly and a watch would only slow it down.",
-  "dragon": "Auto: watch only sessions with helper agents (they use the limit fast). One model alone: not watched (slow use, a watch only slows it)."
+  "guided": "Auto applies: a session gets the watch when it starts its first helper agent, because several helpers use the limit fast, or when a usage window passes your slow down mark. A session where one model works alone at low usage is not watched, because a watch would only slow it down.",
+  "dragon": "Auto: watched from the first helper agent (they use the limit fast) or past your slow down mark. One model alone at low usage: not watched."
  },
  "skills.watch.case.always": {
   "guided": "Always applies: every session is told to watch, with or without helpers. It is the safest and the slowest.",
@@ -7468,8 +7740,8 @@
   "dragon": "Tell every session how to watch the usage"
  },
  "canvas.r.usage-watch.why": {
-  "guided": "When a Claude Code session starts, hi.ai adds a short rule to it from the Usage watch setting on the Skills area: Off adds nothing, Auto says the watch applies only while the session runs helper agents, Always says it applies to every session. The rule names the slow down and park percentages you set and says to go on by itself after the reset. It is text the agent reads; it costs a few lines of context and no tokens to run.",
-  "dragon": "When a Claude Code session starts, hi.ai adds a short rule from the Usage watch setting on the Skills area: Off adds nothing, Auto applies the watch only while the session runs helper agents, Always applies it to every session. The rule names your slow down and park percentages and says to go on by itself after the reset. It is text the agent reads: a few lines of context, no tokens to run."
+  "guided": "hi.ai adds a short rule to a Claude Code session from the Usage watch setting on the Skills area. Off adds nothing. Auto adds it once, when the session starts its first helper agent or a usage window passes your slow down mark. Always adds it when each session starts. The rule names the slow down and park percentages you set and says to go on by itself after the reset. It is text the agent reads; it costs a few lines of context and no tokens to run.",
+  "dragon": "hi.ai adds a short rule from the Usage watch setting on the Skills area. Off: nothing. Auto: once, at the first helper agent or when a usage window passes your slow down mark. Always: at each session start. The rule names your slow down and park percentages and says to go on by itself after the reset. A few lines of context, no tokens to run."
  },
  "canvas.r.hermes.name": {
   "guided": "Hermes follows these rules too",

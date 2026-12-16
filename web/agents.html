@@ -99,6 +99,15 @@ td.n,th.n{text-align:right}
       </form>
     </details>
   </section>
+  <section class="card" id="jobs" aria-live="polite">
+    <h2 data-deck="agents.jobs.heading">Who does what</h2>
+    <p class="sub" data-deck="agents.jobs.intro">For each kind of job, the model hi.ai picks now and at which effort. It takes the first one in the list that is set up, installed, answering and not stopped by its usage.</p>
+    <div class="wrap"><table>
+      <thead><tr><th data-deck="agents.jobs.th.job">Job</th><th data-deck="agents.jobs.th.pick">Picked now</th><th data-deck="agents.jobs.th.why">Why this job</th><th data-deck="agents.jobs.th.skipped">Not picked</th></tr></thead>
+      <tbody id="jobrows"></tbody>
+    </table></div>
+    <p class="sub" id="jobmsg" role="status" data-deck-skip></p>
+  </section>
   <section class="card">
     <h2 data-deck="agents.calls.heading">Calls and cost</h2>
     <div class="wrap"><table>
@@ -389,6 +398,20 @@ addEventListener('DOMContentLoaded', () => {
     }
   })();
 });
+// S133: the job table, the pick for each job now and why the others were not picked
+async function loadJobs() {
+  let d;
+  try { const r = await fetch('/route/all.json'); d = await r.json(); if (!r.ok) throw new Error(d.error); } catch (x) { $('jobmsg').textContent = x.message || deckT('agents.jobs.fail', 'The job table could not be read.'); return; }
+  $('jobrows').replaceChildren(...d.jobs.map(j => {
+    const tr = el('tr');
+    const pick = j.pick ? j.pick.key + (j.pick.effort ? ' ' + deckT('agents.jobs.at', 'at') + ' ' + j.pick.effort : '') : deckT('agents.jobs.none', 'Nothing can do this now.');
+    const skipped = j.skipped.map(s => (s.key || s.try) + ': ' + s.reason);
+    if (j.off.length) skipped.push(deckT('agents.jobs.off', 'Waits until you name it in agents.json:') + ' ' + j.off.join(', '));
+    tr.append(el('td', '', j.name), el('td', '', pick), el('td', '', j.why + (j.from === 'agents.json' ? ' ' + deckT('agents.jobs.own', 'Your own list.') : '')), el('td', '', skipped.join('. ') || '-'));
+    return tr;
+  }));
+}
+loadJobs();
 </script>
 <script src="/catalog.js"></script>
 <script>agentDirectory(document.getElementById('dirbox'));</script>

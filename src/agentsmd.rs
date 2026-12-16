@@ -5,7 +5,7 @@
 use crate::{board, App};
 use axum::{
     extract::{Path as UrlPath, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -42,11 +42,7 @@ pub fn rules_for_agent(agent: Option<&str>) -> (String, bool, Option<String>) {
 
 /// replaces the file in one step, so an agent reading it never sees half of it
 fn write(path: &Path, text: &str) -> Result<(), String> {
-    let tmp = path.with_extension("md.hi-ai.tmp");
-    fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, path)).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("Cannot write {}: {e}", path.display())
-    })
+    crate::savefile::write(path, text).map_err(|e| format!("Cannot write {}: {e}", path.display()))
 }
 
 /// the whole file, only while it is still what the person opened
@@ -119,10 +115,7 @@ pub struct LineEditReq {
     agent: Option<String>,
 }
 
-pub async fn put_line(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<LineEditReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn put_line(Json(r): Json<LineEditReq>) -> Response {
     match edit_line(&crate::projects::folder(), r.agent.as_deref(), r.at, &r.text, &r.seen) {
         Ok((p, text)) => Json(json!({"path": p.display().to_string(), "text": text})).into_response(),
         Err(e) => fail(StatusCode::CONFLICT, e),
@@ -162,10 +155,7 @@ fn fail(code: StatusCode, msg: impl Into<String>) -> Response {
     (code, Json(json!({"error": msg.into()}))).into_response()
 }
 
-pub async fn get(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn get(Query(q): Query<HashMap<String, String>>) -> Response {
     let (filename, agent_reads, agent_name) = rules_for_agent(q.get("agent").map(String::as_str));
     let path = crate::projects::folder().join(&filename);
     let text = fs::read_to_string(&path).ok();
@@ -189,10 +179,7 @@ pub struct SaveReq {
     agent: Option<String>,
 }
 
-pub async fn put(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<SaveReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn put(Json(r): Json<SaveReq>) -> Response {
     match save_for(&crate::projects::folder(), r.agent.as_deref(), &r.text, &r.seen) {
         Ok(p) => Json(json!({"path": p.display().to_string()})).into_response(),
         Err(e) => fail(StatusCode::CONFLICT, e),
@@ -204,10 +191,7 @@ fn card_of(app: &App, id: &str) -> Option<board::Card> {
 }
 
 /// types the question into the card's terminal
-pub async fn ask(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn ask(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Response {
     if card_of(&app, &id).is_none() {
         return fail(StatusCode::NOT_FOUND, "No such card.");
     }
@@ -221,10 +205,7 @@ pub async fn ask(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>, head
 }
 
 /// the answer so far: {answer, done} from the transcript, or {transcript: false} for an agent that reports none
-pub async fn lesson(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn lesson(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Response {
     let Some(c) = card_of(&app, &id) else { return fail(StatusCode::NOT_FOUND, "No such card.") };
     let folder = c.folder.as_deref().map(crate::projects::expand);
     let answer = c.transcript.as_deref().and_then(crate::session::allowed).and_then(|p| fs::read_to_string(p).ok()).and_then(|t| answer_in(&t));
@@ -243,16 +224,24 @@ pub struct LineReq {
     line: String,
 }
 
-pub async fn add(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>, headers: HeaderMap, Json(r): Json<LineReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn add(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>, Json(r): Json<LineReq>) -> Response {
     let Some(c) = card_of(&app, &id) else { return fail(StatusCode::NOT_FOUND, "No such card.") };
     let Some(folder) = c.folder.as_deref().map(crate::projects::expand) else { return fail(StatusCode::BAD_REQUEST, "This terminal has no project folder.") };
     match add_line(&folder, &r.line) {
         Ok(p) => Json(json!({"path": p.display().to_string()})).into_response(),
         Err(e) => fail(StatusCode::BAD_REQUEST, e),
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/board/{id}/lesson", get(lesson).post(add))
+        .route("/board/{id}/lesson/ask", post(ask))
+        .route("/agents-md.json", get(self::get))
+        .route("/agents-md", post(self::put))
+        .route("/agents-md/line", post(put_line))
 }
 
 #[cfg(test)]
@@ -277,7 +266,7 @@ mod tests {
         assert!(save(&d, "x", "an older text").unwrap_err().contains("changed since"));
         save(&d, "# Rules\n", &now).unwrap();
         assert_eq!(fs::read_to_string(file(&d)).unwrap(), "# Rules\n");
-        assert!(!d.join("AGENTS.md.hi-ai.tmp").exists());
+        assert!(!fs::read_dir(&d).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
         assert_eq!(rules_for_agent(Some("claude")), ("CLAUDE.md".to_string(), true, Some("Claude Code".to_string())));
         assert_eq!(rules_for_agent(Some("gemini")), ("GEMINI.md".to_string(), true, Some("Gemini CLI".to_string())));
         assert_eq!(rules_for_agent(Some("hermes")), ("AGENTS.md".to_string(), true, Some("Hermes Agent".to_string())));

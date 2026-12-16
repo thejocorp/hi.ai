@@ -247,7 +247,7 @@ fn first_call(path: &Path) -> Option<(String, u64, u64)> {
     None
 }
 
-fn sessions(home: &Path) -> Vec<Session> {
+pub(crate) fn sessions(home: &Path) -> Vec<Session> {
     let mut out = vec![];
     let Ok(dirs) = fs::read_dir(home.join("projects")) else { return out };
     for dir in dirs.flatten() {
@@ -470,7 +470,7 @@ fn from_log(path: &Path, own: &[String]) -> Option<(Vec<Part>, Option<f64>)> {
         .into_iter()
         .map(|(name, (kind, chars, counts, from, items))| {
             // shortcut: one rate for all text; tool definitions may pack more characters per token than prose
-            let cost = |c: usize| rate.map_or((c as u64).div_ceil(4), |r| (c as f64 * r).round() as u64);
+            let cost = |c: usize| rate.map_or((c as u64).div_ceil(4), |r| crate::round_to_u64(c as f64 * r));
             let tokens = cost(chars);
             let mut list: Vec<Entry> = items
                 .into_iter()
@@ -494,7 +494,7 @@ fn from_log(path: &Path, own: &[String]) -> Option<(Vec<Part>, Option<f64>)> {
         .collect();
     if let (Some(r), Some(p)) = (rate, parts.iter_mut().find(|p| p.name == CORE)) {
         core.sort_unstable_by(|a, b| b.cmp(a));
-        let top: Vec<String> = core.iter().take(3).map(|(n, name)| format!("{name} {}", thousands((*n as f64 * r).round() as u64))).collect();
+        let top: Vec<String> = core.iter().take(3).map(|(n, name)| format!("{name} {}", thousands(crate::round_to_u64(*n as f64 * r)))).collect();
         p.from = format!("{}; the biggest: {}", p.from, top.join(", "));
     }
     Some((parts, rate.map(|r| (100.0 / r).round() / 100.0)))
@@ -568,7 +568,7 @@ pub fn scan(home: &Path, project: &Path) -> Report {
     parts.sort_by_key(|p| std::cmp::Reverse(p.tokens));
     let known: u64 = parts.iter().map(|p| p.tokens).sum();
     let known_min: u64 = parts.iter().map(|p| p.min).sum();
-    let rest = latest.as_ref().map(|s| s.start as i64 - s.first_message as i64 - known as i64);
+    let rest = latest.as_ref().and_then(|s| i64::try_from(i128::from(s.start) - i128::from(s.first_message) - i128::from(known)).ok());
     sessions.truncate(40);
     Report { agent: "Claude Code", project: project.display().to_string(), parts, source, chars_per_token, known, known_min, latest, rest, sessions }
 }
@@ -749,6 +749,6 @@ mod tests {
         assert!(r.parts.iter().all(|p| p.name != "off"));
         let s = r.latest.unwrap();
         assert_eq!((s.start, s.first_message), (1002, estimate("hello there")));
-        assert_eq!(r.rest, Some(1002 - 3 - r.known as i64));
+        assert_eq!(r.rest, Some(1002 - 3 - i64::try_from(r.known).unwrap()));
     }
 }

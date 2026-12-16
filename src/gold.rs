@@ -6,15 +6,12 @@
 //! best one with their count kept. The facts are cached by file stamps, so a second index of thousands of skills only
 //! looks at what changed.
 
-use crate::{board, App};
 use crate::{
     budget::{estimate, front},
     hygiene,
     skills::{self, label_of},
 };
 use axum::{
-    extract::State,
-    http::HeaderMap,
     response::{IntoResponse, Response},
     Json,
 };
@@ -677,10 +674,7 @@ pub fn summary(ix: &Index) -> Value {
     })
 }
 
-pub async fn index_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn index_route() -> Response {
     let v = tokio::task::spawn_blocking(|| {
         let project = crate::projects::here();
         let ix = build(&sources(project.as_deref(), &added()), Some(&cache_path()));
@@ -968,10 +962,7 @@ fn refresh(project: &Path, key: String) {
 }
 
 /// the gold for a project: its stack, the best skills for it with their cards, and what the index found
-pub async fn gold_route(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Query(q): axum::extract::Query<GoldQuery>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn gold_route(axum::extract::Query(q): axum::extract::Query<GoldQuery>) -> Response {
     let v = tokio::task::spawn_blocking(move || {
         let project = q.project.map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(crate::projects::folder);
         let key = format!("{}|{:?}", project.display(), added());
@@ -1070,9 +1061,8 @@ fn made_list(rec: &Path) -> Vec<PathBuf> {
 
 fn save_made(rec: &Path, list: &[PathBuf]) {
     let names: Vec<String> = list.iter().map(|p| p.display().to_string()).collect();
-    if rec.parent().is_none_or(|d| fs::create_dir_all(d).is_ok()) {
-        let _ = fs::write(rec, serde_json::to_string(&names).unwrap_or_default());
-    }
+    // a record that cannot be kept only means Remove leaves those folders
+    let _ = crate::savefile::save(rec, &names);
 }
 
 /// S100: remembers the folders hi.ai created for a link, so Remove can take them out again
@@ -1127,29 +1117,23 @@ pub fn change(r: &ChangeReq, add: bool) -> Result<Value, String> {
     Ok(json!({"done": done, "errors": errors}))
 }
 
-pub async fn change_route(State(app): State<Arc<App>>, headers: HeaderMap, add: bool, Json(r): Json<ChangeReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn change_route(add: bool, Json(r): Json<ChangeReq>) -> Response {
     match tokio::task::spawn_blocking(move || change(&r, add)).await.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(v) => Json(v).into_response(),
         Err(e) => (axum::http::StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
     }
 }
 
-pub async fn add_route(s: State<Arc<App>>, h: HeaderMap, r: Json<ChangeReq>) -> Response {
-    change_route(s, h, true, r).await
+pub async fn add_route(r: Json<ChangeReq>) -> Response {
+    change_route(true, r).await
 }
 
-pub async fn remove_route(s: State<Arc<App>>, h: HeaderMap, r: Json<ChangeReq>) -> Response {
-    change_route(s, h, false, r).await
+pub async fn remove_route(r: Json<ChangeReq>) -> Response {
+    change_route(false, r).await
 }
 
 fn save_added(list: &[PathBuf]) -> Result<(), String> {
-    let p = added_path();
-    fs::create_dir_all(p.parent().unwrap_or(Path::new(".")))
-        .and_then(|_| fs::write(&p, serde_json::to_vec_pretty(&json!({"folders": list})).unwrap_or_default()))
-        .map_err(|e| format!("Cannot save the sources: {e}"))
+    crate::savefile::save(&added_path(), &json!({"folders": list})).map_err(|e| format!("Cannot save the sources: {e}"))
 }
 
 /// Public sources: git repositories whose own pages and GitHub records name their terms (read with `gh api repos/<repo>`
@@ -1176,10 +1160,7 @@ pub struct PublicReq {
 }
 
 /// on the person's click: a shallow clone of one listed public repository into hi.ai's own folder, added as a source
-pub async fn public_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<PublicReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn public_route(Json(r): Json<PublicReq>) -> Response {
     let res = tokio::task::spawn_blocking(move || -> Result<(), String> {
         if !PUBLIC.iter().any(|p| p.0 == r.repo) {
             return Err("hi.ai gets only the public sources it lists.".into());
@@ -1216,10 +1197,7 @@ pub struct SourceReq {
 }
 
 /// adds a folder to the sources, or takes it out; the list is saved whole
-pub async fn sources_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<SourceReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn sources_route(Json(r): Json<SourceReq>) -> Response {
     let folder = PathBuf::from(r.folder.trim());
     let mut list = added();
     let bad = |m: &str| (axum::http::StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response();
@@ -1234,6 +1212,18 @@ pub async fn sources_route(State(app): State<Arc<App>>, headers: HeaderMap, Json
         Ok(()) => Json(json!({"folders": list})).into_response(),
         Err(e) => bad(&e),
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/gold/index.json", get(index_route))
+        .route("/gold.json", get(gold_route))
+        .route("/gold/add", post(add_route))
+        .route("/gold/remove", post(remove_route))
+        .route("/gold/sources", post(sources_route))
+        .route("/gold/public", post(public_route))
 }
 
 #[cfg(test)]

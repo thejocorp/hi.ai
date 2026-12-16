@@ -31,6 +31,11 @@ textarea{min-height:84px;resize:vertical}
 .flow{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:8px 0 0;padding:0;min-width:0}
 .flow li{font:12px/1.3 var(--mono);color:var(--ink);background:var(--ground);border:1px solid var(--ink);border-radius:8px;padding:1px 7px;max-width:100%;overflow-wrap:anywhere}
 .flow li.done{border-color:transparent}
+.plantext{max-height:50vh;overflow:auto;margin:6px 0;padding-right:4px}
+.plantext p{margin:0 0 8px;padding:2px 6px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.plantext p.now{background:var(--ink);color:var(--ground)}
+.answer{display:flex;gap:6px;align-items:flex-start;margin-top:6px}
+.answer textarea{flex:1;min-width:0}
 .flow li[aria-current=step]{background:var(--ink);color:var(--ground);border-color:var(--mark);font-weight:600}
 #termidea{font-size:13px;white-space:nowrap}
 button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
@@ -80,6 +85,8 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 .add{color:var(--ink)}.del{color:var(--ink);padding-left:4px;border-left:2px solid var(--mark)}
 [hidden]{display:none!important}
 #termbox[hidden]{display:none}
+#termbox.folded #term,#termbox.folded #termbar{display:none}
+#termfold svg{transition:transform .15s}#termbox.folded #termfold svg{transform:rotate(-90deg)}
 #termhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 #termhead h2{margin:0}
 #termstate:empty,#replymsg:empty{display:none}
@@ -114,7 +121,8 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
 @media (max-width:1000px){.cols{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:640px){
   .cols,.row{grid-template-columns:minmax(0,1fr)}
-  body.term-open{overflow:hidden}
+  body.term-open:not(.term-folded){overflow:hidden}
+  #termbox.folded{top:auto;bottom:0;height:auto;padding-bottom:8px;border-top:1px solid var(--ink)}
   #termbox{position:fixed;left:0;right:0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);z-index:40;margin:0;border:0;border-radius:0;padding:8px 10px 0;display:flex;flex-direction:column;gap:8px;background:var(--ground)}
   #termhead{margin-bottom:0;gap:6px 8px;flex:none}
   #termhead h2{flex:1 1 100%;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -195,6 +203,7 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
         </div>
         <div><label for="folder" data-deck="board.folder.label">Folder (optional)</label><input id="folder" data-deck-placeholder="board.folder.placeholder" placeholder="/path/to/project" autocomplete="off" list="folders"><datalist id="folders"></datalist></div>
       </div>
+      <label class="sub"><input type="checkbox" id="translate" checked> <span data-deck="board.translate.label">Turn the task into a spec first: goal, context, limits and checks. You read and change it before Start.</span></label>
       <div class="bar"><button class="main" type="submit" data-deck="board.addtask">Add task</button><button type="button" id="speak" hidden data-deck-aria-label="board.speak.aria" aria-label="Speak"></button><span class="sub" id="msg" role="status"></span></div>
     </form>
   </section>
@@ -207,7 +216,7 @@ button{font:inherit;font-size:15px;border-radius:10px;padding:6px 12px}
   <section id="tasksbox" hidden><p class="sub err" id="tasksmsg" role="status" hidden></p><div class="tlist" id="taskslist"></div></section>
 
   <section class="card" id="termbox" hidden>
-    <div id="termhead"><h2 id="termtitle" data-deck="board.terminal.heading">Terminal</h2><button id="termclose" type="button" class="tbtn" data-deck-aria-label="board.close.terminal" aria-label="Close terminal" data-deck-title="board.close.terminal" title="Close terminal"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button><span id="termtools"></span><a id="termidea" href="/idea" data-deck="board.write">Write or speak</a><button id="termfile" type="button" data-deck="board.attach">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
+    <div id="termhead"><h2 id="termtitle" data-deck="board.terminal.heading">Terminal</h2><button id="termclose" type="button" class="tbtn" data-deck-aria-label="board.close.terminal" aria-label="Close terminal" data-deck-title="board.close.terminal" title="Close terminal"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button><button id="termfold" type="button" class="tbtn" aria-expanded="true" data-deck-aria-label="board.fold.terminal" aria-label="Fold the terminal" data-deck-title="board.fold.terminal.tip" title="Fold the terminal away; the agent keeps running"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button><span id="termtools"></span><a id="termidea" href="/idea" data-deck="board.write">Write or speak</a><button id="termfile" type="button" data-deck="board.attach">Add picture or file</button><input type="file" id="termpick" multiple hidden><span class="sub" id="termstate" role="status"></span></div>
     <div id="term"></div>
     <div id="termbar">
       <p id="termro" class="sub" hidden data-deck="board.only.reading">Only reading: switch on typing at the computer.</p>
@@ -248,6 +257,7 @@ let last = '', open = null, data = null, project = null, boardAt = Date.now();
 async function post(path, body) {
   const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
   if (!r.ok) { let e = r.statusText, j = {}; try { j = await r.json(); e = j.error || e; } catch {} throw Object.assign(new Error(e), {unmerged: !!j.unmerged, needs_confirm: !!j.needs_confirm}); }
+  return r.json().catch(() => ({}));
 }
 const say = (t, bad) => { $('msg').className = bad ? 'sub err' : 'sub'; $('msg').textContent = t; };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -475,6 +485,119 @@ function diffView(c) {
 
 let focusedCard = false;
 
+// S135: a finished plan read aloud on this computer, one paragraph at a time, and answered by voice or by typing.
+// The reader lives outside the cards, so a redraw of the board paints it back instead of stopping it.
+const answerDrafts = {}, heardPlans = new Set();
+let reader = null, speakState = null;
+const planParts = text => text.split(/\n\s*\n/).map(p => p.replace(/[#*`_|>]/g, '').replace(/^\s*[-+]\s+/gm, '').trim()).filter(p => /[\p{L}\p{N}]/u.test(p)).flatMap(p => p.match(/[\s\S]{1,3900}/g))
+  .flatMap(p => p.length <= 600 ? [p] : p.match(/[^.!?]+[.!?]*\s*/g).reduce((a, s) => { if (a.length && (a[a.length - 1] + s).length <= 600) a[a.length - 1] += s; else a.push(s); return a; }, []));
+const sound = text => fetch('/voice/speak', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({text})})
+  .then(async r => r.ok ? URL.createObjectURL(await r.blob()) : Promise.reject(new Error((await r.json().catch(() => ({}))).error || deckT('board.plan.failed', 'The voice failed.'))));
+const plainBtn = (label, fn) => { const b = el('button', '', label); b.type = 'button'; b.onclick = fn; return b; };
+function stopReading() { if (!reader) return; reader.stopped = true; reader.audio.pause(); if (reader.resume) reader.resume(); paintReader(); }
+function paintReader() {
+  document.querySelectorAll('[data-plan]').forEach(box => {
+    const mine = reader && reader.q === box.dataset.plan, on = mine && !reader.stopped && !reader.done;
+    box.querySelectorAll('.plantext p').forEach((p, i) => p.classList.toggle('now', on && i === reader.at));
+    box.querySelector('.readbtn').textContent = on ? (reader.audio.paused ? deckT('board.plan.go', 'Go on') : deckT('board.plan.pause', 'Pause')) : deckT('board.plan.read', 'Read aloud');
+    box.querySelector('.stopbtn').hidden = !on;
+    box.querySelector('.planmsg').textContent = mine && reader.error ? reader.error : on ? deckT('board.plan.reading', 'Reading part') + ' ' + (reader.at + 1) + ' / ' + reader.parts.length : mine && reader.done ? deckT('board.plan.end', 'Read to the end. Answer below, or press Yes to go ahead.') : '';
+  });
+}
+// nothing downloads unasked: the first Read aloud says the size and waits for a yes
+async function voiceReady(ask) {
+  speakState = await fetch('/voice/speak.json').then(r => r.json()).catch(() => ({}));
+  if (speakState.ready) return true;
+  if (!ask || !speakState.can || speakState.running) return false;
+  if (!await hiaiAsk(deckT('board.plan.setup', 'Reading aloud needs a voice on this computer, a download of about') + ' ' + speakState.download_mb + ' MB. ' + deckT('board.plan.setup2', 'Set it up now?'), {yes: deckT('board.plan.setup.yes', 'Set it up'), no: deckT('board.plan.setup.no', 'Not now')})) return false;
+  await fetch('/voice/speak/setup', {method: 'POST'});
+  for (;;) {
+    await new Promise(r => setTimeout(r, 2000));
+    speakState = await fetch('/voice/speak.json').then(r => r.json()).catch(() => ({}));
+    document.querySelectorAll('.planmsg').forEach(m => { m.textContent = speakState.step || ''; });
+    if (!speakState.running) return !!speakState.ready || (say(speakState.error || deckT('board.plan.failed', 'The voice failed.'), true), false);
+  }
+}
+async function readPlan(q, ask) {
+  if (reader && reader.q === q.id && !reader.stopped && !reader.done) { if (reader.audio.paused) reader.audio.play().catch(() => {}); else reader.audio.pause(); paintReader(); return; }
+  stopReading();
+  if (!await voiceReady(ask)) return;
+  // a second Read aloud started while this one waited for the voice
+  stopReading();
+  heardPlans.add(q.id);
+  const r = reader = {q: q.id, parts: planParts(q.detail), at: 0, audio: new Audio(), stopped: false, done: false};
+  r.audio.onplay = r.audio.onpause = paintReader;
+  let next = sound(r.parts[0]);
+  paintReader();
+  while (!r.stopped && r.at < r.parts.length) {
+    let url;
+    try { url = await next; } catch (e) { r.error = e.message; break; }
+    if (r.at + 1 < r.parts.length) next = sound(r.parts[r.at + 1]);
+    r.audio.src = url;
+    paintReader();
+    await new Promise(res => { r.resume = res; r.audio.onended = r.audio.onerror = res; r.audio.play().catch(() => { r.error = deckT('board.plan.press', 'Press Read aloud to hear the plan.'); r.stopped = true; res(); }); });
+    URL.revokeObjectURL(url);
+    if (!r.stopped) r.at++;
+  }
+  r.done = !r.stopped && !r.error;
+  paintReader();
+}
+function planPanel(c, q) {
+  const box = el('div', 'plan'); box.dataset.plan = q.id;
+  const list = el('div', 'plantext');
+  planParts(q.detail).forEach(p => list.append(el('p', '', p)));
+  const play = plainBtn(deckT('board.plan.read', 'Read aloud'), () => readPlan(q, true)); play.classList.add('readbtn');
+  const stop = plainBtn(deckT('board.plan.stop', 'Stop'), stopReading); stop.classList.add('stopbtn');
+  const msg = el('p', 'sub planmsg'); msg.setAttribute('role', 'status');
+  const ta = el('textarea'); ta.rows = 2; ta.value = answerDrafts[q.id] || ''; ta.placeholder = deckT('board.plan.answer.hint', 'Your answer to the plan');
+  ta.setAttribute('aria-label', deckT('board.plan.answer.hint', 'Your answer to the plan')); ta.oninput = () => { answerDrafts[q.id] = ta.value; };
+  const mic = el('button'); mic.type = 'button'; const vmsg = el('p', 'sub');
+  if (window.hiVoice) hiVoice(mic, ta, vmsg);
+  const no = q.choices.findIndex(x => x.keys === '\x1b');
+  // "No" closes the plan prompt and the words go in as the next message; the wait lets the agent's screen get there first
+  // shortcut: a fixed 800 ms, not a read of the screen; read the terminal for the prompt if an agent is slower
+  const send = act(deckT('board.plan.send', 'Send answer'), async () => {
+    const t = ta.value.trim();
+    if (!t) { ta.focus(); return; }
+    stopReading();
+    if (no >= 0) await post('/board/' + c.id + '/answer', {question: q.id, choice: no});
+    await new Promise(r => setTimeout(r, 800));
+    await post('/board/' + c.id + '/send', {text: t});
+    delete answerDrafts[q.id];
+  });
+  const row = el('div', 'answer'), bar = el('div', 'bar');
+  row.append(ta, mic); bar.append(play, stop);
+  box.append(list, bar, msg, row, vmsg, send);
+  // read by itself once, and only while this page is in front: over a game or a stream it waits for a press
+  if (!heardPlans.has(q.id)) {
+    const go = () => { if (!heardPlans.has(q.id) && document.querySelector('[data-plan="' + q.id + '"]')) voiceReady(false).then(ok => { if (ok) readPlan(q, false); }); };
+    if (document.hasFocus()) setTimeout(go, 0); else addEventListener('focus', go, {once: true});
+  }
+  setTimeout(paintReader, 0);
+  return box;
+}
+
+// S133: what the card is for, which skills its session loaded and which model works on it, before the six steps
+const skillsFor = {};
+function intentView(c) {
+  const goal = ((c.brief || '').match(/^Goal: (.*)$/m) || [])[1] || c.task || '';
+  const ol = el('ol', 'flow');
+  ol.setAttribute('aria-label', deckT('board.intent.aria', 'What, with which skills and model'));
+  const known = skillsFor[c.id];
+  const skills = !c.transcript ? deckT('board.intent.noskills', 'not known until its session reports')
+    : !known || known.pending ? deckT('board.intent.reading', 'reading')
+    : known.skills.length ? known.skills.map(s => s.name).join(', ') : deckT('board.intent.none', 'none loaded');
+  const builder = project && project.roles && project.roles.builder;
+  const model = (c.shows || c.agent) + (c.mode ? ', ' + c.mode + ' ' + deckT('board.mode.word', 'mode') : '')
+    + ' (' + (builder === c.agent ? deckT('board.intent.builder', "this project's builder") : deckT('board.intent.picked', 'picked when the card was made')) + ')';
+  for (const [step, state] of [[deckT('board.intent.goal', 'Intent'), goal.length > 140 ? goal.slice(0, 139) + '…' : goal], [deckT('board.intent.skills', 'Skills'), skills], [deckT('board.intent.model', 'Model'), model]]) ol.append(el('li', 'done', step + ': ' + state));
+  if (c.transcript && (!known || Date.now() - known.at > 30000)) {
+    skillsFor[c.id] = known ? Object.assign(known, {at: Date.now()}) : {skills: [], pending: true, at: Date.now()};
+    fetch('/board/' + c.id + '/skills.json').then(r => r.ok ? r.json() : null).then(d => { if (d) { skillsFor[c.id] = Object.assign(d, {at: Date.now()}); if (!known) load(true); } }).catch(() => {});
+  }
+  return ol;
+}
+
 function flowView(c) {
   const brief = c.brief_writing ? 'being written'
     : (c.brief && c.brief.trim()) ? 'written'
@@ -522,7 +645,12 @@ function card(c) {
   k.append(el('p', '', c.task || deckT('board.session.terminal', 'Terminal session') + ' (' + (c.shows || c.agent) + ')'));
   const who = el('div', 'meta', (c.shows || c.agent) + (c.folder ? ' in ' + c.folder : '')); if (c.about) who.title = c.about; k.append(who);
   if (c.mode) k.append(el('span', 'modechip', c.mode + ' ' + deckT('board.mode.word', 'mode')));
-  if (!c.session) k.append(flowView(c));
+  if (c.mode === 'plan' && (c.column === 'backlog' || c.column === 'context_ready')) {
+    const direct = el('button', 'sub', deckT('board.mode.direct', 'Build directly')); direct.type = 'button';
+    direct.onclick = () => post('/board/' + c.id + '/mode', {mode: ''}).then(() => load(true)).catch(x => say(x.message, true));
+    k.append(direct);
+  }
+  if (!c.session) k.append(intentView(c), flowView(c));
   if (!c.session && (c.column === 'backlog' || c.column === 'context_ready')) {
     const saved = c.brief || '';
     if (briefDrafts[c.id] === saved) delete briefDrafts[c.id];
@@ -563,7 +691,8 @@ function card(c) {
   if (c.column === 'running' && c.questions.length) {
     k.append(el('span', 'need', deckT('board.needs.you', 'Needs you')));
     c.questions.forEach(q => {
-      const d = el('div', 'q'); d.append(el('b', '', q.kind === 'permission' ? deckT('board.permission', 'Permission:') + ' ' + q.tool : deckT('board.question', 'Question')), el('pre', '', q.detail));
+      const d = el('div', 'q'), plan = q.tool === 'ExitPlanMode';
+      d.append(el('b', '', plan ? deckT('board.plan.ready', 'The plan is ready') : q.kind === 'permission' ? deckT('board.permission', 'Permission:') + ' ' + q.tool : deckT('board.question', 'Question')), plan ? planPanel(c, q) : el('pre', '', q.detail));
       if (q.kind === 'question') d.append(el('div', 'meta', q.choices.map(x => x.label).join(' / ')));
       const bb = el('div', 'bar');
       q.choices.filter(x => x.keys).forEach((x, xi) => bb.append(act(x.label, () => post('/board/' + c.id + '/answer', {question: q.id, choice: q.choices.indexOf(x)}))));
@@ -690,6 +819,7 @@ async function loadUse() {
   try { useBy = Object.fromEntries(((await (await fetch('/usage.json')).json()).agents || []).map(u => [u.agent, u])); } catch {}
 }
 function render() {
+  if (reader && !reader.stopped && !(data.cards || []).some(c => (c.questions || []).some(q => q.id === reader.q))) stopReading();
   for (const id of Object.keys(briefWaiting)) {
     const c = data.cards.find(x => x.id === id), w = briefWaiting[id];
     if (!c || (!c.brief_writing && ((c.brief || '') !== w.brief || (c.note || '') !== w.note))) { delete briefWaiting[id]; delete briefDrafts[id]; }
@@ -1042,7 +1172,15 @@ function connect(id, mine) {
 function hideTerm() {
   seq++; if (sock) { sock.close(); sock = null; } if (term) { term.dispose(); term = null; }
   open = null; $('termbox').hidden = true; $('termstate').textContent = ''; document.body.classList.remove('term-open');
+  foldTerm(false);
 }
+// folding hides the view only; closing stops the agent
+function foldTerm(on) {
+  $('termbox').classList.toggle('folded', on); document.body.classList.toggle('term-folded', on);
+  $('termfold').setAttribute('aria-expanded', String(!on));
+  if (!on) fitTerm();
+}
+$('termfold').onclick = () => foldTerm(!$('termbox').classList.contains('folded'));
 const closeTerm = () => open && hiaiTermClose(open, () => { hideTerm(); load(true); });
 $('termclose').onclick = closeTerm;
 const robs = new ResizeObserver(fitTerm);
@@ -1165,7 +1303,8 @@ $('form').onsubmit = async e => {
     const info = modeInfoFor(selectedExe(), wantMode);
     const body = {task: $('task').value, agent: $('agent').value, folder: $('folder').value};
     if (info.send) body.mode = info.send;
-    await post('/board/new', body);
+    const card = await post('/board/new', body);
+    if ($('translate').checked && card.id) await post('/board/' + card.id + '/translate').catch(x => say(x.message, true));
     $('task').value = ''; await load(true);
   } catch (x) { say(x.message, true); }
 };

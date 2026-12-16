@@ -11,7 +11,7 @@ use crate::{
 };
 use axum::{
     extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -92,7 +92,7 @@ pub fn entries(cfg: &Config, path: &OsStr) -> Vec<Value> {
                 "command": a.command, "interactive": a.interactive,
                 "flag": a.model_flag, "terminal": a.interactive.as_ref().is_some_and(|c| !c.is_empty()),
                 "models": models, "jobs": jobs(&role, &a.name, None),
-                "efforts": crate::names::effort_levels(&program(a.interactive.as_deref().filter(|c| !c.is_empty()).unwrap_or(&a.command))),
+                "efforts": crate::names::effort_levels(a.interactive.as_deref().filter(|c| !c.is_empty()).unwrap_or(&a.command)),
             })
         })
         .collect()
@@ -290,7 +290,7 @@ fn apply(o: &mut Map<String, Value>, r: &Req) -> Result<(), String> {
                     let cmd: Vec<String> =
                         a["interactive"].as_array().filter(|c| !c.is_empty()).or(a["command"].as_array()).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
                     let exe = program(&cmd);
-                    match crate::names::effort_levels(&exe) {
+                    match crate::names::effort_levels(&cmd) {
                         Some(l) if l.contains(&e.as_str()) => {}
                         Some(l) => return Err(format!("{exe} takes the effort {}, not {e}.", l.join(", "))),
                         None => return Err(format!("hi.ai has not checked an effort flag for {exe}, so it cannot set one.")),
@@ -400,17 +400,11 @@ fn page(app: &App) -> Response {
     }
 }
 
-pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn list(State(app): State<Arc<App>>) -> Response {
     page(&app)
 }
 
-pub async fn change_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn change_route(State(app): State<Arc<App>>, Json(r): Json<Req>) -> Response {
     // a removed or renamed agent or model must not leave a project or an open card pointing at nothing
     let (old, new) = (r.model.trim(), r.name.trim());
     let going = match r.op.as_str() {
@@ -501,10 +495,7 @@ pub fn models_for(bin: &str, path: &OsStr) -> Result<Value, StatusCode> {
     models_for_in(bin, path, MODELS_LIMIT)
 }
 
-pub async fn models_route(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<ModelsQuery>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn models_route(Query(q): Query<ModelsQuery>) -> Response {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let bin = q.bin;
     match tokio::task::spawn_blocking(move || models_for(&bin, &path)).await {
@@ -512,6 +503,12 @@ pub async fn models_route(State(app): State<Arc<App>>, headers: HeaderMap, Query
         Ok(Err(code)) => fail(code, "That agent is not in hi.ai's list."),
         Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "Could not ask the agent for its models."),
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/agents.json", get(list)).route("/agents/models.json", get(models_route)).route("/agents/change", post(change_route))
 }
 
 #[cfg(test)]
@@ -675,7 +672,8 @@ mod tests {
             &p,
             json!({"agents": [
             {"name": "coder", "command": ["claude", "-p"], "interactive": ["claude"], "model_flag": "--model", "models": [{"name": "small", "id": "haiku"}]},
-            {"name": "helper", "command": ["hermes", "chat"], "models": [{"name": "default"}]}]})
+            {"name": "helper", "command": ["hermes", "chat"], "models": [{"name": "default"}]},
+            {"name": "mm", "command": ["hi-ai", "ask", "--endpoint", "https://api.minimax.io/v1"], "model_flag": "--model", "models": [{"name": "flash", "id": "MiniMax-M3.1-Flash"}]}]})
             .to_string(),
         )
         .unwrap();
@@ -687,6 +685,12 @@ mod tests {
         assert_eq!(Config::load(&p).unwrap().resolve_interactive("coder/small").unwrap().command, ["claude", "--model", "haiku", "--effort", "high"]);
         assert!(change(&p, &set("coder", "small", "haiku", "huge")).unwrap_err().contains("takes the effort low, medium, high, xhigh, max, not huge"));
         assert!(change(&p, &set("helper", "default", "", "high")).unwrap_err().contains("has not checked an effort flag for hermes"));
+        // MiniMax takes it in the request, as reasoning_effort
+        change(&p, &set("mm", "flash", "MiniMax-M3.1-Flash", "low")).unwrap();
+        assert_eq!(
+            Config::load(&p).unwrap().resolve("mm/flash").unwrap().command,
+            ["hi-ai", "ask", "--endpoint", "https://api.minimax.io/v1", "--model", "MiniMax-M3.1-Flash", "--extra", r#"{"reasoning_effort":"low"}"#]
+        );
         let e = entries(&Config::load(&p).unwrap(), OsStr::new(""));
         assert_eq!((e[0]["models"][0]["shows"].as_str(), e[0]["models"][0]["effort"].as_str(), e[0]["efforts"][0].as_str()), (Some("Haiku 5.5, effort high"), Some("high"), Some("low")));
         assert!(e[0]["models"][0]["about"].as_str().unwrap().contains("by Anthropic"));
@@ -827,24 +831,10 @@ mod tests {
 
         assert_eq!(models_for("no-such-agent", &fake_path), Err(StatusCode::BAD_REQUEST));
 
-        let app = Arc::new(App {
-            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
-            brain: crate::Brain::Dry(Duration::ZERO),
-            run: Default::default(),
-            files: agent::Files { config: d.join("agents.json"), log: d.join("log.jsonl") },
-            usage: Default::default(),
-            board: Arc::new(board::Board::load(d.join("board.json"), "127.0.0.1:1")),
-            phone: Default::default(),
-        });
-        let mut bad_origin = HeaderMap::new();
-        bad_origin.insert(axum::http::header::ORIGIN, "https://evil.example".parse().unwrap());
-        let blocked = models_route(State(app.clone()), bad_origin, Query(ModelsQuery { bin: "claude".into() })).await;
-        assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
-
-        let bad_bin = models_route(State(app.clone()), HeaderMap::new(), Query(ModelsQuery { bin: "no-such".into() })).await;
+        let bad_bin = models_route(Query(ModelsQuery { bin: "no-such".into() })).await;
         assert_eq!(bad_bin.status(), StatusCode::BAD_REQUEST);
 
-        let ok = models_route(State(app), HeaderMap::new(), Query(ModelsQuery { bin: "claude".into() })).await;
+        let ok = models_route(Query(ModelsQuery { bin: "claude".into() })).await;
         assert_eq!(ok.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(ok.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert!(body["none"].as_str().unwrap().contains("Claude Code has no command"));

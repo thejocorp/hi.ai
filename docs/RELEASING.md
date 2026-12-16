@@ -1,6 +1,6 @@
 # Releasing
 
-Releases are built and published in the public [hi.ai-releases](https://github.com/thejocorp/hi.ai-releases) repository, so this code repository can stay private. It holds only what `tools/publish-releases-repo` puts there from this repository: the [packages workflow](../.github/workflows/packages.yml), SECURITY.md and the top and Install part of the README. Run that tool after changing one of them.
+Releases are built and published in the public [hi.ai-releases](https://github.com/thejocorp/hi.ai-releases) repository, so this code repository can stay private. It holds only what `tools/publish-releases-repo` puts there from this repository: the [packages workflow](../.github/workflows/packages.yml), the update check workflow, the issue forms, SECURITY.md, and [tools/releases-readme.md](../tools/releases-readme.md) as its README together with the pictures that README shows (docs/hero.svg, docs/how.svg and the docs/screens files it names). Run that tool after changing one of them.
 
 1. `tools/release 0.1.1` sets the version in Cargo.toml, desktop/window/Cargo.toml and desktop/window/tauri.conf.json and commits it.
 2. Push that commit to thejocorp/hi.ai on GitHub, tag it there with a line about what changed, and start the release. The app shows the tag's text in its update question.

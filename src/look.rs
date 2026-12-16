@@ -3,22 +3,14 @@
 //! {"mode":"light"} (the dark blue look) to "python"; any other missing, unreadable or unknown pick falls back to
 //! designs.json's default.
 
-use crate::{board, App};
 use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{
-    borrow::Cow,
-    collections::HashMap,
-    fs,
-    path::Path,
-    sync::{Arc, OnceLock},
-};
+use std::{borrow::Cow, collections::HashMap, fs, path::Path, sync::OnceLock};
 
 /// served as /designs.json and /lines.json: the design list and a live switch read them in the page
 pub const DESIGNS_JSON: &str = include_str!("../web/designs.json");
@@ -172,7 +164,7 @@ fn logo_width(svg: &str) -> Option<u32> {
     let vb = svg.split("viewBox=\"").nth(1)?.split('"').next()?;
     let mut parts = vb.split_whitespace();
     let (_, _, w, h) = (parts.next()?, parts.next()?, parts.next()?.parse::<f64>().ok()?, parts.next()?.parse::<f64>().ok()?);
-    (h > 0.0).then(|| (28.0 * w / h).round() as u32)
+    (h > 0.0).then(|| u32::try_from(crate::round_to_u64(28.0 * w / h)).unwrap_or(u32::MAX))
 }
 
 /// the width attribute of `id`'s logo at height 28, from its SVG viewBox
@@ -320,49 +312,35 @@ pub struct Req {
     design: String,
 }
 
-fn set_in(app: &App, headers: &HeaderMap, dir: &Path, id: &str) -> Response {
-    if let Err(e) = board::guard(app, headers) {
-        return e.into_response();
-    }
+fn set_in(dir: &Path, id: &str) -> Response {
     if !catalog().has(id) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("There is no design named {id}.")}))).into_response();
     }
-    match fs::create_dir_all(dir).and_then(|_| {
-        // write beside, then rename: the window polls this file and must never see it half written
-        let tmp = dir.join("look.json.tmp");
-        fs::write(&tmp, json!({"design": id}).to_string() + "\n")?;
-        fs::rename(&tmp, dir.join("look.json"))
-    }) {
+    // the window polls this file, so it is replaced in one step
+    match crate::savefile::save(&dir.join("look.json"), &json!({"design": id})) {
         Ok(()) => Json(json!({"design": id})).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("Cannot keep the design: {e}")}))).into_response(),
     }
 }
 
 /// POST /look: keeps the pick in look.json; then the tray and the installed icons follow, after the answer
-pub async fn set(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    let res = set_in(&app, &headers, &crate::agent::config_dir(), &r.design);
+pub async fn set(Json(r): Json<Req>) -> Response {
+    let res = set_in(&crate::agent::config_dir(), &r.design);
     if res.status().is_success() {
         tokio::spawn(crate::desktop::follow_design(r.design));
     }
     res
 }
 
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::post;
+    axum::Router::new().route("/look", post(set))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn test_app() -> Arc<App> {
-        let board = crate::board::Board::load(std::env::temp_dir().join(format!("hiai-look-board-{}.json", std::process::id())), "127.0.0.1:1");
-        Arc::new(App {
-            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
-            brain: crate::Brain::Dry(std::time::Duration::ZERO),
-            run: Default::default(),
-            files: crate::agent::Files { config: Path::new("/nonexistent/agents.json").into(), log: Path::new("/nonexistent/log").into() },
-            usage: Default::default(),
-            board: Arc::new(board),
-            phone: Default::default(),
-        })
-    }
 
     #[test]
     fn dress_marks_every_design_and_fills_heads_and_logo() {
@@ -460,24 +438,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn set_checks_origin_rejects_unknown_design_and_writes_look_json() {
+    async fn set_rejects_an_unknown_design_and_writes_look_json() {
         let d = crate::agent::tests::tmp("look-set");
-        let app = test_app();
-        let mut own = HeaderMap::new();
-        own.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        let mut foreign = HeaderMap::new();
-        foreign.insert(axum::http::header::ORIGIN, "http://evil.example".parse().unwrap());
-
-        assert_eq!(set(State(app.clone()), HeaderMap::new(), Json(Req { design: "rust".into() })).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(set(State(app.clone()), foreign, Json(Req { design: "rust".into() })).await.status(), StatusCode::FORBIDDEN);
-
-        let bad = set(State(app.clone()), own.clone(), Json(Req { design: "nope".into() })).await;
+        let bad = set(Json(Req { design: "nope".into() })).await;
         assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
         let body = axum::body::to_bytes(bad.into_body(), 1 << 16).await.unwrap();
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["error"], "There is no design named nope.");
 
-        let ok = set_in(&app, &own, &d, "rust");
+        let ok = set_in(&d, "rust");
         assert_eq!(ok.status(), StatusCode::OK);
         let ok_body: Value = serde_json::from_slice(&axum::body::to_bytes(ok.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert_eq!(ok_body, json!({"design": "rust"}));

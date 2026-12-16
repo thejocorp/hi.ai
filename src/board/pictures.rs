@@ -244,20 +244,14 @@ fn reply_json(id: &str) -> Value {
     json!({"pictures": pics})
 }
 
-pub async fn take_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn take_card(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match take(&app, &id).await {
         Ok(_) => Json(reply_json(&id)).into_response(),
         Err(r) => r.into_response(),
     }
 }
 
-pub async fn picture_file(State(app): State<Arc<App>>, Path((id, width)): Path<(String, String)>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn picture_file(State(app): State<Arc<App>>, Path((id, width)): Path<(String, String)>) -> Response {
     let w = match width.as_str() {
         "1440" => 1440,
         "390" => 390,
@@ -301,12 +295,6 @@ mod tests {
         let (_, done) = tokio::sync::watch::channel(true);
         let state = Arc::new(PreviewState { port, up: AtomicBool::new(true), ended: Mutex::new(None) });
         b.previews.lock().unwrap().insert(id.into(), PreviewRun { state, stop, done });
-    }
-
-    fn own_origin() -> HeaderMap {
-        let mut h = HeaderMap::new();
-        h.insert(header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        h
     }
 
     #[cfg(unix)]
@@ -361,17 +349,7 @@ mod tests {
         assert_eq!(take(&app, &id).await.unwrap_err().0, StatusCode::CONFLICT);
 
         // write guard on POST, read guard on GET
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        let mut cross = HeaderMap::new();
-        cross.insert("sec-fetch-site", "cross-site".parse().unwrap());
-        for h in [HeaderMap::new(), foreign.clone()] {
-            assert_eq!(take_card(State(app.clone()), Path(id.clone()), h).await.status(), StatusCode::FORBIDDEN);
-        }
-        for h in [foreign, cross] {
-            assert_eq!(picture_file(State(app.clone()), Path((id.clone(), "1440".into())), h).await.status(), StatusCode::FORBIDDEN);
-        }
-        assert_eq!(take_card(State(app.clone()), Path(id), own_origin()).await.status(), StatusCode::CONFLICT);
+        assert_eq!(take_card(State(app.clone()), Path(id)).await.status(), StatusCode::CONFLICT);
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -403,16 +381,16 @@ mod tests {
 
         // GET serves image/png for 1440 and 390, and 404 for other widths or bad ids
         for w in ["1440", "390"] {
-            let res = picture_file(State(app.clone()), Path((id.clone(), w.into())), HeaderMap::new()).await;
+            let res = picture_file(State(app.clone()), Path((id.clone(), w.into()))).await;
             assert_eq!(res.status(), StatusCode::OK);
             assert_eq!(res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()), Some("image/png"));
             let body = axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap();
             assert!(body.starts_with(b"PNG1-"));
         }
         for bad_w in ["800", "1441", "nope"] {
-            assert_eq!(picture_file(State(app.clone()), Path((id.clone(), bad_w.into())), HeaderMap::new()).await.status(), StatusCode::NOT_FOUND);
+            assert_eq!(picture_file(State(app.clone()), Path((id.clone(), bad_w.into()))).await.status(), StatusCode::NOT_FOUND);
         }
-        assert_eq!(picture_file(State(app.clone()), Path(("../evil".into(), "1440".into())), HeaderMap::new()).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(picture_file(State(app.clone()), Path(("../evil".into(), "1440".into()))).await.status(), StatusCode::NOT_FOUND);
 
         // running again replaces older files
         write_script(&script, "#!/bin/sh\nout=\"\"\nfor a in \"$@\"; do\n  case \"$a\" in --screenshot=*) out=\"${a#--screenshot=}\" ;; esac\ndone\n[ -n \"$out\" ] && printf 'PNG2' > \"$out\"\n");

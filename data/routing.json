@@ -1,0 +1,56 @@
+{
+  "about": "Which model does which job, best first. A candidate is a model as the catalog names it, with an effort after @, or \"local\" for any model on a server on this computer. hi.ai takes the first candidate that an agent in agents.json carries, whose program is installed, whose server answers and whose usage has not said stop. \"off\" lists candidates that wait until the person names them in agents.json \"routes\", which replaces a job's list with \"agent/model@effort\" entries.",
+  "checked": "2026-11-21",
+  "jobs": [
+    {
+      "job": "translate",
+      "name": "Turn words into a spec",
+      "why": "A short, cheap call that rewrites a request as goal, context, constraints and checks.",
+      "try": ["MiniMax-M3.1-Flash@low", "local"]
+    },
+    {
+      "job": "idea",
+      "name": "Idea box",
+      "why": "Turns a rough idea into a clear task for an agent. You pick it in Setup.",
+      "try": []
+    },
+    {
+      "job": "judge",
+      "name": "Reports",
+      "why": "Checks the claims in a report. Not set: the idea box agent does it.",
+      "try": []
+    },
+    {
+      "job": "private",
+      "name": "Private work",
+      "why": "Work that must not leave this computer.",
+      "local_only": true,
+      "try": ["local"]
+    },
+    {
+      "job": "triage",
+      "name": "Small tasks",
+      "why": "Quick, clear tasks in one place.",
+      "try": ["claude-haiku-5-5@low", "gemini-4-hydrogen@low", "gemini-4-hydrogen@medium"]
+    },
+    {
+      "job": "feature",
+      "name": "Features",
+      "why": "Normal coding across a few files.",
+      "try": ["claude-sonnet-5-5@medium", "gemini-4-argon@medium", "claude-sonnet-5-5@high", "gemini-4-argon@high"]
+    },
+    {
+      "job": "plan-long",
+      "name": "Long plans",
+      "why": "Plans that span many parts and long context.",
+      "try": ["gemini-4-neon@high", "gemini-4-neon@xhigh"]
+    },
+    {
+      "job": "deep",
+      "name": "Hard problems",
+      "why": "Design and debugging where a wrong answer costs most.",
+      "try": ["claude-opus-5-5@high", "claude-fable-5-2@xhigh"],
+      "off": ["gemini-4-carbon@high"]
+    }
+  ]
+}

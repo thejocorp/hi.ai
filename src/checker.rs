@@ -4,10 +4,10 @@
 //! The description overlap check borrows the idea of run-evals.js in addyosmani/agent-skills (MIT): warn at 0.5, error at 0.75.
 //! The code here is written fresh.
 
-use crate::{agent, board, budget, hygiene, session, setup, skills, App};
+use crate::{agent, budget, hygiene, session, setup, skills, App};
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -92,8 +92,26 @@ pub fn start_load(r: &budget::Report) -> Vec<Finding> {
         "start",
         "note",
         "Only one agent's start load is measured",
-        format!("hi.ai reads the session log of {} only; the other agents' rules and skills are checked below by their files", r.agent),
+        format!("hi.ai reads the session log of {} only; the other agents' skill lists are estimated from their folders (4 characters to a token)", r.agent),
     ));
+    out
+}
+
+/// the other agents: what their skill lists cost at start, estimated from the name and description in each skills folder
+/// (shortcut: the agent's rules file is not added, since the catalog names it without its folder; measure it when a log reader exists)
+pub fn agent_start(pl: &[skills::Place]) -> Vec<Finding> {
+    let rows = skills::scan(pl);
+    let mut out = vec![];
+    for p in pl.iter().filter(|p| p.agent != "claude" && p.scope == "you" && p.dir.is_dir()) {
+        let mine: Vec<&Value> = rows.iter().filter(|r| r["at"].get(p.key()).is_some()).collect();
+        let tokens: u64 = mine.iter().map(|r| budget::estimate(&format!("{} {}", r["name"].as_str().unwrap_or_default(), r["description"].as_str().unwrap_or_default()))).sum();
+        out.push(f(
+            "start",
+            if tokens > START_WARN { "warn" } else { "ok" },
+            format!("{} lists about {} tokens of skills before your first word", p.agent, budget::thousands(tokens)),
+            format!("estimate from {} ({}): {}; flagged over {}", p.dir.display(), plural(mine.len(), "skill", "skills"), "name and description of each", budget::thousands(START_WARN)),
+        ));
+    }
     out
 }
 
@@ -275,12 +293,13 @@ pub fn tools(r: &setup::Report) -> Vec<Finding> {
 pub async fn run_all() -> (Vec<Finding>, Vec<(&'static str, u64)>) {
     let (mut out, mut steps) = tokio::task::spawn_blocking(|| {
         let (mut o, mut steps) = (vec![], vec![]);
-        let mut lap = |name: &'static str, t: std::time::Instant| steps.push((name, t.elapsed().as_millis() as u64));
+        let mut lap = |name: &'static str, t: std::time::Instant| steps.push((name, u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)));
         let t = std::time::Instant::now();
         let (r, checks, pl) = (budget::scan_default(), hygiene::scan_default(), skills::places_default());
         lap("read files", t);
         let t = std::time::Instant::now();
         o.extend(start_load(&r));
+        o.extend(agent_start(&pl));
         if let Some(Ok(s)) = r.latest.as_ref().map(|l| session::read(&l.path)) {
             o.extend(growth(&r, &s));
         }
@@ -300,19 +319,16 @@ pub async fn run_all() -> (Vec<Finding>, Vec<(&'static str, u64)>) {
     .unwrap_or_default();
     let t = std::time::Instant::now();
     out.extend(tools(&setup::report(&crate::agent::Files::default_paths(), false).await));
-    steps.push(("tools", t.elapsed().as_millis() as u64));
+    steps.push(("tools", u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)));
     (out, steps)
 }
 
-pub async fn route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn route(State(app): State<Arc<App>>) -> Response {
     let t = std::time::Instant::now();
     let (mut findings, steps) = run_all().await;
     let a = app.clone();
     findings.extend(tokio::task::spawn_blocking(move || crate::board::testset::stale(&a, &crate::projects::path())).await.unwrap_or_default());
-    Json(json!({"findings": findings, "ms": t.elapsed().as_millis() as u64, "steps": steps})).into_response()
+    Json(json!({"findings": findings, "ms": u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX), "steps": steps})).into_response()
 }
 
 // ---------- layer 2: the judge choice (off by default) ----------
@@ -372,19 +388,13 @@ pub fn keep_claims(claims: &[Value], proof: &str) -> Vec<Value> {
         .collect()
 }
 
-pub async fn judge_get(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn judge_get(State(app): State<Arc<App>>) -> Response {
     let fits = tokio::task::spawn_blocking(crate::local::local_picks).await.is_ok_and(|p| p["picks"].as_array().is_some_and(|a| a.iter().any(|m| m["fit"] == "fits")));
     let agents: Vec<String> = crate::agent::Config::load(&app.files.config).map(|c| c.agents.iter().filter(|a| may_judge(a, WORKER)).map(|a| a.name.clone()).collect()).unwrap_or_default();
     Json(json!({"choice": judge_load(), "options": judge_options(fits, &agents), "judge_runs": true})).into_response()
 }
 
-pub async fn judge_set(State(app): State<Arc<App>>, headers: HeaderMap, Json(v): Json<Value>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn judge_set(Json(v): Json<Value>) -> Response {
     let bad = |m: &str| (StatusCode::BAD_REQUEST, Json(json!({"error": m}))).into_response();
     let mode = v["mode"].as_str().unwrap_or_default();
     let choice = match mode {
@@ -448,10 +458,7 @@ async fn judge_ask(files: &agent::Files, choice: &Value, prompt: &str) -> Result
     }
 }
 
-pub async fn ask_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(v): Json<Value>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn ask_route(State(app): State<Arc<App>>, Json(v): Json<Value>) -> Response {
     let bad = |c: StatusCode, m: &str| (c, Json(json!({"error": m}))).into_response();
     let choice = judge_load();
     if choice["mode"] == "off" {
@@ -482,19 +489,13 @@ fn answers_file() -> std::path::PathBuf {
     crate::agent::config_dir().join("checker-answers.json")
 }
 
-pub async fn answers_get(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn answers_get() -> Response {
     let v = std::fs::read_to_string(answers_file()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     Json(v).into_response()
 }
 
 /// {"id": ..., "answer": "yes" | "no" | null}
-pub async fn answers_set(State(app): State<Arc<App>>, headers: HeaderMap, Json(v): Json<Value>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn answers_set(Json(v): Json<Value>) -> Response {
     let id = v["id"].as_str().unwrap_or_default();
     if id.is_empty() || id.len() > 80 {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "No finding id."}))).into_response();
@@ -515,6 +516,16 @@ pub async fn answers_set(State(app): State<Arc<App>>, headers: HeaderMap, Json(v
         Ok(()) => Json(all).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("Could not save: {e}")}))).into_response(),
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/checker.json", get(route))
+        .route("/checker/judge", get(judge_get).post(judge_set))
+        .route("/checker/ask", post(ask_route))
+        .route("/checker/answers", get(answers_get).post(answers_set))
 }
 
 #[cfg(test)]
@@ -556,6 +567,23 @@ mod tests {
         let out = files(&[c]);
         assert_eq!(out[0].level, "warn");
         assert!(out[1].proof.starts_with("/home/x/CLAUDE.md (160 lines"), "{out:?}");
+    }
+
+    #[test]
+    fn every_agent_with_a_skills_folder_gets_a_start_estimate() {
+        let d = std::env::temp_dir().join(format!("hiai-agstart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mut pl = vec![];
+        for a in ["gemini", "codex", "claude"] {
+            let s = d.join(a).join("s1");
+            std::fs::create_dir_all(&s).unwrap();
+            std::fs::write(s.join("SKILL.md"), format!("---\nname: s1\ndescription: Use when {a} needs it\n---\nbody\n")).unwrap();
+            pl.push(skills::Place { agent: Box::leak(a.to_string().into_boxed_str()), scope: "you", dir: d.join(a) });
+        }
+        let out = agent_start(&pl);
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert!(out.iter().all(|x| x.level == "ok" && x.area == "start") && out[0].title.starts_with("gemini lists about "), "{out:?}");
     }
 
     #[test]

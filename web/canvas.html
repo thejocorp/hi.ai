@@ -239,11 +239,19 @@ button.cp{font:12px var(--mono);padding:3px 9px}
     </fieldset>
     <p class="more" id="wcase"></p>
     <div class="wn"><label><span data-deck="skills.watch.slow">Slow down at</span> <input type="number" id="wslow" min="10" max="95"></label>
-    <label><span data-deck="skills.watch.park">Park helpers at</span> <input type="number" id="wpark" min="10" max="99"></label></div>
+    <label><span data-deck="skills.watch.park">Park helpers at</span> <input type="number" id="wpark" min="10" max="99"></label>
+    <label><span data-deck="skills.watch.cap">Warn when a session starts above (thousand tokens, 0 for never)</span> <input type="number" id="wcap" min="0" max="2000"></label></div>
     <p class="more" data-deck="skills.watch.resume">After the reset: automatic.</p>
     <div class="ambar"><button id="wsave" type="button" data-deck="skills.watch.save">Save</button><button id="wdef" type="button" data-deck="skills.watch.defaults">Use the defaults</button></div>
     <p class="more"><b data-deck="skills.watch.preview">What a session is told:</b> <span id="wtext"></span></p>
     <p class="sub" id="wmsg" role="status"></p>
+  </section>
+
+  <section class="card" id="loaded" aria-live="polite">
+    <h2 data-deck="skills.loaded.heading">Skills in the last session</h2>
+    <p class="sub" id="ldhead"></p>
+    <ul id="ldlist"></ul>
+    <p class="more" id="ldwatch"></p>
   </section>
 
   <section class="card" id="skills" aria-live="polite">
@@ -712,7 +720,7 @@ const WCASE = {off: () => deckT('skills.watch.case.off', 'Off applies.'), auto: 
 const wMode = () => document.querySelector('input[name=wmode]:checked')?.value || 'auto';
 function showWatch(d) {
   const w = d.watch; document.querySelector('input[name=wmode][value=' + w.mode + ']').checked = true;
-  $('wslow').value = w.slow; $('wpark').value = w.park; $('wcase').textContent = WCASE[w.mode]();
+  $('wslow').value = w.slow; $('wpark').value = w.park; $('wcap').value = w.cap || 0; $('wcase').textContent = WCASE[w.mode]();
   $('wtext').textContent = d.text || deckT('skills.watch.nothing', 'Nothing.');
 }
 async function loadWatch() {
@@ -722,10 +730,26 @@ let wDefault = {slow: 70, park: 85};
 async function saveWatch(w) {
   try { showWatch(await rpost('/skills/watch', w)); $('wmsg').textContent = deckT('skills.watch.saved', 'Saved.'); } catch (x) { $('wmsg').textContent = x.message; }
 }
-$('wsave').onclick = () => saveWatch({mode: wMode(), slow: +$('wslow').value, park: +$('wpark').value});
-$('wdef').onclick = () => saveWatch({mode: wMode(), slow: wDefault.slow, park: wDefault.park});
+$('wsave').onclick = () => saveWatch({mode: wMode(), slow: +$('wslow').value, park: +$('wpark').value, cap: +$('wcap').value});
+$('wdef').onclick = () => saveWatch({mode: wMode(), slow: wDefault.slow, park: wDefault.park, cap: wDefault.cap || 0});
 document.querySelectorAll('input[name=wmode]').forEach(r => r.onchange = () => { $('wcase').textContent = WCASE[wMode()](); });
 loadWatch();
+
+// S132: what the last session loaded, how each skill came in and what it cost
+async function loadLoaded() {
+  let d;
+  try { const r = await fetch('/skills/session.json'); d = await r.json(); if (!r.ok || !d.session) throw new Error(d.error); } catch (x) { $('ldhead').textContent = x.message || deckT('skills.loaded.none', 'No Claude Code session log was found.'); return; }
+  const s = d.session;
+  let head = s.project + (s.when ? ', ' + s.when.slice(0, 16).replace('T', ' ') : '') + ': ' + deckT('skills.loaded.start', 'it started with') + ' ' + num(s.start) + ' ' + deckT('skills.loaded.tokens', 'tokens') + '.';
+  if (d.over) head += ' ' + deckT('skills.loaded.over', 'That is above your warning at') + ' ' + num(d.cap) + '.';
+  if (d.listed != null) head += ' ' + num(d.listed) + ' ' + deckT('skills.loaded.listed', 'skills were listed by name and one line; a skill costs its full text only when it loads.');
+  $('ldhead').textContent = head;
+  const how = {agent: deckT('skills.loaded.agent', 'the agent picked it from its one line'), typed: deckT('skills.loaded.typed', 'you typed it')};
+  $('ldlist').replaceChildren(...d.skills.map(k => h('li', '', k.name + ': ' + num(k.tokens) + ' ' + deckT('skills.loaded.tokens', 'tokens') + ', ' + how[k.how] + (k.times > 1 ? ' (' + k.times + 'x)' : '') + '.')));
+  if (!d.skills.length) $('ldlist').replaceChildren(h('li', '', deckT('skills.loaded.nothing', 'No skill loaded in this session.')));
+  $('ldwatch').textContent = d.watch ? deckT('skills.loaded.watch', 'Usage watch added because') + ' ' + d.watch + '.' : deckT('skills.loaded.nowatch', 'Usage watch not added in this session.');
+}
+loadLoaded();
 
 // S100: the skills that fit this project, each with a card to judge it by; an add is a link and only on a click
 let gd = null, gTimer = 0;

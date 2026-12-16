@@ -36,18 +36,6 @@ pub fn limits(data: &Value, now: u64) -> Option<Value> {
     any.then_some(out)
 }
 
-fn save(file: &Path, v: &Value) -> std::io::Result<()> {
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    // one temp file per process: several sessions may tap at once
-    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&tmp, v.to_string())?;
-    std::fs::rename(&tmp, file).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
-}
-
 /// the command line the tap is set as; the tap never runs itself again
 pub fn is_tap(command: &str) -> bool {
     command.trim_end().ends_with(" usage-tap")
@@ -112,7 +100,7 @@ fn run_old(cmd: &str, input: &[u8], limit: Duration) -> Vec<u8> {
 /// a short line when the person has no status line of their own
 fn plain_line(lim: Option<&Value>) -> String {
     let parts: Vec<String> =
-        [("five_hour", "5 hours"), ("seven_day", "week")].iter().filter_map(|(k, name)| Some(format!("{name} {}%", lim?[*k]["used_percentage"].as_f64()?.round() as i64))).collect();
+        [("five_hour", "5 hours"), ("seven_day", "week")].iter().filter_map(|(k, name)| Some(format!("{name} {}%", crate::round_to_u64(lim?[*k]["used_percentage"].as_f64()?)))).collect();
     if parts.is_empty() {
         "usage not shown yet\n".into()
     } else {
@@ -125,7 +113,8 @@ pub fn tap(input: &[u8], now: u64, file: &Path, home: &Path, limit: Duration) ->
     let data: Value = serde_json::from_slice(input).unwrap_or(Value::Null);
     let lim = limits(&data, now);
     if let Some(l) = &lim {
-        let _ = save(file, l);
+        // the status line prints even when its numbers cannot be kept
+        let _ = crate::savefile::save(file, l);
     }
     let folder = data["workspace"]["current_dir"].as_str().or(data["cwd"].as_str()).map(PathBuf::from);
     match previous(folder.as_deref().filter(|f| f.is_absolute()), home) {

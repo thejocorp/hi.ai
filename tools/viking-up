@@ -3,7 +3,7 @@
 #   tools/viking-up         start (hi.ai runs it by itself when ~/.config/hi.ai/viking.json names it in "start")
 #   tools/viking-up stop    stop both servers
 #   VIKING_EMBED=hi.ai tools/viking-up   skip the embedding server here when hi.ai runs it on 127.0.0.1:8095
-# Needs: uv tool install openviking, llama-cpp-python[server] in that tool's Python, the model file below,
+# Needs: uv tool install openviking, llama-cpp-python[server] in that tool's Python (or native llama-server), the model file below,
 # ~/.openviking/ov.conf, the root key in ~/.config/api-keys/openviking and, for every ${NAME_API_KEY} that ov.conf names
 # (the model that writes the summaries), the key in ~/.config/api-keys/name.
 # Both servers listen on 127.0.0.1 only. Logs: ~/.local/state/openviking/
@@ -17,13 +17,25 @@ if [ "${1:-}" = stop ]; then
     for p in embed server; do [ -f "$LOG/$p.pid" ] && kill "$(cat "$LOG/$p.pid")" 2>/dev/null; rm -f "$LOG/$p.pid"; done
     exit 0
 fi
-up http://127.0.0.1:1933/health && exit 0
 if [ "${VIKING_EMBED:-}" != "hi.ai" ] && ! up http://127.0.0.1:1934/v1/models; then
-    setsid nice -n 10 "$PY" -m llama_cpp.server --model "$MODEL" --embedding true --n_ctx 512 \
-        --host 127.0.0.1 --port 1934 >> "$LOG/embed.log" 2>&1 < /dev/null &
+    if [ -x "$PY" ] && "$PY" -c 'import llama_cpp.server' 2>/dev/null; then
+        setsid nice -n 10 "$PY" -m llama_cpp.server --model "$MODEL" --embedding true --n_ctx 512 \
+            --host 127.0.0.1 --port 1934 >> "$LOG/embed.log" 2>&1 < /dev/null &
+    else
+        LLAMA_BIN="$(command -v llama-server 2>/dev/null || true)"
+        [ -z "$LLAMA_BIN" ] && [ -x /usr/local/bin/llama-server ] && LLAMA_BIN=/usr/local/bin/llama-server
+        if [ -n "$LLAMA_BIN" ]; then
+            setsid nice -n 10 "$LLAMA_BIN" -m "$MODEL" --embedding -ngl 0 -c 512 \
+                --host 127.0.0.1 --port 1934 >> "$LOG/embed.log" 2>&1 < /dev/null &
+        else
+            echo "viking-up: neither llama_cpp.server nor llama-server is available" | tee -a "$LOG/embed.log" >&2
+            exit 1
+        fi
+    fi
     echo $! > "$LOG/embed.pid"
     i=0; until up http://127.0.0.1:1934/v1/models || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done
 fi
+up http://127.0.0.1:1933/health && exit 0
 # keys go to the server's environment only (the embedding server above started without them); ov.conf reads them as
 # ${OPENVIKING_ROOT_KEY} and ${NAME_API_KEY}
 for v in $(grep -o '\${[A-Z0-9_]*_API_KEY}' "$HOME/.openviking/ov.conf" | tr -d '${}' | sort -u); do

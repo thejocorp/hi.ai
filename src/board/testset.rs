@@ -170,9 +170,7 @@ impl Board {
             r => r.map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())).map_err(|e| format!("{} could not be read: {e}", p.display()))?,
         };
         let out = f(&mut sets)?;
-        fs::create_dir_all(p.parent().unwrap_or(&p)).map_err(|e| e.to_string())?;
-        let tmp = p.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_string_pretty(&sets).unwrap_or_default()).and_then(|_| fs::rename(&tmp, &p)).map_err(|e| format!("The test set could not be saved: {e}"))?;
+        crate::savefile::save(&p, &sets).map_err(|e| format!("The test set could not be saved: {e}"))?;
         Ok(out)
     }
 
@@ -217,12 +215,8 @@ impl Board {
     }
 
     pub(crate) fn save_run(&self, run: &Run) {
-        let d = self.runs_dir();
-        let _ = fs::create_dir_all(&d);
-        let (p, tmp) = (d.join(format!("{}.json", run.id)), d.join(format!("{}.json.tmp", run.id)));
-        if fs::write(&tmp, serde_json::to_string_pretty(run).unwrap_or_default()).is_ok() {
-            let _ = fs::rename(&tmp, &p);
-        }
+        // a run record that cannot be kept must not stop the run
+        let _ = crate::savefile::save(&self.runs_dir().join(format!("{}.json", run.id)), run);
     }
 
     /// at load no run is going on: a record still "running" was cut off by a restart
@@ -507,7 +501,7 @@ async fn run_task(app: &Arc<App>, plan: &Plan, run: &Run, t: &Task, stop: &mut t
             why = Some(Status::Stopped);
         }
     }
-    o.ms = t0.elapsed().as_millis() as u64;
+    o.ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
     // a check still running ends with the run's end; the agent is stopped and given time to save what it left
     if why.is_some() {
         let _ = b.stop_check(&id).await;
@@ -570,10 +564,7 @@ pub struct ShowQ {
 }
 
 /// the test set, the runs and whether a run could start, for one project
-pub async fn show(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<ShowQ>) -> Response {
-    if let Err(r) = guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn show(State(app): State<Arc<App>>, Query(q): Query<ShowQ>) -> Response {
     let a = app.clone();
     let got = tokio::task::spawn_blocking(move || {
         let store = projects::load(&projects::path());
@@ -604,10 +595,7 @@ fn known(project: &str) -> Result<(), Reply> {
     projects::load(&projects::path()).projects.iter().any(|p| p.id == project).then_some(()).ok_or_else(|| fail(StatusCode::NOT_FOUND, "No such project."))
 }
 
-async fn task_change(app: Arc<App>, headers: HeaderMap, req: TaskReq, op: u8) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn task_change(app: Arc<App>, req: TaskReq, op: u8) -> Response {
     let got = tokio::task::spawn_blocking(move || {
         known(&req.project).map_err(|r| (r.0, reason(&r)))?;
         let bad = |e: String| (StatusCode::BAD_REQUEST, e);
@@ -625,16 +613,16 @@ async fn task_change(app: Arc<App>, headers: HeaderMap, req: TaskReq, op: u8) ->
     }
 }
 
-pub async fn task_add(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<TaskReq>) -> Response {
-    task_change(app, headers, req, 0).await
+pub async fn task_add(State(app): State<Arc<App>>, Json(req): Json<TaskReq>) -> Response {
+    task_change(app, req, 0).await
 }
 
-pub async fn task_edit(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<TaskReq>) -> Response {
-    task_change(app, headers, req, 1).await
+pub async fn task_edit(State(app): State<Arc<App>>, Json(req): Json<TaskReq>) -> Response {
+    task_change(app, req, 1).await
 }
 
-pub async fn task_remove(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<TaskReq>) -> Response {
-    task_change(app, headers, req, 2).await
+pub async fn task_remove(State(app): State<Arc<App>>, Json(req): Json<TaskReq>) -> Response {
+    task_change(app, req, 2).await
 }
 
 #[derive(Deserialize)]
@@ -649,10 +637,7 @@ pub struct RunReq {
 }
 
 /// the person starts a run; it never starts by itself
-pub async fn run_start(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<RunReq>) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn run_start(State(app): State<Arc<App>>, Json(req): Json<RunReq>) -> Response {
     let a = app.clone();
     let got = tokio::task::spawn_blocking(move || {
         let plan = prepare(&a, &req.project, req.model.as_deref(), &projects::path()).map_err(|e| fail(StatusCode::CONFLICT, e))?;
@@ -666,10 +651,7 @@ pub async fn run_start(State(app): State<Arc<App>>, headers: HeaderMap, Json(req
     }
 }
 
-pub async fn run_stop(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn run_stop(State(app): State<Arc<App>>) -> Response {
     if app.board.stop_test_run() {
         StatusCode::ACCEPTED.into_response()
     } else {
@@ -785,10 +767,7 @@ pub struct CompareQ {
 }
 
 /// two of the project's own runs, by the ids its list gave
-pub async fn compare_route(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<CompareQ>) -> Response {
-    if let Err(r) = guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn compare_route(State(app): State<Arc<App>>, Query(q): Query<CompareQ>) -> Response {
     let got = tokio::task::spawn_blocking(move || {
         let runs = app.board.runs_of(&q.project);
         let pick = |id: &str| runs.iter().find(|r| r.id == id).cloned();
@@ -914,24 +893,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_routes_refuse_a_foreign_origin_and_a_second_run() {
+    async fn the_routes_refuse_an_unsaved_project_and_a_stop_without_a_run() {
         let b = Arc::new(board("routes"));
         let app = app(b.clone());
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.test".parse().unwrap());
         let req = || TaskReq { project: "p".into(), id: String::new(), name: "n".into(), task: "t".into() };
-        assert_eq!(task_add(State(app.clone()), foreign.clone(), Json(req())).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(task_edit(State(app.clone()), foreign.clone(), Json(req())).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(task_remove(State(app.clone()), foreign.clone(), Json(req())).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(run_start(State(app.clone()), foreign.clone(), Json(RunReq { project: "p".into(), label: String::new(), from: None, model: None })).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(run_stop(State(app.clone()), foreign.clone()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(show(State(app.clone()), foreign, Query(ShowQ { project: "p".into() })).await.status(), StatusCode::FORBIDDEN);
-        assert!(b.tasks_of("p").is_empty());
-        let mut own = HeaderMap::new();
-        own.insert(header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
         // a project that is not saved is refused, and nothing is written
-        assert_eq!(task_add(State(app.clone()), own.clone(), Json(req())).await.status(), StatusCode::NOT_FOUND);
-        assert_eq!(run_stop(State(app), own).await.status(), StatusCode::CONFLICT);
+        assert_eq!(task_add(State(app.clone()), Json(req())).await.status(), StatusCode::NOT_FOUND);
+        assert!(b.tasks_of("p").is_empty());
+        assert_eq!(run_stop(State(app)).await.status(), StatusCode::CONFLICT);
         let _ = fs::remove_dir_all(b.path.parent().unwrap());
     }
 
@@ -1167,14 +1136,9 @@ mod tests {
         b.save_run(&run("r3", "three", vec![]));
         let app = app(b.clone());
         let q = |a: &str, b: &str| Query(CompareQ { project: "p".into(), a: a.into(), b: b.into() });
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.test".parse().unwrap());
-        assert_eq!(compare_route(State(app.clone()), foreign, q("r1", "r3")).await.status(), StatusCode::FORBIDDEN);
-        let mut own = HeaderMap::new();
-        own.insert(header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        assert_eq!(compare_route(State(app.clone()), own.clone(), q("r1", "r2")).await.status(), StatusCode::NOT_FOUND);
-        assert_eq!(compare_route(State(app.clone()), own.clone(), q("r1", "r9")).await.status(), StatusCode::NOT_FOUND);
-        assert_eq!(compare_route(State(app), own, q("r1", "r3")).await.status(), StatusCode::OK);
+        assert_eq!(compare_route(State(app.clone()), q("r1", "r2")).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(compare_route(State(app.clone()), q("r1", "r9")).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(compare_route(State(app), q("r1", "r3")).await.status(), StatusCode::OK);
         let _ = fs::remove_dir_all(b.path.parent().unwrap());
     }
 

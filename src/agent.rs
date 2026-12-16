@@ -47,7 +47,7 @@ impl Files {
     }
 }
 
-#[derive(Deserialize, Default, Debug)]
+#[derive(Deserialize, Default, Debug, Clone)]
 pub struct Config {
     /// "agent/model" the idea box uses
     #[serde(default)]
@@ -57,12 +57,15 @@ pub struct Config {
     pub judge: String,
     #[serde(default)]
     pub agents: Vec<AgentCfg>,
+    /// the person's own candidates per job ("agent/model@effort"), in place of data/routing.json's
+    #[serde(default)]
+    pub routes: HashMap<String, Vec<String>>,
 }
 
 /// the built-in terminal with the person's own shell
 pub const SHELL: &str = "shell/default";
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Clone)]
 pub struct AgentCfg {
     pub name: String,
     /// the prompt is added as the last argument
@@ -83,7 +86,7 @@ pub struct AgentCfg {
     pub usage: Option<Vec<String>>,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Clone)]
 pub struct ModelCfg {
     /// what pages show
     pub name: String,
@@ -174,8 +177,15 @@ impl Config {
         if let (Some(id), false) = (&m.id, a.model_flag.is_empty()) {
             command.extend([a.model_flag.clone(), id.clone()]);
         }
-        if let Some(e) = m.effort.as_ref().filter(|e| crate::names::effort_levels(&crate::names::exe_of(&command)).is_some_and(|l| l.contains(&e.as_str()))) {
-            command.extend(["--effort".into(), e.clone()]);
+        if let Some(e) = m.effort.as_ref().filter(|e| crate::names::effort_levels(&command).is_some_and(|l| l.contains(&e.as_str()))) {
+            // a model server takes it in the request (MiniMax's reasoning_effort), unless the person wrote their own --extra
+            if command.get(1).is_some_and(|a| a == "ask") {
+                if !command.iter().any(|a| a == "--extra") {
+                    command.extend(["--extra".into(), json!({"reasoning_effort": e}).to_string()]);
+                }
+            } else {
+                command.extend(["--effort".into(), e.clone()]);
+            }
         }
         Ok(Spec { agent: an.into(), model: mn.into(), command, cwd: a.cwd.clone(), task_arg: interactive && a.task_arg, hooks: a.hooks.clone().filter(|_| interactive) })
     }
@@ -356,7 +366,7 @@ pub async fn run_stoppable(spec: &Spec, prompt: &str, who: &str, timeout: Durati
     let used = crate::stream::digest(&stdout).used;
     // the file name only: the arguments could hold a key
     let exe = Path::new(&spec.command[0]).file_name().map(|n| n.to_string_lossy().into_owned());
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     append(
         log,
         &json!({"time": format!("{}Z", calls::iso(now)), "agent": spec.agent, "model": spec.model, "node": who,

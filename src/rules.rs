@@ -4,10 +4,9 @@
 //! and "off" puts those bytes back. Each rule says how strong it is: a hook is agent enforced; a line in a rules file
 //! is only advice the agent may skip.
 
-use crate::{board, App};
 use axum::{
-    extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    extract::Query,
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -18,7 +17,6 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 pub struct Rule {
@@ -81,7 +79,7 @@ pub const RULES: &[Rule] = &[Rule {
 }, Rule {
     id: "usage-watch",
     name: "Tell every session how to watch the usage",
-    why: "When a Claude Code session starts, hi.ai adds a short rule to it from the Usage watch setting on the Skills area: Off adds nothing, Auto says the watch applies only while the session runs helper agents, Always says it applies to every session. The rule names the slow down and park percentages you set and says to go on by itself after the reset. It is text the agent reads; it costs a few lines of context and no tokens to run.",
+    why: "hi.ai adds a short rule to a Claude Code session from the Usage watch setting on the Skills area. Off adds nothing. Auto adds it once, when the session starts its first helper agent or a usage window passes your slow down mark. Always adds it when each session starts. The rule names the slow down and park percentages you set and says to go on by itself after the reset. It is text the agent reads; it costs a few lines of context and no tokens to run.",
     strength: "agent enforced",
     agent: "Claude Code",
     event: "SessionStart",
@@ -392,7 +390,7 @@ pub fn cli(args: &[String]) -> i32 {
             2
         }
         Some("no-env") => 0,
-        Some("usage-watch") => crate::skillwatch::hook(),
+        Some("usage-watch") => crate::skillwatch::hook(&serde_json::from_value(call).unwrap_or_default()),
         Some("tests-before-stop") => tests_before_stop(&call),
         Some("format-after-edit") => format_after_edit(&call),
         _ => {
@@ -424,13 +422,23 @@ fn command(rule: &Rule) -> String {
     format!("'{}'{}", exe.replace('\'', "'\\''"), tail(rule))
 }
 
+/// the hook events and matchers of a rule: usage-watch listens at the start, at each prompt and before a helper starts
+fn events(rule: &Rule) -> Vec<(&'static str, &'static str)> {
+    if rule.id == "usage-watch" {
+        return vec![("SessionStart", ""), ("UserPromptSubmit", ""), ("PreToolUse", "Agent")];
+    }
+    vec![(rule.event, rule.matcher)]
+}
+
 /// is this rule's hook in the settings (by its `hi-ai ... rule <id>` command, wherever hi.ai lives now)
 fn has(v: &Value, rule: &Rule) -> bool {
     if rule.event == "statusLine" {
         return v["statusLine"]["command"].as_str().is_some_and(|c| c.ends_with(&tail(rule)));
     }
     let tail = tail(rule);
-    v["hooks"][rule.event].as_array().into_iter().flatten().flat_map(|m| m["hooks"].as_array().into_iter().flatten()).any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(&tail)))
+    events(rule).into_iter().all(|(event, _)| {
+        v["hooks"][event].as_array().into_iter().flatten().flat_map(|m| m["hooks"].as_array().into_iter().flatten()).any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(&tail)))
+    })
 }
 
 fn with(mut v: Value, rule: &Rule, cmd: &str) -> Result<Value, String> {
@@ -448,13 +456,17 @@ fn with(mut v: Value, rule: &Rule, cmd: &str) -> Result<Value, String> {
         v["statusLine"] = line;
         return Ok(v);
     }
-    let mut entry = json!({"matcher": rule.matcher, "hooks": [{"type": "command", "command": cmd, "timeout": rule.timeout}]});
-    // Stop takes no matcher
-    if rule.matcher.is_empty() {
-        entry.as_object_mut().map(|o| o.remove("matcher"));
+    // an older install with fewer events is replaced, not doubled
+    let mut v = without(v, rule);
+    for (event, matcher) in events(rule) {
+        let mut entry = json!({"matcher": matcher, "hooks": [{"type": "command", "command": cmd, "timeout": rule.timeout}]});
+        // Stop takes no matcher
+        if matcher.is_empty() {
+            entry.as_object_mut().map(|o| o.remove("matcher"));
+        }
+        let list = v["hooks"][event].as_array().cloned().unwrap_or_default();
+        v["hooks"][event] = Value::Array(list.into_iter().chain([entry]).collect());
     }
-    let list = v["hooks"][rule.event].as_array().cloned().unwrap_or_default();
-    v["hooks"][rule.event] = Value::Array(list.into_iter().chain([entry]).collect());
     Ok(v)
 }
 
@@ -468,10 +480,12 @@ fn without(mut v: Value, rule: &Rule) -> Value {
     let tail = tail(rule);
     // get_mut, not v["hooks"]: indexing a missing key would add it as null
     let Some(hooks) = v.get_mut("hooks").and_then(Value::as_object_mut) else { return v };
-    if let Some(list) = hooks.get_mut(rule.event).and_then(Value::as_array_mut) {
-        list.retain(|m| !m["hooks"].as_array().into_iter().flatten().any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(&tail))));
-        if list.is_empty() {
-            hooks.remove(rule.event);
+    for (event, _) in events(rule) {
+        if let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) {
+            list.retain(|m| !m["hooks"].as_array().into_iter().flatten().any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(&tail))));
+            if list.is_empty() {
+                hooks.remove(event);
+            }
         }
     }
     if hooks.is_empty() {
@@ -672,9 +686,7 @@ pub fn apply(folder: &Path, rule: &Rule, on: bool, seen: Option<&str>) -> Result
     }
     match &c.after {
         Some(t) => {
-            fs::create_dir_all(&dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
-            let tmp = c.path.with_extension("json.hi-ai.tmp");
-            fs::write(&tmp, t).and_then(|_| fs::rename(&tmp, &c.path)).map_err(|e| format!("Cannot write {}: {e}", c.path.display()))?;
+            crate::savefile::write(&c.path, t).map_err(|e| format!("Cannot write {}: {e}", c.path.display()))?;
         }
         None => {
             fs::remove_file(&c.path).map_err(|e| format!("Cannot remove {}: {e}", c.path.display()))?;
@@ -765,10 +777,7 @@ pub fn list_payload(agent: Option<&str>, folder: Option<&Path>, now: &Value, tra
 }
 
 /// the rules of the project the menu points at, each on or off, and whether git would commit the file
-pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn list(Query(q): Query<HashMap<String, String>>) -> Response {
     let agent = q.get("agent").map(String::as_str).filter(|s| !s.is_empty());
     let Ok(folder) = here() else {
         return Json(list_payload(agent, None, &json!({}), false, false, false, false)).into_response();
@@ -792,29 +801,43 @@ pub struct Req {
     seen: Option<String>,
 }
 
-pub async fn preview(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn preview(Json(r): Json<Req>) -> Response {
     match here().and_then(|f| plan(&f, find(&r.rule)?, r.on)) {
         Ok(c) => Json(json!({"file": c.path, "before": c.before, "after": c.after, "note": c.note})).into_response(),
         Err(e) => fail(e),
     }
 }
 
-pub async fn write(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn write(Json(r): Json<Req>) -> Response {
     match here().and_then(|f| apply(&f, find(&r.rule)?, r.on, r.seen.as_deref())) {
         Ok(c) => Json(json!({"file": c.path, "on": r.on, "note": c.note})).into_response(),
         Err(e) => fail(e),
     }
 }
 
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/rules.json", get(list)).route("/rules/preview", post(preview)).route("/rules/write", post(write))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usage_watch_listens_at_start_prompt_and_helper_and_an_old_install_is_replaced() {
+        let r = RULES.iter().find(|r| r.id == "usage-watch").unwrap();
+        let cmd = "'/bin/hi-ai' rule usage-watch";
+        let old = json!({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": cmd, "timeout": 5}]}]}});
+        assert!(!has(&old, r), "an install from before S132 lacks the prompt and helper hooks");
+        let v = with(old, r, cmd).unwrap();
+        assert!(has(&v, r));
+        assert_eq!(v["hooks"]["SessionStart"].as_array().unwrap().len(), 1, "not doubled");
+        assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "Agent");
+        assert!(v["hooks"]["UserPromptSubmit"][0].get("matcher").is_none());
+        assert!(without(v, r).get("hooks").is_none());
+    }
 
     #[test]
     fn a_dotenv_file_is_caught_in_every_tool_but_its_examples_are_not() {

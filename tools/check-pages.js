@@ -36,5 +36,19 @@ const phoneBody = (boardSource.match(/async function phone\([\s\S]*?\n}\n/) || [
 const showClick = (boardSource.match(/\$\('phoneshow'\)\.onclick = [^\n]*/) || [''])[0];
 if (!phoneBody || phoneBody.includes('/phone/link.json')) { bad++; console.log('check-pages: board.html: phone() must not fetch /phone/link.json'); }
 if (!/id="phoneshow"/.test(boardSource) || !/pairingCard\(/.test(showClick)) { bad++; console.log('check-pages: board.html: the Show pairing code button must exist and call pairingCard()'); }
-console.log(bad ? `check-pages: ${bad} of ${n} page scripts do not parse` : `check-pages: all ${n} page scripts parse`);
+// Every path a page calls has a server route (S126): a button whose route is missing is a dead end.
+// A path that a page joins with an id ('/board/' + id) only needs a route that starts with it.
+const rustFiles = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? rustFiles(path.join(d, e.name)) : e.name.endsWith('.rs') ? [path.join(d, e.name)] : []);
+const routes = rustFiles(path.join(__dirname, '..', 'src')).flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/\.route\(\s*&?(?:format!\()?"([^"]+)"/g)].map(m => m[1]));
+const routeShapes = routes.map(r => new RegExp('^' + r.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]+\}/g, '[^/]+') + '$'));
+for (const f of fs.readdirSync(dir).filter(f => /\.(html|js)$/.test(f))) {
+  for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/\b(?:fetch|post|get|getJSON|del|put)\(\s*['"`](\/[^'"`?$#\s]*)(.)/g)) {
+    const [, called, after] = m;
+    n++;
+    const joined = after === '$' || /[\/-]$/.test(called) && after !== '`';
+    const known = joined ? routes.some(r => r.startsWith(called)) : routeShapes.some(s => s.test(called));
+    if (!known) { bad++; console.log(`check-pages: ${f}: calls ${called}, which no server route answers`); }
+  }
+}
+console.log(bad ? `check-pages: ${bad} of ${n} page checks fail` : `check-pages: all ${n} page checks pass`);
 process.exit(bad ? 1 : 0);

@@ -133,19 +133,11 @@ fn token(s: Step) -> String {
 impl Stored {
     /// a missing or unreadable file is no skips, never an error
     pub fn load(file: &Path) -> Stored {
-        std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        crate::savefile::load(file)
     }
 
-    /// written whole and renamed into place, so a crash leaves the old file or the new one
     pub fn save(&self, file: &Path) -> Result<(), String> {
-        let tmp = file.with_extension("json.tmp");
-        let body = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        file.parent()
-            .map(std::fs::create_dir_all)
-            .transpose()
-            .and_then(|_| std::fs::write(&tmp, body))
-            .and_then(|_| std::fs::rename(&tmp, file))
-            .map_err(|e| format!("Cannot save the skipped steps: {e}"))
+        crate::savefile::save(file, self).map_err(|e| format!("Cannot save the skipped steps: {e}"))
     }
 
     /// marks a step skipped or open again; This computer cannot be skipped

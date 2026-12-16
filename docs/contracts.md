@@ -117,7 +117,7 @@ its entry's. One entry per model, so one quantisation per model until the catalo
 
 ## Routes
 
-New in v0.1.3. All are served by the backend; GET routes pass `board::guard_read`, POST routes `board::guard`.
+New in v0.1.3. All are served by the backend behind `page_gate` in `main.rs`: a GET may come without an Origin but not from another page, a POST must name the hi.ai page.
 
 | Method and path | Request | Answer | Step |
 | --- | --- | --- | --- |

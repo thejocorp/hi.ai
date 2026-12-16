@@ -1,0 +1,20 @@
+#!/bin/sh
+# untyped-json: a cap on serde_json's Value in the Rust code, the Rust form of TypeScript's `any`.
+# A Value hides a wrong key or a wrong type until the code runs, so the count may only go down (a ratchet):
+# more than the cap fails, and so does fewer, until the cap below is lowered to the new count in the same commit.
+# Raise the cap only for JSON that has no fixed shape, and say why in the commit message.
+#   untyped-json    count the lines in every tracked or new .rs file and compare them with the cap
+# shortcut: counts lines that name Value, not each use, and misses json! built straight into a reply; a typed struct at each route is the real fix
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+cap=712
+count=$(git grep --untracked -h -w Value -- '*.rs' | wc -l | tr -d ' ')
+if [ "$count" -gt "$cap" ]; then
+  echo "untyped-json: $count lines name serde_json's Value, the cap is $cap. Use a struct with serde's derive for the new JSON, or raise the cap in tools/untyped-json and say why in the commit."
+  exit 1
+fi
+if [ "$count" -lt "$cap" ]; then
+  echo "untyped-json: $count lines name serde_json's Value, fewer than the cap of $cap. Lower the cap in tools/untyped-json to $count in this commit."
+  exit 1
+fi
+echo "untyped-json: $count lines name serde_json's Value, at the cap"

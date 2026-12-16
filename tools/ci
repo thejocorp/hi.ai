@@ -1,6 +1,7 @@
 #!/bin/sh
-# The checks a commit must pass, the same here and in CI: format, the design files (when Python is installed), clippy with warnings as errors, every test, the leak
-# guard over every tracked file, every inline page script parses (with Node), and cargo deny on both crates (root deny.toml and desktop/window/deny.toml) when it is installed.
+# The checks a commit must pass, the same here and in CI: format, the design files (when Python is installed), clippy with warnings as errors, every test,
+# the brain golden test set (when the vault is here), the leak guard over every tracked file, the cap on untyped JSON lines, every inline page script parses (with Node), and cargo deny on
+# both crates (root deny.toml and desktop/window/deny.toml) when it is installed.
 # .github/workflows/ci.yml runs this file on Linux, Windows and macOS, with cargo deny once, where GitHub Actions is on for the repository;
 # .forgejo/workflows/ci.yml does the same on a Forgejo host that has an Actions runner.
 set -eu
@@ -11,7 +12,10 @@ cargo fmt --check
 if python3 -c '' >/dev/null 2>&1; then python3 -I tools/designs.py --check; else echo "ci: python3 is not installed here, the designs were not checked"; fi
 cargo clippy --all-targets -q -- -D warnings
 cargo test -q
+# the brain golden test set on the vault commit it names (says so and passes when that vault is not on this computer)
+tools/golden
 tools/leak-guard --all
+tools/untyped-json
 if command -v node >/dev/null 2>&1; then node tools/check-pages.js; node tests/sweep.js; node tests/deck.js; node tests/setup_page.js; else echo "ci: node is not installed here, page scripts were not parsed"; fi
 if cargo deny --version >/dev/null 2>&1; then
   cargo deny check

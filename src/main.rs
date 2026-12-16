@@ -2,10 +2,10 @@
 
 use axum::{
     extract::{Query, Request, State},
-    http::{header, HeaderMap, Method, StatusCode},
+    http::{header, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{any, get, post},
+    routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -19,11 +19,13 @@ use std::{
 
 mod agent;
 mod agentedit;
+mod agentkeys;
 mod agentsmd;
 mod board;
 mod brain;
 #[cfg(test)]
 mod brain_cases;
+mod brain_eval;
 mod brainchoice;
 mod browsers;
 mod budget;
@@ -35,6 +37,7 @@ mod code;
 mod conflicts;
 mod deep;
 mod desktop;
+mod discover;
 mod fixture;
 mod forge;
 mod gold;
@@ -50,10 +53,10 @@ mod local;
 mod look;
 mod names;
 mod notemeta;
-#[allow(dead_code)]
+#[allow(dead_code, reason = "a v0.1.3 contract shape; routes use part of it so far")]
 mod offers;
 mod phone;
-#[allow(dead_code)]
+#[allow(dead_code, reason = "a v0.1.3 contract shape; routes use part of it so far")]
 mod platform;
 mod projects;
 mod promptcheck;
@@ -61,19 +64,24 @@ mod proposal;
 mod record;
 mod report;
 mod research;
+mod route;
 mod rules;
+mod savefile;
 mod session;
 mod setup;
 mod setupflow;
 mod skills;
+mod skillsession;
 mod skillwatch;
-#[allow(dead_code)]
+mod speak;
+#[allow(dead_code, reason = "a v0.1.3 contract shape; routes use part of it so far")]
 mod steps;
 mod stream;
 mod term;
 mod toolshed;
+mod translate;
 mod turn;
-#[allow(dead_code)]
+#[allow(dead_code, reason = "a v0.1.3 contract shape; routes use part of it so far")]
 mod updates;
 mod usage;
 mod usagetap;
@@ -124,14 +132,13 @@ async fn monaco(axum::extract::Path(p): axum::extract::Path<String>) -> Response
 // the dragon switch pictures (tools/dragon-art.sh makes them from art/dragon) and the copy deck every page reads
 const DECK_JSON: &str = include_str!("../web/deck.json");
 const DRAGON: &[(&str, &str, &[u8])] = &[
-    ("sleeping.webp", "image/webp", include_bytes!("../web/dragon/sleeping.webp")),
-    ("sleeping-2x.webp", "image/webp", include_bytes!("../web/dragon/sleeping-2x.webp")),
-    ("sleeping.png", "image/png", include_bytes!("../web/dragon/sleeping.png")),
-    ("sleeping-2x.png", "image/png", include_bytes!("../web/dragon/sleeping-2x.png")),
-    ("fire.webp", "image/webp", include_bytes!("../web/dragon/fire.webp")),
-    ("fire-2x.webp", "image/webp", include_bytes!("../web/dragon/fire-2x.webp")),
-    ("fire.png", "image/png", include_bytes!("../web/dragon/fire.png")),
-    ("fire-2x.png", "image/png", include_bytes!("../web/dragon/fire-2x.png")),
+    ("book.webp", "image/webp", include_bytes!("../web/dragon/book.webp")),
+    ("book-2x.webp", "image/webp", include_bytes!("../web/dragon/book-2x.webp")),
+    ("book-3x.webp", "image/webp", include_bytes!("../web/dragon/book-3x.webp")),
+    ("head.webp", "image/webp", include_bytes!("../web/dragon/head.webp")),
+    ("whole.webp", "image/webp", include_bytes!("../web/dragon/whole.webp")),
+    ("flame-big.webp", "image/webp", include_bytes!("../web/dragon/flame-big.webp")),
+    ("flame.webp", "image/webp", include_bytes!("../web/dragon/flame.webp")),
 ];
 async fn dragon(axum::extract::Path(p): axum::extract::Path<String>) -> Response {
     match DRAGON.iter().find(|(name, _, _)| *name == p) {
@@ -151,7 +158,7 @@ usage:
   hi-ai doctor [--json]           check what is installed and what is missing
   hi-ai catalog check             fetch the signed model list once, check its signature and print one line
   hi-ai desktop install|remove    add or remove the launcher and icons
-  hi-ai brain ls|find|overview|read|raw|propose|help
+  hi-ai brain ls|find|overview|read|raw|propose|eval|help
   hi-ai code index|where|status
   hi-ai report check <file> [--max-claims N]
   hi-ai research add <file> --project <name>|list [--project <name>]
@@ -401,6 +408,12 @@ fn short(s: &str) -> String {
     s.chars().take(300).collect()
 }
 
+/// a float rounded to a whole number: below zero and NaN give 0, above u64::MAX gives u64::MAX
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a float cast to an integer saturates and turns NaN into 0")]
+pub(crate) fn round_to_u64(x: f64) -> u64 {
+    x.round() as u64
+}
+
 /// The last "SCORE: n" in the text (also "**Score:** 8/10").
 fn score(text: &str) -> Option<u32> {
     let up = text.to_uppercase();
@@ -511,7 +524,7 @@ async fn check_usage(app: &App, specs: &HashMap<String, agent::Spec>, cfg: &agen
 async fn graph_cost(State(app): State<Arc<App>>) -> Json<Value> {
     let g = &app.graph;
     let llm: Vec<&Node> = g.nodes.iter().filter(|n| n.kind == "llm").collect();
-    let est = |s: &str| (s.chars().count() as f64 / 3.5).ceil() as u64;
+    let est = |s: &str| (s.chars().count() as u64 * 2).div_ceil(7);
     let claude = llm.iter().filter(|n| n.agent.starts_with("claude") || n.agent == "cli/claude").count();
     let start = if claude > 0 { tokio::task::spawn_blocking(|| canvas::totals(&canvas::parts(&budget::scan_default()), &canvas::load_off()).0).await.ok() } else { None };
     Json(json!({
@@ -640,19 +653,22 @@ struct AnswerReq {
 }
 
 /// the app window's Quit: stops the server the same way the tray's Quit does (running agents end with it)
-async fn quit(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn quit() -> Response {
     desktop::QUIT.notify_one();
     Json(json!({"ok": true})).into_response()
 }
 
-/// the newest agent session on this computer, the one the person works in right now, with its tokens per turn
-async fn session_latest(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
+/// the app window reports its state, `ai` (open and shown) or `hi` (closed, hidden, minimised): the tray and the installed icon follow
+async fn window_state(axum::extract::Path(state): axum::extract::Path<String>) -> Response {
+    if !matches!(state.as_str(), "ai" | "hi") {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": "the state is ai or hi"}))).into_response();
     }
+    tokio::spawn(desktop::follow_window(state == "hi"));
+    Json(json!({"ok": true})).into_response()
+}
+
+/// the newest agent session on this computer, the one the person works in right now, with its tokens per turn
+async fn session_latest() -> Response {
     match tokio::task::spawn_blocking(|| session::newest().map(|p| session::read(&p))).await {
         Ok(Some(Ok(s))) => Json(s).into_response(),
         Ok(Some(Err(e))) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response(),
@@ -666,10 +682,7 @@ struct SwitchesReq {
 }
 
 /// the Canvas switches; the next Claude Code terminal hi.ai opens starts with them
-async fn switches_set(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<SwitchesReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn switches_set(Json(r): Json<SwitchesReq>) -> Response {
     if r.off.len() > 500 {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "Too many switches."}))).into_response();
     }
@@ -682,10 +695,7 @@ async fn switches_set(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): 
 /// a yes or no on a vault proposal: only the hi.ai page on this computer may answer
 /// the Brain page's search box: OpenViking's meaning search when it is set up, else the vault's word search; the same
 /// answer as `hi-ai brain find`, logged apart so the page never counts as an agent's read
-async fn brain_find(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn brain_find(Query(q): Query<HashMap<String, String>>) -> Response {
     let q = q.get("q").map(|s| s.trim().to_string()).unwrap_or_default();
     if q.is_empty() || q.chars().count() > 300 {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "Type a few words, at most 300 characters."}))).into_response();
@@ -702,10 +712,7 @@ async fn brain_find(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Q
 }
 
 /// one note's L0, L1 and L2 text for the Brain page, loaded on demand and not counted in the agent reads log
-async fn brain_note(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn brain_note(Query(q): Query<HashMap<String, String>>) -> Response {
     let path = q.get("path").cloned().unwrap_or_default();
     match tokio::task::spawn_blocking(move || brain::note_at(&path)).await {
         Ok(Ok(v)) => Json(v).into_response(),
@@ -715,10 +722,7 @@ async fn brain_note(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Q
 }
 
 /// the person's action on the Brain page: ONE proposal that gives every note without a kind its fields, for one yes
-async fn brain_backfill(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn brain_backfill() -> Response {
     match tokio::task::spawn_blocking(|| brain::backfill(&proposal::dir(), &brain::vault_path())).await {
         Ok(Ok((n, skipped))) => Json(json!({"count": n, "skipped": skipped.iter().map(|(path, why)| json!({"path": path, "why": why})).collect::<Vec<_>>()})).into_response(),
         Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
@@ -726,21 +730,13 @@ async fn brain_backfill(State(app): State<Arc<App>>, headers: HeaderMap) -> Resp
     }
 }
 
-async fn brain_answer(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AnswerReq>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn brain_answer(Json(r): Json<AnswerReq>) -> Response {
     match tokio::task::spawn_blocking(move || proposal::answer(&proposal::dir(), &brain::vault_path(), &r.id, r.yes)).await {
         Ok(Ok(m)) => {
-            // the vault took the change; OpenViking gets it next, only what changed
-            let sent = match viking::from_env() {
-                Some(v) => match viking::sync(&v, &brain::vault_path()).await {
-                    Ok(s) => format!(" OpenViking: {}", s.trim()),
-                    Err(e) => format!(" Not sent to OpenViking ({e}). Run hi-ai brain sync."),
-                },
-                None => String::new(),
-            };
-            Json(json!({"message": format!("{m}{sent}")})).into_response()
+            // the vault took the change; every agent's research index and OpenViking get it next, only what changed
+            // (a research proposed from the command line is kept here, at the yes)
+            let (msg, _) = research::after_change(brain::vault_path(), m).await;
+            Json(json!({"message": msg})).into_response()
         }
         Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "The answer failed."}))).into_response(),
@@ -755,10 +751,7 @@ struct ReportReq {
 }
 
 /// starts a report check: only the hi.ai page on this computer may, because it makes hi.ai fetch the web and call the agent
-async fn report_check(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<ReportReq>) -> Response {
-    if !term::is_loopback(&app.board.addr) || !term::origin_ok(&headers, &app.board.addr) {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "Reports are checked from the hi.ai page on this computer."}))).into_response();
-    }
+async fn report_check(State(app): State<Arc<App>>, Json(r): Json<ReportReq>) -> Response {
     if r.text.trim().is_empty() || r.text.chars().count() > report::MAX_REPORT_CHARS {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("The report must be 1 to {} characters.", report::MAX_REPORT_CHARS)}))).into_response();
     }
@@ -768,28 +761,19 @@ async fn report_check(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): 
     }
 }
 
-async fn report_state(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn report_state(axum::extract::Path(id): axum::extract::Path<String>) -> Response {
     match report::valid_id(&id).then(|| report::state(&report::root(), &id)).flatten() {
         Some(v) => Json(v).into_response(),
         None => (StatusCode::NOT_FOUND, Json(json!({"error": "No such check."}))).into_response(),
     }
 }
 
-async fn report_list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn report_list() -> Response {
     Json(tokio::task::spawn_blocking(|| report::list(&report::root())).await.ok()).into_response()
 }
 
 /// a kept copy of a source, always as plain text so a saved page cannot run in the browser
-async fn report_file(State(app): State<Arc<App>>, headers: HeaderMap, axum::extract::Path((id, file)): axum::extract::Path<(String, String)>) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn report_file(axum::extract::Path((id, file)): axum::extract::Path<(String, String)>) -> Response {
     match report::copy_path(&report::root(), &id, &file).and_then(|p| std::fs::read(p).ok()) {
         Some(b) => ([("content-type", "text/plain; charset=utf-8"), ("x-content-type-options", "nosniff")], b).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
@@ -812,10 +796,7 @@ async fn code_job(f: impl FnOnce() -> Result<Value, String> + Send + 'static) ->
     }
 }
 
-async fn code_status(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn code_status(Query(q): Query<HashMap<String, String>>) -> Response {
     let repo = q.get("repo").cloned().unwrap_or_default();
     code_job(move || {
         let t = code::tool();
@@ -831,44 +812,29 @@ async fn code_status(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): 
     .await
 }
 
-async fn code_index(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<CodeReq>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn code_index(Json(r): Json<CodeReq>) -> Response {
     code_job(move || Ok(code::status_json(&Some(code::index(&code::tool(), &code::repo_path(&r.repo)?)?)))).await
 }
 
-async fn code_where(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<CodeReq>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn code_where(Json(r): Json<CodeReq>) -> Response {
     code_job(move || Ok(code::answer_json(&r.name, &code::where_used(&code::tool(), &code::repo_path(&r.repo)?, &r.name)?))).await
 }
 
-async fn voice_start(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn voice_start() -> Response {
     match voice::start().await {
         Ok(()) => Json(json!({"recording": true})).into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),
     }
 }
 
-async fn voice_stop(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn voice_stop() -> Response {
     match voice::stop().await {
         Ok(text) => Json(json!({"text": text})).into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": e}))).into_response(),
     }
 }
 
-async fn idea_json(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<IdeaReq>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn idea_json(State(app): State<Arc<App>>, Json(req): Json<IdeaReq>) -> Response {
     let idea = req.idea.trim();
     if idea.is_empty() || idea.chars().count() > MAX_TASK_CHARS {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("The idea must be 1 to {MAX_TASK_CHARS} characters.")}))).into_response();
@@ -890,18 +856,12 @@ struct EnhanceReq {
 const MAX_ENHANCE_CHARS: usize = 20_000;
 
 /// whether the enhance buttons can work: a writer is set up, or this is a dry run
-async fn enhance_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn enhance_state(State(app): State<Arc<App>>) -> Response {
     Json(json!({"on": matches!(app.brain, Brain::Dry(_)) || idea::enhance_on(&app.files)})).into_response()
 }
 
 /// the improved text of a field's text; the text is not stored or logged here
-async fn enhance_text(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<EnhanceReq>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn enhance_text(State(app): State<Arc<App>>, Json(req): Json<EnhanceReq>) -> Response {
     let text = req.text.trim();
     if text.is_empty() || text.chars().count() > MAX_ENHANCE_CHARS {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("The text must be 1 to {MAX_ENHANCE_CHARS} characters.")}))).into_response();
@@ -925,10 +885,7 @@ struct RunReq {
     task: String,
 }
 
-async fn start(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<RunReq>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn start(State(app): State<Arc<App>>, Json(req): Json<RunReq>) -> Response {
     match begin(&app, &req.task) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(e) => e.into_response(),
@@ -962,41 +919,18 @@ fn begin(app: &Arc<App>, task: &str) -> Result<(), (StatusCode, String)> {
 
 /// every page and route of this computer's listener; `gated` puts the doors in front
 pub(crate) fn routes(app: Arc<App>) -> Router {
-    let router = Router::new()
-        .route("/", get(|| async { page(PAGE, "/") }))
+    Router::new()
         .route("/graph", get(|State(a): State<Arc<App>>| async move { Json(json!({"graph": a.graph, "brain": a.brain.name(&a.files)})) }))
         .route("/state", get(|State(a): State<Arc<App>>| async move { Json(a.run.lock().unwrap().clone()) }))
         .route("/run", post(start))
-        .route("/idea", get(|| async { page(IDEA_PAGE, "/idea") }))
         .route("/idea.json", post(idea_json))
         .route("/enhance.json", get(enhance_state).post(enhance_text))
         .route("/voice.json", get(|| async { Json(voice::status()) }))
-        .route("/brain/options.json", get(brainchoice::options_route))
-        .route("/brain/choose", post(brainchoice::choose))
-        .route("/brain/viking.json", get(vikingsetup::state_route))
-        .route("/brain/viking/install", post(vikingsetup::install_route))
-        .route("/brain/viking/uninstall", post(vikingsetup::uninstall_route))
-        .route("/brain/viking/writer", post(vikingsetup::writer_route))
         .route("/brain/backfill", post(brain_backfill))
-        .route("/brain/connect.json", get(skills::brain_status))
-        .route("/brain/connect", post(skills::brain_connect))
-        .route("/voice/options.json", get(voice::options_route))
-        .route("/voice/choose", post(voice::choose))
-        .route("/voice/setup.json", get(voice::setup_state))
-        .route("/voice/text", post(voice::text_route).layer(axum::extract::DefaultBodyLimit::max(voice::MAX_WAV)))
         .route("/voice/start", post(voice_start))
         .route("/voice/stop", post(voice_stop))
-        .route("/agents", get(|| async { page(AGENTS_PAGE, "/agents") }))
-        .route("/agents.json", get(agentedit::list))
-        .route("/agents/verify.json", get(verify::get_route))
-        .route("/agents/verify", post(verify::post_route))
-        .route("/agents/models.json", get(agentedit::models_route))
-        .route("/requests", get(|| async { page(REQUESTS_PAGE, "/requests") }))
         .route("/requests.json", get(requests_json))
         .route("/requests/clear", post(requests_clear))
-        .route("/usage.json", get(usage::route))
-        .route("/agents/change", post(agentedit::change_route))
-        .route("/brain", get(|| async { page(BRAIN_PAGE, "/brain") }))
         .route(
             "/brain.json",
             get(|| async {
@@ -1010,164 +944,23 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
         .route("/brain/answer", post(brain_answer))
         .route("/brain/find", get(brain_find))
         .route("/brain/note", get(brain_note))
-        .route("/reports", get(|| async { page(REPORTS_PAGE, "/reports") }))
         .route("/reports.json", get(report_list))
         .route("/reports/check", post(report_check))
         .route("/reports/{id}/state.json", get(report_state))
         .route("/reports/{id}/files/{file}", get(report_file))
-        .route("/research", get(|| async { page(RESEARCH_PAGE, "/research") }))
-        .route("/research.json", get(research::list_route))
-        .route("/research/read", get(research::read_route))
-        .route("/research/add", post(research::add_route))
-        .route("/research/move", post(research::move_route))
-        .route("/research/remove", post(research::remove_route))
-        .route("/research/deep.json", get(deep::state_route))
-        .route("/research/deep/start", post(deep::start_route))
-        .route("/research/deep/clear", post(deep::clear_route))
-        .route("/code", get(|| async { page(CODE_PAGE, "/code") }))
         .route("/code/status.json", get(code_status))
         .route("/code/index", post(code_index))
         .route("/code/where", post(code_where))
-        .route("/projects", get(|| async { page(PROJECTS_PAGE, "/projects") }).post(projects::add_route))
-        .route("/projects.json", get(projects::list))
-        .route("/projects/current", post(projects::current_route))
-        .route("/projects/check", post(projects::check_route))
-        .route("/projects/roles", post(projects::roles_route))
-        .route("/projects/auto", post(projects::auto_route))
-        .route("/projects/once", post(projects::once_route))
-        .route("/projects/resume", post(projects::resume_route))
-        .route("/projects/preview", post(projects::preview_route))
-        .route("/projects/remove", post(projects::remove_route))
-        .route("/setup", get(|| async { page(SETUP_PAGE, "/setup") }))
-        .route("/setup.json", get(setup::state))
+        .route("/projects", post(projects::add_route))
         .route("/first.json", get(|State(app): State<Arc<App>>| async move { Json(json!({"first": !app.files.config.exists()})) }))
-        .route("/setup/connections.json", get(setup::connections))
-        .route("/setup/connection", post(setup::connection_change))
-        .route("/setup/local.json", get(setup::local))
-        .route("/hardware.json", get(hardware::get))
-        .route("/platform.json", get(platform::get))
-        .route("/hardware/refresh", post(hardware::refresh))
-        .route("/setup/model-server", post(setup::add_server))
-        .route("/setup/key-test", post(keytest::post))
-        .route("/setup/key-to-keyring", post(setup::key_to_keyring_route))
-        .route("/setup/system", post(setup::set_system))
-        .route("/setup/starter", post(setup::write_starter_route))
-        .route("/setup/install/{id}", post(setup::install))
-        .route("/setup/signin/{id}", post(setup::signin))
-        .route("/setup/signin.json", get(setup::signin_state))
-        .route("/setup/small-model", post(local::begin))
-        .route("/setup/small-model.json", get(local::state))
-        .route("/setup/small-model/term", post(local::follow_term))
-        .route("/setup/local/code/begin", post(local::begin_code))
-        .route("/setup/local/code.json", get(local::code_state))
-        .route("/setup/local/embed/begin", post(local::begin_embed))
-        .route("/setup/local/embed.json", get(local::embed_state))
-        .route("/setup/local-picks.json", get(local::picks_route))
-        .route("/setup/local/ensure", post(local::ensure_route))
-        .route("/setup/cloud.json", get(setup::cloud))
-        .route("/setup/first-answer", post(setup::first_answer))
-        .route("/setup/offers.json", get(offers::get))
-        .route("/setup/flow.json", get(setupflow::get))
-        .route("/setup/skip", post(setupflow::skip))
-        .route("/keys.json", get(keys::get))
-        .route("/setup/git.json", get(setup::git_state))
-        .route("/setup/git-host", post(setup::set_git_host))
-        .route("/setup/git-identity", post(forge::git_identity))
-        .route("/setup/forge-test", post(forge::forge_test))
-        .route("/turn", get(|| async { page(TURN_PAGE, "/turn") }))
-        .route("/turn.json", get(turn::route))
-        .route("/board", get(|| async { page(BOARD_PAGE, "/board") }))
-        .route("/board.json", get(board::state))
-        .route("/board/tasks.json", get(board::tasks))
-        .route("/board/costs", get(board::costs))
-        .route("/testset", get(board::testset::show))
-        .route("/testset/task", post(board::testset::task_add))
-        .route("/testset/task/edit", post(board::testset::task_edit))
-        .route("/testset/task/remove", post(board::testset::task_remove))
-        .route("/testset/compare", get(board::testset::compare_route))
-        .route("/testset/run", post(board::testset::run_start))
-        .route("/testset/run/stop", post(board::testset::run_stop))
-        .route("/board/new", post(board::new_card))
-        .route("/relay/{tok}/{name}/{*rest}", any(board::relay))
-        .route("/phone.json", get(phone::state))
-        .route("/phone/link.json", get(phone::link))
-        .route("/phone/on", post(phone::on))
-        .route("/phone/off", post(phone::off))
-        .route("/phone/control", post(phone::control))
-        .route("/phone/notice", post(phone::set_notice))
-        .route("/phone/notice/test", post(phone::test_notice))
-        .route("/phone/qr.svg", get(phone::qr))
-        .route("/setup/mesh.json", get(phone::mesh_state))
-        .route("/files", post(board::upload).layer(axum::extract::DefaultBodyLimit::max(board::MAX_FILE_BYTES)))
-        .route("/board/{id}/move", post(board::move_card))
-        .route("/board/{id}/delete", post(board::delete_card))
-        .route("/board/{id}/finding", post(board::add_finding))
-        .route("/board/{id}/start", post(board::start_card))
-        .route("/board/{id}/cancel-hold", post(board::cancel_hold))
-        .route("/board/{id}/stop", post(board::stop_card))
-        .route("/board/{id}/merge", post(board::merge_card))
-        .route("/board/{id}/diff", get(board::diff))
-        .route("/board/{id}/diff/file", get(board::diff_file))
-        .route("/board/{id}/answer", post(board::answer))
-        .route("/board/{id}/hook", post(board::hook))
-        .route("/term/{id}/ws", get(board::ws))
-        .route("/board/{id}/send", post(board::send))
-        .route("/board/{id}/sent", post(board::sent))
-        .route("/board/{id}/check", post(board::check_card))
-        .route("/board/{id}/check/stop", post(board::stop_check_card))
-        .route("/board/{id}/round", post(board::round_card))
-        .route("/board/{id}/preview", post(board::preview_card))
-        .route("/board/{id}/preview/stop", post(board::stop_preview_card))
-        .route("/board/{id}/pictures", post(board::pictures::take_card))
-        .route("/board/{id}/picture/{width}", get(board::pictures::picture_file))
-        .route("/board/{id}/links", post(board::card_links))
-        .route("/board/{id}/lesson", get(agentsmd::lesson).post(agentsmd::add))
-        .route("/board/{id}/lesson/ask", post(agentsmd::ask))
-        .route("/board/{id}/file", get(board::file_view))
-        .route("/board/{id}/review", post(board::review))
-        .route("/board/{id}/brief", post(board::save_brief))
-        .route("/board/{id}/task", post(board::save_task))
-        .route("/board/{id}/brief/write", post(board::write_brief))
-        .route("/board/{id}/session.json", get(board::session_view))
-        .route("/board/{id}/conversation", get(board::conversation))
         .route("/session.json", get(session_latest))
         .route("/switches.json", get(|| async { Json(json!({"off": canvas::load_off()})) }))
         .route("/catalog.json", get(|| async { Json(catalog::report(&std::env::var_os("PATH").unwrap_or_default(), setup::family())) }))
-        .route("/ledger.json", get(ledger::get_rows))
-        .route("/ledger", post(ledger::save))
-        .route("/ledger/verify", post(ledger::verify))
         .route("/graph/cost.json", get(graph_cost))
         .route("/prompt/check", post(|Json(v): Json<Value>| async move { Json(json!({"findings": promptcheck::check(v["text"].as_str().unwrap_or_default()), "source": promptcheck::SOURCE})) }))
         .route("/hygiene.json", get(|| async { Json(tokio::task::spawn_blocking(hygiene::scan_default).await.unwrap_or_default()) }))
         .route("/switches", post(switches_set))
-        .route("/vendor/xterm.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], XTERM_JS) }))
-        .route("/vendor/addon-fit.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], FIT_JS) }))
-        .route("/vendor/monaco/{*path}", get(monaco))
-        .route("/dragon/{name}", get(dragon))
         .route("/deck.json", get(|| async { ([(axum::http::header::CONTENT_TYPE, "application/json"), (axum::http::header::CACHE_CONTROL, "no-cache")], DECK_JSON) }))
-        .route("/vendor/addon-search.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], SEARCH_JS) }))
-        .route("/vendor/xterm.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], XTERM_CSS) }))
-        .route("/budget", get(|| async { page(BUDGET_PAGE, "/budget") }))
-        .route("/checker", get(|| async { page(CHECKER_PAGE, "/checker") }))
-        .route("/checker.json", get(checker::route))
-        .route("/checker/judge", get(checker::judge_get).post(checker::judge_set))
-        .route("/checker/ask", post(checker::ask_route))
-        .route("/checker/answers", get(checker::answers_get).post(checker::answers_set))
-        .route("/look", post(look::set))
-        .route("/ui.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], UI_CSS) }))
-        .route("/guide.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], GUIDE_JS) }))
-        .route("/drawer.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], DRAWER_JS) }))
-        .route("/catalog.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], CATALOG_JS) }))
-        .route("/voice.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], VOICE_JS) }))
-        .route(
-            "/ui.js",
-            get(|| async {
-                (
-                    [(axum::http::header::CONTENT_TYPE, "text/javascript"), (axum::http::header::CACHE_CONTROL, "no-cache")],
-                    UI_JS.replace("__VERSION__", env!("CARGO_PKG_VERSION")).replace("__SERVER_START__", &std::process::id().to_string()),
-                )
-            }),
-        )
         // which start of the server this is: a page made by an earlier start (before an install) reloads (web/ui.js)
         .route("/server-start", get(|| async { std::process::id().to_string() }))
         // the app window asks this a few times a second and hides the moment a stop begins, not when it ends
@@ -1182,35 +975,10 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
             }),
         )
         .route("/quit", post(quit))
-        // {hi} greets on the desktop launcher; {ai} marks the running app (tab, taskbar, tray); both in the picked design
-        .route("/icon-hi.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], look::icon(look::ICONS_HI, &look::design())) }))
-        .route("/icon-ai.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], look::icon(look::ICONS, &look::design())) }))
+        .route("/window/{state}", post(window_state))
         .route("/designs.json", get(|| async { ([(axum::http::header::CONTENT_TYPE, "application/json")], look::DESIGNS_JSON) }))
         .route("/lines.json", get(|| async { ([(axum::http::header::CONTENT_TYPE, "application/json")], look::LINES_JSON) }))
         .route("/budget.json", get(|| async { Json(tokio::task::spawn_blocking(budget::scan_default).await.ok()) }))
-        .route("/canvas", get(|| async { page(CANVAS_PAGE, "/canvas") }))
-        .route("/rules.json", get(rules::list))
-        .route("/skills.json", get(skills::list))
-        .route("/gold/index.json", get(gold::index_route))
-        .route("/gold.json", get(gold::gold_route))
-        .route("/gold/add", post(gold::add_route))
-        .route("/gold/remove", post(gold::remove_route))
-        .route("/gold/sources", post(gold::sources_route))
-        .route("/gold/public", post(gold::public_route))
-        .route("/agents-md.json", get(agentsmd::get))
-        .route("/agents-md", post(agentsmd::put))
-        .route("/agents-md/line", post(agentsmd::put_line))
-        .route("/skills/link", post(skills::link_route))
-        .route("/skills/unlink", post(skills::unlink_route))
-        .route("/skills/switch", post(skills::switch_route))
-        .route("/skills/watch.json", get(skillwatch::get))
-        .route("/skills/watch", post(skillwatch::set))
-        .route("/skills/trigger", post(skills::trigger))
-        .route("/toolshed.json", get(toolshed::list))
-        .route("/toolshed/add", post(toolshed::add))
-        .route("/toolshed/install", post(toolshed::install))
-        .route("/rules/preview", post(rules::preview))
-        .route("/rules/write", post(rules::write))
         .route("/canvas-parts.json", get(|| async { Json(tokio::task::spawn_blocking(|| canvas::parts(&budget::scan_default())).await.ok()) }))
         .route(
             "/canvas.json",
@@ -1233,9 +1001,119 @@ pub(crate) fn routes(app: Arc<App>) -> Router {
             }),
         )
         .route("/conflicts.json", get(|| async { Json(conflicts_cached().await) }))
-        .with_state(app);
+        .merge(agentedit::routes())
+        .merge(agentsmd::routes())
+        .merge(board::routes())
+        .merge(brainchoice::routes())
+        .merge(checker::routes())
+        .merge(deep::routes())
+        .merge(forge::routes())
+        .merge(gold::routes())
+        .merge(hardware::routes())
+        .merge(keys::routes())
+        .merge(keytest::routes())
+        .merge(ledger::routes())
+        .merge(local::routes())
+        .merge(look::routes())
+        .merge(offers::routes())
+        .merge(phone::routes())
+        .merge(platform::routes())
+        .merge(projects::routes())
+        .merge(research::routes())
+        .merge(rules::routes())
+        .merge(setup::routes())
+        .merge(setupflow::routes())
+        .merge(skills::routes())
+        .merge(skillwatch::routes())
+        .merge(speak::routes())
+        .merge(skillsession::routes())
+        .merge(route::routes())
+        .merge(updates::routes())
+        .merge(agentkeys::routes())
+        .merge(discover::routes())
+        .merge(toolshed::routes())
+        .merge(turn::routes())
+        .merge(usage::routes())
+        .merge(verify::routes())
+        .merge(vikingsetup::routes())
+        .merge(voice::routes())
+        // every route above answers only the hi.ai page on this computer, so a new one cannot forget to ask
+        .route_layer(middleware::from_fn_with_state(app.clone(), page_gate))
+        .merge(open_routes())
+        .merge(board::open_routes())
+        .with_state(app)
+}
+
+/// What a page on another site may load too: hi.ai's pages and the files built into it. Nothing here reads or
+/// changes what the person keeps; such a route goes in `routes`, behind `page_gate`.
+fn open_routes() -> Router<Arc<App>> {
+    let router = Router::new()
+        .route("/", get(|| async { page(PAGE, "/") }))
+        .route("/idea", get(|| async { page(IDEA_PAGE, "/idea") }))
+        .route("/agents", get(|| async { page(AGENTS_PAGE, "/agents") }))
+        .route("/requests", get(|| async { page(REQUESTS_PAGE, "/requests") }))
+        .route("/brain", get(|| async { page(BRAIN_PAGE, "/brain") }))
+        .route("/reports", get(|| async { page(REPORTS_PAGE, "/reports") }))
+        .route("/research", get(|| async { page(RESEARCH_PAGE, "/research") }))
+        .route("/code", get(|| async { page(CODE_PAGE, "/code") }))
+        .route("/projects", get(|| async { page(PROJECTS_PAGE, "/projects") }))
+        .route("/setup", get(|| async { page(SETUP_PAGE, "/setup") }))
+        .route("/turn", get(|| async { page(TURN_PAGE, "/turn") }))
+        .route("/board", get(|| async { page(BOARD_PAGE, "/board") }))
+        .route("/vendor/xterm.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], XTERM_JS) }))
+        .route("/vendor/addon-fit.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], FIT_JS) }))
+        .route("/vendor/monaco/{*path}", get(monaco))
+        .route("/dragon/{name}", get(dragon))
+        .route("/vendor/addon-search.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], SEARCH_JS) }))
+        .route("/vendor/xterm.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], XTERM_CSS) }))
+        .route("/budget", get(|| async { page(BUDGET_PAGE, "/budget") }))
+        .route("/checker", get(|| async { page(CHECKER_PAGE, "/checker") }))
+        .route("/ui.css", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/css")], UI_CSS) }))
+        .route("/guide.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], GUIDE_JS) }))
+        .route("/drawer.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], DRAWER_JS) }))
+        .route("/catalog.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], CATALOG_JS) }))
+        .route("/voice.js", get(|| async { ([(axum::http::header::CONTENT_TYPE, "text/javascript")], VOICE_JS) }))
+        .route(
+            "/ui.js",
+            get(|| async {
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/javascript"), (axum::http::header::CACHE_CONTROL, "no-cache")],
+                    UI_JS.replace("__VERSION__", env!("CARGO_PKG_VERSION")).replace("__SERVER_START__", &std::process::id().to_string()),
+                )
+            }),
+        )
+        // {hi} greets on the desktop launcher; {ai} marks the running app (tab, taskbar, tray); both in the picked design
+        .route("/icon-hi.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], look::icon(look::ICONS_HI, &look::design())) }))
+        .route("/icon-ai.svg", get(|| async { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], look::icon(look::ICONS, &look::design())) }))
+        .route("/canvas", get(|| async { page(CANVAS_PAGE, "/canvas") }));
     let router = look::LOGOS.iter().fold(router, |r, &(id, svg)| r.route(&format!("/logo-{id}.svg"), get(move || async move { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], svg) })));
     look::ICONS.iter().fold(router, |r, &(id, svg)| r.route(&format!("/icon-ai-{id}.svg"), get(move || async move { ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], svg) })))
+}
+
+/// a request that only reads: a terminal socket starts as a GET, but it types into a process
+fn only_reads(req: &Request) -> bool {
+    matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) && !req.headers().contains_key(header::UPGRADE)
+}
+
+/// The door in front of every route but the open pages and files, on this computer's listener and on the phone link
+/// (whose own gate has already put this computer's Origin on what it lets through). A read may come with no Origin, as
+/// a page's own GET does, so only a foreign one is refused; a change or a terminal socket must name the page.
+pub(crate) async fn page_gate(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    let (headers, addr) = (req.headers(), &app.board.addr);
+    let foreign = if only_reads(&req) {
+        headers.contains_key(header::ORIGIN) && !term::origin_ok(headers, addr) || headers.get("sec-fetch-site").is_some_and(|v| !matches!(v.as_bytes(), b"same-origin" | b"none"))
+    } else {
+        !term::origin_ok(headers, addr)
+    };
+    // shortcut: no login yet; one is needed before hi.ai answers anything but this computer
+    let refused = if !term::is_loopback(addr) {
+        "hi.ai only answers when it listens on this computer alone (127.0.0.1). There is no login yet."
+    } else if foreign {
+        "This request did not come from the hi.ai page on this computer, so it was refused."
+    } else {
+        return next.run(req).await;
+    };
+    (StatusCode::FORBIDDEN, Json(json!({"error": refused}))).into_response()
 }
 
 /// the doors of this computer's listener: the host name first, then the page's own Origin and cookie for changes
@@ -1277,7 +1155,7 @@ fn session_key() -> &'static str {
 async fn write_gate(State(h): State<Arc<Hosts>>, req: Request, next: Next) -> Response {
     let name = session_cookie(&h.addr);
     let has = phone::cookie(req.headers(), &name).is_some_and(|c| phone::same(&c, session_key()));
-    let reads = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) && !req.headers().contains_key(header::UPGRADE);
+    let reads = only_reads(&req);
     let path = req.uri().path();
     // an agent's hook posts from its own process, and a pane on a model server talks through the relay; the secret in
     // the address stands in for both
@@ -1319,18 +1197,12 @@ fn page_for(html: &str, path: &str, id: &str) -> String {
 }
 
 /// the record of requests, newest first
-async fn requests_json(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn requests_json(State(app): State<Arc<App>>) -> Response {
     Json(json!({"requests": record::list(&record::file_of(&app.files.log))})).into_response()
 }
 
 /// removes all saved request records on this computer
-async fn requests_clear(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn requests_clear(State(app): State<Arc<App>>) -> Response {
     Json(json!({"cleared": record::clear(&record::file_of(&app.files.log))})).into_response()
 }
 
@@ -1579,6 +1451,10 @@ async fn run(mut args: Vec<String>) {
     // A plain thread, so a quit during the check does not wait for it
     if fixtures.is_none() {
         std::thread::spawn(verify::warm);
+    }
+    // a dry start (pictures, tests) never asks the internet
+    if !matches!(brain, Brain::Dry(_)) && fixtures.is_none() {
+        tokio::spawn(updates::follow());
     }
     let app = Arc::new(App {
         graph,
@@ -1883,6 +1759,11 @@ mod tests {
     }
 
     #[test]
+    fn round_to_u64_saturates() {
+        assert_eq!([round_to_u64(2.5), round_to_u64(-3.0), round_to_u64(f64::NAN), round_to_u64(1e30)], [3, 0, 0, u64::MAX]);
+    }
+
+    #[test]
     fn score_reads_the_last_score() {
         assert_eq!(score("SCORE: 3\nlater **Score:** 8/10"), Some(8));
         assert_eq!(score("no number here"), None);
@@ -2042,7 +1923,7 @@ mod tests {
         std::fs::write(&config, json!({"agents": [{"name": "provider-a", "command": ["hi-ai", "ask", "--key-in", "keyring:provider-a"]}]}).to_string()).unwrap();
         let files = agent::Files { config, log: PathBuf::from("/nonexistent/log") };
         let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files));
-        let got = keys::get(State(app), HeaderMap::new()).await;
+        let got = keys::get(State(app)).await;
         assert_eq!(got.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(got.into_body(), 1 << 16).await.unwrap()).unwrap();
         let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/contracts/keys.json")).unwrap();
@@ -2054,9 +1935,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_offers_route_answers_the_fixture_shape() {
-        let files = agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") };
-        let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files));
-        let got = offers::get(State(app), HeaderMap::new()).await;
+        let got = offers::get().await;
         assert_eq!(got.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(got.into_body(), 1 << 22).await.unwrap()).unwrap();
         let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/contracts/setup/offers.json")).unwrap();
@@ -2069,22 +1948,20 @@ mod tests {
         let mut app = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") });
         app.board = Arc::new(board::Board::load(std::env::temp_dir().join(format!("hiai-test-board-phone-{}.json", std::process::id())), "127.0.0.1:0"));
         let app = Arc::new(app);
-        // a stand-in for the real routes: /board/x answers whether the board's own origin check passes
-        let check = |State(a): State<Arc<App>>, h: HeaderMap| async move { board::guard(&a, &h).is_ok().to_string() };
+        // a stand-in for the real routes, behind the same gate: /board/x answers once the page gate lets it through
+        let check = || async { "true" };
         let routes = Router::new()
             .route("/board.json", get(|| async { "cards" }))
             .route("/board/x", post(check))
             .route("/look", post(check))
             .route("/designs.json", get(|| async { "designs" }))
             .route("/phone.json", get(|| async { "secret" }))
+            .route_layer(middleware::from_fn_with_state(app.clone(), page_gate))
             .with_state(app.clone());
         let _ = app.phone.routes.set(routes);
         phone::start(&app, "127.0.0.1").await.unwrap();
-        let v: Value = serde_json::from_slice(&axum::body::to_bytes(phone::state(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap();
-        let link = serde_json::from_slice::<Value>(&axum::body::to_bytes(phone::link(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap()["link"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(phone::state(State(app.clone())).await.into_body(), 1 << 16).await.unwrap()).unwrap();
+        let link = serde_json::from_slice::<Value>(&axum::body::to_bytes(phone::link(State(app.clone())).await.into_body(), 1 << 16).await.unwrap()).unwrap()["link"].as_str().unwrap().to_string();
         let base = format!("http://{}", v["addr"].as_str().unwrap());
         let c = reqwest::Client::new();
         let get = |p: &str, cookie: &str| c.get(format!("{base}{p}")).header("cookie", cookie).send();
@@ -2104,9 +1981,7 @@ mod tests {
         assert_eq!(send(&base).await.unwrap().status(), 403, "the phone only watches until the computer allows typing");
         let pick = c.post(format!("{base}/look")).header("cookie", &cookie).header("origin", &base);
         assert_eq!(pick.try_clone().unwrap().send().await.unwrap().status(), 403, "a watching phone cannot pick a design");
-        let mut h = HeaderMap::new();
-        h.insert(header::ORIGIN, "http://127.0.0.1:0".parse().unwrap());
-        assert_eq!(phone::control(State(app.clone()), h, Json(serde_json::from_value(json!({"on": true})).unwrap())).await.status(), 200);
+        assert_eq!(phone::control(State(app.clone()), Json(serde_json::from_value(json!({"on": true})).unwrap())).await.status(), 200);
         assert_eq!(send(&base).await.unwrap().text().await.unwrap(), "true");
         assert_eq!(pick.send().await.unwrap().text().await.unwrap(), "true", "a phone that may type can pick a design");
         // a page on another name that points at this address is refused
@@ -2148,13 +2023,11 @@ mod tests {
             let card_id = card.id.clone();
             let term = term.clone();
             tokio::spawn(async move {
-                let st: Value = serde_json::from_slice(&axum::body::to_bytes(phone::state(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap();
+                let st: Value = serde_json::from_slice(&axum::body::to_bytes(phone::state(State(app.clone())).await.into_body(), 1 << 16).await.unwrap()).unwrap();
                 let addr = st["addr"].as_str().unwrap().to_string();
                 let base = format!("http://{addr}");
-                let link = serde_json::from_slice::<Value>(&axum::body::to_bytes(phone::link(State(app.clone()), HeaderMap::new()).await.into_body(), 1 << 16).await.unwrap()).unwrap()["link"]
-                    .as_str()
-                    .unwrap()
-                    .to_string();
+                let link =
+                    serde_json::from_slice::<Value>(&axum::body::to_bytes(phone::link(State(app.clone())).await.into_body(), 1 << 16).await.unwrap()).unwrap()["link"].as_str().unwrap().to_string();
                 let c = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap();
                 let pair_resp = c.get(&link).send().await.unwrap();
                 assert_eq!(pair_resp.status(), 200);
@@ -2183,9 +2056,7 @@ mod tests {
                 .await
                 .unwrap();
 
-                let mut h = HeaderMap::new();
-                h.insert(header::ORIGIN, "http://127.0.0.1:0".parse().unwrap());
-                assert_eq!(phone::control(State(app.clone()), h.clone(), Json(serde_json::from_value(json!({"on": true})).unwrap())).await.status(), 200);
+                assert_eq!(phone::control(State(app.clone()), Json(serde_json::from_value(json!({"on": true})).unwrap())).await.status(), 200);
                 let board_on: Value = c.get(format!("{base}/board.json")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
                 assert_eq!(board_on["read_only"], json!(false));
 
@@ -2209,7 +2080,7 @@ mod tests {
                 .await
                 .unwrap();
 
-                assert_eq!(phone::control(State(app.clone()), h, Json(serde_json::from_value(json!({"on": false})).unwrap())).await.status(), 200);
+                assert_eq!(phone::control(State(app.clone()), Json(serde_json::from_value(json!({"on": false})).unwrap())).await.status(), 200);
                 tokio::task::spawn_blocking(move || {
                     ws.send(tungstenite::Message::text(json!({"input": "blocked2\r"}).to_string())).unwrap();
                     let v = read_error(&mut ws);
@@ -2280,6 +2151,69 @@ mod tests {
         }
     }
 
+    /// a route's path with each `{name}` filled in, so a request reaches it
+    fn concrete_path(path: &str) -> String {
+        path.split('/').map(|s| if s.starts_with('{') { "x" } else { s }).collect::<Vec<_>>().join("/")
+    }
+
+    /// the first string after each `.route(` in `code`
+    fn route_paths(code: &str) -> Vec<String> {
+        code.split(".route(").skip(1).filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next()).map(str::to_string).collect()
+    }
+
+    #[tokio::test]
+    async fn every_route_but_the_open_pages_and_files_refuses_a_foreign_page_without_the_listener_doors() {
+        // the phone link serves routes() without gated(), so the page gate has to hold on its own
+        let serve = |board_addr: &'static str| async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap().to_string();
+            let dir = agent::tests::tmp(&format!("page-gate-{}", board_addr.is_empty()));
+            let mut app = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") });
+            app.board = Arc::new(board::Board::load(dir.join("board.json"), if board_addr.is_empty() { &addr } else { board_addr }));
+            let router = routes(Arc::new(app));
+            tokio::spawn(async move { axum::serve(listener, router).await });
+            format!("http://{addr}")
+        };
+        let base = serve("").await;
+        let c = reqwest::Client::new();
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (mut open, mut guarded) = (vec![], vec![]);
+        for dir in [src.clone(), src.join("board")] {
+            for file in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")) {
+                let mut code = non_test_part(&std::fs::read_to_string(file).unwrap()).to_string();
+                while let Some(at) = code.find("fn open_routes(") {
+                    let end = at + code[at..].find("\n}\n").unwrap();
+                    open.extend(route_paths(&code[at..end]));
+                    code.replace_range(at..end, "");
+                }
+                guarded.extend(route_paths(&code));
+            }
+        }
+        assert!(guarded.len() > 150 && open.len() > 20, "{} guarded, {} open", guarded.len(), open.len());
+        for p in &guarded {
+            let url = format!("{base}{}", concrete_path(p));
+            let mut refused = 0;
+            for method in [reqwest::Method::GET, reqwest::Method::POST] {
+                if method == reqwest::Method::GET && open.contains(p) {
+                    continue;
+                }
+                let r = c.request(method.clone(), &url).header("origin", "http://evil.example").header("sec-fetch-site", "cross-site").json(&json!({})).send().await.unwrap();
+                let (code, body) = (r.status(), r.text().await.unwrap_or_default());
+                assert!(code == 405 || code == 403 && body.contains("did not come from the hi.ai page"), "{method} {p} answered a foreign page: {code} {body}");
+                refused += usize::from(code == 403);
+            }
+            assert!(refused > 0, "{p} was never reached");
+        }
+        let own = c.get(format!("{base}/board.json")).header("origin", &base).header("sec-fetch-site", "same-origin").send().await.unwrap();
+        assert_eq!(own.status(), 200, "the page itself reads");
+        assert_eq!(c.post(format!("{base}/prompt/check")).json(&json!({"text": "x"})).send().await.unwrap().status(), 403, "a change must name the page");
+        let lan = serve("0.0.0.0:8650").await;
+        let r = c.get(format!("{lan}/board.json")).send().await.unwrap();
+        assert_eq!(r.status(), 403);
+        assert!(r.text().await.unwrap().contains("no login yet"), "a listener off this computer serves no data");
+        assert_eq!(c.get(format!("{lan}/board")).send().await.unwrap().status(), 200, "its pages still load");
+    }
+
     #[tokio::test]
     async fn every_route_that_changes_something_needs_the_page_cookie_and_origin_and_host() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2292,13 +2226,20 @@ mod tests {
         let r = c.get(format!("{base}/board")).send().await.unwrap();
         let cookie = r.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
         assert!(cookie.starts_with(&format!("{}=", session_cookie(&addr))), "the page brings the cookie: {cookie}");
-        // read from the route table itself, so a new route cannot slip by
-        let changes: Vec<String> = include_str!("main.rs")
-            .lines()
+        // read from the route tables themselves, main.rs's and every module's routes(), so a new route cannot slip by
+        let sources: Vec<String> = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+            .map(|p| std::fs::read_to_string(p).unwrap())
+            .collect();
+        let changes: Vec<String> = sources
+            .iter()
+            .flat_map(|t| non_test_part(t).lines())
             .map(str::trim)
             .filter(|l| l.starts_with(".route(\"") && l.contains("post("))
             .filter_map(|l| l.split('"').nth(1))
-            .map(|p| p.replace("{id}", "c1").replace("{file}", "x").replace("{*path}", "x"))
+            .map(concrete_path)
             .collect();
         assert!(changes.len() > 40, "{changes:?}");
         // the hook brings its own secret in the address (board tests); the rest needs the page
@@ -2365,53 +2306,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_picture_is_saved_under_a_safe_name_and_a_foreign_page_cannot_save_one() {
+    async fn a_picture_is_saved_under_a_safe_name() {
         let dir = agent::tests::tmp("upload");
         let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") }));
-        let from = |o: &str| {
-            let mut h = HeaderMap::new();
-            h.insert(header::ORIGIN, o.parse().unwrap());
-            h
-        };
         let q = |n: &str| Query(HashMap::from([("name".to_string(), n.to_string())]));
-        let r = board::upload(State(app.clone()), from("http://127.0.0.1:1"), q("../../.bashrc shot 1.png"), axum::body::Bytes::from_static(b"png")).await;
+        let r = board::upload(State(app.clone()), q("../../.bashrc shot 1.png"), axum::body::Bytes::from_static(b"png")).await;
         assert_eq!(r.status(), StatusCode::OK);
         let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap()).unwrap();
         let path = PathBuf::from(v["path"].as_str().unwrap());
         assert_eq!(path.parent().unwrap(), dir.join("files"));
         assert!(path.file_name().unwrap().to_str().unwrap().ends_with("-bashrc-shot-1.png"), "{path:?}");
         assert_eq!(std::fs::read(&path).unwrap(), b"png");
-        assert_eq!(board::upload(State(app.clone()), from("http://evil.example"), q("x.png"), axum::body::Bytes::from_static(b"png")).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(board::upload(State(app.clone()), from("http://127.0.0.1:1"), q("x.png"), axum::body::Bytes::new()).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(board::upload(State(app.clone()), q("x.png"), axum::body::Bytes::new()).await.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
-    async fn report_reads_refuse_a_foreign_page_and_a_listen_address_off_this_computer() {
-        let files = agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") };
-        let local = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files.clone()));
-        let mut lan = test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files);
-        lan.board = Arc::new(board::Board::load(std::env::temp_dir().join(format!("hiai-test-board-lan-{}.json", std::process::id())), "0.0.0.0:8650"));
-        let lan = Arc::new(lan);
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        let two = |a: &str, b: &str| axum::extract::Path((a.to_string(), b.to_string()));
-        for (app, h) in [(local, foreign), (lan, HeaderMap::new())] {
-            assert_eq!(report_file(State(app.clone()), h.clone(), two("1-0", "s01.txt")).await.status(), StatusCode::FORBIDDEN);
-            assert_eq!(report_state(State(app.clone()), h.clone(), axum::extract::Path("1-0".into())).await.status(), StatusCode::FORBIDDEN);
-            assert_eq!(report_list(State(app.clone()), h.clone()).await.status(), StatusCode::FORBIDDEN);
-        }
-    }
-
-    #[tokio::test]
-    async fn the_usage_route_is_read_only_behind_the_read_guard_and_lists_every_agent() {
+    async fn the_usage_route_lists_every_agent() {
         let dir = agent::tests::tmp("usage-route");
         let files = agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") };
         std::fs::write(&files.config, json!({"agents": [{"name": "tool", "command": ["sh"], "models": [{"name": "small"}]}]}).to_string()).unwrap();
         let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files));
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(usage::route(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
-        let r = usage::route(State(app.clone()), HeaderMap::new()).await;
+        let r = usage::route(State(app.clone())).await;
         assert_eq!(r.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
         assert_eq!((body["agents"][0]["agent"].as_str(), body["agents"][0]["state"].as_str(), body["agents"][0]["text"].as_str()), (Some("tool"), Some("unknown"), Some("Usage not known")));
@@ -2446,38 +2361,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_install_route_refuses_an_unknown_tool_a_foreign_origin_and_a_tool_without_a_command() {
+    async fn the_install_route_refuses_an_unknown_tool_and_a_tool_without_a_command() {
         let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") }));
-        let from = |o: Option<&str>| {
-            let mut h = HeaderMap::new();
-            if let Some(o) = o {
-                h.insert(header::ORIGIN, o.parse().unwrap());
-            }
-            h
-        };
         let code = |r: Response| r.status();
-        let own = "http://127.0.0.1:1";
-        let go = |id: &str, h: HeaderMap| setup::install(State(app.clone()), axum::extract::Path(id.to_string()), h);
-        assert_eq!(code(go("not-a-tool", from(Some(own))).await), StatusCode::NOT_FOUND);
+        let go = |id: &str| setup::install(State(app.clone()), axum::extract::Path(id.to_string()));
+        assert_eq!(code(go("not-a-tool").await), StatusCode::NOT_FOUND);
         // a command string in the id is just an unknown id
-        assert_eq!(code(go("git; touch /tmp/x", from(Some(own))).await), StatusCode::NOT_FOUND);
-        // the origin is checked before the id, so a foreign page learns nothing and starts nothing
-        assert_eq!(code(go("git", from(Some("http://evil.example"))).await), StatusCode::FORBIDDEN);
-        assert_eq!(code(go("git", from(None)).await), StatusCode::FORBIDDEN);
+        assert_eq!(code(go("git; touch /tmp/x").await), StatusCode::NOT_FOUND);
         // a known tool with no confirmed command refuses too
-        assert_eq!(code(go("hex", from(Some(own))).await), StatusCode::BAD_REQUEST);
-        let starter = |h: HeaderMap, yes: bool| setup::write_starter_route(State(app.clone()), h, Json(serde_json::from_value(json!({"yes": yes})).unwrap()));
-        assert_eq!(code(starter(from(Some("http://evil.example")), true).await), StatusCode::FORBIDDEN);
-        assert_eq!(code(starter(from(Some(own)), false).await), StatusCode::BAD_REQUEST);
-        assert_eq!(code(setup::git_state(State(app.clone()), from(Some("http://evil.example"))).await), StatusCode::FORBIDDEN);
-        assert_eq!(
-            code(setup::set_git_host(State(app.clone()), from(Some("http://evil.example")), Json(serde_json::from_value(json!({"host": "git.example.com", "kind": "forgejo"})).unwrap())).await),
-            StatusCode::FORBIDDEN
-        );
-        assert_eq!(
-            code(setup::set_git_host(State(app.clone()), from(None), Json(serde_json::from_value(json!({"host": "git.example.com", "kind": "forgejo"})).unwrap())).await),
-            StatusCode::FORBIDDEN
-        );
+        assert_eq!(code(go("hex").await), StatusCode::BAD_REQUEST);
+        let starter = |yes: bool| setup::write_starter_route(State(app.clone()), Json(serde_json::from_value(json!({"yes": yes})).unwrap()));
+        assert_eq!(code(starter(false).await), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -2559,33 +2453,28 @@ mod tests {
         assert_eq!(arms.as_slice(), super::SUBCOMMANDS, "SUBCOMMANDS and run() dispatch must stay identical");
     }
 
+    /// the program's part of a source file: everything before its inline test module
     fn non_test_part(text: &str) -> &str {
         let mut offset = 0usize;
         let mut lines = text.split_inclusive('\n').peekable();
-        let mut cut = text.len();
         while let Some(line) = lines.next() {
-            if line.trim() == "#[cfg(test)]"
-                && lines.peek().is_some_and(|next| {
-                    let n = next.trim_start();
-                    n.starts_with("mod ") || n.starts_with("pub mod ") || n.starts_with("pub(crate) mod ")
-                })
-            {
-                cut = offset;
-                break;
+            let attribute = line.trim();
+            let test_only = attribute == "#[cfg(test)]" || attribute.starts_with("#[cfg(all(test,");
+            // `mod x;` only names a test file, and a test helper fn is not the module: the program goes on after both
+            if test_only && lines.peek().is_some_and(|next| next.trim().trim_start_matches("pub(crate) ").trim_start_matches("pub ").starts_with("mod ") && !next.trim().ends_with(';')) {
+                return &text[..offset];
             }
             offset += line.len();
         }
-        let head = &text[..cut];
-        match head.find("\n#[cfg(all(test,") {
-            Some(i) => &head[..i],
-            None => head,
-        }
+        text
     }
 
     #[test]
     fn non_test_part_cuts_at_test_module_not_test_helper_attribute() {
         let sample = "\
 fn prod() {}
+#[cfg(test)]
+mod cases;
 #[cfg(test)]
 fn helper() {}
 fn after_helper() {
@@ -2607,7 +2496,8 @@ mod tests {
             let s = format!("fn a() {{}}\n#[cfg(test)]\n{vis} {{}}\n");
             assert_eq!(non_test_part(&s), "fn a() {}\n", "must cut at {vis}");
         }
-        assert_eq!(non_test_part("fn a() {}\n#[cfg(all(test, unix))]\nmod tests {}\n"), "fn a() {}");
+        assert_eq!(non_test_part("fn a() {}\n#[cfg(all(test, unix))]\nmod tests {}\n"), "fn a() {}\n");
+        assert_eq!(non_test_part("fn a() {}\n#[cfg(all(test, unix))]\nfn helper() {}\nfn b() {}\n"), "fn a() {}\n#[cfg(all(test, unix))]\nfn helper() {}\nfn b() {}\n");
     }
 
     #[test]
@@ -2688,16 +2578,8 @@ mod tests {
         record::sent(&rec, "idea", "claude/sonnet", None, "one");
         record::sent(&rec, "send c1", "claude/sonnet", None, "two");
         let app = Arc::new(test_app(serde_json::from_str(DEFAULT_GRAPH).unwrap(), files));
-
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(requests_clear(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(requests_clear(State(app.clone()), HeaderMap::new()).await.status(), StatusCode::FORBIDDEN);
         assert_eq!(record::list(&rec).len(), 2);
-
-        let mut own = HeaderMap::new();
-        own.insert(header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        let res = requests_clear(State(app), own).await;
+        let res = requests_clear(State(app)).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert_eq!(body["cleared"], 2);

@@ -8,7 +8,7 @@
 use crate::{board, setup, App};
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -780,10 +780,7 @@ pub fn local_picks() -> Value {
     })
 }
 
-pub async fn picks_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn picks_route() -> Response {
     Json(tokio::task::spawn_blocking(local_picks).await.unwrap_or_default()).into_response()
 }
 
@@ -1375,7 +1372,7 @@ async fn check_embed_in(port: u16, id: &str, name: &str, dim: u64) -> Result<Val
     }
     let v: Value = r.json().await.map_err(|e| format!("The embedding server gave invalid JSON: {e}"))?;
     let got = v["data"][0]["embedding"].as_array().ok_or_else(|| "The embedding server gave no embedding vector.".to_string())?.len() as u64;
-    let ms = started.elapsed().as_millis() as u64;
+    let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if got != dim {
         return Err(format!("The embedding server answered with {got} numbers; {name} gives {dim}."));
     }
@@ -1596,10 +1593,7 @@ fn resolve_begin_id(job_name: &str, asked: Option<String>, picks: &Value) -> Res
     })
 }
 
-async fn begin_job_with(app: Arc<App>, headers: HeaderMap, body: axum::body::Bytes, job_name: &'static str, get_picks: impl FnOnce() -> Value + Send + 'static) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn begin_job_with(app: Arc<App>, body: axum::body::Bytes, job_name: &'static str, get_picks: impl FnOnce() -> Value + Send + 'static) -> Response {
     let Ok(job) = job_state(job_name) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "Unknown local model job."}))).into_response();
     };
@@ -1616,25 +1610,22 @@ async fn begin_job_with(app: Arc<App>, headers: HeaderMap, body: axum::body::Byt
 
 /// the Setup button: starts the download and setup once; the page follows it on small-model.json
 /// the body may name a model from the catalog; without one, the balanced pick for this computer
-pub async fn begin(State(app): State<Arc<App>>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    begin_job_with(app, headers, body, "chat", local_picks).await
+pub async fn begin(State(app): State<Arc<App>>, body: axum::body::Bytes) -> Response {
+    begin_job_with(app, body, "chat", local_picks).await
 }
 
 /// Starts the download and setup for the coding model; without {"id"}, uses the code recommended pick.
-pub async fn begin_code(State(app): State<Arc<App>>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    begin_job_with(app, headers, body, "code", local_picks).await
+async fn begin_code(State(app): State<Arc<App>>, body: axum::body::Bytes) -> Response {
+    begin_job_with(app, body, "code", local_picks).await
 }
 
 /// Starts the download and setup for the embedding model; without {"id"}, uses the recommended pick.
-pub async fn begin_embed(State(app): State<Arc<App>>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    begin_job_with(app, headers, body, "embed", local_picks).await
+async fn begin_embed(State(app): State<Arc<App>>, body: axum::body::Bytes) -> Response {
+    begin_job_with(app, body, "embed", local_picks).await
 }
 
 /// Guarded POST route for a pane or Setup to ensure a local model server is running.
-pub async fn ensure_route(State(app): State<Arc<App>>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn ensure_route(body: axum::body::Bytes) -> Response {
     let job = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["job"].as_str().map(String::from)).unwrap_or_else(|| "chat".into());
     match ensure(&job).await {
         Ok(base) => Json(json!({"ok": true, "job": job, "base": base})).into_response(),
@@ -1643,10 +1634,7 @@ pub async fn ensure_route(State(app): State<Arc<App>>, headers: HeaderMap, body:
 }
 
 /// S73d: a terminal in the drawer that follows the small model's job, opened by Express next to its own bar
-pub async fn follow_term(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn follow_term(State(app): State<Arc<App>>) -> Response {
     let tid = "setup-local-ai";
     if app.board.term(tid).is_some_and(|t| t.exit_code().is_none()) {
         return Json(json!({"term": tid})).into_response();
@@ -1716,10 +1704,7 @@ fn progress_line(v: &Value) -> (String, String) {
     }
 }
 
-async fn state_for(app: Arc<App>, headers: HeaderMap, job_name: &'static str) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn state_for(job_name: &'static str) -> Response {
     let Ok(job) = job_state(job_name) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "Unknown local model job."}))).into_response();
     };
@@ -1742,8 +1727,8 @@ async fn state_for(app: Arc<App>, headers: HeaderMap, job_name: &'static str) ->
     Json(v).into_response()
 }
 
-pub async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    state_for(app, headers, "chat").await
+pub async fn state() -> Response {
+    state_for("chat").await
 }
 
 #[cfg(test)]
@@ -1842,12 +1827,27 @@ impl Drop for StandinLocal {
     }
 }
 
-pub async fn code_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    state_for(app, headers, "code").await
+async fn code_state() -> Response {
+    state_for("code").await
 }
 
-pub async fn embed_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    state_for(app, headers, "embed").await
+async fn embed_state() -> Response {
+    state_for("embed").await
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/setup/small-model", post(begin))
+        .route("/setup/small-model.json", get(state))
+        .route("/setup/small-model/term", post(follow_term))
+        .route("/setup/local/code/begin", post(begin_code))
+        .route("/setup/local/code.json", get(code_state))
+        .route("/setup/local/embed/begin", post(begin_embed))
+        .route("/setup/local/embed.json", get(embed_state))
+        .route("/setup/local-picks.json", get(picks_route))
+        .route("/setup/local/ensure", post(ensure_route))
 }
 
 #[cfg(test)]
@@ -2106,7 +2106,7 @@ mod tests {
             c["checked"] = json!(day);
             c.to_string().into_bytes()
         };
-        let (new, old, big) = (dated("2099-01-01"), dated("2000-01-01"), vec![b' '; (CATALOG_MAX_BYTES + 1) as usize]);
+        let (new, old, big) = (dated("2099-01-01"), dated("2000-01-01"), vec![b' '; usize::try_from(CATALOG_MAX_BYTES + 1).unwrap()]);
         let files: std::collections::HashMap<String, Vec<u8>> = [
             ("/new.json", new.clone()),
             ("/new.json.sig", hex(kp.sign(&new).as_ref()).into_bytes()),
@@ -2584,7 +2584,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn begin_code_route_requires_write_guard_follows_code_pick_and_returns_400_without_pick() {
+    async fn begin_code_route_follows_code_pick_and_returns_400_without_pick() {
         let root = crate::agent::tests::tmp("local-code-guard");
         let app = Arc::new(App {
             graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
@@ -2596,30 +2596,12 @@ mod tests {
             phone: Default::default(),
         });
 
-        // Write and read guards on /setup/local/ensure, code, and embed routes
-        assert_eq!(ensure_route(State(app.clone()), HeaderMap::new(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(begin_code(State(app.clone()), HeaderMap::new(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(code_state(State(app.clone()), HeaderMap::new()).await.status(), StatusCode::OK);
-        assert_eq!(begin_embed(State(app.clone()), HeaderMap::new(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(embed_state(State(app.clone()), HeaderMap::new()).await.status(), StatusCode::OK);
-        let mut foreign = HeaderMap::new();
-        foreign.insert(axum::http::header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(ensure_route(State(app.clone()), foreign.clone(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(begin_code(State(app.clone()), foreign.clone(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(code_state(State(app.clone()), foreign.clone()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(begin_embed(State(app.clone()), foreign.clone(), axum::body::Bytes::new()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(embed_state(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
-        let mut cross_site = HeaderMap::new();
-        cross_site.insert(axum::http::HeaderName::from_static("sec-fetch-site"), axum::http::HeaderValue::from_static("cross-site"));
-        assert_eq!(code_state(State(app.clone()), cross_site.clone()).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(embed_state(State(app.clone()), cross_site).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(code_state().await.status(), StatusCode::OK);
+        assert_eq!(embed_state().await.status(), StatusCode::OK);
 
         // No pick returns 400 with a plain sentence
-        let mut own = HeaderMap::new();
-        own.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
         let no_fit = begin_job_with(
             app.clone(),
-            own.clone(),
             axum::body::Bytes::new(),
             "code",
             || json!({"free_ram_gb": 12.0, "code": {"recommended": null, "models": [{"id": "devstral-small-2-24b", "runs_on": "over"}]}}),
@@ -2629,14 +2611,13 @@ mod tests {
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(no_fit.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert!(body["error"].as_str().is_some_and(|e| e.contains("enough free RAM")), "{body}");
 
-        let unknown_mem = begin_job_with(app.clone(), own.clone(), axum::body::Bytes::new(), "code", || json!({"free_ram_gb": null, "code": {"recommended": null, "models": []}})).await;
+        let unknown_mem = begin_job_with(app.clone(), axum::body::Bytes::new(), "code", || json!({"free_ram_gb": null, "code": {"recommended": null, "models": []}})).await;
         assert_eq!(unknown_mem.status(), StatusCode::BAD_REQUEST);
         let body_unk: Value = serde_json::from_slice(&axum::body::to_bytes(unknown_mem.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert_eq!(body_unk["error"], "This computer's free memory cannot be read here.");
 
         let named_over = begin_job_with(
             app,
-            own,
             axum::body::Bytes::from_static(br#"{"id":"devstral-small-2-24b"}"#),
             "code",
             || json!({"free_ram_gb": 12.0, "code": {"recommended": null, "in_use": null, "models": [{"id": "devstral-small-2-24b", "name": "Devstral Small 2 24B", "need_gb": 21.3, "runs_on": "over"}]}}),

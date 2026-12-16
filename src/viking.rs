@@ -194,26 +194,60 @@ const MAX_ASK: usize = 512;
 
 /// OpenViking's meaning search, then the vault's say: superseded notes are dropped after the search, because the server
 /// ranks on its own. When drops leave fewer than 8 notes, more is asked until 8 are found or the index has no more.
+/// Then the vault's own word search (BM25) is fused in, so names, paths and version numbers that meaning search misses
+/// still come up (research of 20 Nov 2026: hybrid search with reciprocal rank fusion).
 async fn find(v: &Viking, root: &Path, query: &str) -> Result<String, String> {
     let mut ask = 8;
+    let mut by_meaning: Vec<(String, String)> = vec![];
     loop {
         let r = v.call(Method::POST, "/api/v1/search/find", &[], Some(json!({"query": query, "target_uri": uri(""), "limit": ask}))).await?;
         let hits = r["resources"].as_array().cloned().unwrap_or_default();
         let (warn, sup) = local_view(root.to_path_buf(), hits.iter().map(|h| hit_path(h["uri"].as_str().unwrap_or(""))).collect()).await;
-        let mut seen: Vec<String> = vec![];
-        let mut out = String::new();
+        by_meaning.clear();
         for h in &hits {
             let p = hit_path(h["uri"].as_str().unwrap_or(""));
-            if seen.len() < 8 && !seen.contains(&p) && !sup.contains_key(&p) {
-                out += &format!("{p}  {}{}\n", first_line(&h["abstract"]), warn.get(&p).map_or(String::new(), |w| format!("  {w}")));
-                seen.push(p);
+            if by_meaning.len() < 8 && !by_meaning.iter().any(|(seen, _)| *seen == p) && !sup.contains_key(&p) {
+                let line = format!("{}{}", first_line(&h["abstract"]), warn.get(&p).map_or(String::new(), |w| format!("  {w}")));
+                by_meaning.push((p, line));
             }
         }
-        if seen.len() >= 8 || hits.len() < ask || ask >= MAX_ASK {
-            return Ok(if out.is_empty() { "no note matches\n".into() } else { out });
+        if by_meaning.len() >= 8 || hits.len() < ask || ask >= MAX_ASK {
+            break;
         }
         ask *= 4;
     }
+    let (vault, words) = (root.to_path_buf(), query.to_string());
+    let by_words: Vec<(String, String)> = tokio::task::spawn_blocking(move || {
+        let idx = brain::Index::new(vault);
+        brain::find(&idx, &words).into_iter().take(8).map(|(n, _)| (n.path.clone(), format!("{}{}", n.line, n.warning().map_or(String::new(), |w| format!("  {w}"))))).collect()
+    })
+    .await
+    .unwrap_or_default();
+    // OpenViking's one line wins over the note's own when both found the note, as before the fusion
+    let lines: BTreeMap<String, String> = by_words.iter().chain(&by_meaning).cloned().collect();
+    let paths = |list: &[(String, String)]| list.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>();
+    let order = fuse(&[paths(&by_meaning), paths(&by_words)], 8);
+    if order.is_empty() {
+        return Ok("no note matches\n".into());
+    }
+    Ok(order.iter().map(|p| format!("{p}  {}\n", lines[p])).collect())
+}
+
+/// Reciprocal rank fusion with the usual k of 60: each list adds 1 / (60 + rank) to a note, so a note high in either
+/// list rises and one found by both rises most. Ties keep the order of the first list.
+pub(crate) fn fuse(lists: &[Vec<String>], keep: usize) -> Vec<String> {
+    let mut scored: Vec<(String, f64)> = vec![];
+    for list in lists {
+        for (rank, path) in list.iter().enumerate() {
+            let gain = 1.0 / (60.0 + rank as f64 + 1.0);
+            match scored.iter_mut().find(|(seen, _)| seen == path) {
+                Some(entry) => entry.1 += gain,
+                None => scored.push((path.clone(), gain)),
+            }
+        }
+    }
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+    scored.into_iter().take(keep).map(|(path, _)| path).collect()
 }
 
 /// a note read through OpenViking: refused with the replacement named when the vault marks it superseded
@@ -227,17 +261,22 @@ async fn one_view(p: &str) -> Result<Option<String>, String> {
 
 /// One `hi-ai brain` command answered by OpenViking. Same output shape and the same read log as the local vault.
 pub async fn run(v: &Viking, args: &[String], logfile: &Path) -> Result<String, String> {
+    run_in(v, &brain::vault_path(), args, logfile).await
+}
+
+/// run against one vault folder, so a test never reads the real vault
+pub(crate) async fn run_in(v: &Viking, root: &Path, args: &[String], logfile: &Path) -> Result<String, String> {
     let cmd = args.first().map_or("help", String::as_str);
     let arg = args[1.min(args.len())..].join(" ");
     match cmd {
         "ls" => {
             let folder = if arg.is_empty() { String::new() } else { safe(&arg)? };
-            let out = ls(v, &brain::vault_path(), &folder).await?;
+            let out = ls(v, root, &folder).await?;
             brain::log(logfile, "ls", &folder, "L0");
             Ok(out)
         }
         "find" if !arg.is_empty() => {
-            let out = find(v, &brain::vault_path(), &arg).await?;
+            let out = find(v, root, &arg).await?;
             brain::log(logfile, "find", &arg, "L0+L1");
             Ok(out)
         }
@@ -263,8 +302,8 @@ pub async fn run(v: &Viking, args: &[String], logfile: &Path) -> Result<String, 
             brain::log(logfile, "read", &p, "L2");
             Ok(format!("{w}{}\n", front_matter(&text).2.trim()))
         }
-        "sync" => sync(v, &brain::vault_path()).await,
-        _ => brain::run(&brain::Index::new(brain::vault_path()), args, logfile),
+        "sync" => sync(v, root).await,
+        _ => brain::run(&brain::Index::new(root.to_path_buf()), args, logfile),
     }
 }
 
@@ -313,10 +352,14 @@ pub async fn sync(v: &Viking, root: &Path) -> Result<String, String> {
 /// `hi-ai brain ...`: OpenViking when it is set up, the local vault otherwise.
 pub async fn cli(args: &[String]) -> i32 {
     let cmd = args.first().map_or("", String::as_str);
+    if cmd == "eval" {
+        // the golden test set: its own vault folder and, only when asked, its own test OpenViking
+        return crate::brain_eval::cli(&args[1..]).await;
+    }
     let v = match from_env() {
-        // the OpenViking hi.ai installed runs while hi.ai runs; without it the vault folder answers
-        Some(v) if cmd != "sync" && crate::vikingsetup::managed() && !v.healthy().await => {
-            eprintln!("(OpenViking runs while hi.ai runs and does not answer now: read from the vault folder)");
+        // OpenViking may be down (not started since a reboot, or set up by hand): the vault folder is the truth and answers instead
+        Some(v) if cmd != "sync" && !v.healthy().await => {
+            eprintln!("(OpenViking does not answer now: read from the vault folder)");
             return brain::cli(args);
         }
         Some(v) if ["ls", "find", "overview", "read", "sync"].contains(&cmd) => v,
@@ -416,7 +459,7 @@ mod tests {
         });
         let v = Viking::new(&url, "k3y").unwrap();
         let log = tmp("read").join("reads.jsonl");
-        assert_eq!(run(&v, &args("find film stage camera"), &log).await.unwrap(), "studio/film.md  The film stage camera.\nstudio/  Studio notes.\n");
+        assert_eq!(run_in(&v, &tmp("empty-vault"), &args("find film stage camera"), &log).await.unwrap(), "studio/film.md  The film stage camera.\nstudio/  Studio notes.\n");
         let o = run(&v, &args("overview studio/film.md"), &log).await.unwrap();
         assert!(o.contains("L0: Film stage camera\nL1: How the camera moves on the film stage."), "{o}");
         assert_eq!(run(&v, &args("read studio/film.md"), &log).await.unwrap(), "# Film stage\n\nLong text.\n");
@@ -548,7 +591,7 @@ mod tests {
         let all = entries.clone();
         let (url, seen) = fake(move |_, p, body| {
             if p.starts_with("/api/v1/search/find") {
-                let n = body["limit"].as_u64().unwrap() as usize;
+                let n = usize::try_from(body["limit"].as_u64().unwrap()).unwrap();
                 json!({"resources": all.iter().take(n).cloned().collect::<Vec<_>>()})
             } else if p.starts_with("/api/v1/fs/ls") {
                 Value::Array(all.clone())
@@ -563,5 +606,21 @@ mod tests {
         assert!(seen.lock().unwrap().len() >= 2, "it asked again");
         let list = ls(&v, &root, "").await.unwrap();
         assert!(list.contains("a9.md") && !list.contains("s0.md"), "{list}");
+    }
+
+    #[test]
+    fn fusion_lifts_a_note_both_searches_found_and_keeps_the_first_list_order_on_a_tie() {
+        let list = |paths: &[&str]| paths.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        assert_eq!(fuse(&[list(&["a", "b", "c"]), list(&["c", "d"])], 3), ["c", "a", "b"]);
+    }
+
+    #[tokio::test]
+    async fn a_note_only_the_word_search_finds_still_comes_up() {
+        let root = tmp("fused");
+        fs::write(root.join("by-meaning.md"), "---\nline: Meaning\n---\nother").unwrap();
+        fs::write(root.join("v0-23-2.md"), "---\nline: Hermes v0.23.2 update\n---\nThe update to v0.23.2.").unwrap();
+        let (url, _) = fake(move |_, p, _| if p.starts_with("/api/v1/search/find") { json!({"resources": [{"uri": format!("{ROOT}/by-meaning.md"), "abstract": "Meaning"}]}) } else { Value::Null });
+        let out = find(&Viking::new(&url, "k").unwrap(), &root, "hermes v0.23.2").await.unwrap();
+        assert!(out.contains("by-meaning.md  Meaning") && out.contains("v0-23-2.md  Hermes v0.23.2 update"), "{out}");
     }
 }

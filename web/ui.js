@@ -4,7 +4,7 @@
 // attribute). The Guided words stay in the page, so a page without the deck still reads; Dragon mode hides the marked
 // words until the deck has loaded (the early line in menu.html and ui.css), so the wrong words never show. The mode is
 // kept in the old Guide key of this browser, where 'off' means Dragon mode. hiaiDragon plays the change: fire burns the
-// guides away and the words swap under cover; plain and instant when motion is reduced or the code sweep is off.
+// guides away and the words swap under cover; plain and instant when motion is reduced.
 // deck:begin
 const hiaiDeck = (() => {
   const KEY = 'hi.ai.guide', ATTRS = ['title', 'aria-label', 'placeholder'], later = [];
@@ -25,7 +25,8 @@ const hiaiDeck = (() => {
     fire();
   };
   // The colours of the fire come from the pictures, not from the code (the colour rule keeps hex out of it): the warm pixels of
-  // the fire dragon, the slate of the sleeping one, in bands from the brightest down. No usable picture: the design's own colours.
+  // Jo's binary fire, the glow of the baby asleep on the book, in bands from the brightest down. No usable picture: the design's own colours.
+  const flame = typeof Image === 'function' ? Object.assign(new Image(), { decoding: 'async', src: '/dragon/flame.webp' }) : null;
   const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
   const mean = px => px.length ? hex([0, 1, 2].map(i => Math.round(px.reduce((a, p) => a + p[i], 0) / px.length))) : hex([0, 0, 0]);
   const heatFrom = px => {
@@ -40,7 +41,7 @@ const hiaiDeck = (() => {
   const palette = next => {
     if (looks[next]) return looks[next];
     try {
-      const img = document.querySelector('.guide-switch .d-' + (next === 'dragon' ? 'fire' : 'sleeping') + ' img');
+      const img = next === 'dragon' ? flame : document.querySelector('.guide-switch .d-book');
       if (img && img.complete && img.naturalWidth) {
         const c = document.createElement('canvas'); c.width = c.height = 44;
         const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 44, 44);
@@ -56,7 +57,7 @@ const hiaiDeck = (() => {
   // go: change to the other mode. The fire rises, the words swap under full cover, the cover breaks up.
   const go = (next, swap) => {
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (calm || document.hidden || (typeof rainOn === 'function' && !rainOn())) return Promise.resolve(swap());
+    if (calm || document.hidden) return Promise.resolve(swap());
     return hiaiSweep(palette(next), swap);
   };
   const ready = () => { document.documentElement.dataset.deckdone = ''; fire(); };
@@ -193,6 +194,57 @@ const hiaiDeck = (() => {
     }
   };
   if (sw) { window.hiaiSwitch = draw; fetch('/projects.json').then(r => r.ok ? r.json() : null).then(draw).catch(() => {}); }
+  const brandLink = document.querySelector('header.top h1 a');
+  if (brandLink && !brandLink.querySelector('img.app-icon')) {
+    const ic = Object.assign(document.createElement('img'), {
+      className: 'app-icon',
+      src: '/icon-ai-' + (document.documentElement.dataset.design || 'rust') + '.svg',
+      alt: '',
+      width: 56,
+      height: 56,
+      decoding: 'async',
+    });
+    const logoImg = brandLink.querySelector('img.logo');
+    logoImg ? brandLink.insertBefore(ic, logoImg) : brandLink.prepend(ic);
+  }
+  const titleBar = document.querySelector('header.top .title');
+  if (titleBar && !document.querySelector('.win-ctls')) {
+    const ctls = Object.assign(document.createElement('div'), { className: 'win-ctls' });
+    const mk = (cmd, title, cls, path) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: cls || '', title });
+      b.setAttribute('aria-label', title);
+      b.innerHTML = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + path + '</svg>';
+      b.onclick = () => { location.href = '/app-win?cmd=' + cmd; };
+      return b;
+    };
+    ctls.append(
+      mk('min', 'Minimise window', 'win-min', '<line x1="2" y1="6" x2="10" y2="6"/>'),
+      mk('max', 'Maximise or restore window', 'win-max', '<rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1"/>'),
+      mk('close', 'Quit hi.ai', 'win-close', '<line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/>')
+    );
+    document.body.append(ctls);
+    for (const d of ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se']) {
+      const r = Object.assign(document.createElement('div'), { className: 'win-resize win-r-' + d });
+      r.setAttribute('aria-hidden', 'true');
+      r.addEventListener('mousedown', ev => { if (ev.button === 0) { ev.preventDefault(); location.href = '/app-win?cmd=resize-' + d; } });
+      document.body.append(r);
+    }
+    const dragSkip = 'a,button,input,select,textarea,.guide-switch,.win-ctls';
+    titleBar.addEventListener('mousedown', ev => {
+      if (ev.button !== 0 || !document.documentElement.classList.contains('in-window') || ev.target.closest(dragSkip)) return;
+      if (ev.detail >= 2) { ev.preventDefault(); location.href = '/app-win?cmd=max'; return; }
+      const sx = ev.clientX, sy = ev.clientY;
+      const stop = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', stop); removeEventListener('blur', stop); };
+      const move = mv => {
+        if (Math.hypot(mv.clientX - sx, mv.clientY - sy) < 4) return;
+        stop();
+        location.href = '/app-win?cmd=drag';
+      };
+      addEventListener('mousemove', move);
+      addEventListener('mouseup', stop);
+      addEventListener('blur', stop);
+    });
+  }
   const nav = document.querySelector('header.top .rail nav');
   if (nav) {
     const edge = () => nav.classList.toggle('atend', nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 2);
@@ -205,11 +257,8 @@ const hiaiDeck = (() => {
 // The design change sweep (S121), about 1.5 s: code rises from the bottom in the new design's colours and covers the
 // window, the design lands under full cover, then the cover breaks up block by block. One canvas, drawn with plain blits
 // from a picture of the digit field made once; never touches the terminals; pointer-events none. The characters are
-// only 0 and 1, in the new design's own colours. A short crossfade when motion is reduced. The setting
-// is kept in this browser.
+// only 0 and 1, in the new design's own colours. A short crossfade when motion is reduced. Always on (Jo, 28 Nov).
 // sweep:begin
-const rainOn = () => { try { return localStorage.getItem('hi.ai.rain') !== 'off'; } catch (e) { return true; } };
-const rainSet = on => { try { localStorage.setItem('hi.ai.rain', on ? 'on' : 'off'); } catch (e) { /* private window: holds for this page only */ } };
 const SWEEP_MS = { rise: 620, swap: 650, hold: 760, end: 1500 };
 // where the sweep is in time: how far the rise and the break up are, whether the design should land now, whether it is over
 const hiaiSweepPhase = t => ({ rise: Math.min(1, t / SWEEP_MS.rise), breakUp: Math.min(1, Math.max(0, (t - SWEEP_MS.hold) / (SWEEP_MS.end - SWEEP_MS.hold))), swap: t >= SWEEP_MS.swap, over: t >= SWEEP_MS.end });
@@ -366,12 +415,14 @@ function hiaiDesigns(bar) {
     document.querySelectorAll('[data-head]').forEach(s => paint(s, l[id].head, s.dataset.head));
     label(d);
     dispatchEvent(new Event('hiai-design'));
+    const appIcon = document.querySelector('img.app-icon');
+    if (appIcon) appIcon.src = '/icon-ai-' + id + '.svg';
     const img = document.querySelector('img.logo');
     if (!img) return;
     const [, , w, h] = ((logo.match(/viewBox="([^"]+)"/) || [])[1] || '').split(/\s+/).map(Number);
     img.src = '/logo-' + id + '.svg';
     if (w && h) img.width = Math.round(28 * w / h);
-    await img.decode().catch(() => {});
+    await Promise.all([img.decode().catch(() => {}), appIcon ? appIcon.decode().catch(() => {}) : Promise.resolve()]);
   };
   // applies at once, then keeps the pick; a failed save leaves the design on this page and says so
   let picks = 0, wanted; // a later pick wins: an earlier sweep neither lands nor saves after it; wanted is the design the latest pick asked for
@@ -384,12 +435,15 @@ function hiaiDesigns(bar) {
     // the window says "still" where its engine would stop on a view transition (desktop/window/src/main.rs page_js)
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const colours = d.palettes[d.languages.find(x => x.id === id).palette], palette = colours && { ground: colours.ground.hex, ink: colours.ink.hex, signal: colours.signal.hex };
-    // the sweep: only for a pick the person made on this page; a page load or the window's start call never sweeps
-    if (sweep && rainOn() && !document.hidden && palette) await hiaiSweep(palette, () => n === picks && apply(id, d, l, logo));
+    const keep = () => fetch('/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ design: id }) }).then(r => r.status, () => 0);
+    let saving;
+    // the sweep: only for a pick the person made on this page; a page load or the window's start call never sweeps.
+    // The save starts under full cover, so the window's title bar and icons change while the code covers the page.
+    if (sweep && !document.hidden && palette) await hiaiSweep(palette, () => n === picks && apply(id, d, l, logo).then(() => { if (n === picks) saving = keep(); }));
     else if (document.startViewTransition && !(window.hiaiStart || {}).still && !calm) await document.startViewTransition(() => apply(id, d, l, logo)).updateCallbackDone;
     else await apply(id, d, l, logo);
     if (n !== picks) return;
-    const ok = await fetch('/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ design: id }) }).then(r => r.status, () => 0);
+    const ok = await (saving || keep());
     // 403 on a phone that only watches: the pick shows here but is not kept (the computer's "Phone may type" switch)
     note.textContent = ok === 200 ? '' : ok === 403 ? 'The design was not saved: this device may only watch.' : 'The design was not saved.'; note.hidden = ok === 200;
   };
@@ -406,16 +460,13 @@ function hiaiDesigns(bar) {
     menu = Object.assign(document.createElement('div'), { className: 'designs' });
     menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Designs');
     const rows = d.languages.map(l => {
-      logoText(l.id).catch(() => { delete svgs[l.id]; }); new Image().src = '/logo-' + l.id + '.svg';
+      logoText(l.id).catch(() => { delete svgs[l.id]; }); new Image().src = '/logo-' + l.id + '.svg'; new Image().src = '/icon-ai-' + l.id + '.svg';
       const row = Object.assign(document.createElement('div'), { tabIndex: -1, onclick: () => { close(true); choose(l.id, true); } }), sw = Object.assign(document.createElement('span'), { className: 'sw' });
       row.setAttribute('role', 'menuitemradio'); row.setAttribute('aria-checked', String(l.id === root.dataset.design));
       sw.append(...['ground', 'ink', 'signal'].map(k => Object.assign(document.createElement('i'), { style: 'background:' + d.palettes[l.palette][k].hex })));
       row.append(sw, l.name);
       return row;
     });
-    const rb = Object.assign(document.createElement('div'), { tabIndex: -1, textContent: 'Code sweep on a switch', onclick: () => { rainSet(!rainOn()); rb.setAttribute('aria-checked', String(rainOn())); } });
-    rb.setAttribute('role', 'menuitemcheckbox'); rb.setAttribute('aria-checked', String(rainOn()));
-    rows.push(rb);
     menu.append(...rows);
     menu.onkeydown = e => {
       const i = rows.indexOf(document.activeElement), go = n => rows[(n + rows.length) % rows.length].focus();

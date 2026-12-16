@@ -4,13 +4,13 @@
 
 use crate::{
     agent::{self, Config},
-    board, brainchoice, hardware, phone, platform, setup,
-    steps::{self, Chosen, Facts, Step, Stored, Update},
+    brainchoice, hardware, phone, platform, setup,
+    steps::{self, Chosen, Facts, Step, Stored},
     verify, App,
 };
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -29,9 +29,15 @@ fn fail(code: StatusCode, msg: &str) -> Response {
 
 /// the flow as it is now; the facts are read on a blocking thread and nothing in them waits
 async fn answer(app: Arc<App>) -> Response {
+    let pick = brainchoice::pick();
+    // meaning is ready only while OpenViking answers its health check (3 s at most)
+    let viking_up = match (pick.as_deref(), crate::viking::configured()) {
+        (Some("meaning"), Some(v)) => v.healthy().await,
+        _ => false,
+    };
     match tokio::task::spawn_blocking(move || {
         let stored = Stored::load(&steps_file(&app));
-        steps::flow(&facts(&app), &stored)
+        steps::flow(&facts(&app, brain_fact(pick.as_deref(), viking_up)), &stored)
     })
     .await
     {
@@ -41,10 +47,7 @@ async fn answer(app: Arc<App>) -> Response {
 }
 
 /// GET /setup/flow.json
-pub async fn get(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn get(State(app): State<Arc<App>>) -> Response {
     answer(app).await
 }
 
@@ -55,10 +58,7 @@ pub struct SkipReq {
 }
 
 /// POST /setup/skip {"step", "skip"}: the step is skipped, or open again; the new flow comes back
-pub async fn skip(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<SkipReq>) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn skip(State(app): State<Arc<App>>, Json(req): Json<SkipReq>) -> Response {
     let Ok(step) = serde_json::from_value::<Step>(Value::String(req.step)) else {
         return fail(StatusCode::BAD_REQUEST, "This build has no setup step with that name.");
     };
@@ -77,23 +77,22 @@ pub async fn skip(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Js
 }
 
 /// every fact, read from the engines as they are now (blocking: the caller runs it on a blocking thread)
-fn facts(app: &App) -> Facts {
+fn facts(app: &App, brain: Chosen) -> Facts {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let config = Config::load(&app.files.config).unwrap_or_default();
     let model_ready = model_ready(&config);
     Facts {
         computer_read: computer_read(),
         model_ready,
-        brain: brain_fact(brainchoice::pick().as_deref()),
+        brain,
         harness_ready: harness_ready(&config, &path),
-        helper: helper_fact(model_ready),
+        helper: helper_fact(model_ready, helper_chosen_off(&app.files.config)),
         voice: crate::voice::flow_choice(&path),
         git_installed: setup::on_path("git", &path).is_some(),
         git_identity: git_identity(),
         mesh: phone::mesh_ip().is_ok(),
         phones: phone::phones(app),
-        // shortcut: no update check is wired here, set this when the updates module stores its last check
-        update: Update::NotChecked,
+        update: crate::updates::last().fact(),
     }
 }
 
@@ -107,24 +106,33 @@ fn model_ready(config: &Config) -> bool {
     agent::idea_spec(config).is_ok_and(|s| s.is_some())
 }
 
-/// notes are ready at once; meaning would need OpenViking's health, which no state keeps yet
-fn brain_fact(pick: Option<&str>) -> Chosen {
+/// notes are ready at once; meaning while OpenViking answers
+fn brain_fact(pick: Option<&str>, viking_up: bool) -> Chosen {
     match pick {
         None => Chosen::Nothing,
         Some("notes") => Chosen::Ready,
-        // shortcut: no health state is kept, so meaning reads not ready until the OpenViking setup keeps its last answer
+        Some(_) if viking_up => Chosen::Ready,
         Some(_) => Chosen::NotReady,
     }
 }
 
-/// the helper is on exactly when the idea job has a model (no helper setting is stored), so off cannot be told from never chosen
-fn helper_fact(model_ready: bool) -> Chosen {
-    // shortcut: a stored helper choice would tell off from never chosen; upgrade when enhance keeps one
-    if model_ready {
+/// the helper is chosen when the idea job has a model, or when the person pressed Off
+fn helper_fact(model_ready: bool, chosen_off: bool) -> Chosen {
+    if model_ready || chosen_off {
         Chosen::Ready
     } else {
         Chosen::Nothing
     }
+}
+
+#[derive(Deserialize)]
+struct IdeaKey {
+    idea: Option<String>,
+}
+
+/// Off writes "idea": "" into agents.json; a file that never had a helper has no "idea" key
+fn helper_chosen_off(config: &std::path::Path) -> bool {
+    std::fs::read_to_string(config).ok().and_then(|t| serde_json::from_str::<IdeaKey>(&t).ok()).and_then(|k| k.idea).is_some_and(|i| i.trim().is_empty())
 }
 
 /// an agent in agents.json whose program the verify module already checked as installed (never starts one)
@@ -147,6 +155,12 @@ fn has_value(out: Option<(bool, String, String)>) -> bool {
     out.is_some_and(|(ok, text, _)| ok && !text.trim().is_empty())
 }
 
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/setup/flow.json", get(self::get)).route("/setup/skip", post(skip))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,7 +180,7 @@ mod tests {
     async fn the_flow_route_answers_the_fixture_shape_with_nine_steps_in_order() {
         let d = crate::agent::tests::tmp("flow-route");
         let app = Arc::new(app_in(&d));
-        let got = get(State(app), HeaderMap::new()).await;
+        let got = get(State(app)).await;
         assert_eq!(got.status(), StatusCode::OK);
         let body = body_of(got).await;
         let fixture: Value = serde_json::to_value(round_trip::<steps::Flow>("contracts/setup/flow.json")).unwrap();
@@ -184,40 +198,44 @@ mod tests {
         let app = Arc::new(app_in(&d));
         let req = |step: &str, skip: bool| SkipReq { step: step.into(), skip };
         let state_of = |body: &Value, step: &str| body["steps"].as_array().unwrap().iter().find(|s| s["step"] == step).unwrap()["state"].clone();
-        let r = skip(State(app.clone()), origin_of(&app), Json(req("phone", true))).await;
+        let r = skip(State(app.clone()), Json(req("phone", true))).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(state_of(&body_of(r).await, "phone"), "skipped", "phone is never done here: no phone is paired");
         assert!(d.join("setup-steps.json").exists(), "the choice is saved next to agents.json");
         assert_eq!(Stored::load(&d.join("setup-steps.json")).skipped, ["phone"]);
-        let r = skip(State(app.clone()), origin_of(&app), Json(req("phone", false))).await;
+        let r = skip(State(app.clone()), Json(req("phone", false))).await;
         assert_ne!(state_of(&body_of(r).await, "phone"), "skipped", "un-skipping opens the step again");
-        let r = skip(State(app.clone()), origin_of(&app), Json(req("computer", true))).await;
+        let r = skip(State(app.clone()), Json(req("computer", true))).await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST, "This computer is never asked");
-        let r = skip(State(app.clone()), origin_of(&app), Json(req("a-newer-step", true))).await;
+        let r = skip(State(app.clone()), Json(req("a-newer-step", true))).await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST, "an unknown step is refused");
-        let r = skip(State(app.clone()), HeaderMap::new(), Json(req("phone", true))).await;
-        assert_eq!(r.status(), StatusCode::FORBIDDEN, "no proof of the page is refused");
         let _ = std::fs::remove_dir_all(&d);
-    }
-
-    /// the headers a request from the hi.ai page on this computer carries
-    fn origin_of(app: &App) -> HeaderMap {
-        let mut h = HeaderMap::new();
-        h.insert(axum::http::header::ORIGIN, format!("http://{}", app.board.addr).parse().unwrap());
-        h
     }
 
     #[test]
     fn brain_reads_the_pick_and_notes_is_ready_at_once() {
-        assert_eq!(brain_fact(None), Chosen::Nothing);
-        assert_eq!(brain_fact(Some("notes")), Chosen::Ready);
-        assert_eq!(brain_fact(Some("meaning")), Chosen::NotReady);
+        assert_eq!(brain_fact(None, true), Chosen::Nothing);
+        assert_eq!(brain_fact(Some("notes"), false), Chosen::Ready);
+        assert_eq!(brain_fact(Some("meaning"), false), Chosen::NotReady);
+        assert_eq!(brain_fact(Some("meaning"), true), Chosen::Ready, "meaning is ready while OpenViking answers");
     }
 
     #[test]
     fn the_helper_is_on_with_a_model() {
-        assert_eq!(helper_fact(true), Chosen::Ready);
-        assert_eq!(helper_fact(false), Chosen::Nothing);
+        assert_eq!(helper_fact(true, false), Chosen::Ready);
+        assert_eq!(helper_fact(false, false), Chosen::Nothing);
+        assert_eq!(helper_fact(false, true), Chosen::Ready, "Off is a choice");
+        let d = std::env::temp_dir().join(format!("hi-ai-helper-off-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("agents.json");
+        assert!(!helper_chosen_off(&f), "no file");
+        std::fs::write(&f, r#"{"agents": []}"#).unwrap();
+        assert!(!helper_chosen_off(&f), "never chosen");
+        std::fs::write(&f, r#"{"idea": "", "agents": []}"#).unwrap();
+        assert!(helper_chosen_off(&f), "Off");
+        std::fs::write(&f, r#"{"idea": "a/b", "agents": []}"#).unwrap();
+        assert!(!helper_chosen_off(&f), "a model");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

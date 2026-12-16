@@ -62,7 +62,7 @@ pub fn secs(t: &str) -> Option<i64> {
 }
 
 fn mtime(p: &Path) -> i64 {
-    fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64)
+    fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
 /// skills in a session's stored skill list, if it has one
@@ -77,7 +77,7 @@ fn listed(path: &Path) -> Option<usize> {
 
 /// The calls of the `days` days before `until` (default now) in the session logs under `home` (~/.claude).
 pub fn scan(home: &Path, until: Option<&str>, days: i64) -> Stats {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     let end = until.and_then(secs).unwrap_or(now);
     let start = end - days * 86_400;
     let (since, until) = (iso(start), iso(end));

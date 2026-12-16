@@ -2,12 +2,11 @@
 //! ordered from most blocking to least blocking, and newest first within each kind.
 
 use crate::{
-    board::{self, Card, CheckResult, Column, ROUND_LIMIT},
+    board::{Card, CheckResult, Column, ROUND_LIMIT},
     brain, catalog, proposal, setup, usage, App,
 };
 use axum::{
     extract::State,
-    http::HeaderMap,
     response::{IntoResponse, Response},
     Json,
 };
@@ -291,18 +290,21 @@ pub fn gather(app: &App) -> Vec<Item> {
     items(&Input { cards: &cards, proposals: &proposals, hits: &hits, setup: SetupState { installed_agents, model_choices }, now })
 }
 
-pub async fn route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn route(State(app): State<Arc<App>>) -> Response {
     let list = tokio::task::spawn_blocking(move || gather(&app)).await.unwrap_or_default();
     Json(json!({"items": list})).into_response()
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::get;
+    axum::Router::new().route("/turn.json", get(route))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{Choice, Question};
+    use crate::board::{self, Choice, Question};
 
     fn card(id: &str, col: Column, created: i64) -> Card {
         Card {
@@ -456,33 +458,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn route_needs_read_guard_and_returns_items() {
+    async fn route_returns_items() {
         let dir = crate::agent::tests::tmp("turn-route");
         let files = crate::agent::Files { config: dir.join("agents.json"), log: dir.join("log.jsonl") };
         let local = Arc::new(App {
             graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
             brain: crate::Brain::Dry(std::time::Duration::ZERO),
             run: Default::default(),
-            files: files.clone(),
+            files,
             usage: Default::default(),
             board: Arc::new(board::Board::load(dir.join("board.json"), "127.0.0.1:1")),
             phone: Default::default(),
         });
-        let lan = Arc::new(App {
-            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
-            brain: crate::Brain::Dry(std::time::Duration::ZERO),
-            run: Default::default(),
-            files,
-            usage: Default::default(),
-            board: Arc::new(board::Board::load(dir.join("lan-board.json"), "0.0.0.0:8650")),
-            phone: Default::default(),
-        });
-        let mut foreign = HeaderMap::new();
-        foreign.insert(axum::http::header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(route(State(local.clone()), foreign).await.status(), axum::http::StatusCode::FORBIDDEN);
-        assert_eq!(route(State(lan), HeaderMap::new()).await.status(), axum::http::StatusCode::FORBIDDEN);
 
-        let ok = route(State(local), HeaderMap::new()).await;
+        let ok = route(State(local)).await;
         assert_eq!(ok.status(), axum::http::StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(ok.into_body(), 1 << 20).await.unwrap()).unwrap();
         assert!(body["items"].is_array());

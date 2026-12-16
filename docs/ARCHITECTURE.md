@@ -6,7 +6,9 @@ One Rust binary, `hi-ai`. `src/main.rs` reads the command line. A subcommand (`d
 
 | File | What it does |
 | --- | --- |
-| `src/main.rs` | the command line, the graph runner (`llm`, `gate` and `out` nodes), the direct demo model, the router and the host check |
+| `src/main.rs` | the command line, the graph runner (`llm`, `gate` and `out` nodes), the direct demo model, the listener's own pages and files (`open_routes`), the merge of every module's `routes()` behind `page_gate`, and the host check |
+| each `src/<module>.rs` | a module that answers on the listener keeps its routes in its own `routes()`; its handlers stay private to it |
+| `src/savefile.rs` | every file hi.ai keeps is replaced in one step (`write`, and `load` and `save` for JSON), so a crash never leaves half a file |
 | `src/agent.rs` | `agents.json`, runs a CLI agent with the prompt as its last argument, the call log, the usage line |
 | `src/idea.rs` | the idea box: matches skills and repos by their words, then an agent writes the prompt and plan |
 | `src/budget.rs` | reads an agent's config and session logs and measures what loads at start, part by part |
@@ -34,7 +36,7 @@ One Rust binary, `hi-ai`. `src/main.rs` reads the command line. A subcommand (`d
 
 1. The browser asks for `http://127.0.0.1:8650/<page>`. The `host_gate` layer in `main.rs` refuses any Host header that is not local (`HI_AI_HOSTS` adds names), so a web page cannot reach hi.ai through another name.
 2. The router answers with the page's built in HTML. The page then calls its JSON routes, for example `/board.json` or `/research/start`.
-3. A route that starts a program or changes a file also checks the Origin header (`board::guard`, `term::origin_ok`): only a hi.ai page on this computer may do that.
+3. Every route except the pages, the built in files, the agent hook and the relay sits behind `page_gate`, one layer in `routes()`, so a new route cannot skip it. A read may carry no Origin but never a foreign one; a change or a terminal socket must name the hi.ai page (`term::origin_ok`). When hi.ai listens anywhere but this computer it serves no data, since there is no login yet. The phone link serves the same routes, so the gate holds there too.
 4. The route calls its module. Slow work (file scans, git) runs in `spawn_blocking`. An agent call starts the CLI as a child process; its stdout is the answer and `agent.rs` adds one line to the call log.
 5. Long jobs (a graph run, a report check) run as tokio tasks and write their state. The page polls the state route (`/state`, `/reports/<id>/state.json`) and redraws.
 6. A board terminal streams both ways over `/term/<id>/ws`. The terminal lives in the server, so a reload of the page reconnects and replays its output; Ctrl-C or SIGTERM stops every terminal before the server exits.

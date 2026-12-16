@@ -113,7 +113,7 @@ fn local_offset() -> i64 {
 
 /// the person's local day as YYYY-MM-DD
 pub fn today() -> String {
-    crate::calls::iso(unix_now() as i64 + local_offset()).chars().take(10).collect()
+    crate::calls::iso(i64::try_from(unix_now()).unwrap_or(0) + local_offset()).chars().take(10).collect()
 }
 
 pub fn add_days(date: &str, n: i64) -> Option<String> {

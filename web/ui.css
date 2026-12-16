@@ -6,7 +6,7 @@
 /* Six designs live in designs.css (--ground, --ink, --signal, --mark). No mixes, no tints, no see-through. */
 :root{
   --mono:"Noto Sans Mono","DejaVu Sans Mono",ui-monospace,monospace;
-  --rail:216px;--bar:66px;--status:26px;
+  --rail:216px;--bar:84px;--status:26px;
   accent-color:var(--ink);
 }
 html{background:var(--ground);color:var(--ink);scrollbar-color:var(--ink) var(--ground)}
@@ -42,11 +42,13 @@ input[type=checkbox]:focus-visible{outline:2px solid var(--ink);outline-offset:2
 input[type=number]{appearance:textfield}
 input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{appearance:none;margin:0}
 
-header.top{display:block;padding:14px 20px 0;border-bottom:1px solid var(--ink);background:var(--ground)}
+header.top{display:block;padding:12px 20px 4px;border-bottom:0;background:var(--ground)}
 header.top .title{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;min-height:32px}
 header.top h1{margin:0;line-height:0}
-header.top h1 a{display:block;border-radius:6px;color:var(--ink)}
-header.top .logo{display:block;height:min(calc(420px * 136 / 1800),calc(62vw * 136 / 1800));width:auto}
+header.top h1 a{display:flex;align-items:center;gap:14px;border-radius:8px;color:var(--ink);text-decoration:none}
+header.top .app-icon{display:block;width:56px;height:56px;flex:none}
+header.top .logo{display:block;height:min(calc(450px * 136 / 1800),calc(52vw * 136 / 1800));width:auto}
+@media (max-width:640px){header.top .app-icon{width:42px;height:42px}}
 header.top nav{position:relative;display:flex;align-items:stretch;gap:2px;margin:8px -10px 0;overflow-x:auto;scrollbar-width:none}
 header.top nav::-webkit-scrollbar{display:none}
 header.top nav a{color:var(--ink);text-decoration:none;font-size:14px;line-height:20px;padding:8px 10px 9px;border-bottom:2px solid transparent;white-space:nowrap}
@@ -110,7 +112,7 @@ main>nav.tabs a[aria-current=page]{border-bottom-color:var(--mark);font-weight:5
 @media (min-width:900px){
   body{padding:var(--bar) 0 var(--status) var(--rail)}
   header.top{padding:0;border:0;background:none}
-  header.top .title{position:fixed;z-index:20;top:0;left:0;right:0;height:var(--bar);min-height:0;padding:0 20px;flex-wrap:nowrap;background:var(--ground);border-bottom:1px solid var(--ink)}
+  header.top .title{position:fixed;z-index:20;top:0;left:0;right:0;height:var(--bar);min-height:0;padding:0 20px;flex-wrap:nowrap;background:var(--ground)}
   header.top .rail{position:fixed;z-index:10;top:var(--bar);left:0;bottom:var(--status);width:var(--rail);box-sizing:border-box;display:flex;flex-direction:column;flex-wrap:nowrap;background:var(--ground);border-right:1px solid var(--ink)}
   header.top .rail nav{flex:1;min-height:0;margin:0;padding:4px 10px 16px;flex-direction:column;gap:1px;overflow-y:auto;-webkit-mask-image:none;mask-image:none}
   header.top nav a{display:flex;align-items:center;gap:8px;border:0;border-left:2px solid transparent;border-radius:0;padding:7px 10px}
@@ -184,13 +186,40 @@ footer.status button.design circle{fill:var(--signal);stroke:none}
 
 /* the guide: a switch in the title bar and one card under each page's title (web/guide.js) */
 header.top h1{margin-right:auto}
-header.top .guide-switch{order:3;flex:none;position:relative;width:44px;height:44px;margin-left:6px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
-.guide-switch picture{position:absolute;inset:0;transition:opacity .6s ease}
-.guide-switch img{display:block;width:100%;height:100%;border-radius:50%}
-.guide-switch .d-fire,.guide-switch[data-dragon=on] .d-sleeping{opacity:0}
-.guide-switch[data-dragon=on] .d-fire{opacity:1}
+/* the baby asleep on the book, big enough to read the book. It sits in the top right corner until the person drags it
+   somewhere else (guide.js keeps the place); awake, the switch sits under the corner dragon's head */
+header.top .guide-switch,header.top .guide-switch:hover:not(:disabled){position:fixed;z-index:24;top:2px;right:12px;width:min(170px,26vw);padding:0;border:0;background:none;cursor:grab;touch-action:none}
+header.top .guide-switch[data-dragging]:is(*,:hover){cursor:grabbing}
+header.top .guide-switch[data-dragon=on]:is(*,:hover){cursor:pointer}
+.guide-switch .d-book{display:block;width:100%;height:auto;animation:hi-breathe 4.5s ease-in-out infinite;transform-origin:50% 80%;-webkit-user-drag:none;user-select:none}
+.guide-switch[data-dragon=on] .d-book{visibility:hidden}
+@keyframes hi-breathe{50%{transform:scale(1.04)}}
 .guide-switch:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){.guide-switch picture{transition:none}}
+/* the tamed dragon in Dragon mode: big in the top right corner like a sun, faint and in the design's colour; clicks pass
+   through it to the page */
+.dragon-corner{position:fixed;z-index:21;top:6px;right:6px;width:min(35vw,450px);height:auto;pointer-events:none;visibility:hidden;transform-origin:85% 15%}
+.dragon-corner[data-on]{visibility:visible;animation:hi-breathe 6s ease-in-out infinite}
+/* the story's own layers, over the code sweep (z-index 40) */
+.dragon-stage{position:fixed;z-index:45;pointer-events:none;object-fit:contain}
+.dragon-smoke,.dragon-embers{position:fixed;z-index:46;top:0;left:0;pointer-events:none}
+.win-ctls,.win-resize{display:none}
+html.in-window header.top .title{user-select:none}
+html.in-window .win-ctls{position:fixed;z-index:26;top:24px;right:18px;display:flex;align-items:center;gap:6px}
+html.in-window .win-ctls button{display:inline-grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid var(--ink);border-radius:8px;background:var(--ground);color:var(--ink)}
+html.in-window .win-ctls button:hover{background:var(--ink);color:var(--ground)}
+html.in-window .win-ctls button.win-close:hover{background:var(--mark);border-color:var(--mark);color:var(--ground)}
+html.in-window header.top .guide-switch,html.in-window header.top .guide-switch:hover:not(:disabled){right:142px;top:4px}
+@media (max-width:899px){html.in-window header.top .title{padding-right:126px}}
+html.in-window .win-resize{display:block;position:fixed;z-index:27}
+.win-r-n{top:0;left:8px;right:8px;height:6px;cursor:ns-resize}
+.win-r-s{bottom:0;left:8px;right:8px;height:6px;cursor:ns-resize}
+.win-r-w{left:0;top:8px;bottom:8px;width:6px;cursor:ew-resize}
+.win-r-e{right:0;top:8px;bottom:8px;width:6px;cursor:ew-resize}
+.win-r-nw{top:0;left:0;width:10px;height:10px;cursor:nwse-resize}
+.win-r-ne{top:0;right:0;width:10px;height:10px;cursor:nesw-resize}
+.win-r-sw{bottom:0;left:0;width:10px;height:10px;cursor:nesw-resize}
+.win-r-se{bottom:0;right:0;width:10px;height:10px;cursor:nwse-resize}
+@media (prefers-reduced-motion:reduce){.guide-switch .d-book,.dragon-corner[data-on]{animation:none}}
 /* Dragon mode before the deck is in: the marked words wait, so the Guided words never show for a moment (menu.html sets data-deck early) */
 :root[data-deck=dragon]:not([data-deckdone]) [data-deck]{visibility:hidden}
 

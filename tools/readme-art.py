@@ -17,8 +17,11 @@ import json
 import pathlib
 import re
 import sys
+import tomllib
 
-DESIGNS = pathlib.Path(__file__).resolve().parent.parent / "web" / "designs.json"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DESIGNS = ROOT / "web" / "designs.json"
+VERSION = "hi.ai v" + tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
 
 W = 880
 MONO = "ui-monospace,SFMono-Regular,'DejaVu Sans Mono',Menlo,Consolas,monospace"
@@ -181,8 +184,8 @@ def hero(p):
     out.append(f'<g>{p.animate("opacity", [(0, 1), (A0, 0), (DONE, 1)])}{p.text(38, SY, "idle", 12, T)}</g>')
     out.append(f'<g opacity="0">{p.animate("opacity", [(0, 0), (A0, 1), (B0, 0)])}{p.text(38, SY, "1 running", 12, T)}</g>')
     out.append(f'<g opacity="0">{p.animate("opacity", [(0, 0), (B0, 1), (DONE, 0)])}{p.text(38, SY, "2 running", 12, T)}</g>')
-    ver = W - 20 - 12 * 12 * CELL
-    out.append(p.text(150, SY, "brain: vault", 12, T) + p.text(ver, SY, "hi.ai v0.1.1", 12, T))
+    ver = W - 20 - len(VERSION) * 12 * CELL
+    out.append(p.text(150, SY, "brain: vault", 12, T) + p.text(ver, SY, VERSION, 12, T))
     px = ver - 28  # a palette: a round board with a dot for each colour
     out.append(f'<circle cx="{num(px + 8)}" cy="{SY - 4}" r="7.5" fill="none" stroke="{T}" stroke-width="1.4"/>'
                + "".join(f'<circle cx="{num(px + dx)}" cy="{SY - 4 + dy}" r="1.7" fill="{col}"/>' for dx, dy, col in [(4.5, -1.5, A), (8, -3.7, T), (11.5, -1.5, A)]))

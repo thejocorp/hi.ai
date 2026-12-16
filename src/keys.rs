@@ -2,8 +2,8 @@
 //! service "hi.ai". Where there is none, hi.ai says so and writes a file readable by this user alone only after the
 //! person's yes; never silently. agents.json and the pages hold only where a key is: `keyring:<name>` or a file path.
 
-use crate::{board, App};
-use axum::{extract::State, http::HeaderMap, response::IntoResponse, response::Response, Json};
+use crate::App;
+use axum::{extract::State, response::IntoResponse, response::Response, Json};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -65,10 +65,7 @@ pub fn places(config: &Path) -> Places {
     Places { keys }
 }
 
-pub async fn get(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn get(State(app): State<Arc<App>>) -> Response {
     let config = app.files.config.clone();
     match tokio::task::spawn_blocking(move || places(&config)).await {
         Ok(p) => Json(p).into_response(),
@@ -107,7 +104,7 @@ pub fn place(name: &str, at: &str) -> Place {
 /// What a key field sends inside its form. A form with an empty key keeps the key it has. `file_ok` is the person's
 /// yes to a file and is sent only after an Ask.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[allow(dead_code)] // until GET /keys.json and the shared forms use it
+#[allow(dead_code, reason = "until GET /keys.json and the shared forms use it")]
 pub struct KeyIn {
     #[serde(default)]
     pub key: String,
@@ -118,14 +115,14 @@ pub struct KeyIn {
 /// The answer (200) when there is no keyring and no yes yet: the page shows `ask` with Yes and No, and on Yes sends
 /// the same form again with file_ok. Nothing was saved.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[allow(dead_code)] // until GET /keys.json and the shared forms use it
+#[allow(dead_code, reason = "until GET /keys.json and the shared forms use it")]
 pub struct Ask {
     pub ask: String,
     /// always true; the page tells this answer apart by it
     pub no_keyring: bool,
 }
 
-#[allow(dead_code)] // until GET /keys.json and the shared forms use it
+#[allow(dead_code, reason = "until GET /keys.json and the shared forms use it")]
 impl Ask {
     pub fn new(why: &str) -> Ask {
         Ask { ask: format!("{why} Keep the key in a file only you can read instead?"), no_keyring: true }
@@ -224,6 +221,12 @@ fn ring_get(name: &str) -> Result<String, String> {
         return Err(format!("cannot read the key {name} from the system keyring: none in tests"));
     }
     off_runtime(|| keyring::Entry::new(SERVICE, name).and_then(|e| e.get_password()).map_err(|e| format!("cannot read the key {name} from the system keyring: {e}")))
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::get;
+    axum::Router::new().route("/keys.json", get(self::get))
 }
 
 #[cfg(test)]

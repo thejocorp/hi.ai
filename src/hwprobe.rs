@@ -220,7 +220,7 @@ fn other_memory(sys: &Sys, windows: Option<&serde_json::Value>) -> Option<(f64, 
 /// `sysctl hw.memsize`, `vm_stat` and `sysctl vm.swapusage`. Available is taken as the free, inactive and speculative
 /// pages; the page size is in vm_stat's first line. UNCHECKED: never run on a Mac. That this sum is what Activity
 /// Monitor shows as available memory is a GUESS, and the outputs in the test are written from the man pages.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code, reason = "only macOS and the tests call it"))]
 fn macos_memory(memsize: &str, vm_stat: &str, swapusage: &str) -> Option<(f64, f64, f64)> {
     let total: f64 = memsize.trim().parse().ok()?;
     let page: f64 = vm_stat.lines().next()?.split("page size of ").nth(1)?.split_whitespace().next()?.parse().ok()?;
@@ -241,7 +241,7 @@ fn windows_all(sys: &Sys) -> Option<serde_json::Value> {
 
 /// the Windows answer holds sizes in KB and MB (Win32_OperatingSystem: TotalVisibleMemorySize, FreePhysicalMemory;
 /// Win32_PageFileUsage: AllocatedBaseSize)
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, test)), allow(dead_code, reason = "only Windows and the tests call it"))]
 fn windows_memory(v: &serde_json::Value) -> Option<(f64, f64, f64)> {
     Some((v["mem_total_kb"].as_f64()? * 1024.0, v["mem_free_kb"].as_f64()? * 1024.0, v["swap_mb"].as_f64().unwrap_or(0.0) * 1_048_576.0))
 }
@@ -269,7 +269,7 @@ fn linux_cpu(cpuinfo: &str) -> (Option<String>, Option<u32>) {
             _ => {}
         }
     }
-    (model, (!pairs.is_empty()).then_some(pairs.len() as u32))
+    (model, u32::try_from(pairs.len()).ok().filter(|&n| n > 0))
 }
 
 /// the instruction sets of the vocabulary in the flag words of /proc/cpuinfo ("flags" on x86, "Features" on Arm)
@@ -292,7 +292,7 @@ fn feature_list(has: impl Fn(&[&str]) -> bool) -> Vec<CpuFeature> {
 }
 
 fn cpu_profile(sys: &Sys, windows: Option<&serde_json::Value>, notes: &mut Notes) -> Cpu {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    let threads = std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
     let (mut model, mut cores, mut features) = (None, None, vec![]);
     #[cfg(target_os = "linux")]
     if let Ok(text) = fs::read_to_string("/proc/cpuinfo") {
@@ -316,7 +316,7 @@ fn cpu_profile(sys: &Sys, windows: Option<&serde_json::Value>, notes: &mut Notes
     if cfg!(windows) {
         if let Some(v) = windows {
             model = v["cpu"].as_str().map(|s| s.trim().to_string());
-            cores = v["cores"].as_u64().map(|c| c as u32);
+            cores = v["cores"].as_u64().and_then(|c| u32::try_from(c).ok());
             notes.from("cpu", "Win32_Processor");
         }
         // CPUID through the standard library; AVX-VNNI and AMX are not read here
@@ -696,7 +696,7 @@ fn df_available_bytes(out: &str) -> Option<f64> {
 /// than an eighth of the available memory in all. Not cached here: `hardware::get` runs it once and holds the lock.
 pub(crate) fn copy_test(threads: u32, available_bytes: f64) -> Option<f64> {
     let workers = threads.clamp(1, 8) as usize;
-    let per_buffer = ((available_bytes / 8.0 / workers as f64 / 2.0) as usize).clamp(8 << 20, 64 << 20);
+    let per_buffer = usize::try_from(crate::round_to_u64(available_bytes / 8.0 / workers as f64 / 2.0)).unwrap_or(usize::MAX).clamp(8 << 20, 64 << 20);
     if available_bytes < (workers * per_buffer * 2 * 2) as f64 {
         return None;
     }

@@ -6,10 +6,8 @@
 //! Every fact group carries its own source_url and checked date (YYYY-MM-DD), because limits, data terms, prices and
 //! harness terms often sit on different pages and are checked on different days. Shape only in this commit.
 
-use crate::{board, App};
-use axum::{extract::State, http::HeaderMap, response::IntoResponse, response::Response, Json};
+use axum::{response::IntoResponse, response::Response, Json};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Offers {
@@ -313,14 +311,17 @@ pub struct Link {
 }
 
 /// GET /setup/offers.json: the catalog's offer sections, as the app loads them
-pub async fn get(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn get() -> Response {
     match tokio::task::spawn_blocking(crate::verify::offers).await {
         Ok(o) => Json(o).into_response(),
         Err(_) => (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": "The catalog did not load."}))).into_response(),
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::get;
+    axum::Router::new().route("/setup/offers.json", get(self::get))
 }
 
 #[cfg(test)]

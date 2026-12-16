@@ -1,10 +1,10 @@
 //! The Brain card in Setup (S88): how agents read the person's notes. The pick is saved in brain.json and followed:
 //! with "notes only" hi.ai does not use OpenViking even when it is set up. Picking downloads and starts nothing.
 
-use crate::{agent::config_dir, board, App};
+use crate::{agent::config_dir, App};
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -33,14 +33,7 @@ pub fn save(file: &Path, choice: &str) -> Result<(), String> {
     if !OFFERED.contains(&choice) {
         return Err("That choice is not offered.".into());
     }
-    let dir = file.parent().ok_or("no folder for the choice")?;
-    fs::create_dir_all(dir).map_err(|e| format!("cannot write {}: {e}", dir.display()))?;
-    let tmp = file.with_extension("json.tmp");
-    fs::write(&tmp, json!({"choice": choice}).to_string()).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, file).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        e.to_string()
-    })
+    crate::savefile::save(file, &json!({"choice": choice})).map_err(|e| format!("cannot write {}: {e}", file.display()))
 }
 
 /// whether hi.ai may use OpenViking: not when the person picked notes only
@@ -115,14 +108,11 @@ async fn current(app: &App) -> Value {
     let cat = crate::local::catalog();
     let want = crate::local::embed_pick(ram);
     let model = cat["brain_embed"]["models"].as_array().and_then(|m| m.iter().find(|m| m["id"] == want)).cloned().unwrap_or_default();
-    let (name, mb) = (model["name"].as_str().unwrap_or(want).to_string(), (model["size_gb"].as_f64().unwrap_or(0.0) * 1000.0).round() as u64);
+    let (name, mb) = (model["name"].as_str().unwrap_or(want).to_string(), crate::round_to_u64(model["size_gb"].as_f64().unwrap_or(0.0) * 1000.0));
     options(ram, writer, viking, (&name, mb), pick().as_deref())
 }
 
-pub async fn options_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn options_route(State(app): State<Arc<App>>) -> Response {
     Json(current(&app).await).into_response()
 }
 
@@ -131,10 +121,7 @@ pub struct Choose {
     choice: String,
 }
 
-pub async fn choose(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Choose>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn choose(State(app): State<Arc<App>>, Json(r): Json<Choose>) -> Response {
     let bad = |e: &str| (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response();
     if r.choice == "other" {
         return bad("Other memory tools are not offered yet.");
@@ -146,6 +133,12 @@ pub async fn choose(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Js
         Ok(Err(e)) => bad(&e),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "The choice could not be saved."}))).into_response(),
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/brain/options.json", get(options_route)).route("/brain/choose", post(choose))
 }
 
 #[cfg(test)]

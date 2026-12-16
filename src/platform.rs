@@ -3,11 +3,9 @@
 //! The field names pretty_name, family_chain, family, package_manager, immutable and environment are the ones the
 //! fixtures in tests/fixtures/os/<case>/expect.json assert.
 
-use crate::{board, App};
-use axum::{extract::State, http::HeaderMap, http::StatusCode, response::IntoResponse, response::Response, Json};
+use axum::{http::StatusCode, response::IntoResponse, response::Response, Json};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Platform {
@@ -727,14 +725,17 @@ pub fn answer() -> Platform {
 }
 
 /// GET /platform.json: the same guard and blocking-read pattern as /hardware.json
-pub async fn get(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn get() -> Response {
     match tokio::task::spawn_blocking(answer).await {
         Ok(p) => Json(p).into_response(),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": "The platform check stopped before it finished."}))).into_response(),
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::get;
+    axum::Router::new().route("/platform.json", get(self::get))
 }
 
 #[cfg(test)]

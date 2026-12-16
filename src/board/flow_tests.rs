@@ -9,7 +9,11 @@ fn board_page_has_flow_view_steps_and_css() {
     let card_fn = &board[board.find("function card(c)").expect("function card(c) missing")..];
     let card_end = card_fn.find("\nfunction ").unwrap_or(card_fn.len());
     let card_body = &card_fn[..card_end];
-    assert!(card_body.contains("if (!c.session) k.append(flowView(c))"), "card(c) must call flowView(c) when !c.session");
+    assert!(card_body.contains("if (!c.session) k.append(intentView(c), flowView(c))"), "card(c) must show the intent strip, then flowView(c), when !c.session");
+    let intent_fn = &board[board.find("function intentView(c)").expect("intentView(c) missing")..board.find("function flowView(c)").unwrap()];
+    for step in ["'Intent'", "'Skills'", "'Model'"] {
+        assert!(intent_fn.contains(step), "intentView missing {step}");
+    }
 
     let flow_fn = &board[board.find("function flowView(c)").unwrap()..board.find("function card(c)").unwrap()];
     let mut pos = 0usize;

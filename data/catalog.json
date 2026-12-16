@@ -367,6 +367,25 @@
         "source": "https://openai.com/api/pricing/",
         "checked": "2026-11-14",
         "how": "In hi.ai: Setup, Models, add an API with the address https://api.openai.com/v1 and your key."
+      },
+      {
+        "id": "minimax-api",
+        "name": "MiniMax API",
+        "maker": "MiniMax",
+        "good_for": "MiniMax-M3.1-Flash, a cheap model with a 1M token context that can think briefly or at length. Good for turning rough words into a clear task.",
+        "plans": "Pay per use. MiniMax-M3.1-Flash: $0.15 per million tokens in, $0.60 out.",
+        "free": "Not stated on the official page.",
+        "agents": [
+          "hi.ai"
+        ],
+        "link": "https://platform.minimax.io/user-center/basic-information/interface-key",
+        "source": "https://platform.minimax.io/docs/guides/pricing-paygo",
+        "checked": "2026-11-21",
+        "how": "In hi.ai: Setup, Models, add an API with the address https://api.minimax.io/v1 and your key.",
+        "how_source": "https://platform.minimax.io/docs/guides/quickstart",
+        "base_url": "https://api.minimax.io/v1",
+        "model": "MiniMax-M3.1-Flash",
+        "key_env": "MINIMAX_API_KEY"
       }
     ]
   },
@@ -459,6 +478,36 @@
         "good_for": "Speed and efficiency for everyday coding and agentic workflows.",
         "source": "https://aistudio.google.com/docs/models",
         "checked": "2026-11-16"
+      },
+      {
+        "ids": [
+          "gemini-4-neon"
+        ],
+        "name": "Gemini 4 Neon",
+        "maker": "Google",
+        "good_for": "Frontier-level intelligence with fast end-to-end task completion across complex software engineering, knowledge work, and science workflows.",
+        "source": "https://aistudio.google.com/docs/models",
+        "checked": "2026-11-21"
+      },
+      {
+        "ids": [
+          "gemini-4-carbon"
+        ],
+        "name": "Gemini 4 Carbon",
+        "maker": "Google",
+        "good_for": "Our strongest reasoning model, built for complex software engineering, multimodal knowledge work, scientific reasoning, and cybersecurity defense.",
+        "source": "https://aistudio.google.com/docs/models",
+        "checked": "2026-11-21"
+      },
+      {
+        "ids": [
+          "MiniMax-M3.1-Flash"
+        ],
+        "name": "MiniMax M3.1 Flash",
+        "maker": "MiniMax",
+        "good_for": "Frontier multimodal coding model with 1M context window and tunable thinking depth.",
+        "source": "https://platform.minimax.io/docs/guides/models-intro",
+        "checked": "2026-11-21"
       },
       {
         "ids": [

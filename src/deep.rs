@@ -5,10 +5,10 @@
 //! them up again without a second start. Request and answer shapes come from each provider's own docs, read on
 //! 16 Nov 2026 (links in PROVIDERS); nothing else is sent.
 
-use crate::{agent, board, brain, keys, projects, research, App};
+use crate::{agent, brain, keys, projects, research};
 use axum::{
-    extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    extract::Query,
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -18,7 +18,6 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
     time::Duration,
 };
 
@@ -195,13 +194,11 @@ fn now() -> u64 {
 }
 
 pub fn load(f: &Path) -> Vec<Job> {
-    fs::read(f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    crate::savefile::load(f)
 }
 
 fn save(f: &Path, jobs: &[Job]) -> Result<(), String> {
-    let tmp = f.with_extension("json.tmp");
-    fs::create_dir_all(f.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
-    fs::write(&tmp, serde_json::to_vec_pretty(jobs).unwrap_or_default()).and_then(|_| fs::rename(&tmp, f)).map_err(|e| format!("Cannot write {}: {e}", f.display()))
+    crate::savefile::save(f, jobs).map_err(|e| format!("Cannot write {}: {e}", f.display()))
 }
 
 /// one change to one job, read and written under one lock; a lost line never stops the research
@@ -354,10 +351,7 @@ pub fn resume() {
 
 // ---------- the page ----------
 
-pub async fn state_route(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn state_route(Query(q): Query<HashMap<String, String>>) -> Response {
     // the keyring is asked only when the page loads, not at every progress poll (a locked one could ask to be unlocked)
     let with_keys = q.contains_key("keys");
     let out = tokio::task::spawn_blocking(move || {
@@ -407,10 +401,7 @@ fn title_for(title: &str, question: &str) -> String {
     }
 }
 
-pub async fn start_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<StartReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn start_route(Json(r): Json<StartReq>) -> Response {
     let Some(p) = provider(&r.provider) else { return bad("Pick a provider first.") };
     let question = r.question.trim().to_string();
     if question.is_empty() || question.chars().count() > 20_000 {
@@ -457,10 +448,7 @@ pub async fn start_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r
 }
 
 /// takes finished jobs off the list; their researches stay in the vault
-pub async fn clear_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn clear_route() -> Response {
     let f = jobs_file();
     let _g = FILE.lock().unwrap_or_else(|e| e.into_inner());
     let jobs: Vec<Job> = load(&f).into_iter().filter(|j| j.state == "running").collect();
@@ -470,11 +458,18 @@ pub async fn clear_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Res
     }
 }
 
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/research/deep.json", get(state_route)).route("/research/deep/start", post(start_route)).route("/research/deep/clear", post(clear_route))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::HeaderMap;
     use axum::{extract::Path as UrlPath, routing::get, routing::post, Router};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     /// a stand-in for the three providers, built from the request and answer shapes in their docs: the first ask of a
     /// job says it is still running, the next one sends the report. It keeps every request it saw.

@@ -3,11 +3,12 @@
 //! that polls faster never starts a process more often.
 //!
 //! Sources: the person's own usage command (agents.json `usage`, as before), `hermes usage --json` where Hermes is
-//! installed, and the file `hi-ai usage-tap` writes for Claude Code. "Not known" is a state of its own and is never
-//! shown as ok.
+//! installed, the file `hi-ai usage-tap` writes for Claude Code, and the status line file `agy` writes
+//! (`~/.claude/agy-usage-latest.json`). "Not known" is a state of its own and is never shown as ok.
 
 use crate::agent::{AgentCfg, Level};
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -127,7 +128,7 @@ impl Usage {
             .filter_map(|w| {
                 let p = w.percent?;
                 let reset = w.resets_at.map_or(String::new(), |r| format!(", resets in {}", span(r.saturating_sub(now))));
-                Some(format!("{} {}%{reset}", w.label, p.round() as i64))
+                Some(format!("{} {}%{reset}", w.label, crate::round_to_u64(p)))
             })
             .collect();
         // the person's own command already says STOP or SLOW DOWN in its own words
@@ -196,6 +197,55 @@ pub fn parse_claude_file(text: &str, now: u64) -> Option<Usage> {
     }
     let mut u = Usage::from_windows("Claude Code status line", windows, saved, now);
     // an old file may say it was fine; it may not say so now
+    if now.saturating_sub(saved) > FILE_FRESH && u.state == State::Ok {
+        u.state = State::Unknown;
+    }
+    Some(u)
+}
+
+#[derive(Deserialize)]
+struct AgyBucket {
+    #[serde(default)]
+    remaining_fraction: Option<f64>,
+    #[serde(default)]
+    used_percentage: Option<f64>,
+    #[serde(default)]
+    reset_time: Option<String>,
+    #[serde(default)]
+    disabled: bool,
+}
+
+#[derive(Deserialize)]
+struct AgyFile {
+    saved_at: String,
+    quota: HashMap<String, AgyBucket>,
+}
+
+/// the file `agy`'s status line writes (`~/.claude/agy-usage-latest.json`): saved_at (ISO) and quota buckets
+pub fn parse_agy_file(text: &str, now: u64) -> Option<Usage> {
+    let f: AgyFile = serde_json::from_str(text).ok()?;
+    let saved = parse_iso(&f.saved_at)?;
+    let mut windows = vec![];
+    for (key, label, skip_zero) in
+        [("gemini-5h", "5 hours", false), ("gemini-weekly", "week", false), ("gemini-argon-wtu-weekly", "Argon", false), ("3p-5h", "3p 5 hours", true), ("3p-weekly", "3p week", true)]
+    {
+        let Some(b) = f.quota.get(key).filter(|b| !b.disabled) else { continue };
+        let resets_at = b.reset_time.as_deref().and_then(parse_iso);
+        let used = if let Some(p) = b.used_percentage.filter(|p| p.is_finite()) {
+            Some(p.clamp(0.0, 999.0))
+        } else if let Some(rf) = b.remaining_fraction.filter(|r| r.is_finite()) {
+            Some(((1.0 - rf.clamp(0.0, 1.0)) * 100.0).clamp(0.0, 100.0))
+        } else if b.remaining_fraction.is_none() && resets_at.is_some() {
+            // Go's omitempty omits remaining_fraction when 0.0 (100% used)
+            Some(100.0)
+        } else {
+            None
+        };
+        if let Some(p) = used.filter(|p| !skip_zero || *p > 0.0) {
+            windows.push(Window { label: label.into(), percent: Some(p), resets_at });
+        }
+    }
+    let mut u = Usage::from_windows("agy status line", windows, saved, now);
     if now.saturating_sub(saved) > FILE_FRESH && u.state == State::Ok {
         u.state = State::Unknown;
     }
@@ -387,11 +437,21 @@ impl Watch {
 /// where the readers look
 pub struct Env {
     pub claude_file: PathBuf,
+    pub agy_file: PathBuf,
     pub hermes: Option<PathBuf>,
 }
 
 pub fn claude_file() -> PathBuf {
     crate::agent::state_dir().join("claude-usage.json")
+}
+
+pub fn agy_file() -> PathBuf {
+    let state = crate::agent::state_dir().join("agy-usage.json");
+    if state.is_file() {
+        state
+    } else {
+        crate::budget::home_dir().join(".claude/agy-usage-latest.json")
+    }
 }
 
 impl Env {
@@ -402,7 +462,7 @@ impl Env {
     }
 
     pub fn here() -> Env {
-        Env { claude_file: claude_file(), hermes: Self::hermes_bin() }
+        Env { claude_file: claude_file(), agy_file: agy_file(), hermes: Self::hermes_bin() }
     }
 }
 
@@ -430,6 +490,7 @@ pub async fn read_at(w: &Watch, env: &Env, a: &AgentCfg, fresh: bool, t: u64) ->
     }
     match crate::agentedit::program(&a.command).as_str() {
         "claude" => found.extend(std::fs::read_to_string(&env.claude_file).ok().and_then(|s| parse_claude_file(&s, t))),
+        "agy" => found.extend(std::fs::read_to_string(&env.agy_file).ok().and_then(|s| parse_agy_file(&s, t))),
         "hermes" => {
             if let Some(bin) = &env.hermes {
                 let key = format!("hermes:{}", bin.display());
@@ -488,13 +549,16 @@ pub async fn all(w: &Watch, env: &Env, cfg: &crate::agent::Config) -> Vec<Value>
     out
 }
 
-pub async fn route(axum::extract::State(app): axum::extract::State<std::sync::Arc<crate::App>>, headers: axum::http::HeaderMap) -> axum::response::Response {
+pub async fn route(axum::extract::State(app): axum::extract::State<std::sync::Arc<crate::App>>) -> axum::response::Response {
     use axum::response::IntoResponse;
-    if let Err(r) = crate::board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
     let cfg = crate::agent::Config::load(&app.files.config).unwrap_or_default();
     axum::Json(json!({"agents": all(&WATCH, &Env::here(), &cfg).await})).into_response()
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::get;
+    axum::Router::new().route("/usage.json", get(route))
 }
 
 #[cfg(test)]
@@ -562,6 +626,23 @@ mod tests {
     }
 
     #[test]
+    fn an_agy_file_reads_gemini_and_active_3p_windows_and_stale_ok_is_not_known() {
+        let saved = "2033-05-18T03:33:10Z";
+        let reset = "2033-05-18T04:33:20Z";
+        let j = format!(
+            r#"{{"saved_at":"{saved}","quota":{{"gemini-5h":{{"remaining_fraction":0.39,"reset_time":"{reset}"}},"gemini-weekly":{{"remaining_fraction":0.826,"reset_time":"{reset}"}},"gemini-argon-wtu-weekly":{{"remaining_fraction":0.938,"reset_time":"{reset}"}},"3p-5h":{{"remaining_fraction":1,"reset_time":"{reset}"}}}}}}"#
+        );
+        let u = parse_agy_file(&j, NOW).unwrap();
+        assert_eq!((u.state, u.windows.len()), (State::Ok, 3));
+        assert_eq!(u.text(NOW), "Usage 5 hours 61%, resets in 1h 0m; week 17%, resets in 1h 0m; Argon 6%, resets in 1h 0m");
+        // stale ok (> 900 s old, still before reset) becomes unknown, while exhausted (omitted remaining_fraction = 100% used) stays Stop
+        assert_eq!(parse_agy_file(&j, NOW + 1000).unwrap().state, State::Unknown);
+        let exhausted = format!(r#"{{"saved_at":"{saved}","quota":{{"gemini-5h":{{"reset_time":"{reset}"}}}}}}"#);
+        let u_stop = parse_agy_file(&exhausted, NOW + 1000).unwrap();
+        assert_eq!((u_stop.state, u_stop.text(NOW).as_str()), (State::Stop, "Stop. 5 hours 100%, resets in 1h 0m"));
+    }
+
+    #[test]
     fn hermes_json_keeps_only_label_percent_and_reset() {
         let reset = "2033-05-18T03:33:20+00:00";
         let t = parse_iso(reset).unwrap();
@@ -619,13 +700,16 @@ mod tests {
         let hermes =
             fake(&dir, "hermes.sh", &format!("echo x >> {}\nprintf '{{\"windows\":[{{\"label\":\"Session\",\"used_percent\":95,\"resets_at\":\"2099-01-01T00:00:00Z\"}}]}}'\n", counter.display()));
         let file = dir.join("claude-usage.json");
-        let env = Env { claude_file: file.clone(), hermes: None };
+        let agy = dir.join("agy-usage.json");
+        let env = Env { claude_file: file.clone(), agy_file: agy.clone(), hermes: None };
         let w = Watch::default();
         // no file, no command: not known
         assert_eq!(read(&w, &env, &agent(json!(["claude"]), None), false).await.state, State::Unknown);
         assert_eq!(read(&w, &env, &agent(json!(["tool"]), None), false).await.state, State::Unknown);
         std::fs::write(&file, format!(r#"{{"saved_at":{},"five_hour":{{"used_percentage":75,"resets_at":{}}}}}"#, now(), now() + 3600)).unwrap();
         assert_eq!(read(&w, &env, &agent(json!(["/usr/bin/claude"]), None), false).await.state, State::Slow);
+        std::fs::write(&agy, r#"{"saved_at":"2099-01-01T00:00:00Z","quota":{"gemini-5h":{"remaining_fraction":0.05,"reset_time":"2099-01-01T05:00:00Z"}}}"#).unwrap();
+        assert_eq!(read(&w, &env, &agent(json!(["/usr/bin/agy", "-p"]), None), false).await.state, State::Stop);
         // the person's own command: STOP wins over a file that says ok
         let stop = fake(&dir, "stop.sh", "echo 'STOP: week 95%'\n");
         let a = agent(json!(["claude"]), Some(json!(["sh", stop])));
@@ -633,7 +717,7 @@ mod tests {
         assert_eq!((u.state, u.line.as_deref(), u.windows.len()), (State::Stop, Some("STOP: week 95%"), 1));
         // Hermes: the stand-in prints the json whatever the arguments; many polls, one process
         let bin = stand_in(&dir, "hermes-bin", &format!("exec sh {hermes}"));
-        let env = Env { claude_file: file, hermes: Some(bin) };
+        let env = Env { claude_file: file, agy_file: agy, hermes: Some(bin) };
         let h = agent(json!(["hermes"]), None);
         for _ in 0..5 {
             assert_eq!(read(&w, &env, &h, false).await.state, State::Stop);
@@ -707,7 +791,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_limit_message_beats_every_other_reading_and_shows_the_time() {
-        let env = Env { claude_file: PathBuf::from("/nonexistent/x.json"), hermes: None };
+        let env = Env { claude_file: PathBuf::from("/nonexistent/x.json"), agy_file: PathBuf::from("/nonexistent/a.json"), hermes: None };
         let a = agent(json!(["agy", "-p"]), None);
         let w = Watch::default();
         assert_eq!(read(&w, &env, &a, false).await.state, State::Unknown);
@@ -747,7 +831,7 @@ mod tests {
     async fn may_work_says_why_and_until_when() {
         let dir = tmp("usage-may");
         let file = dir.join("claude-usage.json");
-        let env = Env { claude_file: file.clone(), hermes: None };
+        let env = Env { claude_file: file.clone(), agy_file: dir.join("agy-usage.json"), hermes: None };
         let w = Watch::default();
         let a = agent(json!(["claude"]), None);
         assert!(may_work(&w, &env, &a).await.is_ok());

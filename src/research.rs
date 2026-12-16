@@ -3,10 +3,10 @@
 //! index skill (title, one line, path) that is linked, never copied, into each agent's project skills folder (the S63
 //! links); the agent reads the text with `hi-ai brain read <path>` or opens the file.
 
-use crate::{agent, board, brain, notemeta, projects, proposal, skills, App};
+use crate::{agent, brain, notemeta, projects, proposal, skills};
 use axum::{
-    extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    extract::Query,
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -16,7 +16,6 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 const MAX_CHARS: usize = 400_000;
@@ -139,7 +138,9 @@ fn first_line(body: &str, fallback: &str) -> String {
     }
 }
 
-pub fn add(vault: &Path, store: &projects::Store, n: &New) -> Result<Entry, String> {
+/// The note a research becomes (front matter, one line, overview; not stamped yet) and the free path it gets under
+/// research/<project>/. Refuses a bad title, text, date or project before anything is written.
+fn prepare(vault: &Path, store: &projects::Store, n: &New) -> Result<(String, String, String), String> {
     let title = one(n.title);
     if title.is_empty() || title.chars().count() > 200 {
         return Err("Give the research a title of 1 to 200 characters.".into());
@@ -163,16 +164,33 @@ pub fn add(vault: &Path, store: &projects::Store, n: &New) -> Result<Entry, Stri
         one(n.source),
         notemeta::clean(&scope),
     );
-    let note = notemeta::stamp(&note, &today);
     let base = format!("{date}-{}", slug(&title));
     let rel = (1..1000)
         .map(|k| if k == 1 { format!("research/{folder}/{base}.md") } else { format!("research/{folder}/{base}-{k}.md") })
         .find(|r| !vault.join(r).exists())
         .ok_or("Too many researches with this title.")?;
+    Ok((rel, note, title))
+}
+
+/// The person's own add on the Research page: the note is written and committed at once.
+pub fn add(vault: &Path, store: &projects::Store, n: &New) -> Result<Entry, String> {
+    let (rel, note, title) = prepare(vault, store, n)?;
+    let note = notemeta::stamp(&note, &notemeta::today());
     let file = vault.join(&rel);
     fs::create_dir_all(file.parent().unwrap_or(vault)).and_then(|_| fs::write(&file, &note)).map_err(|e| format!("Cannot write {}: {e}", file.display()))?;
     commit(vault, std::slice::from_ref(&rel), &format!("research: {title}"));
     list(vault).into_iter().find(|e| e.path == rel).ok_or_else(|| "The note was written but the brain does not list it.".into())
+}
+
+/// The way in for agents and scripts (`hi-ai research add`): the research becomes a proposal that waits for the person's
+/// yes on the Brain page, like every other change to the vault; the yes writes, stamps and commits it. Returns the
+/// proposal's id and the path the note gets. Only the vault folder itself is made when it is missing.
+pub fn propose(vault: &Path, dir: &Path, store: &projects::Store, n: &New, why: &str, agent: &str) -> Result<(String, String), String> {
+    let (rel, note, title) = prepare(vault, store, n)?;
+    fs::create_dir_all(vault).map_err(|e| format!("Cannot make the vault {}: {e}", vault.display()))?;
+    let why = if why.trim().is_empty() { format!("research: {title}") } else { why.trim().to_string() };
+    let id = proposal::propose(dir, vault, &rel, &note, &why, agent, false)?;
+    Ok((id, rel))
 }
 
 fn checked(vault: &Path, path: &str) -> Result<PathBuf, String> {
@@ -258,7 +276,7 @@ pub fn sync_project(root: &Path, vault: &Path, project: &projects::Project, all:
         return vec![];
     }
     let text = skill_text(&project.name, &project.id, vault, &items);
-    if let Err(e) = fs::create_dir_all(&real).and_then(|_| fs::write(real.join("SKILL.md.tmp"), &text)).and_then(|_| fs::rename(real.join("SKILL.md.tmp"), real.join("SKILL.md"))) {
+    if let Err(e) = crate::savefile::write(&real.join("SKILL.md"), &text) {
         return vec![json!({"agent": "shared", "label": skills::label_of("shared"), "state": "not linked", "why": format!("Cannot write the index: {e}")})];
     }
     mine.iter()
@@ -302,10 +320,7 @@ pub async fn after_change(vault: PathBuf, note: String) -> (String, Vec<(String,
 
 // ---------- the page ----------
 
-pub async fn list_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn list_route() -> Response {
     let out = tokio::task::spawn_blocking(|| {
         let (vault, store) = (brain::vault_path(), projects::load(&projects::path()));
         let all = list(&vault);
@@ -326,10 +341,7 @@ pub async fn list_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Resp
     Json(out).into_response()
 }
 
-pub async fn read_route(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn read_route(Query(q): Query<HashMap<String, String>>) -> Response {
     let path = q.get("path").cloned().unwrap_or_default();
     match tokio::task::spawn_blocking(move || read(&brain::vault_path(), &path)).await {
         Ok(Ok((e, text))) => Json(json!({"entry": e, "text": text})).into_response(),
@@ -354,10 +366,7 @@ pub struct Req {
     path: String,
 }
 
-async fn change(app: Arc<App>, headers: HeaderMap, r: Req, what: &'static str) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn change(r: Req, what: &'static str) -> Response {
     let done = tokio::task::spawn_blocking(move || {
         let (vault, store) = (brain::vault_path(), projects::load(&projects::path()));
         match what {
@@ -377,21 +386,21 @@ async fn change(app: Arc<App>, headers: HeaderMap, r: Req, what: &'static str) -
     }
 }
 
-pub async fn add_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    change(app, headers, r, "add").await
+pub async fn add_route(Json(r): Json<Req>) -> Response {
+    change(r, "add").await
 }
 
-pub async fn move_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    change(app, headers, r, "move").await
+async fn move_route(Json(r): Json<Req>) -> Response {
+    change(r, "move").await
 }
 
-pub async fn remove_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    change(app, headers, r, "remove").await
+pub async fn remove_route(Json(r): Json<Req>) -> Response {
+    change(r, "remove").await
 }
 
 // ---------- the command line ----------
 
-const USAGE: &str = "usage: hi-ai research add <file.md|file.txt> --project <name|all> [--title T] [--source S] [--date YYYY-MM-DD]\n       hi-ai research list [--project <name|all>]";
+const USAGE: &str = "usage: hi-ai research add <file.md|file.txt> --project <name|all> [--title T] [--source S] [--date YYYY-MM-DD] [--why W]\n       (a proposal: the note is kept after your yes on the Brain page)\n       hi-ai research list [--project <name|all>]";
 
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
@@ -420,10 +429,10 @@ pub async fn cli(args: &[String]) -> i32 {
             let stem = Path::new(file).file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default();
             let title = flag(args, "--title").or(heading).unwrap_or(stem);
             let n = New { title: &title, text: &text, source: &flag(args, "--source").unwrap_or_default(), date: &flag(args, "--date").unwrap_or_default(), project: &project };
-            match add(&vault, &store, &n) {
-                Ok(e) => {
-                    let (msg, _) = after_change(vault, format!("Kept as {}", e.path)).await;
-                    println!("{msg}");
+            let agent = std::env::var("HI_AI_AGENT_NAME").unwrap_or_default();
+            match propose(&vault, &proposal::dir(), &store, &n, &flag(args, "--why").unwrap_or_default(), &agent) {
+                Ok((id, rel)) => {
+                    println!("proposal {id} waits for a yes on the brain page; on a yes it is kept as {rel}");
                     0
                 }
                 Err(e) => {
@@ -460,6 +469,17 @@ pub async fn cli(args: &[String]) -> i32 {
             2
         }
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/research.json", get(list_route))
+        .route("/research/read", get(read_route))
+        .route("/research/add", post(add_route))
+        .route("/research/move", post(move_route))
+        .route("/research/remove", post(remove_route))
 }
 
 #[cfg(test)]
@@ -526,6 +546,28 @@ mod tests {
         let log = std::process::Command::new("git").arg("-C").arg(&r.vault).args(["log", "--format=%s"]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "research: Heat pumps: a survey");
         assert_eq!(put(&r, "Heat pumps: a survey", "beta cli").path, "research/beta-cli/2026-11-10-heat-pumps-a-survey-2.md", "the same title again is a second note, not an overwrite");
+    }
+
+    #[test]
+    fn a_research_from_the_command_line_waits_for_a_yes_before_it_is_kept() {
+        let r = rig("propose");
+        let dir = r.base.join("proposals");
+        let n = New { title: "Heat pumps: a survey", text: "Heat pumps beat boilers. More lines follow here.", source: "Perplexity", date: "2026-11-10", project: "beta cli" };
+        let (id, rel) = propose(&r.vault, &dir, &r.store, &n, "", "nyx").unwrap();
+        assert_eq!(rel, "research/beta-cli/2026-11-10-heat-pumps-a-survey.md");
+        assert!(!r.vault.join(&rel).exists() && list(&r.vault).is_empty(), "nothing in the vault before the yes");
+        let waiting = proposal::list(&dir, &r.vault);
+        assert_eq!(waiting.len(), 1, "one proposal waits");
+        assert!(waiting[0].to_string().contains("research: Heat pumps: a survey") && waiting[0].to_string().contains("nyx"), "{}", waiting[0]);
+        proposal::answer(&dir, &r.vault, &id, true).unwrap();
+        let e = list(&r.vault).into_iter().find(|e| e.path == rel).expect("kept after the yes");
+        assert_eq!((e.project.as_str(), e.source.as_str()), ("Beta CLI", "Perplexity"));
+        let text = fs::read_to_string(r.vault.join(&rel)).unwrap();
+        assert!(text.contains("kind: external\n") && text.contains("verified: ") && text.contains("check_after: "), "stamped at the yes: {text}");
+        let (id2, _) = propose(&r.vault, &dir, &r.store, &New { title: "Second", ..n }, "my reason", "").unwrap();
+        proposal::answer(&dir, &r.vault, &id2, false).unwrap();
+        assert!(!r.vault.join("research/beta-cli/2026-11-10-second.md").exists(), "a no keeps nothing");
+        assert!(propose(&r.vault, &dir, &r.store, &New { project: "gamma", ..n }, "", "").is_err(), "a bad project is refused before any proposal");
     }
 
     #[test]

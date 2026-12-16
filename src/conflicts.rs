@@ -113,7 +113,7 @@ fn clip(s: &str) -> String {
 }
 
 fn date_of(secs: u64) -> String {
-    calls::iso(secs as i64)[..10].to_string()
+    calls::iso(i64::try_from(secs).unwrap_or(0))[..10].to_string()
 }
 
 fn place(files: &[File], l: &Line) -> Place {
@@ -196,7 +196,7 @@ fn always_never(lines: &[Line], files: &[File], out: &mut Vec<Conflict>) {
                 if lines[*ai].file == lines[*fi].file || !names_it || repeats || dated {
                     continue;
                 }
-                let shared = fst.intersection(ast).count() as u32;
+                let shared = u32::try_from(fst.intersection(ast).count()).unwrap_or(u32::MAX);
                 let allow_cue = ["allow", "allowed", "should", "must", "always", "merge", "yourself", "okay"].iter().any(|w| aws.iter().any(|x| x == w));
                 let low = araw.to_lowercase();
                 // a count right after the named thing: "helpers, at most 2"
@@ -414,7 +414,7 @@ fn drift(lines: &[Line], files: &[File], out: &mut Vec<Conflict>) {
             }
             out.push(Conflict {
                 kind: "drift",
-                strength: 20 + (both * 40 / all) as u32,
+                strength: u32::try_from(20 + both * 40 / all).unwrap_or(u32::MAX),
                 a: place(files, &lines[*i]),
                 b: Some(place(files, &lines[*j])),
                 question: format!(

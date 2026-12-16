@@ -25,7 +25,7 @@ const leaks = t => (t.match(/\b(undefined|null|NaN)\b|\{[a-zA-Z_.-]+\}/) || ['']
   // Setup's first-run chooser stands in for the guide (its CSS hides the guide while the chooser shows)
   const guideShown = async () => page.url().endsWith('/setup') ? page.locator('#chooser').isVisible() : (await visible()).length > 0;
   const menu = async () => (await page.locator('header.top nav a[href="/turn"]').innerText()).split('\n')[0]; // the count badge sits on its own line
-  const settle = async () => { await page.waitForFunction(() => !hiaiSweep.active); await page.waitForTimeout(100); }; // the fire swaps the words mid-way and a press during it lands at once: wait it out
+  const settle = async () => { await page.waitForFunction(() => !hiaiSweep.active && !document.querySelector('.dragon-stage,.dragon-smoke'), null, { timeout: 15000 }); await page.waitForTimeout(1000); }; // the dragon's story and its fire: clicks during it wait, so wait it out
   const state = async () => (await sw().getAttribute('aria-checked'));
   const errs = []; // console and page errors of the page under test
   page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });

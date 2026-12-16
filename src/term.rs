@@ -293,7 +293,7 @@ impl Term {
         let w = t.clone();
         std::thread::spawn(move || {
             let _done = NotifyOnDrop(done_tx);
-            let code = child.wait().map_or(-1, |s| s.exit_code() as i32);
+            let code = child.wait().map_or(-1, |s| s.exit_code().cast_signed());
             // let the reader drain what the process wrote last
             std::thread::sleep(Duration::from_millis(200));
             *lock(&w.exit) = Some(code);
@@ -322,7 +322,7 @@ impl Term {
     // shortcut: unix only; on Windows a shell always counts as idle, add a process check when Close must ask there
     pub fn foreground_busy(&self) -> bool {
         #[cfg(unix)]
-        return lock(&self.master).process_group_leader().is_some_and(|g| g as u32 != self.pid);
+        return lock(&self.master).process_group_leader().is_some_and(|g| g.cast_unsigned() != self.pid);
         #[cfg(not(unix))]
         false
     }

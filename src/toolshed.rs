@@ -4,10 +4,8 @@
 //! marketplace's own copy with --plugin-dir, which installs nothing), and installs one only after the person's yes.
 //! Read from Claude Code 2.1.325's --help and output on 14 Nov 2026.
 
-use crate::{board, App};
 use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -16,7 +14,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
 };
 
 const MARKET: &str = "eigenwise-toolshed";
@@ -78,7 +75,7 @@ fn installed() -> Vec<(String, bool, String)> {
 fn tokens(s: &str) -> Option<u64> {
     let s = s.trim().trim_start_matches(['~', '<']).trim();
     let (n, k) = s.strip_suffix('k').map_or((s, 1.0), |n| (n, 1000.0));
-    n.trim().parse::<f64>().ok().map(|n| (n * k).round() as u64)
+    n.trim().parse::<f64>().ok().map(|n| crate::round_to_u64(n * k))
 }
 
 /// what `claude plugin details` prints, as facts
@@ -173,19 +170,13 @@ fn answer(r: Result<String, String>) -> Response {
     }
 }
 
-pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn list() -> Response {
     let path = std::env::var_os("PATH").unwrap_or_default();
     Json(tokio::task::spawn_blocking(move || state(&crate::budget::claude_home(), &path)).await.unwrap_or_default()).into_response()
 }
 
 /// adds the marketplace (Claude Code fetches it from GitHub), after the person's yes on the page
-pub async fn add(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn add() -> Response {
     answer(tokio::task::spawn_blocking(|| run(claude(&["plugin", "marketplace", "add", SOURCE, "--json"]))).await.unwrap_or_else(|e| Err(e.to_string())))
 }
 
@@ -195,10 +186,7 @@ pub struct Pick {
 }
 
 /// installs one plugin the marketplace lists, after the person saw its cost and said yes
-pub async fn install(State(app): State<Arc<App>>, headers: HeaderMap, Json(p): Json<Pick>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn install(Json(p): Json<Pick>) -> Response {
     answer(
         tokio::task::spawn_blocking(move || {
             let dir = market_dir(&crate::budget::claude_home()).ok_or("Add the Toolshed's list first.")?;
@@ -211,6 +199,12 @@ pub async fn install(State(app): State<Arc<App>>, headers: HeaderMap, Json(p): J
         .await
         .unwrap_or_else(|e| Err(e.to_string())),
     )
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/toolshed.json", get(list)).route("/toolshed/add", post(add)).route("/toolshed/install", post(install))
 }
 
 #[cfg(test)]

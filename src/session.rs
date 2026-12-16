@@ -388,7 +388,7 @@ fn from_lines(path: &Path, lines: impl Iterator<Item = Value>) -> Session {
                     added.push(Added { what: what.into(), detail: "tools, rules, skills and hooks; see Start load".into(), tokens: rest });
                 } else if total > 0 {
                     for (what, detail, n) in pending.iter().filter(|p| p.2 > 0) {
-                        added.push(Added { what: what.clone(), detail: detail.clone(), tokens: (rest as f64 * *n as f64 / total as f64).round() as u64 });
+                        added.push(Added { what: what.clone(), detail: detail.clone(), tokens: crate::round_to_u64(rest as f64 * *n as f64 / total as f64) });
                     }
                 } else if rest > 0 {
                     added.push(Added { what: "other".into(), detail: String::new(), tokens: rest });

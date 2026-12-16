@@ -437,6 +437,21 @@ pub fn open_cli() -> i32 {
 
 struct Tray;
 
+/// What the app window last told the server: nothing yet, open and shown (`ai`) or closed, hidden or minimised (`hi`).
+const WINDOW_UNKNOWN: u8 = 0;
+const WINDOW_AI: u8 = 1;
+const WINDOW_HI: u8 = 2;
+static WINDOW: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(WINDOW_UNKNOWN);
+
+fn window_state() -> u8 {
+    WINDOW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// the tray's icon name: one per state and design, so a tray host that keeps icons by name shows the new one at once
+fn tray_icon_name(hi: bool, id: &str) -> String {
+    format!("hi-ai-{}{id}", if hi { "hi-" } else { "" })
+}
+
 fn tray_icon_root() -> PathBuf {
     data_home().join("hi.ai/icons")
 }
@@ -453,7 +468,7 @@ impl ksni::Tray for Tray {
     }
     /// one icon per design, so a tray host that keeps icons by name shows the new one at once
     fn icon_name(&self) -> String {
-        format!("hi-ai-{}", look::design())
+        tray_icon_name(window_state() != WINDOW_AI, &look::design())
     }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip { title: "hi.ai is running".into(), ..Default::default() }
@@ -497,7 +512,8 @@ pub async fn tray() -> bool {
     let dir = tray_icon_root().join("hicolor/scalable/apps");
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(&dir)?;
-        look::ICONS.iter().try_for_each(|(id, svg)| std::fs::write(dir.join(format!("hi-ai-{id}.svg")), svg))
+        look::ICONS.iter().try_for_each(|(id, svg)| std::fs::write(dir.join(tray_icon_name(false, id) + ".svg"), svg))?;
+        look::ICONS_HI.iter().try_for_each(|(id, svg)| std::fs::write(dir.join(tray_icon_name(true, id) + ".svg"), svg))
     };
     if let Err(e) = write() {
         eprintln!("hi.ai: no tray icon, cannot write the icon: {e}");
@@ -516,17 +532,36 @@ pub async fn tray() -> bool {
 /// After a new design is kept: the tray shows its icon, and the launcher and task manager icons that `hi-ai desktop
 /// install` wrote take its colours (only files that carry our mark, so nothing else in the person's icons changes).
 pub async fn follow_design(id: String) {
+    // the window first: its title bar changes while the page's sweep still covers it
+    let message = design_message(&id);
+    let _ = tokio::task::spawn_blocking(move || tell_window(message.as_bytes())).await;
     if let Some(h) = TRAY.get() {
         h.update(|_| {}).await;
     }
     let data = data_home();
-    let message = design_message(&id);
+    let hi = window_state() == WINDOW_HI;
     let _ = tokio::task::spawn_blocking(move || {
-        if repaint_icons(&data, &id) {
+        if repaint_icons(&data, &id, hi) {
             refresh_icons(&data);
             tell_window(b"icon");
         }
-        tell_window(message.as_bytes());
+    })
+    .await;
+}
+
+/// The app window says it is open and shown (`ai`) or not (`hi`): the tray and the installed `hi-ai` icon follow, in the design kept.
+/// On Wayland a running app cannot set its taskbar icon; the compositor reads this file, so it is rewritten (only if install wrote it).
+pub async fn follow_window(hi: bool) {
+    WINDOW.store(if hi { WINDOW_HI } else { WINDOW_AI }, std::sync::atomic::Ordering::Relaxed);
+    if let Some(h) = TRAY.get() {
+        h.update(|_| {}).await;
+    }
+    let data = data_home();
+    let id = look::design();
+    let _ = tokio::task::spawn_blocking(move || {
+        if repaint_icons(&data, &id, hi) {
+            refresh_icons(&data);
+        }
     })
     .await;
 }
@@ -597,11 +632,11 @@ fn tell(sock: &Path, msg: &[u8]) -> bool {
 
 /// the launcher and task manager icons in design `id`: `{ai}` for the running app (16 and 22 px without its tile), `{hi}`
 /// for the shortcut that starts it
-fn icon_files(data: &Path, id: &str) -> Vec<(PathBuf, String)> {
+fn icon_files(data: &Path, id: &str, hi: bool) -> Vec<(PathBuf, String)> {
     let icons = data.join("icons/hicolor/scalable/apps");
     let small = |px: &str| data.join(format!("icons/hicolor/{px}/apps/hi-ai.svg"));
     vec![
-        (icons.join("hi-ai.svg"), svg(look::icon(look::ICONS, id))),
+        (icons.join("hi-ai.svg"), svg(look::icon(if hi { look::ICONS_HI } else { look::ICONS }, id))),
         (icons.join("hi-ai-start.svg"), svg(look::icon(look::ICONS_HI, id))),
         (small("16x16"), svg(look::icon(look::ICONS_SMALL, id))),
         (small("22x22"), svg(look::icon(look::ICONS_SMALL, id))),
@@ -611,7 +646,7 @@ fn icon_files(data: &Path, id: &str) -> Vec<(PathBuf, String)> {
 /// every file install writes: path and text
 fn files(data: &Path, exe: &Path, desktop_dir: Option<&Path>, id: &str) -> Vec<(PathBuf, String)> {
     let apps = data.join("applications");
-    let mut v = icon_files(data, id);
+    let mut v = icon_files(data, id, false);
     v.extend([(apps.join("hi-ai.desktop"), entry_text(exe)), (apps.join("hi-ai-window.desktop"), window_entry_text()), (data.join("hi.ai/window.py"), WINDOW_PY.to_string())]);
     v.extend(SCHEMES.iter().map(|(id, text)| (data.join(format!("hi.ai/hi-ai-{id}.colors")), text.to_string())));
     if let Some(d) = desktop_dir {
@@ -622,12 +657,11 @@ fn files(data: &Path, exe: &Path, desktop_dir: Option<&Path>, id: &str) -> Vec<(
 
 /// Rewrites the installed icons in design `id`; only files that exist and carry our mark, so a person who never ran
 /// install (or replaced an icon) gets nothing new. True when a file changed.
-fn repaint_icons(data: &Path, id: &str) -> bool {
+fn repaint_icons(data: &Path, id: &str, hi: bool) -> bool {
     let mut changed = false;
-    for (p, text) in icon_files(data, id) {
+    for (p, text) in icon_files(data, id, hi) {
         if is_ours(&p) && std::fs::read_to_string(&p).is_ok_and(|t| t != text) {
-            let tmp = p.with_extension("svg.tmp");
-            changed |= std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &p)).is_ok();
+            changed |= crate::savefile::write(&p, &text).is_ok();
         }
     }
     changed
@@ -746,7 +780,7 @@ pub fn cli(args: &[String]) -> i32 {
         // what a new design does to the installed icons, by hand: after an update, or to check it on a desktop
         Some("icons") => {
             let id = look::design();
-            let changed = repaint_icons(&data, &id);
+            let changed = repaint_icons(&data, &id, false);
             refresh_icons(&data);
             done(format!("{} in design {id}", if changed { "icons repainted" } else { "icons already" }))
         }
@@ -927,21 +961,35 @@ mod tests {
     #[test]
     fn a_new_design_repaints_only_installed_icons_of_ours() {
         let (d, exe) = (tmp("repaint"), Path::new("/x/hi-ai"));
-        assert!(!repaint_icons(&d, "rust"), "nothing installed, nothing written");
+        assert!(!repaint_icons(&d, "rust", false), "nothing installed, nothing written");
         assert!(!d.join("icons").exists());
         install(&d, exe, None).unwrap();
         let other = if look::design() == "rust" { "shell" } else { "rust" };
-        assert!(repaint_icons(&d, other));
+        assert!(repaint_icons(&d, other, false));
         let read = |p: &str| std::fs::read_to_string(d.join("icons/hicolor").join(p)).unwrap();
         assert_eq!(read("scalable/apps/hi-ai.svg"), svg(look::icon(look::ICONS, other)));
         assert_eq!(read("scalable/apps/hi-ai-start.svg"), svg(look::icon(look::ICONS_HI, other)));
         assert_eq!(read("22x22/apps/hi-ai.svg"), svg(look::icon(look::ICONS_SMALL, other)));
-        assert!(!repaint_icons(&d, other), "the same design changes nothing");
+        assert!(!repaint_icons(&d, other, false), "the same design changes nothing");
         // an icon the person put there stays
         std::fs::write(d.join("icons/hicolor/16x16/apps/hi-ai.svg"), "<svg>mine</svg>").unwrap();
-        repaint_icons(&d, "css");
+        repaint_icons(&d, "css", false);
         assert_eq!(read("16x16/apps/hi-ai.svg"), "<svg>mine</svg>");
         assert_eq!(read("scalable/apps/hi-ai.svg"), svg(look::icon(look::ICONS, "css")));
+        // the window closed or minimised: the app icon becomes {hi}, the small ones stay; open again: {ai}
+        assert!(repaint_icons(&d, "css", true));
+        assert_eq!(read("scalable/apps/hi-ai.svg"), svg(look::icon(look::ICONS_HI, "css")));
+        assert_eq!(read("22x22/apps/hi-ai.svg"), svg(look::icon(look::ICONS_SMALL, "css")));
+        assert!(!repaint_icons(&d, "css", true) && repaint_icons(&d, "css", false));
+    }
+
+    #[test]
+    fn the_tray_icon_is_named_by_state_and_design_and_both_are_written() {
+        for (id, _) in look::ICONS {
+            assert_eq!(tray_icon_name(false, id), format!("hi-ai-{id}"));
+            assert_eq!(tray_icon_name(true, id), format!("hi-ai-hi-{id}"));
+        }
+        assert!(look::ICONS.len() == look::ICONS_HI.len());
     }
 
     #[test]

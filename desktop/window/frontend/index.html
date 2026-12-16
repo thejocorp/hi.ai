@@ -18,5 +18,6 @@ if (window.hiaiStart) hiaiPaint(window.hiaiStart);
 </head>
 <body>
 <p id="msg">Starting hi.ai</p>
+<script>document.addEventListener("mousedown", e => { if (e.button === 0 && window.hiaiStart) location.href = "/app-win?cmd=drag"; });</script>
 </body>
 </html>

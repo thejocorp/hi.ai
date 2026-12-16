@@ -168,7 +168,7 @@ fn is_zero_u64(n: &u64) -> bool {
 }
 
 fn now_secs() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -226,6 +226,8 @@ impl Question {
 }
 
 const MAX_DETAIL: usize = 400;
+/// S135: a finished plan is read aloud whole, so its question keeps far more than other details
+const MAX_PLAN: usize = 20_000;
 
 fn key_detail(input: &Value) -> String {
     let pick = ["file_path", "command", "path", "url", "pattern", "query"].iter().find_map(|k| input[*k].as_str().map(String::from));
@@ -241,8 +243,12 @@ pub fn questions_from(v: &Value) -> Vec<Question> {
         (Some("PermissionRequest"), t) if t != "AskUserQuestion" => vec![Question {
             id: String::new(),
             kind: "permission".into(),
+            // read before `tool` moves into the question
+            detail: match v["tool_input"]["plan"].as_str() {
+                Some(plan) if t == "ExitPlanMode" => plan.chars().take(MAX_PLAN).collect(),
+                _ => key_detail(&v["tool_input"]),
+            },
             tool,
-            detail: key_detail(&v["tool_input"]),
             choices: PERMISSION_CHOICES.iter().map(|(l, k)| Choice { label: (*l).into(), keys: Some((*k).into()) }).collect(),
         }],
         (Some("PreToolUse"), "AskUserQuestion") => v["tool_input"]["questions"]
@@ -374,10 +380,10 @@ impl Board {
         }
         cards.retain(|c| c.test.is_none());
         // shortcut: a run that a restart cut off is counted until the board file was last saved; the exact end is not known
-        let saved_at = fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+        let saved_at = fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
         for c in cards.iter_mut() {
             if let Some(since) = c.work_since.take() {
-                c.work_secs += (saved_at - since).max(0) as u64;
+                c.work_secs += u64::try_from(saved_at - since).unwrap_or(0);
                 c.round_runs.push(RoundRun { start: since, end: saved_at });
             }
         }
@@ -430,14 +436,8 @@ impl Board {
         if self.frozen {
             return;
         }
-        if let Some(d) = self.path.parent() {
-            let _ = fs::create_dir_all(d);
-        }
         // a board that cannot be saved must not stop the work
-        let tmp = self.path.with_extension("json.tmp");
-        if fs::write(&tmp, serde_json::to_string_pretty(cards).unwrap_or_default()).is_ok() {
-            let _ = fs::rename(&tmp, &self.path);
-        }
+        let _ = crate::savefile::save(&self.path, cards);
     }
 
     /// change the cards and save
@@ -533,7 +533,7 @@ impl Board {
         self.changed.send_modify(|n| *n = n.wrapping_add(1));
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "one argument per field of a new card; both callers name each one")]
     fn add_card(&self, task: &str, agent: &str, folder: Option<String>, session: bool, model: Option<String>, from: Option<String>, test: Option<String>) -> Card {
         self.edit(|cards| {
             // an id is never handed out twice, so a removed card's pictures, agy log and branch never pass to a new card
@@ -620,28 +620,6 @@ fn fail(code: StatusCode, msg: impl Into<String>) -> Reply {
     (code, Json(json!({"error": msg.into()})))
 }
 
-/// every route that starts, stops or types into a process comes through here
-pub(crate) fn guard(app: &App, headers: &HeaderMap) -> Result<(), Reply> {
-    if !term::is_loopback(&app.board.addr) {
-        // shortcut: no login yet; needed before any non-local use
-        return Err(fail(StatusCode::FORBIDDEN, "Terminals only run when hi.ai listens on this computer alone (127.0.0.1). There is no login yet."));
-    }
-    if !term::origin_ok(headers, &app.board.addr) {
-        return Err(fail(StatusCode::FORBIDDEN, "This request did not come from the hi.ai page, so it was refused."));
-    }
-    Ok(())
-}
-
-/// the same for a GET: a page's own GET may carry no Origin, so only a foreign one is refused
-pub(crate) fn guard_read(app: &App, headers: &HeaderMap) -> Result<(), Reply> {
-    let foreign =
-        headers.contains_key(header::ORIGIN) && !term::origin_ok(headers, &app.board.addr) || headers.get("sec-fetch-site").is_some_and(|v| !matches!(v.as_bytes(), b"same-origin" | b"none"));
-    if !term::is_loopback(&app.board.addr) || foreign {
-        return Err(fail(StatusCode::FORBIDDEN, "This request did not come from the hi.ai page on this computer, so it was refused."));
-    }
-    Ok(())
-}
-
 /// files a person would lose with the card's folder, as a short list
 fn loose_list(files: &[String]) -> String {
     let more = files.len().saturating_sub(5);
@@ -709,10 +687,7 @@ pub async fn watch_waits(board: Arc<Board>) {
 }
 
 /// a file the card's agent named in its output (path:line), read only from inside the card's worktree or folder
-pub async fn file_view(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn file_view(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
     let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
         return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
     };
@@ -728,10 +703,7 @@ pub async fn file_view(State(app): State<Arc<App>>, Path(id): Path<String>, Quer
 
 /// one changed file before and after, for the side by side view: the base and the branch, or for a session the last
 /// commit and the folder
-pub async fn diff_file(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn diff_file(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
     let Some(c) = app.board.cards().into_iter().find(|c| c.id == id) else {
         return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
     };
@@ -1326,14 +1298,11 @@ pub struct NewReq {
     mode: Option<String>,
 }
 
-pub async fn new_card(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<NewReq>) -> Response {
-    new_card_with(app, headers, req, &projects::path()).await
+async fn new_card(State(app): State<Arc<App>>, Json(req): Json<NewReq>) -> Response {
+    new_card_with(app, req, &projects::path()).await
 }
 
-pub(crate) async fn new_card_with(app: Arc<App>, headers: HeaderMap, req: NewReq, projects_path: &FsPath) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+pub(crate) async fn new_card_with(app: Arc<App>, req: NewReq, projects_path: &FsPath) -> Response {
     let task = req.task.trim();
     if (task.is_empty() && !req.session) || task.chars().count() > MAX_TASK_CHARS {
         return fail(StatusCode::BAD_REQUEST, format!("The task must be 1 to {MAX_TASK_CHARS} characters.")).into_response();
@@ -1426,10 +1395,7 @@ pub struct MoveReq {
     column: Column,
 }
 
-pub async fn move_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<MoveReq>) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn move_card(State(app): State<Arc<App>>, Path(id): Path<String>, Json(req): Json<MoveReq>) -> Response {
     if req.column == Column::Running {
         return fail(StatusCode::BAD_REQUEST, "A card gets to Running only with Start.").into_response();
     }
@@ -1445,10 +1411,7 @@ pub async fn move_card(State(app): State<Arc<App>>, Path(id): Path<String>, head
     r.map_or_else(|e| e.into_response(), |_| StatusCode::NO_CONTENT.into_response())
 }
 
-pub async fn delete_card(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn delete_card(State(app): State<Arc<App>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
     let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else { return fail(StatusCode::NOT_FOUND, "No such card.").into_response() };
     if card.test.is_some() {
         return fail(StatusCode::CONFLICT, "A test card belongs to its test run.").into_response();
@@ -1483,9 +1446,6 @@ pub async fn delete_card(State(app): State<Arc<App>>, Path(id): Path<String>, Qu
 
 /// what the agent changed, against the commit its worktree started from
 pub async fn diff(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
-    if !term::is_loopback(&app.board.addr) {
-        return fail(StatusCode::FORBIDDEN, "Terminals only run when hi.ai listens on this computer alone.").into_response();
-    }
     let Some(c) = app.board.cards().into_iter().find(|c| c.id == id) else { return fail(StatusCode::NOT_FOUND, "No such card.").into_response() };
     let (Some(repo), Some(base), Some(branch)) = (c.repo, c.base, c.branch) else { return fail(StatusCode::NOT_FOUND, "This card has no branch.").into_response() };
     match tokio::task::spawn_blocking(move || work::diff(&repo, &base, &branch)).await {
@@ -1535,10 +1495,7 @@ fn merge_confirm_reason(ck: &CheckResult, head_now: Option<&str>) -> Option<Stri
 }
 
 /// merges the card's branch into the person's checkout, then removes the worktree and the branch
-pub async fn merge_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn merge_card(State(app): State<Arc<App>>, Path(id): Path<String>, body: axum::body::Bytes) -> Response {
     let req = if body.is_empty() { MergeReq::default() } else { serde_json::from_slice::<MergeReq>(&body).unwrap_or_default() };
     merge_card_with(&app, &id, &projects::path(), req.confirm.then_some(req.seen.as_str())).await
 }
@@ -1780,10 +1737,7 @@ pub struct AnswerReq {
 }
 
 /// types the chosen answer into the agent's terminal and closes the question
-pub async fn answer(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<AnswerReq>) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn answer(State(app): State<Arc<App>>, Path(id): Path<String>, Json(req): Json<AnswerReq>) -> Response {
     let Some(t) = app.board.term(&id) else { return fail(StatusCode::NOT_FOUND, "That card has no terminal.").into_response() };
     // find, type and close under one lock: the list cannot change between the click and the keys
     let r = app.board.edit(|cards| {
@@ -1804,10 +1758,7 @@ pub struct FindingReq {
     text: String,
 }
 
-pub async fn add_finding(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<FindingReq>) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn add_finding(State(app): State<Arc<App>>, Path(id): Path<String>, Json(req): Json<FindingReq>) -> Response {
     let text = req.text.trim();
     if text.is_empty() || text.chars().count() > MAX_FINDING_CHARS {
         return fail(StatusCode::BAD_REQUEST, format!("A finding must be 1 to {MAX_FINDING_CHARS} characters.")).into_response();
@@ -1829,10 +1780,7 @@ pub struct ReviewReq {
 
 /// "Review in another agent": a second agent reads the card's change in structured mode and its findings join the
 /// card's list; merging stays the person's click
-pub async fn review(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<ReviewReq>) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn review(State(app): State<Arc<App>>, Path(id): Path<String>, Json(req): Json<ReviewReq>) -> Response {
     let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
         return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
     };
@@ -2067,11 +2015,107 @@ fn brief_editable(c: &Card, action: &str) -> Result<(), Reply> {
     card_editable(c, "brief", action)
 }
 
-/// asks the lead agent to write a card's brief in structured mode
-pub async fn write_brief(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<WriteBriefReq>) -> Response {
-    if let Err(r) = guard(&app, &headers) {
+/// S131, the plan and clarify gate: a spec with several parts or open questions starts the card in plan mode, when the
+/// person picked no mode and hi.ai has checked a plan mode for the agent; the mode to set and the line for the note
+fn gate_mode(exe: &str, picked: Option<&str>, spec: &crate::translate::AgentSpec) -> (Option<&'static str>, &'static str) {
+    if spec.size != crate::translate::Size::MultiFile && spec.questions.is_empty() {
+        return (None, "");
+    }
+    if picked.is_some() {
+        return (None, " It has several parts or open questions; the card keeps the mode you picked.");
+    }
+    match crate::catalog::modes(exe) {
+        Some(crate::catalog::Modes::Flags { .. }) => {
+            (Some("plan"), " It has several parts or open questions, so the card starts in plan mode: the agent plans and asks first. Build directly switches that off.")
+        }
+        _ => (None, " It has several parts or open questions, and hi.ai has checked no plan mode for this agent, so ask it to plan first."),
+    }
+}
+
+#[derive(Deserialize)]
+struct ModeReq {
+    #[serde(default)]
+    mode: String,
+}
+
+/// the person's switch between plan first and the agent's own start, before Start
+async fn set_mode(State(app): State<Arc<App>>, Path(id): Path<String>, Json(r): Json<ModeReq>) -> Response {
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
+        return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
+    };
+    if let Err(r) = card_editable(&card, "mode", "changed") {
         return r.into_response();
     }
+    let mode = Some(r.mode.trim().to_string()).filter(|m| !m.is_empty());
+    if let Some(m) = &mode {
+        let exe = agent::Config::load(&app.files.config).ok().and_then(|c| c.resolve_interactive(&card.agent).ok()).map_or(card.agent.clone(), |s| exe_of(&s.command));
+        if !matches!(m.as_str(), "plan" | "build" | "review") {
+            return fail(StatusCode::BAD_REQUEST, "The mode must be plan, build or review.").into_response();
+        }
+        if !matches!(crate::catalog::modes(&exe), Some(crate::catalog::Modes::Flags { .. })) {
+            return fail(StatusCode::BAD_REQUEST, crate::catalog::mode_none_line(&exe)).into_response();
+        }
+    }
+    app.board.edit(|cs| cs.iter_mut().filter(|c| c.id == id).for_each(|c| c.mode = mode.clone()));
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// S133: the skills the card's agent session loaded, from the transcript its hooks reported
+async fn card_skills(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
+        return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
+    };
+    let log = card.transcript.as_deref().and_then(session::allowed);
+    let read = tokio::task::spawn_blocking(move || log.map(|p| crate::skillsession::read(&p)).unwrap_or_default()).await.unwrap_or_default();
+    Json(read).into_response()
+}
+
+/// S130: the translate job turns the card's task into a spec, written as its brief; the person edits it before Start
+async fn translate_brief(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
+        return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
+    };
+    if let Err(r) = brief_editable(&card, "written") {
+        return r.into_response();
+    }
+    if !app.board.brief_writes.lock().unwrap().insert(id.clone()) {
+        return fail(StatusCode::CONFLICT, "The brief of this card is being written already.").into_response();
+    }
+    let guard = BriefWriteGuard { board: app.board.clone(), id: id.clone() };
+    let note = |b: &Board, id: &str, brief: Option<String>, mode: Option<&str>, text: String| {
+        b.edit(|cs| {
+            for c in cs.iter_mut().filter(|c| c.id == id && matches!(c.column, Column::Backlog | Column::ContextReady)) {
+                if brief.is_some() {
+                    c.brief = brief.clone();
+                }
+                if let Some(m) = mode {
+                    c.mode = Some(m.to_string());
+                }
+                c.note = Some(text.clone());
+            }
+        })
+    };
+    note(&app.board, &id, None, None, "Turning the task into a spec.".into());
+    let exe = agent::Config::load(&app.files.config).ok().and_then(|c| c.resolve_interactive(&card.agent).ok()).map_or(card.agent.clone(), |s| exe_of(&s.command));
+    let a = app.clone();
+    tokio::spawn(async move {
+        let _guard = guard;
+        let words = rules::private_words();
+        match crate::translate::translate(&card.task, &a.files).await {
+            Ok(t) => {
+                let brief: String = session::sanitize_text(&t.brief, &words).chars().take(MAX_TASK_CHARS).collect();
+                let effort = t.effort.map(|e| format!(" at {e} effort")).unwrap_or_default();
+                let (mode, gate) = gate_mode(&exe, card.mode.as_deref(), &t.spec);
+                note(&a.board, &id, Some(brief), mode, format!("{}{effort} turned the task into a spec.{gate} Read it and change it if you like.", t.by));
+            }
+            Err(e) => note(&a.board, &id, None, None, format!("Not turned into a spec: {} The agent gets the task as you wrote it.", session::sanitize_text(&e, &words))),
+        }
+    });
+    StatusCode::ACCEPTED.into_response()
+}
+
+/// asks the lead agent to write a card's brief in structured mode
+async fn write_brief(State(app): State<Arc<App>>, Path(id): Path<String>, Json(req): Json<WriteBriefReq>) -> Response {
     write_brief_with(&app, &id, req, None).await
 }
 
@@ -2172,10 +2216,7 @@ pub(crate) async fn write_brief_with(app: &Arc<App>, id: &str, req: WriteBriefRe
 }
 
 /// stores or clears the edited brief on a card in Backlog or Context ready
-pub async fn save_brief(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<BriefReq>) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn save_brief(State(app): State<Arc<App>>, Path(id): Path<String>, Json(req): Json<BriefReq>) -> Response {
     let text = clean_brief(&req.text);
     let text = text.as_str();
     if text.chars().count() > MAX_TASK_CHARS {
@@ -2193,10 +2234,7 @@ pub async fn save_brief(State(app): State<Arc<App>>, Path(id): Path<String>, hea
 }
 
 /// replaces the task text on a card in Backlog or Context ready
-pub async fn save_task(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<BriefReq>) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn save_task(State(app): State<Arc<App>>, Path(id): Path<String>, Json(req): Json<BriefReq>) -> Response {
     let text = clean_brief(&req.text);
     if text.is_empty() || text.chars().count() > MAX_TASK_CHARS {
         return fail(StatusCode::BAD_REQUEST, format!("The task must be 1 to {MAX_TASK_CHARS} characters.")).into_response();
@@ -2212,10 +2250,7 @@ pub async fn save_task(State(app): State<Arc<App>>, Path(id): Path<String>, head
     r.map_or_else(|e| e.into_response(), |_| StatusCode::NO_CONTENT.into_response())
 }
 
-pub async fn start_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn start_card(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     if app.board.cards().into_iter().any(|c| c.id == id && c.test.is_some()) {
         return fail(StatusCode::CONFLICT, "A test card belongs to its test run.").into_response();
     }
@@ -2226,10 +2261,7 @@ pub async fn start_card(State(app): State<Arc<App>>, Path(id): Path<String>, hea
 }
 
 /// cancels a held start ("Start after the reset"), clearing the hold and its "Not started" note without moving the card
-pub async fn cancel_hold(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn cancel_hold(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     let r = app.board.edit(|cards| match cards.iter_mut().find(|c| c.id == id) {
         None => Err(fail(StatusCode::NOT_FOUND, "No such card.")),
         Some(c) if c.test.is_some() => Err(fail(StatusCode::CONFLICT, "A test card belongs to its test run.")),
@@ -2270,10 +2302,7 @@ fn safe_name(name: &str) -> String {
     }
 }
 
-pub async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>, body: axum::body::Bytes) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn upload(State(app): State<Arc<App>>, Query(q): Query<HashMap<String, String>>, body: axum::body::Bytes) -> Response {
     if body.is_empty() {
         return fail(StatusCode::BAD_REQUEST, "The file is empty.").into_response();
     }
@@ -2589,7 +2618,7 @@ async fn start_claimed_with(app: &Arc<App>, card: &Card, projects_path: &FsPath,
                 (c.column, c.exit, c.note, c.idle) = (done, Some(code), note.clone(), false);
                 if let Some(since) = c.work_since.take() {
                     let end = now_secs();
-                    c.work_secs += (end - since).max(0) as u64;
+                    c.work_secs += u64::try_from(end - since).unwrap_or(0);
                     c.round_runs.push(RoundRun { start: since, end });
                 }
                 c.questions.clear();
@@ -2741,10 +2770,7 @@ fn record_sent(app: &App, id: &str, card: Option<&Card>, text: &str) {
 }
 
 /// the workspace's Send: the prompt goes into a running terminal as if typed, and Enter
-pub async fn send(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<SendReq>) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn send(State(app): State<Arc<App>>, Path(id): Path<String>, Json(req): Json<SendReq>) -> Response {
     if let Err(r) = check_prompt(&req.text) {
         return r.into_response();
     }
@@ -2760,10 +2786,7 @@ pub async fn send(State(app): State<Arc<App>>, Path(id): Path<String>, headers: 
 }
 
 /// records a reply sent from the board terminal bar without pasting it
-pub async fn sent(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, Json(req): Json<SendReq>) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn sent(State(app): State<Arc<App>>, Path(id): Path<String>, Json(req): Json<SendReq>) -> Response {
     if let Err(r) = check_prompt(&req.text) {
         return r.into_response();
     }
@@ -2991,13 +3014,13 @@ async fn wait_flag(rx: &mut tokio::sync::watch::Receiver<bool>) {
 
 /// the result of a check that was stopped before it began
 fn stopped_result(cmd: &str) -> CheckResult {
-    let ran_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let ran_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     CheckResult { ok: false, stopped: true, timed_out: false, exit: None, ran_at, duration_ms: 0, command: cmd.to_string(), output: String::new(), after_round: 0, commit: None }
 }
 
 async fn run_check_cmd(cmd: &str, dir: &FsPath, timeout: Duration, mut stop: tokio::sync::watch::Receiver<bool>, words: &[String]) -> CheckResult {
     let started = Instant::now();
-    let ran_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let ran_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     let mut c = check_command(cmd);
     c.current_dir(dir);
     c.stdin(std::process::Stdio::null());
@@ -3018,7 +3041,7 @@ async fn run_check_cmd(cmd: &str, dir: &FsPath, timeout: Duration, mut stop: tok
                 timed_out: false,
                 exit: None,
                 ran_at,
-                duration_ms: started.elapsed().as_millis() as u64,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 command: cmd.to_string(),
                 output: format!("Cannot start check command: {e}"),
                 after_round: 0,
@@ -3063,7 +3086,7 @@ async fn run_check_cmd(cmd: &str, dir: &FsPath, timeout: Duration, mut stop: tok
         timed_out,
         exit,
         ran_at,
-        duration_ms: started.elapsed().as_millis() as u64,
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         command: cmd.to_string(),
         output: format_check_output(&raw, words),
         after_round: 0,
@@ -3283,7 +3306,7 @@ fn preview_command(cmd: &str) -> tokio::process::Command {
             fn prctl(option: i32, ...) -> i32;
             fn getppid() -> i32;
         }
-        let app = std::process::id() as i32;
+        let app = std::process::id().cast_signed();
         // SAFETY: between fork and exec only these system calls run (PR_SET_PDEATHSIG = 1, SIGTERM = 15). A parent that
         // died before the signal was set shows as another parent id: the child then does not start.
         unsafe {
@@ -3440,20 +3463,14 @@ impl Board {
 }
 
 /// starts the preview of a card
-pub async fn preview_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn preview_card(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match app.board.start_preview_with(&id, &projects::path(), PREVIEW_LIMIT, None) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(r) => r.into_response(),
     }
 }
 
-pub async fn stop_preview_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn stop_preview_card(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match app.board.stop_preview(&id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(r) => r.into_response(),
@@ -3490,10 +3507,7 @@ async fn link_marks(urls: Vec<String>, own: Option<String>, allow_local: bool) -
 }
 
 /// the links in the card's agent output (what it last printed), each fetched once on the person's ask
-pub async fn card_links(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn card_links(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     let Some(t) = app.board.term(&id) else {
         return fail(StatusCode::CONFLICT, "This card has no terminal output to read. The agent's output is kept until hi.ai stops.").into_response();
     };
@@ -3509,10 +3523,7 @@ pub async fn card_links(State(app): State<Arc<App>>, Path(id): Path<String>, hea
 }
 
 /// runs the project's saved check command inside the card's worktree
-pub async fn check_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn check_card(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match app.board.start_check_with(&id, &projects::path(), CHECK_TIMEOUT, None) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(r) => r.into_response(),
@@ -3520,10 +3531,7 @@ pub async fn check_card(State(app): State<Arc<App>>, Path(id): Path<String>, hea
 }
 
 /// stops a running check on a card and its whole process group
-pub async fn stop_check_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn stop_check_card(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match app.board.stop_check(&id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(r) => r.into_response(),
@@ -3589,10 +3597,7 @@ impl Board {
 }
 
 /// sends a failing check's output to the card's running agent as the next round
-pub async fn round_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn round_card(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match app.board.send_round(&id).await {
         Ok(n) => Json(json!({"rounds": n})).into_response(),
         Err(r) => r.into_response(),
@@ -3696,7 +3701,7 @@ fn lead_cost(log: &str, id: &str) -> RoleCost {
     let mut c = RoleCost::default();
     for v in log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["node"] == node.as_str()) {
         c.runs += 1;
-        c.secs = Some(c.secs.unwrap_or(0) + v["secs"].as_f64().unwrap_or(0.0).round() as u64);
+        c.secs = Some(c.secs.unwrap_or(0) + crate::round_to_u64(v["secs"].as_f64().unwrap_or(0.0)));
         match (v["in_tokens"].as_u64(), v["out_tokens"].as_u64()) {
             (None, None) => c.unknown += 1,
             (i, o) => c.tokens = Some(c.tokens.unwrap_or(0) + i.unwrap_or(0) + o.unwrap_or(0)),
@@ -3707,7 +3712,7 @@ fn lead_cost(log: &str, id: &str) -> RoleCost {
 
 /// the builder is the agent in the card's terminal: its time is kept by the board, its tokens are its own session record
 fn builder_cost(card: &Card, now: i64, session: &Result<session::Session, String>) -> RoleCost {
-    let live = card.work_since.map_or(0, |s| (now - s).max(0) as u64);
+    let live = card.work_since.map_or(0, |s| u64::try_from(now - s).unwrap_or(0));
     let mut c = RoleCost { runs: 1, secs: (card.work_secs + live > 0).then_some(card.work_secs + live), ..Default::default() };
     match session {
         Ok(s) => {
@@ -3740,7 +3745,7 @@ fn rounds_cost(card: &Card, now: i64, session: &Result<session::Session, String>
     spans
         .iter()
         .map(|r| {
-            let secs = (r.end - r.start).max(0) as u64;
+            let secs = u64::try_from(r.end - r.start).unwrap_or(0);
             match session {
                 Ok(s) => match tokens_between(s, r) {
                     Some(tokens) => RoundCost { secs, tokens: Some(tokens), why: None, estimated: s.estimated.is_some() },
@@ -3841,10 +3846,7 @@ impl Board {
 /// time and tokens per role for every card and project; read only.
 /// The page asks every 10 s: the answer is kept for COSTS_KEEP, a record is read again only when its file changed, and
 /// one reader runs at a time (a Hermes card costs a process).
-pub async fn costs(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn costs(State(app): State<Arc<App>>) -> Response {
     let _one = app.board.costs_run.lock().await;
     if let Some((at, v)) = &app.board.costs_seen.lock().unwrap().answer {
         if at.elapsed() < COSTS_KEEP {
@@ -3877,10 +3879,7 @@ pub async fn costs(State(app): State<Arc<App>>, headers: HeaderMap) -> Response 
 }
 
 /// what the card's agent session spent, turn by turn, when its agent reports a transcript
-pub async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn session_view(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
         return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
     };
@@ -3925,7 +3924,7 @@ fn trim_trailing_slash(s: &str) -> &str {
 }
 
 fn session_cutoff(created: i64) -> SystemTime {
-    let secs = created.saturating_sub(SESSION_MTIME_SLACK_SECS).max(0) as u64;
+    let secs = u64::try_from(created.saturating_sub(SESSION_MTIME_SLACK_SECS)).unwrap_or(0);
     UNIX_EPOCH + Duration::from_secs(secs)
 }
 
@@ -4291,10 +4290,7 @@ pub(crate) async fn tasks_with(app: &Arc<App>, projects_path: &FsPath, claude_ho
 }
 
 /// cards of the chosen project as a task list, with agent task steps when readable; read only
-pub async fn tasks(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn tasks(State(app): State<Arc<App>>) -> Response {
     let claude_home = session::projects_dir().parent().map(FsPath::to_path_buf).unwrap_or_else(crate::budget::claude_home);
     tasks_with(&app, &projects::path(), &claude_home, &crate::budget::home_dir()).await
 }
@@ -4320,10 +4316,7 @@ fn read_conversation_in(src: &SessionSource, claude_root: &std::path::Path, agy_
 }
 
 /// the card's agent conversation in Markdown, for the terminal's Export button
-pub async fn conversation(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn conversation(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     let Some(card) = app.board.cards().into_iter().find(|c| c.id == id) else {
         return fail(StatusCode::NOT_FOUND, "No such card.").into_response();
     };
@@ -4339,10 +4332,7 @@ pub async fn conversation(State(app): State<Arc<App>>, Path(id): Path<String>, h
     }
 }
 
-pub async fn stop_card(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn stop_card(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
     match app.board.term(&id) {
         Some(t) => {
             t.stop().await;
@@ -4352,10 +4342,7 @@ pub async fn stop_card(State(app): State<Arc<App>>, Path(id): Path<String>, head
     }
 }
 
-pub async fn ws(State(app): State<Arc<App>>, Path(id): Path<String>, headers: HeaderMap, phone: Option<axum::Extension<crate::phone::PhoneConn>>, up: WebSocketUpgrade) -> Response {
-    if let Err(r) = guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn ws(State(app): State<Arc<App>>, Path(id): Path<String>, phone: Option<axum::Extension<crate::phone::PhoneConn>>, up: WebSocketUpgrade) -> Response {
     let from_phone = phone.is_some();
     match app.board.term(&id) {
         Some(t) => up.on_upgrade(move |s| pump(s, app, t, from_phone, id)),
@@ -4421,6 +4408,62 @@ async fn pump(mut s: WebSocket, app: Arc<App>, t: Arc<Term>, from_phone: bool, i
             },
         }
     }
+}
+
+/// the two routes that carry their own secret in the address, so they stay outside the page gate: an agent's hook
+/// posts from its own process, and a pane on a model server talks through the relay
+pub(crate) fn open_routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{any, post};
+    axum::Router::new().route("/board/{id}/hook", post(hook)).route("/relay/{tok}/{name}/{*rest}", any(relay))
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/board.json", get(state))
+        .route("/board/tasks.json", get(tasks))
+        .route("/board/costs", get(costs))
+        .route("/testset", get(testset::show))
+        .route("/testset/task", post(testset::task_add))
+        .route("/testset/task/edit", post(testset::task_edit))
+        .route("/testset/task/remove", post(testset::task_remove))
+        .route("/testset/compare", get(testset::compare_route))
+        .route("/testset/run", post(testset::run_start))
+        .route("/testset/run/stop", post(testset::run_stop))
+        .route("/board/new", post(new_card))
+        .route("/files", post(upload).layer(axum::extract::DefaultBodyLimit::max(MAX_FILE_BYTES)))
+        .route("/board/{id}/move", post(move_card))
+        .route("/board/{id}/delete", post(delete_card))
+        .route("/board/{id}/finding", post(add_finding))
+        .route("/board/{id}/start", post(start_card))
+        .route("/board/{id}/cancel-hold", post(cancel_hold))
+        .route("/board/{id}/stop", post(stop_card))
+        .route("/board/{id}/merge", post(merge_card))
+        .route("/board/{id}/diff", get(diff))
+        .route("/board/{id}/diff/file", get(diff_file))
+        .route("/board/{id}/answer", post(answer))
+        .route("/term/{id}/ws", get(ws))
+        .route("/board/{id}/send", post(send))
+        .route("/board/{id}/sent", post(sent))
+        .route("/board/{id}/check", post(check_card))
+        .route("/board/{id}/check/stop", post(stop_check_card))
+        .route("/board/{id}/round", post(round_card))
+        .route("/board/{id}/preview", post(preview_card))
+        .route("/board/{id}/preview/stop", post(stop_preview_card))
+        .route("/board/{id}/pictures", post(pictures::take_card))
+        .route("/board/{id}/picture/{width}", get(pictures::picture_file))
+        .route("/board/{id}/links", post(card_links))
+        .route("/board/{id}/file", get(file_view))
+        .route("/board/{id}/review", post(review))
+        .route("/board/{id}/brief", post(save_brief))
+        .route("/board/{id}/task", post(save_task))
+        .route("/board/{id}/brief/write", post(write_brief))
+        .route("/board/{id}/translate", post(translate_brief))
+        .route("/board/{id}/mode", post(set_mode))
+        .route("/board/{id}/skills.json", get(card_skills))
+        .route("/board/{id}/session.json", get(session_view))
+        .route("/board/{id}/conversation", get(conversation))
 }
 
 #[cfg(test)]
@@ -4775,6 +4818,10 @@ mod tests {
     fn hooks_make_questions_only_for_permissions_and_the_question_tool() {
         let perm = questions_from(&json!({"hook_event_name": "PermissionRequest", "tool_name": "Edit", "tool_input": {"file_path": "/p/a.rs", "old_string": "x"}}));
         assert_eq!((perm.len(), perm[0].kind.as_str(), perm[0].detail.as_str()), (1, "permission", "/p/a.rs"));
+        // S135: a finished plan keeps its whole text, to be read aloud
+        let plan = "Step one.\n".repeat(100);
+        let done = questions_from(&json!({"hook_event_name": "PermissionRequest", "tool_name": "ExitPlanMode", "tool_input": {"plan": plan}}));
+        assert_eq!((done[0].tool.as_str(), done[0].detail.as_str()), ("ExitPlanMode", plan.as_str()));
         let ask = questions_from(&json!({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {"questions": [
             {"question": "Which one?", "header": "Pick", "options": [{"label": "Red"}, {"label": "Blue"}]}]}}));
         assert_eq!((ask[0].kind.as_str(), ask[0].detail.as_str(), ask[0].choices.len(), ask[0].choices[0].keys.clone()), ("question", "Which one?", 2, None));
@@ -4969,11 +5016,8 @@ mod tests {
             board: Arc::new(b),
             phone: Default::default(),
         });
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(conversation(State(app.clone()), Path(card.id.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(conversation(State(app.clone()), Path("no-such-id".into()), HeaderMap::new()).await.status(), StatusCode::NOT_FOUND);
-        let r = conversation(State(app.clone()), Path(card.id.clone()), HeaderMap::new()).await;
+        assert_eq!(conversation(State(app.clone()), Path("no-such-id".into())).await.status(), StatusCode::NOT_FOUND);
+        let r = conversation(State(app.clone()), Path(card.id.clone())).await;
         assert_eq!(r.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert_eq!(body["none"].as_str(), Some(NO_CONVERSATION));
@@ -5199,15 +5243,7 @@ mod tests {
 
         let app = test_app(Arc::new(b));
 
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        for headers in [HeaderMap::new(), foreign] {
-            assert_eq!(check_card(State(app.clone()), Path(card.id.clone()), headers.clone()).await.status(), StatusCode::FORBIDDEN);
-            assert_eq!(stop_check_card(State(app.clone()), Path(card.id.clone()), headers.clone()).await.status(), StatusCode::FORBIDDEN);
-            assert_eq!(round_card(State(app.clone()), Path(card.id.clone()), headers).await.status(), StatusCode::FORBIDDEN);
-        }
-
-        let res = round_card(State(app.clone()), Path(card.id.clone()), own_origin()).await;
+        let res = round_card(State(app.clone()), Path(card.id.clone())).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert_eq!(body["rounds"].as_u64(), Some(1));
@@ -5256,12 +5292,6 @@ mod tests {
 
     async fn resp_json(res: Response) -> Value {
         serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap()
-    }
-
-    fn own_origin() -> HeaderMap {
-        let mut h = HeaderMap::new();
-        h.insert(header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        h
     }
 
     #[cfg(unix)]
@@ -5530,7 +5560,7 @@ mod tests {
             r#"{"type":"assistant","timestamp":"2026-11-17T10:05:30Z","message":{"id":"m2","content":[],"usage":{"input_tokens":1,"cache_read_input_tokens":200,"cache_creation_input_tokens":0,"output_tokens":7}}}"#,
         ];
         fs::write(&rec, lines.join("\n")).unwrap();
-        let at = |s: &str| crate::usage::parse_iso(s).unwrap() as i64;
+        let at = |s: &str| i64::try_from(crate::usage::parse_iso(s).unwrap()).unwrap();
         let runs = vec![RoundRun { start: at("2026-11-17T10:00:00Z"), end: at("2026-11-17T10:01:00Z") }, RoundRun { start: at("2026-11-17T10:05:00Z"), end: at("2026-11-17T10:06:00Z") }];
         let b = Board::load(dir.join("board.json"), "127.0.0.1:1");
         b.add("t", "shell/default", None, false);
@@ -5589,10 +5619,7 @@ mod tests {
     async fn the_costs_route_is_read_only_behind_the_origin_guard() {
         let dir = agent::tests::tmp("costs-route");
         let app = test_app(Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1")));
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(costs(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
-        let ok = costs(State(app), own_origin()).await;
+        let ok = costs(State(app)).await;
         assert_eq!(ok.status(), StatusCode::OK);
         assert!(resp_json(ok).await["cards"].as_object().is_some_and(|m| m.is_empty()));
         let _ = fs::remove_dir_all(dir);
@@ -5731,10 +5758,7 @@ mod tests {
         // the route is behind the guard and needs the card's output
         let dir = agent::tests::tmp("links-route");
         let app = test_app(Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1")));
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(card_links(State(app.clone()), Path("c1".into()), foreign).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(card_links(State(app), Path("c1".into()), own_origin()).await.status(), StatusCode::CONFLICT);
+        assert_eq!(card_links(State(app), Path("c1".into())).await.status(), StatusCode::CONFLICT);
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -5805,7 +5829,7 @@ mod tests {
             let ck = wait_check_done(&board, &id).await;
             assert!(ck.ok && ck.commit.as_deref() == Some(h1.as_str()));
             let app = test_app(board);
-            let res = merge_card(State(app.clone()), Path(id), own_origin(), axum::body::Bytes::new()).await;
+            let res = merge_card(State(app.clone()), Path(id), axum::body::Bytes::new()).await;
             assert_eq!(res.status(), StatusCode::NO_CONTENT);
             assert_eq!(app.board.cards()[0].column, Column::Done);
             assert!(r.join("work.txt").exists());
@@ -5820,7 +5844,7 @@ mod tests {
             fs::write(FsPath::new(&wt).join("later.txt"), "later\n").unwrap();
             work::commit_all(&wt, "Later").unwrap();
             let app = test_app(board);
-            let res = merge_card(State(app.clone()), Path(id.clone()), own_origin(), axum::body::Bytes::new()).await;
+            let res = merge_card(State(app.clone()), Path(id.clone()), axum::body::Bytes::new()).await;
             assert_eq!(res.status(), StatusCode::CONFLICT);
             let body = resp_json(res).await;
             assert_eq!(body["needs_confirm"].as_bool(), Some(true));
@@ -5829,7 +5853,7 @@ mod tests {
             assert!(app.board.cards()[0].note.is_none());
 
             let yes = json!({"confirm": true, "seen": body["error"]}).to_string();
-            let res = merge_card(State(app.clone()), Path(id), own_origin(), axum::body::Bytes::from(yes)).await;
+            let res = merge_card(State(app.clone()), Path(id), axum::body::Bytes::from(yes)).await;
             assert_eq!(res.status(), StatusCode::NO_CONTENT);
             assert_eq!(app.board.cards()[0].column, Column::Done);
             assert!(r.join("later.txt").exists());
@@ -5842,21 +5866,21 @@ mod tests {
             board.start_check_with(&id, &pfile, Duration::from_secs(5), Some(vec![])).unwrap();
             assert!(!wait_check_done(&board, &id).await.ok);
             let app = test_app(board);
-            let res = merge_card(State(app.clone()), Path(id.clone()), own_origin(), axum::body::Bytes::new()).await;
+            let res = merge_card(State(app.clone()), Path(id.clone()), axum::body::Bytes::new()).await;
             assert_eq!(res.status(), StatusCode::CONFLICT);
             let body = resp_json(res).await;
             assert_eq!(body["needs_confirm"].as_bool(), Some(true));
             assert!(body["error"].as_str().unwrap_or("").contains("failed"), "{body}");
 
-            let no = merge_card(State(app.clone()), Path(id.clone()), own_origin(), axum::body::Bytes::from_static(br#"{"confirm":false}"#)).await;
+            let no = merge_card(State(app.clone()), Path(id.clone()), axum::body::Bytes::from_static(br#"{"confirm":false}"#)).await;
             assert_eq!(no.status(), StatusCode::CONFLICT);
             assert_eq!(app.board.cards()[0].column, Column::Review);
 
             // a yes without the reasons it was given for is a question again
-            let blind = merge_card(State(app.clone()), Path(id.clone()), own_origin(), axum::body::Bytes::from_static(br#"{"confirm":true}"#)).await;
+            let blind = merge_card(State(app.clone()), Path(id.clone()), axum::body::Bytes::from_static(br#"{"confirm":true}"#)).await;
             assert_eq!(blind.status(), StatusCode::CONFLICT);
             let yes = json!({"confirm": true, "seen": body["error"]}).to_string();
-            let yes = merge_card(State(app.clone()), Path(id), own_origin(), axum::body::Bytes::from(yes)).await;
+            let yes = merge_card(State(app.clone()), Path(id), axum::body::Bytes::from(yes)).await;
             assert_eq!(yes.status(), StatusCode::NO_CONTENT);
             assert_eq!(app.board.cards()[0].column, Column::Done);
             assert!(r.join("work.txt").exists());
@@ -5991,14 +6015,7 @@ mod tests {
     #[tokio::test]
     async fn merge_route_requires_write_guard_and_cookie() {
         let (r, _, _, board, id, _, _) = review_card_repo("merge-guard", "true");
-        let app = test_app(board.clone());
 
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        for headers in [HeaderMap::new(), foreign] {
-            let res = merge_card(State(app.clone()), Path(id.clone()), headers, axum::body::Bytes::new()).await;
-            assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        }
         assert_eq!(board.cards()[0].column, Column::Review);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6060,7 +6077,7 @@ mod tests {
         let app = test_app(board);
 
         for want in 1..=ROUND_LIMIT {
-            let res = round_card(State(app.clone()), Path(id.clone()), own_origin()).await;
+            let res = round_card(State(app.clone()), Path(id.clone())).await;
             assert_eq!(res.status(), StatusCode::OK);
             let body = resp_json(res).await;
             assert_eq!(body["rounds"].as_u64(), Some(u64::from(want)));
@@ -6073,7 +6090,7 @@ mod tests {
         });
         tokio::time::sleep(Duration::from_millis(100)).await;
 
-        let res = round_card(State(app.clone()), Path(id), own_origin()).await;
+        let res = round_card(State(app.clone()), Path(id)).await;
         assert_eq!(res.status(), StatusCode::CONFLICT);
         let body = resp_json(res).await;
         assert_eq!(body["error"].as_str(), Some("Three rounds did not fix it. A person should look."));
@@ -6453,32 +6470,32 @@ mod tests {
         });
         let app = test_app(board.clone());
 
-        let r = save_brief(State(app.clone()), Path(c1.id.clone()), own_origin(), Json(BriefReq { text: "  Goal: keep it.\nFiles: a.rs  \n".into() })).await;
+        let r = save_brief(State(app.clone()), Path(c1.id.clone()), Json(BriefReq { text: "  Goal: keep it.\nFiles: a.rs  \n".into() })).await;
         assert_eq!(r.status(), StatusCode::NO_CONTENT);
         assert_eq!(board.cards()[0].brief.as_deref(), Some("Goal: keep it.\nFiles: a.rs"));
 
         let reloaded = Board::load(bfile.clone(), "127.0.0.1:1");
         assert_eq!(reloaded.cards()[0].brief.as_deref(), Some("Goal: keep it.\nFiles: a.rs"));
 
-        let too_long = save_brief(State(app.clone()), Path(c1.id.clone()), own_origin(), Json(BriefReq { text: "x".repeat(MAX_TASK_CHARS + 1) })).await;
+        let too_long = save_brief(State(app.clone()), Path(c1.id.clone()), Json(BriefReq { text: "x".repeat(MAX_TASK_CHARS + 1) })).await;
         assert_eq!(too_long.status(), StatusCode::BAD_REQUEST);
 
-        let with_nul = save_brief(State(app.clone()), Path(c1.id.clone()), own_origin(), Json(BriefReq { text: "bad\0brief".into() })).await;
+        let with_nul = save_brief(State(app.clone()), Path(c1.id.clone()), Json(BriefReq { text: "bad\0brief".into() })).await;
         assert_eq!(with_nul.status(), StatusCode::NO_CONTENT, "control characters are dropped, not stored");
         assert_eq!(board.cards()[0].brief.as_deref(), Some("badbrief"));
-        let hostile = save_brief(State(app.clone()), Path(c1.id.clone()), own_origin(), Json(BriefReq { text: "a\x1b[201~b\x03\x04c\u{85}d\te\r\nf".into() })).await;
+        let hostile = save_brief(State(app.clone()), Path(c1.id.clone()), Json(BriefReq { text: "a\x1b[201~b\x03\x04c\u{85}d\te\r\nf".into() })).await;
         assert_eq!(hostile.status(), StatusCode::NO_CONTENT);
         assert_eq!(board.cards()[0].brief.as_deref(), Some("a[201~bcd\te\nf"), "escape, C0 and C1 characters are gone, tab and newline stay");
 
-        let cleared = save_brief(State(app.clone()), Path(c1.id.clone()), own_origin(), Json(BriefReq { text: "   \n ".into() })).await;
+        let cleared = save_brief(State(app.clone()), Path(c1.id.clone()), Json(BriefReq { text: "   \n ".into() })).await;
         assert_eq!(cleared.status(), StatusCode::NO_CONTENT);
         assert_eq!(board.cards()[0].brief, None);
         assert_eq!(Board::load(bfile, "127.0.0.1:1").cards()[0].brief, None);
 
         for bad_id in [&c_run.id, &c_rev.id, &c_sess.id] {
-            let sr = save_brief(State(app.clone()), Path(bad_id.clone()), own_origin(), Json(BriefReq { text: "x".into() })).await;
+            let sr = save_brief(State(app.clone()), Path(bad_id.clone()), Json(BriefReq { text: "x".into() })).await;
             assert_eq!(sr.status(), StatusCode::CONFLICT, "save_brief on {bad_id}");
-            let wr = write_brief(State(app.clone()), Path(bad_id.clone()), own_origin(), Json(WriteBriefReq::default())).await;
+            let wr = write_brief(State(app.clone()), Path(bad_id.clone()), Json(WriteBriefReq::default())).await;
             assert_eq!(wr.status(), StatusCode::CONFLICT, "write_brief on {bad_id}");
         }
 
@@ -6488,17 +6505,9 @@ mod tests {
     #[tokio::test]
     async fn brief_routes_require_write_guard_and_cookie() {
         let dir = agent::tests::tmp("brief-guard");
-        let bfile = dir.join("board.json");
-        let board = Arc::new(Board::load(bfile.clone(), "127.0.0.1:1"));
-        let id = board.add("Task", "shell/default", None, false).id;
-        let app = test_app(board);
 
         let mut foreign = HeaderMap::new();
         foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        for headers in [HeaderMap::new(), foreign] {
-            assert_eq!(save_brief(State(app.clone()), Path(id.clone()), headers.clone(), Json(BriefReq { text: "x".into() })).await.status(), StatusCode::FORBIDDEN);
-            assert_eq!(write_brief(State(app.clone()), Path(id.clone()), headers, Json(WriteBriefReq::default())).await.status(), StatusCode::FORBIDDEN);
-        }
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -6680,7 +6689,7 @@ mod tests {
         let c_arg_task = board.add(task, "arg_task/m", None, false);
 
         for id in [&c_pty_brief.id, &c_arg_brief.id] {
-            let res = save_brief(State(app.clone()), Path(id.clone()), own_origin(), Json(BriefReq { text: brief.into() })).await;
+            let res = save_brief(State(app.clone()), Path(id.clone()), Json(BriefReq { text: brief.into() })).await;
             assert_eq!(res.status(), StatusCode::NO_CONTENT);
         }
         // briefs that were stored with control characters (an old card file, a lead answer from before) are cleaned again at the start
@@ -6919,6 +6928,20 @@ mod tests {
         let _ = fs::remove_dir_all(app.files.log.parent().unwrap());
     }
 
+    #[test]
+    fn a_spec_with_several_parts_or_questions_starts_in_plan_mode_unless_the_person_picked() {
+        use crate::translate::{AgentSpec, Size};
+        let spec = |size, q: &[&str]| AgentSpec { goal: "g".into(), context: String::new(), constraints: vec![], acceptance: vec![], size, questions: q.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(gate_mode("claude", None, &spec(Size::Direct, &[])), (None, ""));
+        assert_eq!(gate_mode("claude", None, &spec(Size::MultiFile, &[])).0, Some("plan"));
+        assert_eq!(gate_mode("claude", None, &spec(Size::Direct, &["Which page?"])).0, Some("plan"));
+        let kept = gate_mode("claude", Some("build"), &spec(Size::MultiFile, &[]));
+        assert_eq!(kept.0, None, "the person's pick wins");
+        assert!(kept.1.contains("keeps the mode you picked"));
+        let none = gate_mode("no-such-agent", None, &spec(Size::MultiFile, &[]));
+        assert!(none.0.is_none() && none.1.contains("no plan mode"), "{none:?}");
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_card_started_while_the_lead_writes_says_the_brief_came_too_late() {
@@ -7059,14 +7082,14 @@ mod tests {
 
         // omitted agent field uses the matching project's builder
         let req_omitted: NewReq = serde_json::from_value(json!({"task": "Use project builder", "folder": sub_dir.display().to_string()})).unwrap();
-        let res_builder = new_card_with(app.clone(), own_origin(), req_omitted, &pfile).await;
+        let res_builder = new_card_with(app.clone(), req_omitted, &pfile).await;
         assert_eq!(res_builder.status(), StatusCode::OK);
         let body_builder = resp_json(res_builder).await;
         assert_eq!(body_builder["agent"].as_str(), Some("builder/m"));
 
         // explicit agent is kept even when the project has a builder
         let req_explicit: NewReq = serde_json::from_value(json!({"task": "Keep explicit pick", "agent": "other/m", "folder": proj_dir.display().to_string()})).unwrap();
-        let res_explicit = new_card_with(app.clone(), own_origin(), req_explicit, &pfile).await;
+        let res_explicit = new_card_with(app.clone(), req_explicit, &pfile).await;
         assert_eq!(res_explicit.status(), StatusCode::OK);
         let body_explicit = resp_json(res_explicit).await;
         assert_eq!(body_explicit["agent"].as_str(), Some("other/m"));
@@ -7079,7 +7102,7 @@ mod tests {
         // empty agent with no folder, unknown folder or project with no builder returns the 400 sentence
         for folder in [None, Some(other_dir.display().to_string()), Some(empty_proj_dir.display().to_string())] {
             let req = NewReq { task: "Need an agent".into(), agent: String::new(), folder: folder.clone(), session: false, model: None, profile: None, from: None, mode: None };
-            let bad = new_card_with(app.clone(), own_origin(), req, &pfile).await;
+            let bad = new_card_with(app.clone(), req, &pfile).await;
             assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "folder={folder:?}");
             let err = resp_json(bad).await;
             assert_eq!(err["error"].as_str(), Some("Pick an agent, or set the project's builder on the Projects page."));
@@ -7126,7 +7149,7 @@ mod tests {
 
         let task = "Run on project builder";
         let req = NewReq { task: task.into(), agent: String::new(), folder: Some(proj_dir.display().to_string()), session: false, model: None, profile: None, from: None, mode: None };
-        let created = new_card_with(app.clone(), own_origin(), req, &pfile).await;
+        let created = new_card_with(app.clone(), req, &pfile).await;
         assert_eq!(created.status(), StatusCode::OK);
         let card = resp_json(created).await;
         let id = card["id"].as_str().unwrap().to_string();
@@ -7384,12 +7407,12 @@ mod tests {
     async fn the_costs_answer_is_kept_for_a_short_time() {
         let dir = agent::tests::tmp("costs-keep");
         let app = test_app(Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1")));
-        assert_eq!(costs(State(app.clone()), own_origin()).await.status(), StatusCode::OK);
+        assert_eq!(costs(State(app.clone())).await.status(), StatusCode::OK);
         let sentinel = json!({"cards": {}, "projects": [], "kept": true});
         app.board.costs_seen.lock().unwrap().answer = Some((Instant::now(), sentinel.clone()));
-        assert_eq!(resp_json(costs(State(app.clone()), own_origin()).await).await, sentinel, "a second ask inside the window is not read again");
+        assert_eq!(resp_json(costs(State(app.clone())).await).await, sentinel, "a second ask inside the window is not read again");
         app.board.costs_seen.lock().unwrap().answer = Some((Instant::now() - COSTS_KEEP - Duration::from_secs(1), sentinel.clone()));
-        assert_ne!(resp_json(costs(State(app), own_origin()).await).await, sentinel, "an old answer is read again");
+        assert_ne!(resp_json(costs(State(app)).await).await, sentinel, "an old answer is read again");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -7469,7 +7492,7 @@ mod tests {
             assert!(FsPath::new(&wt).join(".env").is_file() && b.cards()[0].column == Column::Review);
             // removal: it asks the same, and with the force flag it goes
             let q = |f: bool| Query(if f { HashMap::from([("force".to_string(), "1".to_string())]) } else { HashMap::new() });
-            let res = delete_card(State(app.clone()), Path(id.clone()), q(false), own_origin()).await;
+            let res = delete_card(State(app.clone()), Path(id.clone()), q(false)).await;
             assert_eq!(res.status(), StatusCode::CONFLICT);
             let msg = resp_json(res).await["error"].as_str().unwrap().to_string();
             assert!(msg.contains(".env") && msg.contains("copy them first"), "{msg}");
@@ -7510,7 +7533,7 @@ mod tests {
 
         for (folder, rev) in [(Some(rs.clone()), "--output=x"), (Some(rs.clone()), "no-such-commit"), (None, "HEAD")] {
             let req = NewReq { task: "Bad rev".into(), agent: "sleeper/m".into(), folder, session: false, model: None, profile: None, from: Some(rev.into()), mode: None };
-            let bad = new_card_with(app.clone(), own_origin(), req, &pfile).await;
+            let bad = new_card_with(app.clone(), req, &pfile).await;
             assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
             let msg = resp_json(bad).await["error"].as_str().unwrap().to_string();
             assert!(!msg.is_empty());
@@ -7518,7 +7541,7 @@ mod tests {
 
         let req =
             NewReq { task: "Start from first".into(), agent: "sleeper/m".into(), folder: Some(rs.clone()), session: false, model: None, profile: None, from: Some(first[..7].into()), mode: None };
-        let res = new_card_with(app.clone(), own_origin(), req, &pfile).await;
+        let res = new_card_with(app.clone(), req, &pfile).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body = resp_json(res).await;
         assert_eq!(body["from"].as_str(), Some(first.as_str()));
@@ -7576,23 +7599,23 @@ mod tests {
         let ids: Vec<&str> = st["cards"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).collect();
         assert_eq!(ids, vec![normal.id.as_str()]);
 
-        let cs = resp_json(costs(State(app.clone()), own_origin()).await).await;
+        let cs = resp_json(costs(State(app.clone())).await).await;
         assert!(!cs["cards"].as_object().unwrap().contains_key(&tc.id));
 
-        let merge_res = merge_card(State(app.clone()), Path(tc.id.clone()), own_origin(), axum::body::Bytes::new()).await;
+        let merge_res = merge_card(State(app.clone()), Path(tc.id.clone()), axum::body::Bytes::new()).await;
         assert_eq!(merge_res.status(), StatusCode::CONFLICT);
         assert_eq!(resp_json(merge_res).await["error"].as_str(), Some("A test card is never merged."));
         assert!(!work::git(&r, &["branch", "--list", &branch]).unwrap().trim().is_empty());
 
-        let move_res = move_card(State(app.clone()), Path(tc.id.clone()), own_origin(), Json(MoveReq { column: Column::Done })).await;
+        let move_res = move_card(State(app.clone()), Path(tc.id.clone()), Json(MoveReq { column: Column::Done })).await;
         assert_eq!(move_res.status(), StatusCode::CONFLICT);
         assert_eq!(resp_json(move_res).await["error"].as_str(), Some("A test card belongs to its test run."));
 
-        let start_res = start_card(State(app.clone()), Path(tc.id.clone()), own_origin()).await;
+        let start_res = start_card(State(app.clone()), Path(tc.id.clone())).await;
         assert_eq!(start_res.status(), StatusCode::CONFLICT);
         assert_eq!(resp_json(start_res).await["error"].as_str(), Some("A test card belongs to its test run."));
 
-        let del_res = delete_card(State(app.clone()), Path(tc.id.clone()), Query(HashMap::new()), own_origin()).await;
+        let del_res = delete_card(State(app.clone()), Path(tc.id.clone()), Query(HashMap::new())).await;
         assert_eq!(del_res.status(), StatusCode::CONFLICT);
         assert_eq!(resp_json(del_res).await["error"].as_str(), Some("A test card belongs to its test run."));
 
@@ -7880,7 +7903,7 @@ mod tests {
 
         // valid mode is trimmed and stored on the card and in JSON
         let req = NewReq { task: "Plan work".into(), agent: "claude_stub/m".into(), folder: None, session: false, model: None, profile: None, from: None, mode: Some(" plan ".into()) };
-        let res = new_card_with(app.clone(), own_origin(), req, &pfile).await;
+        let res = new_card_with(app.clone(), req, &pfile).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body = resp_json(res).await;
         assert_eq!(body["mode"].as_str(), Some("plan"));
@@ -7888,7 +7911,7 @@ mod tests {
 
         // unknown mode is refused with 400
         let req_bad = NewReq { task: "Bad mode".into(), agent: "claude_stub/m".into(), folder: None, session: false, model: None, profile: None, from: None, mode: Some("yolo".into()) };
-        let res_bad = new_card_with(app.clone(), own_origin(), req_bad, &pfile).await;
+        let res_bad = new_card_with(app.clone(), req_bad, &pfile).await;
         assert_eq!(res_bad.status(), StatusCode::BAD_REQUEST);
         assert_eq!(resp_json(res_bad).await["error"].as_str(), Some("The mode must be plan, build or review."));
 
@@ -7899,7 +7922,7 @@ mod tests {
             ("qwen_stub/m", "hi.ai has not checked a start mode for Qwen Code."),
         ] {
             let req_none = NewReq { task: "No mode".into(), agent: agent_key.into(), folder: None, session: false, model: None, profile: None, from: None, mode: Some("plan".into()) };
-            let res_none = new_card_with(app.clone(), own_origin(), req_none, &pfile).await;
+            let res_none = new_card_with(app.clone(), req_none, &pfile).await;
             assert_eq!(res_none.status(), StatusCode::BAD_REQUEST, "{agent_key}");
             assert_eq!(resp_json(res_none).await["error"].as_str(), Some(want_err));
         }
@@ -7926,7 +7949,7 @@ mod tests {
 
     #[test]
     fn nothing_claims_four_terminals_in_parallel() {
-        for f in ["README.md", "docs/USING.md", "web/idea.html", "web/board.html", "web/index.html"] {
+        for f in ["README.md", "tools/releases-readme.md", "docs/USING.md", "web/idea.html", "web/board.html", "web/index.html"] {
             let t = web_text(f).to_lowercase();
             for bad in ["up to four", "up to 4 ", "four ai agents", "four terminals", "4 terminals"] {
                 assert!(!t.contains(bad), "{f} claims {bad}");
@@ -8015,18 +8038,13 @@ mod tests {
         });
         let app = test_app(b.clone());
 
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        for h in [HeaderMap::new(), foreign] {
-            assert_eq!(cancel_hold(State(app.clone()), Path(c1.id.clone()), h).await.status(), StatusCode::FORBIDDEN);
-        }
-        assert_eq!(cancel_hold(State(app.clone()), Path("missing".into()), own_origin()).await.status(), StatusCode::NOT_FOUND);
-        assert_eq!(cancel_hold(State(app.clone()), Path(c3.id.clone()), own_origin()).await.status(), StatusCode::CONFLICT);
-        let round_res = cancel_hold(State(app.clone()), Path(c2.id.clone()), own_origin()).await;
+        assert_eq!(cancel_hold(State(app.clone()), Path("missing".into())).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(cancel_hold(State(app.clone()), Path(c3.id.clone())).await.status(), StatusCode::CONFLICT);
+        let round_res = cancel_hold(State(app.clone()), Path(c2.id.clone())).await;
         assert_eq!(round_res.status(), StatusCode::CONFLICT);
         assert!(resp_json(round_res).await["error"].as_str().is_some_and(|e| !e.is_empty()));
 
-        assert_eq!(cancel_hold(State(app.clone()), Path(c1.id.clone()), own_origin()).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(cancel_hold(State(app.clone()), Path(c1.id.clone())).await.status(), StatusCode::NO_CONTENT);
         let reloaded = Board::load(dir.join("board.json"), "127.0.0.1:1");
         let cards = reloaded.cards();
         assert_eq!((cards[0].column, cards[0].hold.clone(), cards[0].note.as_deref()), (Column::ContextReady, None, None));
@@ -8037,7 +8055,7 @@ mod tests {
             cards[0].hold = Some(Hold { round: false, until: None });
             cards[0].note = Some("Keep this note.".into());
         });
-        assert_eq!(cancel_hold(State(app), Path(c1.id), own_origin()).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(cancel_hold(State(app), Path(c1.id)).await.status(), StatusCode::NO_CONTENT);
         let k = b.cards().into_iter().next().unwrap();
         assert_eq!((k.hold, k.note.as_deref()), (None, Some("Keep this note.")));
 
@@ -8060,22 +8078,17 @@ mod tests {
         b.put_term(&card.id, t.clone());
         let app = test_app(b.clone());
 
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        for h in [HeaderMap::new(), foreign] {
-            assert_eq!(sent(State(app.clone()), Path(card.id.clone()), h, Json(SendReq { text: "hi".into() })).await.status(), StatusCode::FORBIDDEN);
-        }
-        assert_eq!(sent(State(app.clone()), Path(card.id.clone()), own_origin(), Json(SendReq { text: "   ".into() })).await.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(sent(State(app.clone()), Path(card.id.clone()), own_origin(), Json(SendReq { text: "x".repeat(MAX_TASK_CHARS + 1) })).await.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(sent(State(app.clone()), Path("missing".into()), own_origin(), Json(SendReq { text: "hi".into() })).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(sent(State(app.clone()), Path(card.id.clone()), Json(SendReq { text: "   ".into() })).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(sent(State(app.clone()), Path(card.id.clone()), Json(SendReq { text: "x".repeat(MAX_TASK_CHARS + 1) })).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(sent(State(app.clone()), Path("missing".into()), Json(SendReq { text: "hi".into() })).await.status(), StatusCode::NOT_FOUND);
 
         // sent records without pasting into the terminal
-        assert_eq!(sent(State(app.clone()), Path(card.id.clone()), own_origin(), Json(SendReq { text: "from bar".into() })).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(sent(State(app.clone()), Path(card.id.clone()), Json(SendReq { text: "from bar".into() })).await.status(), StatusCode::NO_CONTENT);
         tokio::time::sleep(Duration::from_millis(80)).await;
         assert!(plain(&t.attach().0).is_empty(), "sent must paste nothing");
 
         // send pastes into the terminal and also writes a cockpit send record
-        assert_eq!(send(State(app.clone()), Path(card.id.clone()), own_origin(), Json(SendReq { text: "go on".into() })).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(send(State(app.clone()), Path(card.id.clone()), Json(SendReq { text: "go on".into() })).await.status(), StatusCode::NO_CONTENT);
         wait_for("cat echoed the send", || plain(&t.attach().0).contains("go on")).await;
 
         let recs = crate::record::list(&crate::record::file_of(&app.board.path));
@@ -8139,15 +8152,15 @@ mod tests {
 
         // empty, whitespace-only, control-only and too long get 400
         for bad in ["", "   \n\t ", "\x1b\0\x03", &"x".repeat(MAX_TASK_CHARS + 1)] {
-            let r = save_task(State(app.clone()), Path(c_backlog.id.clone()), own_origin(), Json(BriefReq { text: bad.into() })).await;
+            let r = save_task(State(app.clone()), Path(c_backlog.id.clone()), Json(BriefReq { text: bad.into() })).await;
             assert_eq!(r.status(), StatusCode::BAD_REQUEST, "save_task should reject {bad:?}");
         }
-        assert_eq!(save_task(State(app.clone()), Path("missing".into()), own_origin(), Json(BriefReq { text: "x".into() })).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(save_task(State(app.clone()), Path("missing".into()), Json(BriefReq { text: "x".into() })).await.status(), StatusCode::NOT_FOUND);
 
         // Backlog and ContextReady succeed, clean control characters, preserve brief/note, survive reload
-        let r = save_task(State(app.clone()), Path(c_backlog.id.clone()), own_origin(), Json(BriefReq { text: "  Fix\x00 the\x1b bug\nwith tests  \r".into() })).await;
+        let r = save_task(State(app.clone()), Path(c_backlog.id.clone()), Json(BriefReq { text: "  Fix\x00 the\x1b bug\nwith tests  \r".into() })).await;
         assert_eq!(r.status(), StatusCode::NO_CONTENT);
-        assert_eq!(save_task(State(app.clone()), Path(c_ready.id.clone()), own_origin(), Json(BriefReq { text: "Updated ready task".into() })).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(save_task(State(app.clone()), Path(c_ready.id.clone()), Json(BriefReq { text: "Updated ready task".into() })).await.status(), StatusCode::NO_CONTENT);
 
         let reloaded = Board::load(bfile, "127.0.0.1:1");
         let cards = reloaded.cards();
@@ -8157,7 +8170,7 @@ mod tests {
         assert_eq!(cards[1].task, "Updated ready task");
 
         for bad_id in [&c_run.id, &c_rev.id, &c_done.id, &c_sess.id] {
-            let r = save_task(State(app.clone()), Path(bad_id.clone()), own_origin(), Json(BriefReq { text: "Nope".into() })).await;
+            let r = save_task(State(app.clone()), Path(bad_id.clone()), Json(BriefReq { text: "Nope".into() })).await;
             assert_eq!(r.status(), StatusCode::CONFLICT, "save_task on {bad_id}");
         }
 
@@ -8167,15 +8180,6 @@ mod tests {
     #[tokio::test]
     async fn save_task_requires_write_guard_and_cookie() {
         let dir = agent::tests::tmp("task-guard");
-        let board = Arc::new(Board::load(dir.join("board.json"), "127.0.0.1:1"));
-        let id = board.add("Original", "shell/default", None, false).id;
-        let app = test_app(board);
-
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        for headers in [HeaderMap::new(), foreign] {
-            assert_eq!(save_task(State(app.clone()), Path(id.clone()), headers, Json(BriefReq { text: "Changed".into() })).await.status(), StatusCode::FORBIDDEN);
-        }
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -8297,10 +8301,6 @@ mod tests {
             phone: Default::default(),
         });
 
-        let mut foreign = HeaderMap::new();
-        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(tasks(State(app.clone()), foreign).await.status(), StatusCode::FORBIDDEN);
-
         let res = tasks_with(&app, &pfile, &claude_home, &user_home).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
@@ -8372,7 +8372,7 @@ mod tests {
         let home = dir.join("home");
         let folder = "/tmp/repo-alpha";
         let created = 1_760_000_000i64;
-        let at = |delta: i64| UNIX_EPOCH + Duration::from_secs((created + delta) as u64);
+        let at = |delta: i64| UNIX_EPOCH + Duration::from_secs(u64::try_from(created + delta).unwrap());
 
         // no file yet
         assert_eq!(session_steps_result(read_codex_steps(folder, created, &home)), (None, Some("No session file was found for this card yet.".into())));
@@ -8456,7 +8456,7 @@ mod tests {
         let home = dir.join("home");
         let folder = "/tmp/repo-gamma";
         let created = 1_760_000_000i64;
-        let at = |delta: i64| UNIX_EPOCH + Duration::from_secs((created + delta) as u64);
+        let at = |delta: i64| UNIX_EPOCH + Duration::from_secs(u64::try_from(created + delta).unwrap());
 
         assert_eq!(session_steps_result(read_gemini_steps(folder, created, &home)), (None, Some("No session file was found for this card yet.".into())));
 
@@ -8594,7 +8594,7 @@ mod tests {
             cs.iter_mut().find(|c| c.id == c_codex.id).unwrap().worktree = Some(wt.display().to_string());
         });
 
-        let mtime = UNIX_EPOCH + Duration::from_secs(c_codex.created.max(0) as u64 + 5);
+        let mtime = UNIX_EPOCH + Duration::from_secs(u64::try_from(c_codex.created).unwrap_or(0) + 5);
         write_file_at(
             &home.join(".codex/sessions/2026/11/15/rollout-1.jsonl"),
             &format!(

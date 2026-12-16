@@ -374,6 +374,13 @@ form.srv select{font:14px/1.3 var(--mono);color:var(--ink);background:var(--grou
     </form>
     <p class="sub" id="srvmsg" role="status"></p>
   </section>
+  <section class="card" id="limits" data-step="models" aria-labelledby="limits-h">
+    <h2 id="limits-h" data-deck="setup.limits.heading">Keys and limits</h2>
+    <p class="lead" data-deck="setup.limits.lead">Where each key is kept, which programs are signed in and how much of each plan is used. Keys are never shown.</p>
+    <ul class="checks" id="limitrows" data-deck-skip></ul>
+    <div class="btns"><button type="button" id="checkall" data-deck="setup.limits.check">Check all</button></div>
+    <p class="sub" id="limitmsg" role="status"></p>
+  </section>
   <section class="card" id="conn" hidden>
     <h2 data-deck="setup.t.34">Use for</h2>
     <p class="sub lead"><span data-deck="setup.t.79">Which agent and model does each job in hi.ai. A change is saved at once in</span> <span id="cfile" data-deck-skip></span><span data-deck="setup.t.80">; the step before stays as agents.json.bak.</span></p>
@@ -572,6 +579,8 @@ form.srv select{font:14px/1.3 var(--mono);color:var(--ink);background:var(--grou
 <nav class="card" id="wiznav" hidden aria-label="Step navigation" data-deck-aria-label="setup.wiz.nav"><div class="btns"><button type="button" id="wizback" data-deck="setup.nav.back">Back</button><button type="button" id="wizskip"></button><button type="button" class="go" id="wiznext"></button></div></nav>
 </main>
 <script>
+// ui.js loads deferred, after these scripts; until then a text is its Guided words
+const deckT = (key, guided) => (typeof hiaiDeck === 'undefined' ? guided : hiaiDeck.t(key, guided));
 const $ = id => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const WORD = { ok: 'ok', warn: 'check', missing: 'missing' };
@@ -950,7 +959,25 @@ async function signins() {
   const out = agents.filter(a => a.state === 'signed_out' && a.can_sign_in);
   $('signbar').replaceChildren(...(out.length ? [signinBar(out)] : []));
 }
-signins();
+addEventListener('DOMContentLoaded', signins);
+
+// S133: every key place, sign-in and usage window in one list; Check all runs the sign-in commands again
+async function limits() {
+  const get = u => fetch(u).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  $('limitmsg').textContent = deckT('setup.limits.reading', 'Checking.');
+  const [k, s, u] = await Promise.all([get('/keys.json'), get('/setup/signin.json'), get('/usage.json')]);
+  const row = (cls, name, what, st) => { const li = el('li', null, cls); li.append(el('i', null, 'mark'), el('b', name), el('span', what, 'what'), el('span', st, 'st')); return li; };
+  const SIGN = { signed_in: ['ok', deckT('setup.sign.in', 'signed in')], signed_out: ['missing', deckT('setup.sign.out', 'signed out')] };
+  const USE = { ok: 'ok', slow: 'warn', stop: 'missing', hit: 'missing' };
+  const unknown = deckT('setup.sign.unknown', 'not known');
+  $('limitrows').replaceChildren(
+    ...(k.keys || []).map(p => row('ok', p.name, p.note, p.place === 'keyring' ? deckT('setup.limits.keyring', 'keyring') : deckT('setup.limits.file', 'file'))),
+    ...(s.agents || []).map(a => { const [cls, word] = SIGN[a.state] || ['unknown', unknown]; return row(cls, a.name, a.how || deckT('setup.sign.nocheck', 'hi.ai has no status command for this agent. Open it once in a terminal.'), word); }),
+    ...(u.agents || []).map(a => row(USE[a.state] || 'unknown', a.agent, a.text || deckT('setup.limits.nouse', 'hi.ai cannot read this plan\'s usage yet.'), a.state === 'unknown' ? unknown : (a.windows || []).filter(w => w.percent != null).map(w => w.label + ' ' + Math.round(w.percent) + '%').join(', ') || a.state)));
+  $('limitmsg').textContent = $('limitrows').children.length ? '' : deckT('setup.limits.empty', 'No keys, sign-ins or plans found yet.');
+}
+$('checkall').onclick = limits;
+addEventListener('DOMContentLoaded', limits);
 
 // connections: the job of each agent, saved in agents.json at once
 async function conn(d) {
@@ -1532,7 +1559,7 @@ $('braingo').onclick = async () => {
     showBrain(j);
   } catch (x) { msg.textContent = x.message; msg.className = 'sub err'; brainBtn(); }
 };
-hiaiDeck.onChange(() => { if (brainData) showBrain(brainData); });
+addEventListener('DOMContentLoaded', () => hiaiDeck.onChange(() => { if (brainData) showBrain(brainData); }));
 fetch('/brain/options.json').then(r => r.json()).then(showBrain).catch(x => { $('brainmsg').textContent = x.message; $('brainmsg').className = 'sub err'; });
 fetch('/voice/options.json').then(r => r.json()).then(d => {
   showVoice(d);
@@ -1834,7 +1861,6 @@ helperStep();
 const STEP_ORDER = ['computer', 'models', 'brain', 'harness', 'helper', 'voice', 'git', 'phone', 'updates'];
 const STEP_NAME = { computer: 'This computer', models: 'Models', brain: 'Brain', harness: 'Harness', helper: 'Helper', voice: 'Voice', git: 'Git', phone: 'Phone', updates: 'Updates' };
 const STATE_WORD = { todo: 'To do', done: 'Done', skipped: 'Skipped', blocked: 'Blocked' };
-const deckT = (key, guided) => hiaiDeck.t(key, guided);
 let verifying = true, flow = null, view = null, forced = false, cur = 'computer';
 const byStep = () => Object.fromEntries((flow ? flow.steps : []).map(x => [x.step, x]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -2023,14 +2049,19 @@ const XFACTS = ['does', 'installs', 'cost', 'leaves'];
 async function loadExpress() {
   setLead('setup.ex.lead', 'This is what hi.ai will do on this computer. Nothing starts until you say yes.');
   $('xrows').replaceChildren(); $('xyes').hidden = false; $('xyes').disabled = true; $('xdone').hidden = $('xanswer').hidden = $('xerr').hidden = true;
-  let brainRec = 'notes';
-  try { await loadFlow(); const rs = await Promise.all([fetch('/hardware.json'), fetch('/brain/options.json')]); if (rs[0].ok) hardware = await rs[0].json(); if (rs[1].ok) brainRec = (await rs[1].json()).recommended || 'notes'; } catch (e) { /* the plan then stays careful: no download, notes only */ }
+  let brainRec = 'notes', found = null;
+  try { await loadFlow(); const rs = await Promise.all([fetch('/hardware.json'), fetch('/brain/options.json'), fetch('/setup/discover.json')]); if (rs[0].ok) hardware = await rs[0].json(); if (rs[1].ok) brainRec = (await rs[1].json()).recommended || 'notes'; if (rs[2].ok) found = (await rs[2].json()).found; } catch (e) { /* the plan then stays careful: no download, notes only, nothing found */ }
+  // one yes adds every found agent, server and key; the first row that runs it does it for both
+  let foundRun = null;
+  const runFound = (agentsOnly = false) => foundRun || (foundRun = post('/setup/express', { yes: true, agents_only: agentsOnly }).then(j => { const bad = j.steps.filter(s => !s.ok); if (bad.length) throw new Error(bad.map(s => s.what + ': ' + s.error).join(' ')); }));
+  const names = list => list.join(', ');
+  const agentsFound = found ? found.agents.map(a => a.name) : [], modelsFound = found ? [...found.servers.map(s => s.base), ...found.keys.map(k => fill('setup.ex.found.key', '{o} key from {a}', { o: k.offer_name, a: k.agent }))] : [];
   const by = byStep(), v = hardware && hardware.verdict, fit = v && v.pick === 'local' && (hardware.fits || []).find(f => f.model === v.best);
   const recipe = {
     computer: { kind: 'auto', v: 'computer' },
-    models: fit ? { kind: 'auto', v: 'models.local', vars: { m: fit.model, s: fit.size_gb }, run: () => runModel(fit.model) } : { kind: 'needs', v: 'models.cloud' },
+    models: fit ? { kind: 'auto', v: 'models.local', vars: { m: fit.model, s: fit.size_gb }, run: () => runModel(fit.model) } : modelsFound.length ? { kind: 'auto', v: 'models.found', vars: { list: names(modelsFound) }, run: runFound } : { kind: 'needs', v: 'models.cloud' },
     brain: { kind: 'auto', v: 'brain.notes', later: brainRec === 'meaning', run: () => post('/brain/choose', { choice: 'notes' }) },
-    harness: { kind: 'needs', v: 'harness' }, helper: { kind: 'off', v: 'helper' },
+    harness: agentsFound.length ? { kind: 'auto', v: 'harness.found', vars: { list: names(agentsFound) }, run: () => runFound(!!fit) } : { kind: 'needs', v: 'harness' }, helper: { kind: 'off', v: 'helper' },
     voice: { kind: 'off', v: 'voice' }, git: { kind: 'needs', v: 'git' }, phone: { kind: 'off', v: 'phone' },
     updates: { kind: 'auto', v: 'updates', run: () => post('/updates/check', {}) },
   };

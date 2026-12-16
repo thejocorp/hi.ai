@@ -57,7 +57,7 @@ pub fn parts(r: &Report) -> Parts {
                     ("session log", None) => "Core tools and the rest",
                     _ => "The agent itself",
                 };
-                rows.push(row(name, "agent", r.rest.unwrap_or(0) as u64, None, "built into the agent program", "what the session log does not name one by one", vec![]));
+                rows.push(row(name, "agent", u64::try_from(r.rest.unwrap_or(0)).unwrap_or(0), None, "built into the agent program", "what the session log does not name one by one", vec![]));
             }
             s.start
         }
@@ -112,11 +112,7 @@ pub fn save_off(off: &[String]) -> Result<(), String> {
     if let Some(bad) = off.iter().find(|s| !valid_switch(s)) {
         return Err(format!("'{bad}' is not a switch."));
     }
-    let p = switches_path();
-    if let Some(d) = p.parent() {
-        fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    }
-    fs::write(&p, serde_json::to_string_pretty(&json!({"off": off})).unwrap_or_default()).map_err(|e| format!("cannot save the switches: {e}"))
+    crate::savefile::save(&switches_path(), &json!({"off": off})).map_err(|e| format!("cannot save the switches: {e}"))
 }
 
 /// The switches as Claude Code flags: the tools and servers it must not load, and the plugins to turn off.
@@ -144,7 +140,7 @@ pub fn document_with(p: &Parts, off: &[String], c: &Colours) -> Value {
     let (with, saved) = totals(p, off);
     let max = p.items.iter().map(|i| i.tokens).max().unwrap_or(1).max(1);
     let (w, gap, side) = (260i64, 40i64, 300i64);
-    let heights: Vec<i64> = p.items.iter().map(|i| 80 + (80 * i.tokens / max) as i64).collect();
+    let heights: Vec<i64> = p.items.iter().map(|i| 80 + i64::try_from(80 * i.tokens / max).unwrap_or(80)).collect();
     let column = |right: bool| -> i64 { heights.iter().enumerate().filter(|(k, _)| (k % 2 == 1) == right).map(|(_, h)| h + gap).sum::<i64>() };
     let mid = column(false).max(column(true)) / 2;
     let (mut yl, mut yr) = (0i64, 0i64);

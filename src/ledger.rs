@@ -5,7 +5,7 @@
 use crate::{agent::state_dir, board, term, App};
 use axum::{
     extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -49,14 +48,11 @@ fn path() -> PathBuf {
 }
 
 fn load(p: &Path) -> Book {
-    fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    crate::savefile::load(p)
 }
 
 fn store(p: &Path, b: &Book) -> Result<(), String> {
-    fs::create_dir_all(p.parent().unwrap_or(p)).map_err(|e| e.to_string())?;
-    let tmp = p.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec_pretty(b).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, p).map_err(|e| e.to_string())
+    crate::savefile::save(p, b).map_err(|e| e.to_string())
 }
 
 /// a check's end: passed clears the strikes, anything else adds one
@@ -99,10 +95,7 @@ pub struct Where {
     folder: String,
 }
 
-pub async fn get_rows(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<Where>) -> Response {
-    if let Err(e) = board::guard_read(&app, &headers) {
-        return e.into_response();
-    }
+async fn get_rows(State(app): State<Arc<App>>, Query(q): Query<Where>) -> Response {
     settle(&app.board, &load(&path()).remove(&q.folder).unwrap_or_default()).await;
     Json(json!({"rows": load(&path()).remove(&q.folder).unwrap_or_default(), "strikes": STRIKES})).into_response()
 }
@@ -135,10 +128,7 @@ pub struct Save {
     rows: Vec<Row>,
 }
 
-pub async fn save(State(app): State<Arc<App>>, headers: HeaderMap, Json(s): Json<Save>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn save(Json(s): Json<Save>) -> Response {
     if let Err(e) = check(&s.rows) {
         return err(StatusCode::BAD_REQUEST, &e);
     }
@@ -162,10 +152,7 @@ pub struct Run {
 }
 
 /// runs a slice's saved check in a hi.ai terminal in the project folder; the request only picks the slice
-pub async fn verify(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Run>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn verify(State(app): State<Arc<App>>, Json(r): Json<Run>) -> Response {
     if r.folder.is_empty() || !std::path::Path::new(&r.folder).is_dir() {
         return err(StatusCode::BAD_REQUEST, "Pick a project first, so the check runs in its folder.");
     }
@@ -202,6 +189,12 @@ pub async fn verify(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Js
     }
 }
 
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/ledger.json", get(get_rows)).route("/ledger", post(save)).route("/ledger/verify", post(verify))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,7 +215,7 @@ mod tests {
         assert!(!load(&p).contains_key("/other"));
         assert!(check(&[row(1, "a"), row(1, "b")]).is_err());
         assert!(check(&[Row { goal: "x".repeat(MAX_FIELD + 1), ..row(3, "") }]).is_err());
-        fs::remove_dir_all(&d).ok();
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]

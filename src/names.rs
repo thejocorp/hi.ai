@@ -7,13 +7,23 @@ use serde_json::{json, Value};
 use std::{fs, path::Path};
 
 /// the agents whose start flag `--effort` hi.ai has checked, with the levels their `--help` lists
-pub fn effort_levels(exe: &str) -> Option<&'static [&'static str]> {
+pub fn effort_levels(cmd: &[String]) -> Option<&'static [&'static str]> {
     // claude --help, Claude Code 2.1.325, 16 Nov 2026. agy takes --effort too, but its model ids already carry one
     // (gemini-4-argon-high), so its effort is changed by picking another id from `agy models`.
-    match exe {
-        "claude" => Some(&["low", "medium", "high", "xhigh", "max"]),
+    // MiniMax's OpenAI SDK page, 21 Nov 2026: reasoning_effort low, medium, high, xhigh, max on MiniMax-M3.1-Flash
+    const FIVE: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+    match exe_of(cmd).trim_end_matches(".exe") {
+        "claude" => Some(FIVE),
+        "hi-ai" if ask_host(cmd).as_deref() == Some("api.minimax.io") => Some(FIVE),
         _ => None,
     }
+}
+
+/// the host of a model server from Setup (`hi-ai ask --endpoint <url>`)
+fn ask_host(cmd: &[String]) -> Option<String> {
+    let i = cmd.iter().position(|a| a == "--endpoint")?;
+    let url = cmd.get(i + 1).filter(|_| cmd.get(1).is_some_and(|a| a == "ask"))?;
+    reqwest::Url::parse(url).ok()?.host_str().map(String::from)
 }
 
 /// the catalogue with the model names: a fetched public list that has no names yet keeps hi.ai's own
@@ -41,7 +51,7 @@ pub fn exe_of(cmd: &[String]) -> String {
 
 /// the catalogue's entry for a model id or alias; an id with an effort at its end (agy's "gemini-4-argon-high") is
 /// that model at that effort
-fn known(cat: &Value, id: &str) -> Option<(Value, Option<String>)> {
+pub(crate) fn known(cat: &Value, id: &str) -> Option<(Value, Option<String>)> {
     let list = cat["agent_models"]["models"].as_array()?;
     let find = |want: &str| list.iter().find(|m| m["ids"].as_array().is_some_and(|ids| ids.iter().any(|i| i.as_str().is_some_and(|i| i.eq_ignore_ascii_case(want))))).cloned();
     if let Some(m) = find(id) {
@@ -235,7 +245,7 @@ mod tests {
         fs::create_dir_all(d.join("profiles/vampire")).unwrap();
         fs::write(d.join("profiles/vampire/config.yaml"), "agent:\n  x: 1\nmodel:\n  # Default model\n  default: \"MiniMax-M3.1-Flash\"\n  provider: \"minimax\"\n").unwrap();
         let h = view(&cmd("hermes -p vampire chat -q"), &c, &d, &d);
-        assert_eq!((short(&h).as_str(), h["from"].as_str()), ("MiniMax-M3.1-Flash (own setting)", Some("its profile's settings")));
+        assert_eq!((short(&h).as_str(), h["from"].as_str()), ("MiniMax M3.1 Flash (own setting)", Some("its profile's settings")));
         assert_eq!(hermes_model(&d, Some("nobody")), None);
         let _ = fs::remove_dir_all(d);
     }
@@ -263,7 +273,10 @@ mod tests {
         assert_eq!(names(&c)["claude-haiku-5-5"], "Haiku 5.5");
         let fetched = with_names(json!({"checked": "2099-01-01", "local_chat": {"models": []}}));
         assert_eq!((names(&fetched)["haiku"].as_str(), fetched["checked"].as_str()), (Some("Haiku 5.5"), Some("2099-01-01")), "a newer public list without names keeps hi.ai's own");
-        assert_eq!(effort_levels("claude").map(|l| l.len()), Some(5));
-        assert!(effort_levels("hermes").is_none());
+        let cmd = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        assert_eq!(effort_levels(&cmd(&["claude", "-p"])).map(|l| l.len()), Some(5));
+        assert!(effort_levels(&cmd(&["hermes", "chat"])).is_none());
+        assert_eq!(effort_levels(&cmd(&["hi-ai", "ask", "--endpoint", "https://api.minimax.io/v1"])).map(|l| l.len()), Some(5));
+        assert!(effort_levels(&cmd(&["hi-ai", "ask", "--endpoint", "http://127.0.0.1:8080/v1"])).is_none(), "a server whose effort is not checked");
     }
 }

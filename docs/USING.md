@@ -74,7 +74,7 @@ Every page works on canned or empty data before you add an agent. To run your ow
 | Board: tasks, live terminals, one worktree per task, diff and merge | `/board` | page only |
 | Brain: the vault in three levels, proposals that wait for your yes | `/brain` | `hi-ai brain help` |
 | Report check: every cited source fetched and each claim marked | `/reports` | `hi-ai report check <file>` |
-| Research: researches made elsewhere, by project, shown to every agent | `/research` | `hi-ai research add <file> --project <name>`, `hi-ai research list` |
+| Research: researches made elsewhere, by project, shown to every agent | `/research` | `hi-ai research add <file> --project <name>` (a proposal that waits for your yes), `hi-ai research list` |
 | Code graph: where a function is used | `/code` | `hi-ai code index <path>`, `hi-ai code where <name>` |
 | Setup and health | `/setup` | `hi-ai doctor` |
 | Desktop: app window, tray, menu entry | | `hi-ai`, `hi-ai desktop install` |
@@ -243,6 +243,8 @@ On this computer, with a local embedding model and a hosted model writing the su
 hi.ai runs `start` at startup when OpenViking fails to answer.
 
 **One click instead.** After the embedding model, the Brain card on Setup has "Install OpenViking": it shows the download (about 375 MB), the disk it takes (about 1 GB) and the memory it needs (about 0.5 GB) first, then gets uv's own build, a Python uv manages and OpenViking 0.5.5 into `~/.local/share/hi.ai/openviking/` (nothing system wide, no sudo). It runs on 127.0.0.1:8096 while hi.ai runs, uses the embedding job on 127.0.0.1:8095, makes its own account with a key only you can read, writes `viking.json`, checks that it answers and copies your notes in. "Short lines written by" picks what writes each note's short line and overview: the local model when it fits, else one of your model servers, else none; without a writer search by meaning still works, but results come without short lines. A cloud writer receives the text of your notes, and its key reaches OpenViking only through its environment. "Uninstall OpenViking" removes the folder, the index and `viking.json`; the vault stays. An OpenViking you set up yourself is left as it is. `HI_AI_VIKING` and `HI_AI_VIKING_KEY` override the file. Then `hi-ai brain sync`; the Setup page shows whether OpenViking answers.
+
+**Golden test set.** `tests/golden/brain/set.json` holds questions with known answers from the notes of the vault at one commit, and questions the vault cannot answer. A change to the brain must keep its floors: the share of questions whose note comes in the first 8 hits, the mean reciprocal rank, and the share of unanswerable questions that get "no note matches". The notes stay in the vault repository; `tools/golden` (run by `tools/ci`) takes that commit out of the local vault clone into a temp folder and runs the set with word search. By hand: `hi-ai brain eval --vault <folder>`; add `--viking` with `HI_AI_VIKING` and `HI_AI_VIKING_KEY` of a test server to score search by meaning (the eval never reads viking.json and never syncs, so it cannot touch the index of your own vault).
 
 ## Models: local, API or subscription
 

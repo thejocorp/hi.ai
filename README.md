@@ -45,7 +45,7 @@ Core areas are what hi.ai is built around. Experimental areas work, are newer an
 
 The whole app: the Cockpit with opencode in one terminal and a shell in the other.
 
-<img src="docs/screens/cockpit-dark.png" width="880" alt="The hi.ai Cockpit page. Two terminals sit side by side in the project orchard: opencode on the left, a shell on the right after a check printed 3 passed. Below them is the bar of buttons: Compact, Side question, Ask, Interrupt, Lesson for AGENTS.md and Review session.">
+<img src="docs/screens/cockpit-dark.png" width="880" alt="The hi.ai Cockpit page. Two terminals sit side by side in the project tidewatch: a shell on the left after a check printed 3 passed, opencode on the right. Below them is the bar of buttons: Compact, Side question, Ask, Interrupt, Lesson for AGENTS.md and Review session.">
 
 A second terminal opens next to opencode and runs the check.
 
@@ -55,9 +55,9 @@ The Brain page. Every note lists the token cost of each size, so an agent reads 
 
 <img src="docs/screens/brain-dark.png" width="880" alt="The Brain page with six notes of an example project. Each row has the note's one line and three token counts: its one line, its overview and its full text. Four notes are marked written, two derived.">
 
-Rules as hooks. The rules of one project, two of them switched on.
+Rules as hooks. The rules of one project, three of them switched on.
 
-<img src="docs/screens/rules-dark.png" width="880" alt="The Skills and Hooks page: four rules of one project. Block reading .env files and Tests pass before the agent stops are on; the commit check and the formatter are off. Each rule says who enforces it.">
+<img src="docs/screens/rules-dark.png" width="880" alt="The Skills and Hooks page: the rules of one project. Block reading .env files, the commit check and Tests pass before the agent stops are on; the formatter and the usage rules are off. Each rule says who enforces it.">
 
 The first start asks one question.
 
@@ -185,6 +185,20 @@ hi.ai starts any CLI agent you name in a terminal. How much it does beyond that 
 - An agent in a hi.ai terminal has the same rights as in your own terminal. The rules act on the agent's own tools, and a program the agent starts runs with your rights, as in any terminal.
 - Everything stays on your computer: your notes, your settings and your usage.
 - It is young. I develop it on Linux. Every push is built and tested on Linux, Windows and macOS by GitHub's workflows.
+
+## Settings files
+
+hi.ai keeps its settings as plain JSON in `~/.config/hi.ai` (or `$XDG_CONFIG_HOME/hi.ai`) and its state in `~/.local/state/hi.ai`. Nothing in the program names a computer, a folder or an address: Setup finds what is on this computer and writes these files.
+
+| File | What it holds |
+| --- | --- |
+| `agents.json` | Your agents, their models and efforts, which agent helps with which job, and `routes`: your own order of models for a job, in place of the shipped one |
+| `usage-watch.json` | When the usage rule joins a session, and the most a session may load at its start |
+| `switches.json`, `look.json`, `system.json` | Rules switched on, the design, and choices about this computer |
+| `git-hosts.json`, `brain.json` | Where your code and your notes live |
+| `agent-places.json` | Where an agent hi.ai does not know keeps its skills |
+
+Keys are never in these files. A key lives in the system keyring, or, after your yes, in a file only you can read; the files hold only where it is. A missing file reads as not set up yet.
 
 ## Contributing
 

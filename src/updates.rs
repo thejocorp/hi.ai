@@ -87,6 +87,99 @@ impl Updates {
     }
 }
 
+// ---------- the server's check ----------
+
+/// the public release list; HI_AI_UPDATES_URL points a test at its own server, as HI_AI_CATALOG_URL does for the catalog
+const LIST: &str = "https://github.com/thejocorp/hi.ai-releases/releases/latest/download/latest.json";
+
+/// the last check's answer; None until the first one ran
+static LAST: std::sync::Mutex<Option<Updates>> = std::sync::Mutex::new(None);
+
+fn list_url() -> String {
+    std::env::var("HI_AI_UPDATES_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| LIST.into())
+}
+
+/// how this install updates
+fn install() -> Install {
+    if updater().is_some() {
+        Install::Window
+    } else if cfg!(debug_assertions) {
+        // shortcut: only a debug build counts as built from source; a release build from source is offered `hi-ai update`, upgrade when packages.yml marks its builds
+        Install::None
+    } else {
+        Install::Command
+    }
+}
+
+/// "v0.1.10" is newer than "0.1.9": the numbers compare one by one
+fn newer(newest: &str, than: &str) -> bool {
+    let parts = |v: &str| v.trim_start_matches('v').split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<u64>>();
+    parts(newest) > parts(than)
+}
+
+#[derive(Deserialize)]
+struct Release {
+    version: String,
+    #[serde(default)]
+    notes: Option<String>,
+}
+
+/// the answer from the release list's text (or why it could not be read), for this build at `checked`
+fn read_list(list: Result<String, String>, version: &str, checked: String, install: Install) -> Updates {
+    let release = list.and_then(|t| serde_json::from_str::<Release>(&t).map_err(|_| "The release list is not in the form hi.ai reads.".to_string()));
+    let mut u = Updates { version: version.into(), newest: None, notes: None, checked: Some(checked), state: Check::Failed, error: None, install };
+    match release {
+        Ok(r) if newer(&r.version, version) => (u.state, u.newest, u.notes) = (Check::Waiting, Some(r.version.trim_start_matches('v').into()), r.notes),
+        Ok(r) => (u.state, u.newest) = (Check::Current, Some(r.version.trim_start_matches('v').into())),
+        Err(e) => u.error = Some(e),
+    }
+    u
+}
+
+async fn fetch_list() -> Result<String, String> {
+    let r = crate::local::http()?.get(list_url()).timeout(Duration::from_secs(20)).send().await.map_err(|_| "hi.ai could not reach the release list.".to_string())?;
+    if !r.status().is_success() {
+        return Err(format!("The release list answered {}.", r.status()));
+    }
+    r.text().await.map_err(|_| "The release list did not arrive whole.".to_string())
+}
+
+/// looks for a newer release now and keeps the answer
+pub async fn check() -> Updates {
+    let checked = format!("{}Z", crate::calls::iso(i64::try_from(crate::usage::now()).unwrap_or_default()));
+    let u = read_list(fetch_list().await, env!("CARGO_PKG_VERSION"), checked, install());
+    *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(u.clone());
+    u
+}
+
+/// the last answer, or "not checked" with this build's version
+pub fn last() -> Updates {
+    let kept = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    kept.unwrap_or_else(|| Updates { version: env!("CARGO_PKG_VERSION").into(), newest: None, notes: None, checked: None, state: Check::NotChecked, error: None, install: install() })
+}
+
+/// at start and then every hour
+pub async fn follow() {
+    loop {
+        check().await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+    }
+}
+
+async fn get_route() -> axum::Json<Updates> {
+    axum::Json(last())
+}
+
+async fn check_route() -> axum::Json<Updates> {
+    axum::Json(check().await)
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/updates.json", get(get_route)).route("/updates/check", post(check_route))
+}
+
 // ---------- hi-ai update ----------
 
 use std::io::{BufRead, Write};
@@ -464,5 +557,19 @@ mod tests {
         assert_eq!(at(Check::Waiting, Some("0.1.4"), None), Update::Waiting("0.1.4".into()));
         assert_eq!(at(Check::Failed, None, Some("no network")), Update::Failed("no network".into()));
         assert!(matches!(at(Check::Failed, None, None), Update::Failed(e) if !e.is_empty()), "a failure always says something");
+    }
+
+    #[test]
+    fn the_server_reads_the_release_list_newer_current_or_why_not() {
+        let at = |list: Result<&str, &str>| read_list(list.map(String::from).map_err(String::from), "0.1.9", "2026-11-21T21:00:00Z".into(), Install::Command);
+        let out = at(Ok(r#"{"version": "v0.1.10", "notes": "Fixes.", "platforms": {}}"#));
+        assert_eq!((out.state, out.newest.as_deref(), out.notes.as_deref()), (Check::Waiting, Some("0.1.10"), Some("Fixes.")));
+        assert_eq!(out.fact(), Update::Waiting("0.1.10".into()));
+        assert_eq!(at(Ok(r#"{"version": "0.1.9"}"#)).state, Check::Current);
+        assert_eq!(at(Ok(r#"{"version": "0.1.8"}"#)).state, Check::Current, "an older list is no update");
+        let bad = at(Ok("<html>"));
+        assert_eq!((bad.state, bad.error.is_some()), (Check::Failed, true));
+        assert!(matches!(at(Err("hi.ai could not reach the release list.")).fact(), Update::Failed(e) if e.contains("reach")));
+        assert_eq!(last().state, Check::NotChecked, "nothing is known before the first check");
     }
 }

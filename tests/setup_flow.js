@@ -59,12 +59,12 @@ async function brainCheck(page, tag) {
   await page.waitForSelector('#brainopts .offer', { timeout: 5000 }).catch(() => 0);
   const names = await card.locator('#brainopts > .offer > b').allInnerTexts();
   check(names.length === 3 && new Set(names).size === 3, `${tag}: each brain option must appear once: ${names}`);
-  check(names.includes('Notes only') && names.includes('Notes and search by meaning') && names.includes('Other memory tools'), `${tag}: a brain option is missing: ${names}`);
+  check(names.includes('Notes only') && (names.includes('Notes and search by meaning') || names.includes('Notes and meaning search')) && names.includes('Other memory tools'), `${tag}: a brain option is missing: ${names}`);
   check(await card.locator('button:visible', { hasText: 'OpenViking' }).count() <= 1, `${tag}: OpenViking has more than one button`);
   const total = await card.locator('button:visible').count();
   for (let i = 0; i < total; i++) {
     const b = card.locator('button:visible').nth(i);
-    if (!(await b.count()) || await b.isDisabled()) continue;
+    if (!(await b.count()) || await b.isDisabled() || await b.getAttribute('aria-pressed') === 'true') continue;
     const label = (await b.innerText()).trim(), before = await card.innerText(), sent = posts.length;
     await b.click({ timeout: 3000 }).catch(e => check(false, `${tag}: brain button "${label}" cannot be clicked: ${e.message.split('\n')[0]}`));
     await page.waitForTimeout(400);
@@ -234,7 +234,7 @@ async function brainCheck(page, tag) {
       page.on('pageerror', e => check(false, tag + ' page error: ' + e.message));
       await page.route('**/voice/choose', route => { posts.push(route.request().postData()); route.fulfill({ contentType: 'application/json', body: offer }); });
       await page.goto(`http://127.0.0.1:${my}/setup`); await page.waitForTimeout(800);
-      if (!dragon) { await page.click('#pick-manual'); for (let i = 0; i < 5; i++) { await page.click('#wiznext'); await page.waitForTimeout(150); } }
+      if (!dragon) { await page.click('#pick-manual'); await page.evaluate(() => goStep('voice')); await page.waitForTimeout(300); }
       const pressed = id => page.locator('#' + id).getAttribute('aria-pressed');
       check(await vis(page, 'voiceask') && await pressed('voiceyes') === 'false' && await pressed('voiceno') === 'false', `${tag}: nothing may be pre-selected`);
       check(!(await vis(page, 'voicebody')), `${tag}: the options show before the person says yes`);
@@ -293,7 +293,8 @@ async function brainCheck(page, tag) {
     const body = await page.locator('#git').innerText();
     check(!/\b(undefined|null|NaN)\b/.test(body) && !/\{[a-z]+\}/.test(body), tag + ': a value is missing on the step');
     await shot('git-done');
-    const overflow = await page.evaluate(() => { document.documentElement.style.width = '390px'; return document.documentElement.scrollWidth > 392; });
+    await page.setViewportSize({ width: 390, height: 900 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > 392);
     check(!overflow, tag + ': no sideways scroll at 390');
     await ctx.close(); srv.kill(); forge.close(); fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -353,8 +354,8 @@ async function brainCheck(page, tag) {
     // the key test against a fake provider on this computer: no real key, no real provider
     const http = require('http'), GOOD = 'fake-good-key-for-test';
     const prov = http.createServer((q, r) => { let b = ''; q.on('data', c => { b += c; }); q.on('end', () => {
-      const ok = q.method === 'POST' && q.url === '/v1/chat/completions' && q.headers.authorization === 'Bearer ' + GOOD;
-      r.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' }); r.end(JSON.stringify(ok ? { choices: [{ message: { content: 'ok' } }] } : { error: 'bad key with secret text' })); }); });
+      const ok = ((q.method === 'POST' && q.url === '/v1/chat/completions') || (q.method === 'GET' && q.url === '/v1/models')) && q.headers.authorization === 'Bearer ' + GOOD;
+      r.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' }); r.end(JSON.stringify(ok ? { choices: [{ message: { content: 'ok' } }], data: [{ id: 'model-a' }] } : { error: 'bad key with secret text' })); }); });
     await new Promise(r => prov.listen(8795, '127.0.0.1', r));
     const off = JSON.parse(fs.readFileSync(path.join(root, 'contracts', 'setup', 'offers.json'), 'utf8'));
     off.free[0].base_url = 'http://127.0.0.1:8795/v1';

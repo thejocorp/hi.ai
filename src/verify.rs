@@ -156,7 +156,7 @@ fn cap(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<
 /// start `exe` once with `args`: no shell, no input, the allow-listed environment, its own process group
 fn run(exe: &std::path::Path, args: &[String], path: &OsStr) -> Ran {
     let start = Instant::now();
-    let done = |code: Option<i32>, out: String, note: String| Ran { code, out, ms: start.elapsed().as_millis() as u64, note, at: Instant::now() };
+    let done = |code: Option<i32>, out: String, note: String| Ran { code, out, ms: u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX), note, at: Instant::now() };
     let mut cmd = Command::new(exe);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env_clear().env("PATH", path).env("LANG", "C").env("TERM", "dumb").env("NO_COLOR", "1");
     for name in ENV_NAMES.iter().filter(|n| !["PATH", "LANG", "TERM", "NO_COLOR"].contains(n)) {
@@ -320,8 +320,8 @@ pub fn check(offers: &Offers, bins: &[String], path: &OsStr, fresh: bool) -> Ver
     };
     let results: Vec<(Program, Option<Instant>)> = seen.chunks(AT_ONCE).flat_map(group).collect();
     let newest = results.iter().filter_map(|(_, at)| *at).max();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let age = newest.map_or(0, |t| t.elapsed().as_secs() as i64);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let age = newest.map_or(0, |t| i64::try_from(t.elapsed().as_secs()).unwrap_or(i64::MAX));
     Verified { checked: format!("{}Z", crate::calls::iso(now - age)), programs: results.into_iter().map(|(p, _)| p).collect() }
 }
 
@@ -407,25 +407,19 @@ async fn answer_in(path: OsString, bins: Option<Vec<String>>, fresh: bool, confi
 }
 
 /// GET /agents/verify.json?bins=a,b
-pub async fn get_route(
-    axum::extract::State(app): axum::extract::State<std::sync::Arc<crate::App>>,
-    headers: axum::http::HeaderMap,
-    axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
-) -> axum::response::Response {
-    use axum::response::IntoResponse;
-    if let Err(r) = crate::board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn get_route(axum::extract::State(app): axum::extract::State<std::sync::Arc<crate::App>>, axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>) -> axum::response::Response {
     answer(q.get("bins").map(|b| b.split(',').map(str::trim).filter(|b| !b.is_empty()).map(String::from).collect()), false, app.files.config.clone()).await
 }
 
 /// POST /agents/verify {"bins": [...]}: run again, after an install
-pub async fn post_route(axum::extract::State(app): axum::extract::State<std::sync::Arc<crate::App>>, headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Bins>) -> axum::response::Response {
-    use axum::response::IntoResponse;
-    if let Err(r) = crate::board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn post_route(axum::extract::State(app): axum::extract::State<std::sync::Arc<crate::App>>, axum::Json(body): axum::Json<Bins>) -> axum::response::Response {
     answer(body.bins, true, app.files.config.clone()).await
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/agents/verify.json", get(get_route)).route("/agents/verify", post(post_route))
 }
 
 #[cfg(test)]

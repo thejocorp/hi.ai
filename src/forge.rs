@@ -2,11 +2,11 @@
 //! person. POST /setup/forge-test makes one real call to the forge's own user endpoint with a pasted token; only a
 //! token that works is kept, in the key store, and the answer never holds the token or the forge's own text.
 
-use crate::{board, keys, App};
-use axum::{extract::State, http::HeaderMap, http::StatusCode, response::IntoResponse, response::Response, Json};
+use crate::keys;
+use axum::{http::StatusCode, response::IntoResponse, response::Response, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 #[derive(Deserialize)]
 pub struct ForgeReq {
@@ -165,10 +165,7 @@ async fn run(r: ForgeReq) -> Result<Done, String> {
     Ok(Done::Tested(tested))
 }
 
-pub async fn forge_test(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<ForgeReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+async fn forge_test(Json(r): Json<ForgeReq>) -> Response {
     match run(r).await {
         Ok(Done::Tested(t)) => Json(t).into_response(),
         Ok(Done::Ask(why)) => Json(keys::Ask::new(&why)).into_response(),
@@ -213,20 +210,24 @@ fn set_identity(name: &str, email: &str, file: Option<&std::path::Path>) -> Resu
     Ok(())
 }
 
-pub async fn git_identity(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<IdentityReq>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn git_identity(Json(r): Json<IdentityReq>) -> Response {
     match identity_ok(&r.name, &r.email).and_then(|(n, e)| set_identity(&n, &e, None).map(|_| (n, e))) {
         Ok((name, email)) => Json(json!({"user_name": name, "user_email": email})).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
     }
 }
 
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::post;
+    axum::Router::new().route("/setup/git-identity", post(git_identity)).route("/setup/forge-test", post(forge_test))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+    use std::sync::Arc;
 
     /// a fake forge on loopback: the token "good" is the account `ann`; "spent" is rate limited; heads are kept
     fn fake() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {

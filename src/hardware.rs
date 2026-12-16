@@ -3,11 +3,11 @@
 //! The readers are in hwprobe.rs; this file holds the shape, the tiering (a pure function), the cache and the routes.
 //! No part of it may need root, sudo or a prompt.
 
-use crate::{board, hwprobe, App};
-use axum::{extract::State, http::HeaderMap, http::StatusCode, response::IntoResponse, response::Response, Json};
+use crate::hwprobe;
+use axum::{http::StatusCode, response::IntoResponse, response::Response, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hardware {
@@ -308,7 +308,7 @@ fn write_cache(path: &std::path::Path, cached: &Cached) -> Result<(), String> {
 }
 
 fn now_secs() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
 /// The profile from the cache file, measured when there is none, when it is broken, when it was measured on another
@@ -363,18 +363,18 @@ async fn serve(refresh: bool) -> Response {
     }
 }
 
-pub async fn get(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn get() -> Response {
     serve(false).await
 }
 
-pub async fn refresh(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn refresh() -> Response {
     serve(true).await
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/hardware.json", get(self::get)).route("/hardware/refresh", post(refresh))
 }
 
 #[cfg(test)]

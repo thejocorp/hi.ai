@@ -3,8 +3,8 @@
 //! not, nothing is saved and the answer names the cause as a token the page puts in words. Provider text is never
 //! echoed (some providers repeat the key in an error), and the key is never in the answer.
 
-use crate::{board, setup, App};
-use axum::{extract::State, http::HeaderMap, http::StatusCode, response::IntoResponse, response::Response, Json};
+use crate::{setup, App};
+use axum::{extract::State, http::StatusCode, response::IntoResponse, response::Response, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration, time::Instant};
@@ -114,7 +114,7 @@ async fn list_models(http: &reqwest::Client, base: &str, key: &str) -> Option<Te
     }
     let started = Instant::now();
     let sent = req.send().await;
-    let ms = started.elapsed().as_millis() as u64;
+    let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match sent {
         Err(e) if e.is_timeout() || e.is_connect() => Some(failed(Cause::Network, None, ms)),
         Ok(r) if matches!(cause_of(r.status().as_u16()), Cause::Key | Cause::Quota) => Some(failed(cause_of(r.status().as_u16()), Some(r.status().as_u16()), ms)),
@@ -139,7 +139,7 @@ async fn call(base: &str, model: &str, key: &str, headers: reqwest::header::Head
     }
     let started = Instant::now();
     let sent = req.send().await;
-    let ms = started.elapsed().as_millis() as u64;
+    let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let resp = match sent {
         Ok(r) => r,
         Err(e) => return failed(if e.is_timeout() || e.is_connect() { Cause::Network } else { Cause::Other }, None, ms),
@@ -195,15 +195,18 @@ async fn run(config: &std::path::Path, r: Req) -> Result<Done, String> {
     Ok(Done::Tested(tested))
 }
 
-pub async fn post(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn post(State(app): State<Arc<App>>, Json(r): Json<Req>) -> Response {
     match run(&app.files.config, r).await {
         Ok(Done::Tested(t)) => Json(t).into_response(),
         Ok(Done::Ask(why)) => Json(crate::keys::Ask::new(&why)).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::post;
+    axum::Router::new().route("/setup/key-test", post(self::post))
 }
 
 #[cfg(test)]

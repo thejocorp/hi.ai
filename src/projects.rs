@@ -2,10 +2,10 @@
 //! The title bar switches between them on every page; the board shows the tasks whose folder is inside the current
 //! project's folder and fills that folder in for a new task. Kept in `$XDG_STATE_HOME/hi.ai/projects.json`.
 
-use crate::{agent, board, App};
+use crate::{agent, App};
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -78,15 +78,11 @@ pub(crate) fn path() -> PathBuf {
 }
 
 pub fn load(p: &Path) -> Store {
-    fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    crate::savefile::load(p)
 }
 
 fn save(p: &Path, s: &Store) -> Result<(), String> {
-    let tmp = p.with_extension("json.tmp");
-    fs::create_dir_all(p.parent().unwrap_or(Path::new(".")))
-        .and_then(|_| fs::write(&tmp, serde_json::to_vec_pretty(s).unwrap_or_default()))
-        .and_then(|_| fs::rename(&tmp, p))
-        .map_err(|e| format!("Cannot save the projects: {e}"))
+    crate::savefile::save(p, s).map_err(|e| format!("Cannot save the projects: {e}"))
 }
 
 fn home() -> PathBuf {
@@ -244,10 +240,7 @@ pub(crate) fn worktrees(folder: &Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-pub async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn list() -> Response {
     match tokio::task::spawn_blocking(|| view(&load(&path()))).await {
         Ok(v) => Json(v).into_response(),
         Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "Reading the projects failed."),
@@ -311,10 +304,7 @@ fn change_in(p: &Path, what: &str, r: Req) -> Result<serde_json::Value, String> 
     Ok(view(&s))
 }
 
-async fn route(app: Arc<App>, headers: HeaderMap, what: &'static str, r: Req) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn route(what: &'static str, r: Req) -> Response {
     match tokio::task::spawn_blocking(move || change(what, r)).await {
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, e),
@@ -322,20 +312,20 @@ async fn route(app: Arc<App>, headers: HeaderMap, what: &'static str, r: Req) ->
     }
 }
 
-pub async fn add_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    route(app, headers, "add", r).await
+pub async fn add_route(Json(r): Json<Req>) -> Response {
+    route("add", r).await
 }
 
-pub async fn check_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    route(app, headers, "check", r).await
+async fn check_route(Json(r): Json<Req>) -> Response {
+    route("check", r).await
 }
 
-pub async fn current_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    route(app, headers, "current", r).await
+async fn current_route(Json(r): Json<Req>) -> Response {
+    route("current", r).await
 }
 
-pub async fn remove_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Req>) -> Response {
-    route(app, headers, "remove", r).await
+pub async fn remove_route(Json(r): Json<Req>) -> Response {
+    route("remove", r).await
 }
 
 #[derive(Deserialize, Default)]
@@ -365,10 +355,7 @@ fn set_flag_in(proj_path: &Path, id: &str, apply: impl FnOnce(&mut Project)) -> 
     Ok(view(&s))
 }
 
-async fn set_flag_with(app: &Arc<App>, headers: &HeaderMap, proj_path: &Path, id: String, apply: impl FnOnce(&mut Project) + Send + 'static) -> Response {
-    if let Err(r) = board::guard(app, headers) {
-        return r.into_response();
-    }
+async fn set_flag_with(proj_path: &Path, id: String, apply: impl FnOnce(&mut Project) + Send + 'static) -> Response {
     let proj_path = proj_path.to_path_buf();
     match tokio::task::spawn_blocking(move || set_flag_in(&proj_path, &id, apply)).await {
         Ok(Ok(v)) => Json(v).into_response(),
@@ -383,19 +370,19 @@ fn set_auto_in(proj_path: &Path, r: &AutoReq) -> Result<serde_json::Value, (Stat
     set_flag_in(proj_path, &r.id, |p| p.auto_rounds = on)
 }
 
-pub async fn resume_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AutoReq>) -> Response {
+async fn resume_route(Json(r): Json<AutoReq>) -> Response {
     let on = r.on;
-    set_flag_with(&app, &headers, &path(), r.id, move |p| p.resume_on_reset = on).await
+    set_flag_with(&path(), r.id, move |p| p.resume_on_reset = on).await
 }
 
-pub(crate) async fn set_auto_with(app: &Arc<App>, headers: &HeaderMap, r: AutoReq, proj_path: &Path) -> Response {
+pub(crate) async fn set_auto_with(r: AutoReq, proj_path: &Path) -> Response {
     let on = r.on;
-    set_flag_with(app, headers, proj_path, r.id, move |p| p.auto_rounds = on).await
+    set_flag_with(proj_path, r.id, move |p| p.auto_rounds = on).await
 }
 
-pub(crate) async fn set_once_with(app: &Arc<App>, headers: &HeaderMap, r: OnceReq, proj_path: &Path) -> Response {
+pub(crate) async fn set_once_with(r: OnceReq, proj_path: &Path) -> Response {
     let on = r.on;
-    set_flag_with(app, headers, proj_path, r.id, move |p| p.once_builders = on).await
+    set_flag_with(proj_path, r.id, move |p| p.once_builders = on).await
 }
 
 #[derive(Deserialize, Default)]
@@ -418,10 +405,7 @@ fn set_preview_in(proj_path: &Path, r: &PreviewReq) -> Result<serde_json::Value,
     Ok(view(&s))
 }
 
-pub(crate) async fn set_preview_with(app: &Arc<App>, headers: &HeaderMap, r: PreviewReq, proj_path: &Path) -> Response {
-    if let Err(r) = board::guard(app, headers) {
-        return r.into_response();
-    }
+pub(crate) async fn set_preview_with(r: PreviewReq, proj_path: &Path) -> Response {
     let proj_path = proj_path.to_path_buf();
     match tokio::task::spawn_blocking(move || set_preview_in(&proj_path, &r)).await {
         Ok(Ok(v)) => Json(v).into_response(),
@@ -430,16 +414,16 @@ pub(crate) async fn set_preview_with(app: &Arc<App>, headers: &HeaderMap, r: Pre
     }
 }
 
-pub async fn preview_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<PreviewReq>) -> Response {
-    set_preview_with(&app, &headers, r, &path()).await
+async fn preview_route(Json(r): Json<PreviewReq>) -> Response {
+    set_preview_with(r, &path()).await
 }
 
-pub async fn auto_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<AutoReq>) -> Response {
-    set_auto_with(&app, &headers, r, &path()).await
+async fn auto_route(Json(r): Json<AutoReq>) -> Response {
+    set_auto_with(r, &path()).await
 }
 
-pub async fn once_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<OnceReq>) -> Response {
-    set_once_with(&app, &headers, r, &path()).await
+async fn once_route(Json(r): Json<OnceReq>) -> Response {
+    set_once_with(r, &path()).await
 }
 
 const MAX_ROLE_CHARS: usize = 200;
@@ -496,10 +480,7 @@ fn set_roles_in(proj_path: &Path, cfg_path: &Path, r: RolesReq) -> Result<serde_
     Ok(view(&s))
 }
 
-pub(crate) async fn set_roles_with(app: &Arc<App>, headers: &HeaderMap, r: RolesReq, proj_path: &Path) -> Response {
-    if let Err(r) = board::guard(app, headers) {
-        return r.into_response();
-    }
+pub(crate) async fn set_roles_with(app: &Arc<App>, r: RolesReq, proj_path: &Path) -> Response {
     let proj_path = proj_path.to_path_buf();
     let cfg_path = app.files.config.clone();
     match tokio::task::spawn_blocking(move || set_roles_in(&proj_path, &cfg_path, r)).await {
@@ -509,68 +490,59 @@ pub(crate) async fn set_roles_with(app: &Arc<App>, headers: &HeaderMap, r: Roles
     }
 }
 
-pub async fn roles_route(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<RolesReq>) -> Response {
-    set_roles_with(&app, &headers, r, &path()).await
+async fn roles_route(State(app): State<Arc<App>>, Json(r): Json<RolesReq>) -> Response {
+    set_roles_with(&app, r, &path()).await
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/projects.json", get(list))
+        .route("/projects/current", post(current_route))
+        .route("/projects/check", post(check_route))
+        .route("/projects/roles", post(roles_route))
+        .route("/projects/auto", post(auto_route))
+        .route("/projects/once", post(once_route))
+        .route("/projects/resume", post(resume_route))
+        .route("/projects/preview", post(preview_route))
+        .route("/projects/remove", post(remove_route))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board;
 
     #[tokio::test]
-    async fn automatic_rounds_are_off_by_default_switch_per_project_and_sit_behind_the_guard() {
+    async fn automatic_rounds_are_off_by_default_and_switch_per_project() {
         let root = agent::tests::tmp("proj-auto");
         let store_path = root.join("projects.json");
         // a project saved before the setting existed counts as off
         fs::write(&store_path, r#"{"projects":[{"id":"old","name":"Old","folder":"/x","check_command":"true"}]}"#).unwrap();
         assert!(!load(&store_path).projects[0].auto_rounds);
-        let app = Arc::new(App {
-            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
-            brain: crate::Brain::Dry(std::time::Duration::ZERO),
-            run: Default::default(),
-            files: agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
-            usage: Default::default(),
-            board: Arc::new(board::Board::load(root.join("board.json"), "127.0.0.1:1")),
-            phone: Default::default(),
-        });
         let on = || AutoReq { id: "old".into(), on: true };
-        assert_eq!(set_auto_with(&app, &HeaderMap::new(), on(), &store_path).await.status(), StatusCode::FORBIDDEN);
-        assert!(!load(&store_path).projects[0].auto_rounds, "a refused request changes nothing");
-        let mut own = HeaderMap::new();
-        own.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        assert_eq!(set_auto_with(&app, &own, AutoReq { id: "nope".into(), on: true }, &store_path).await.status(), StatusCode::NOT_FOUND);
-        assert_eq!(set_auto_with(&app, &own, on(), &store_path).await.status(), StatusCode::OK);
+        assert_eq!(set_auto_with(AutoReq { id: "nope".into(), on: true }, &store_path).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(set_auto_with(on(), &store_path).await.status(), StatusCode::OK);
         assert!(load(&store_path).projects[0].auto_rounds);
-        assert_eq!(set_auto_with(&app, &own, AutoReq { id: "old".into(), on: false }, &store_path).await.status(), StatusCode::OK);
+        assert_eq!(set_auto_with(AutoReq { id: "old".into(), on: false }, &store_path).await.status(), StatusCode::OK);
         assert!(!load(&store_path).projects[0].auto_rounds);
         let _ = fs::remove_dir_all(root);
     }
 
     #[tokio::test]
-    async fn the_preview_command_is_stored_per_project_checked_and_behind_the_guard() {
+    async fn the_preview_command_is_stored_per_project_and_checked() {
         let root = agent::tests::tmp("proj-preview");
         let store_path = root.join("projects.json");
         fs::write(&store_path, r#"{"projects":[{"id":"p","name":"P","folder":"/x"}]}"#).unwrap();
-        let app = Arc::new(App {
-            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
-            brain: crate::Brain::Dry(std::time::Duration::ZERO),
-            run: Default::default(),
-            files: agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
-            usage: Default::default(),
-            board: Arc::new(board::Board::load(root.join("board.json"), "127.0.0.1:1")),
-            phone: Default::default(),
-        });
         let req = |id: &str, c: &str| PreviewReq { id: id.into(), preview_command: c.into() };
-        assert_eq!(set_preview_with(&app, &HeaderMap::new(), req("p", "x"), &store_path).await.status(), StatusCode::FORBIDDEN);
-        let mut own = HeaderMap::new();
-        own.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        assert_eq!(set_preview_with(&app, &own, req("nope", "x"), &store_path).await.status(), StatusCode::NOT_FOUND);
-        assert_eq!(set_preview_with(&app, &own, req("p", "a\nb"), &store_path).await.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(set_preview_with(&app, &own, req("p", &"x".repeat(MAX_CHECK_CHARS + 1)), &store_path).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(set_preview_with(req("nope", "x"), &store_path).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(set_preview_with(req("p", "a\nb"), &store_path).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(set_preview_with(req("p", &"x".repeat(MAX_CHECK_CHARS + 1)), &store_path).await.status(), StatusCode::BAD_REQUEST);
         assert_eq!(load(&store_path).projects[0].preview_command, "");
-        assert_eq!(set_preview_with(&app, &own, req("p", "  npm run dev -- --port $PORT  "), &store_path).await.status(), StatusCode::OK);
+        assert_eq!(set_preview_with(req("p", "  npm run dev -- --port $PORT  "), &store_path).await.status(), StatusCode::OK);
         assert_eq!(load(&store_path).projects[0].preview_command, "npm run dev -- --port $PORT");
-        assert_eq!(set_preview_with(&app, &own, req("p", "  "), &store_path).await.status(), StatusCode::OK);
+        assert_eq!(set_preview_with(req("p", "  "), &store_path).await.status(), StatusCode::OK);
         assert_eq!(load(&store_path).projects[0].preview_command, "");
         let _ = fs::remove_dir_all(root);
     }
@@ -637,28 +609,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn check_route_requires_write_guard() {
+    async fn check_route_refuses_an_unknown_project() {
         let root = agent::tests::tmp("proj-check-guard");
-        let app = Arc::new(App {
-            graph: serde_json::from_str(crate::DEFAULT_GRAPH).unwrap(),
-            brain: crate::Brain::Dry(std::time::Duration::ZERO),
-            run: Default::default(),
-            files: agent::Files { config: PathBuf::from("/nonexistent/agents.json"), log: PathBuf::from("/nonexistent/log") },
-            usage: Default::default(),
-            board: Arc::new(board::Board::load(root.join("board.json"), "127.0.0.1:1")),
-            phone: Default::default(),
-        });
         let req = || Req { id: "no-such-project-for-test".into(), name: String::new(), folder: String::new(), check_command: "true".into() };
-
-        assert_eq!(check_route(State(app.clone()), HeaderMap::new(), Json(req())).await.status(), StatusCode::FORBIDDEN);
-        let mut foreign = HeaderMap::new();
-        foreign.insert(axum::http::header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(check_route(State(app.clone()), foreign, Json(req())).await.status(), StatusCode::FORBIDDEN);
-
-        let mut own = HeaderMap::new();
-        own.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        let ok_res = check_route(State(app), own, Json(req())).await;
-        assert_eq!(ok_res.status(), StatusCode::BAD_REQUEST, "valid origin should pass the guard and reach project validation");
+        assert_eq!(check_route(Json(req())).await.status(), StatusCode::BAD_REQUEST);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -672,12 +626,6 @@ mod tests {
             board: Arc::new(board::Board::load(root.join("board.json"), addr)),
             phone: Default::default(),
         })
-    }
-
-    fn own_origin() -> HeaderMap {
-        let mut h = HeaderMap::new();
-        h.insert(axum::http::header::ORIGIN, "http://127.0.0.1:1".parse().unwrap());
-        h
     }
 
     async fn resp_json(res: Response) -> serde_json::Value {
@@ -731,7 +679,7 @@ mod tests {
         .unwrap();
         let app = test_app(&root, cfg_path, "127.0.0.1:1");
 
-        let res = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() }, &proj_path).await;
+        let res = set_roles_with(&app, RolesReq { id: "app".into(), lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() }, &proj_path).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body = resp_json(res).await;
         assert_eq!(body["projects"][0]["roles"]["lead"].as_str(), Some("lead_only/m"));
@@ -742,7 +690,7 @@ mod tests {
         assert_eq!(reloaded.projects[0].roles, Roles { lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() });
 
         // clearing both roles leaves the saved file without roles again
-        let cleared = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: String::new(), builder: String::new(), ..Default::default() }, &proj_path).await;
+        let cleared = set_roles_with(&app, RolesReq { id: "app".into(), lead: String::new(), builder: String::new(), ..Default::default() }, &proj_path).await;
         assert_eq!(cleared.status(), StatusCode::OK);
         let after = load(&proj_path);
         assert_eq!(after.projects[0].roles, Roles::default());
@@ -770,11 +718,11 @@ mod tests {
         .unwrap();
         let app = test_app(&root, cfg_path, "127.0.0.1:1");
 
-        let ok = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() }, &proj_path).await;
+        let ok = set_roles_with(&app, RolesReq { id: "app".into(), lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() }, &proj_path).await;
         assert_eq!(ok.status(), StatusCode::OK);
 
         // unknown project -> 404
-        let missing = set_roles_with(&app, &own_origin(), RolesReq { id: "missing".into(), lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() }, &proj_path).await;
+        let missing = set_roles_with(&app, RolesReq { id: "missing".into(), lead: "lead_only/m".into(), builder: "full/m".into(), ..Default::default() }, &proj_path).await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
         // bad keys, control chars, >200 chars, and builder without a terminal command -> 400 and nothing saved
@@ -788,7 +736,7 @@ mod tests {
             ("lead_only/m", "full/m\x07"),
             (long_key.as_str(), "full/m"),
         ] {
-            let bad = set_roles_with(&app, &own_origin(), RolesReq { id: "app".into(), lead: lead.into(), builder: builder.into(), ..Default::default() }, &proj_path).await;
+            let bad = set_roles_with(&app, RolesReq { id: "app".into(), lead: lead.into(), builder: builder.into(), ..Default::default() }, &proj_path).await;
             assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "expected 400 for lead={lead:?}, builder={builder:?}");
         }
 
@@ -803,14 +751,7 @@ mod tests {
         let root = agent::tests::tmp("proj-roles-guard");
         let app = test_app(&root, PathBuf::from("/nonexistent/agents.json"), "127.0.0.1:1");
         let req = || RolesReq { id: "no-such-project-for-test".into(), lead: String::new(), builder: String::new(), ..Default::default() };
-
-        assert_eq!(roles_route(State(app.clone()), HeaderMap::new(), Json(req())).await.status(), StatusCode::FORBIDDEN);
-        let mut foreign = HeaderMap::new();
-        foreign.insert(axum::http::header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(roles_route(State(app.clone()), foreign, Json(req())).await.status(), StatusCode::FORBIDDEN);
-
-        let own_res = roles_route(State(app), own_origin(), Json(req())).await;
-        assert_eq!(own_res.status(), StatusCode::NOT_FOUND, "valid origin passes guard and reaches project lookup");
+        assert_eq!(roles_route(State(app), Json(req())).await.status(), StatusCode::NOT_FOUND);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -881,7 +822,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn once_builders_defaults_to_off_and_route_switches_it_under_guard() {
+    async fn once_builders_defaults_to_off_and_the_route_switches_it() {
         let root = agent::tests::tmp("proj-once");
         let store_path = root.join("projects.json");
         fs::create_dir_all(&root).unwrap();
@@ -891,21 +832,14 @@ mod tests {
         assert!(!loaded.projects[0].once_builders);
         assert!(!serde_json::to_string(&loaded.projects[0]).unwrap().contains("\"once_builders\""));
 
-        let app = test_app(&root, PathBuf::from("/nonexistent/agents.json"), "127.0.0.1:1");
         let req = |id: &str, on: bool| OnceReq { id: id.into(), on };
-        assert_eq!(set_once_with(&app, &HeaderMap::new(), req("old", true), &store_path).await.status(), StatusCode::FORBIDDEN);
-        let mut foreign = HeaderMap::new();
-        foreign.insert(axum::http::header::ORIGIN, "http://evil.example".parse().unwrap());
-        assert_eq!(set_once_with(&app, &foreign, req("old", true), &store_path).await.status(), StatusCode::FORBIDDEN);
-        assert!(!load(&store_path).projects[0].once_builders, "a refused request changes nothing");
-
-        assert_eq!(set_once_with(&app, &own_origin(), req("nope", true), &store_path).await.status(), StatusCode::NOT_FOUND);
-        let on_res = set_once_with(&app, &own_origin(), req("old", true), &store_path).await;
+        assert_eq!(set_once_with(req("nope", true), &store_path).await.status(), StatusCode::NOT_FOUND);
+        let on_res = set_once_with(req("old", true), &store_path).await;
         assert_eq!(on_res.status(), StatusCode::OK);
         assert_eq!(resp_json(on_res).await["projects"][0]["once_builders"].as_bool(), Some(true));
         assert!(load(&store_path).projects[0].once_builders);
 
-        let off_res = set_once_with(&app, &own_origin(), req("old", false), &store_path).await;
+        let off_res = set_once_with(req("old", false), &store_path).await;
         assert_eq!(off_res.status(), StatusCode::OK);
         assert!(!load(&store_path).projects[0].once_builders);
         assert!(!fs::read_to_string(&store_path).unwrap().contains("\"once_builders\""));

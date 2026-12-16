@@ -35,3 +35,11 @@ debug = 0
 codegen-units = 1
 lto = true
 strip = true
+
+# Checks instead of a written rule ("concrete types, no casts, no bare ignores"), so every agent hits them in tools/ci
+[lints.clippy]
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"

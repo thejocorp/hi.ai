@@ -3,15 +3,10 @@
 //! languages, found by itself: no language is set). Both download on the first press, each checked against the sha256 GitHub lists.
 //! Hex (S14) stays a plug in: with HI_AI_VOICE set or hex on PATH, Speak starts and stops Hex as before; its CLI
 //! replies in versioned JSON and `dictation stop --print` waits for the transcript instead of pasting it.
-use crate::{
-    board,
-    local::{self, Job},
-    App,
-};
+use crate::local::{self, Job};
 use axum::{
     body::Bytes,
-    extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -21,7 +16,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    sync::{atomic::AtomicU64, Arc},
+    sync::atomic::AtomicU64,
     time::Duration,
 };
 
@@ -343,7 +338,7 @@ fn update(change: impl FnOnce(&mut Cfg)) -> Result<(), String> {
 }
 
 fn save(c: &Cfg) -> Result<(), String> {
-    fs::create_dir_all(home()).and_then(|_| fs::write(home().join("voice.json"), serde_json::to_vec_pretty(c).unwrap_or_default())).map_err(|e| format!("Cannot save the voice choice: {e}"))
+    crate::savefile::save(&home().join("voice.json"), c).map_err(|e| format!("Cannot save the voice choice: {e}"))
 }
 
 /// a built-in engine that is downloaded and complete: the program and the model folder
@@ -512,13 +507,13 @@ fn pcm16(w: &[u8]) -> Option<(u32, &[u8])> {
 fn wav_bytes(rate: u32, pcm: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(44 + pcm.len());
     v.extend_from_slice(b"RIFF");
-    v.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    v.extend_from_slice(&u32::try_from(36 + pcm.len()).unwrap_or(u32::MAX).to_le_bytes());
     v.extend_from_slice(b"WAVEfmt ");
     for x in [16u32.to_le_bytes(), [1, 0, 1, 0], rate.to_le_bytes(), (rate * 2).to_le_bytes(), [2, 0, 16, 0]] {
         v.extend_from_slice(&x);
     }
     v.extend_from_slice(b"data");
-    v.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    v.extend_from_slice(&u32::try_from(pcm.len()).unwrap_or(u32::MAX).to_le_bytes());
     v.extend_from_slice(pcm);
     v
 }
@@ -642,7 +637,7 @@ const PIECE_SECS: usize = 12;
 /// 36 dB under its loudest)
 fn pieces(s: &[i16], rate: usize) -> Vec<&[i16]> {
     let (max, min, win, step) = (rate * PIECE_SECS, rate * 4, (rate / 5).max(1), (rate / 50).max(1));
-    let energy = |w: &[i16]| w.iter().map(|&x| (x as i64 * x as i64) as u64).sum::<u64>();
+    let energy = |w: &[i16]| w.iter().map(|&x| u64::from(x.unsigned_abs()).pow(2)).sum::<u64>();
     let loudest = |p: &[i16]| p.chunks(win).map(energy).max().unwrap_or(0);
     let top = loudest(s);
     let words = |w: &[i16]| energy(w) * 1000 >= top;
@@ -662,7 +657,7 @@ fn pieces(s: &[i16], rate: usize) -> Vec<&[i16]> {
 
 /// 16-bit mono PCM in a plain WAV header, what the engine reads
 fn wav16(rate: u32, s: &[i16]) -> Vec<u8> {
-    let n = (s.len() * 2) as u32;
+    let n = u32::try_from(s.len() * 2).unwrap_or(u32::MAX);
     let mut w = Vec::with_capacity(44 + n as usize);
     w.extend_from_slice(b"RIFF");
     w.extend_from_slice(&(36 + n).to_le_bytes());
@@ -826,10 +821,7 @@ pub fn options() -> Value {
         "choice": c.choice, "language": c.language, "options": list})
 }
 
-pub async fn options_route(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+pub async fn options_route() -> Response {
     Json(tokio::task::spawn_blocking(options).await.unwrap_or_default()).into_response()
 }
 
@@ -850,10 +842,7 @@ pub struct Choose {
 }
 
 /// the person's pick: off and Hex are saved at once; a built-in engine downloads only now, with its progress
-pub async fn choose(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Json<Choose>) -> Response {
-    if let Err(e) = board::guard(&app, &headers) {
-        return e.into_response();
-    }
+pub async fn choose(Json(r): Json<Choose>) -> Response {
     let bad = |e: &str| (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response();
     let mut c = cfg();
     c.language = r.language.filter(|l| (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_lowercase()));
@@ -900,19 +889,13 @@ pub async fn choose(State(app): State<Arc<App>>, headers: HeaderMap, Json(r): Js
     }
 }
 
-pub async fn setup_state(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if let Err(r) = board::guard_read(&app, &headers) {
-        return r.into_response();
-    }
+async fn setup_state() -> Response {
     let mut v = serde_json::to_value(JOB.snapshot()).unwrap_or_default();
     v["ready"] = json!(current().is_some());
     Json(v).into_response()
 }
 
-pub async fn text_route(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Response {
-    if let Err(r) = board::guard(&app, &headers) {
-        return r.into_response();
-    }
+async fn text_route(body: Bytes) -> Response {
     match transcribe(&body).await {
         Ok(t) => Json(json!({"text": t})).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
@@ -1013,6 +996,16 @@ fn reply(code: Option<i32>, stdout: &str) -> Result<Value, String> {
         (_, Some("not-recording")) => Err("Nothing was recording. Press Speak first.".into()),
         _ => Err(v["message"].as_str().map_or_else(|| format!("The dictation failed (exit {}).", code.unwrap_or(-1)), String::from)),
     }
+}
+
+/// this module's routes; main.rs merges them into the listener, behind its doors
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::App>> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/voice/options.json", get(options_route))
+        .route("/voice/choose", post(choose))
+        .route("/voice/setup.json", get(setup_state))
+        .route("/voice/text", post(text_route).layer(axum::extract::DefaultBodyLimit::max(MAX_WAV)))
 }
 
 #[cfg(test)]

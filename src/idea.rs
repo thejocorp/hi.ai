@@ -452,10 +452,16 @@ async fn server_json(spec: &agent::Spec, system: &str, prompt: &str, who: &str, 
 /// server added on Setup; the answer as JSON. None when no writer is set up.
 pub async fn ask_json(system: &str, prompt: &str, who: &str, files: &Files) -> Result<Option<Value>, String> {
     let Some(c) = agent::idea_spec(&Config::load(&files.config)?)? else { return Ok(None) };
-    match server_json(&c, system, prompt, who, &files.log).await {
-        Some(r) => r.map(Some),
-        None => ask_agent(&c, &format!("{system}\n\n{prompt}"), who, &files.log).await.map(Some),
-    }
+    ask_json_with(&c, system, prompt, who, files).await.map(Some)
+}
+
+/// one question to a given agent or model server, the answer in the shape asked for
+pub async fn ask_json_with<T: serde::de::DeserializeOwned>(c: &agent::Spec, system: &str, prompt: &str, who: &str, files: &Files) -> Result<T, String> {
+    let answer = match server_json(c, system, prompt, who, &files.log).await {
+        Some(r) => r?,
+        None => ask_agent(c, &format!("{system}\n\n{prompt}"), who, &files.log).await?,
+    };
+    serde_json::from_value(answer).map_err(|e| format!("The answer is not in the shape asked for: {e}"))
 }
 
 /// what each text field is for, by the area the page names; the writer is told this and the rules below, nothing else
